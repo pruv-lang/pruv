@@ -1,0 +1,26 @@
+// spec: R-6q-6c accept
+// UTF-16 units of a str: a BMP unit steps past at least one byte, so the BMP count is at most len(s);
+// every unit is in 0..=65535, and `continue` skips the surrogate pair halves.
+fn bmp_count(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+{
+  let mut n: i64 = 0;
+  for u in s.encode_utf16() invariant 0 <= n && n <= index(u) {
+    if i64(u) >= 55296 && i64(u) <= 57343 { continue; }
+    n = n + 1;
+  }
+  return n;
+}
+
+fn bmp_max(s: str) -> i64
+  ensures 0 <= result && result <= 65535
+{
+  let mut m: i64 = 0;
+  for u in s.encode_utf16() invariant 0 <= m && m <= 65535 {
+    if i64(u) >= 55296 && i64(u) <= 57343 { continue; }
+    if i64(u) > m { m = i64(u); }
+  }
+  return m;
+}
+
+pub fn main() -> () { return; }

@@ -1,0 +1,1 @@
+pub fn bad() -> f64 { return f64_ceil(true); }

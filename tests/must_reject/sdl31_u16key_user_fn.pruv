@@ -1,0 +1,8 @@
+// R-6e-5a: a generic user map function cannot take a [u16] key: its K is foreign_owned_type
+fn map_id<K, V>(m: HashMap<K, V>) -> i64 { return 0; }
+pub fn probe() -> i64 ! alloc
+{
+  let m: HashMap<[u16], i64> = map_new::<[u16], i64>();
+  return map_id::<[u16], i64>(m);
+}
+pub fn main() -> () { return; }

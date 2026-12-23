@@ -1,0 +1,1 @@
+{"flags":["--rust-extern","example=adapter"],"stage": "type", "code": "borrow_escape", "line": 4}

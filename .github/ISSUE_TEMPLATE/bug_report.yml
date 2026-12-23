@@ -1,0 +1,50 @@
+name: Bug report
+description: The compiler crashes, rejects a correct program, emits code that does not build, or a tool misbehaves.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If verified code can be made to violate its contract and this could be abused, report it privately instead
+        (see SECURITY.md). For a feature idea, open a Discussion.
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: A short .pruv file (or a link to one) and the exact command you ran.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Output, JSON error or panic message.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit
+      description: Output of `git rev-parse HEAD`.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options: [macOS, Linux, Windows, Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend
+      options: [Rust source (--emit rs), LLVM (--backend llvm), napi, Not codegen related]

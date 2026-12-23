@@ -1,0 +1,3 @@
+{"backend": "llvm", "gen_contains": ["pub fn total(xs: &::std::option::Option<::std::vec::Vec<i64>>, names: &::std::option::Option<::std::vec::Vec<::std::string::String>>) -> i64"],
+ "gen_absent": ["define i64 @pruv_abi_mixed("],
+ "run": {"backends": ["rust", "llvm"], "exit": 0, "alloc_balance": true, "flags_matrix": [[], ["--no-verify"]], "stdout_lines": ["10 -1 0"]}}

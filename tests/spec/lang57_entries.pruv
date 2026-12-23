@@ -1,0 +1,63 @@
+// spec: R-6z1-7c R-6p-21 accept
+pub struct Route { user: String, port: u16 }
+pub struct Cut { body: String, truncated: bool }
+pub struct Badge { ahead: u64, unpushed: Option<u64> }
+pub enum Over { Candidates, Files(count: usize), Bytes(size: u64) }
+pub struct File { path: String, size: u64 }
+pub struct Include { files: Vec<File>, bytes: u64, over: Option<Over> }
+
+pub fn route(user: str, port: u16) -> Option<Route> ! alloc {
+  if len(user) == 0 { return None; }
+  return Some(Route { user: string_from(user), port: port });
+}
+pub fn cut(value: str, limit: usize) -> Cut ! alloc {
+  return Cut { body: string_from(value), truncated: len(value) > limit };
+}
+pub fn badge(ahead: u64, shown: bool, known: bool) -> Option<Badge> {
+  if !shown { return None; }
+  if known { return Some(Badge { ahead: ahead, unpushed: Some(ahead) }); }
+  return Some(Badge { ahead: ahead, unpushed: None });
+}
+pub fn include(path: str, size: u64, many: bool) -> Include ! alloc {
+  let mut files: Vec<File> = vec_new::<File>();
+  if many { return Include { files: move files, bytes: 0, over: Some(Over::Candidates) }; }
+  files = vec_push::<File>(move files, File { path: string_from(path), size: size });
+  if size > 100 { return Include { files: move files, bytes: size, over: Some(Over::Bytes(size)) }; }
+  return Include { files: move files, bytes: size, over: None };
+}
+
+pub struct Point { x: f64, y: f64 }
+pub struct Previous { shown_at: Option<Point> }
+pub struct Owner { id: i64 }
+pub fn preserve(previous: Previous) -> Previous { return previous; }
+pub fn choose(rect: Point, view: Option<Point>) -> Point {
+  if let Some(point) = view { return point; }
+  return rect;
+}
+pub fn has_owner(a: Point, b: Point, owner: Option<Owner>, submenu: Option<Owner>) -> bool {
+  if let Some(o) = owner { if let Some(s) = submenu { return o.id == s.id && a.x < b.y; } }
+  return false;
+}
+pub struct TurnPlan { turn: Vec<bool>, progress_default: bool, usage_default: bool, execution: Option<Vec<bool>>, delivery: Option<Vec<bool>> }
+pub enum Planned { Invalid, Plan(p: TurnPlan) }
+pub fn plan(ok: bool, include_execution: bool) -> Planned ! alloc {
+  if !ok { return Planned::Invalid; }
+  let mut t: Vec<bool> = vec_new::<bool>();
+  t = vec_push::<bool>(move t, true);
+  let mut e: Vec<bool> = vec_new::<bool>();
+  e = vec_push::<bool>(move e, false);
+  let ex: Option<Vec<bool>> = if include_execution { Some(move e) } else { None };
+  return Planned::Plan(TurnPlan { turn: move t, progress_default: true, usage_default: false, execution: move ex, delivery: None });
+}
+
+pub fn file_count(count: usize) -> Include ! alloc {
+  return Include { files: vec_new::<File>(), bytes: 0, over: Some(Over::Files(count)) };
+}
+pub struct Counter { n: usize, last: Option<usize> }
+pub fn counter(n: usize) -> Option<Counter> { return Some(Counter { n: n, last: Some(n) }); }
+pub fn files_over(input: Include) -> usize {
+  if let Some(o) = input.over {
+    match o { Over::Files(n) => { return n; } _ => {} }
+  }
+  return 0;
+}

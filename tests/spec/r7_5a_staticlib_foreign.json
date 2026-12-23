@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","staticlib"],"stage":"codegen","code":"foreign_target","py":{"exit":2,"stage":null,"code":null}}

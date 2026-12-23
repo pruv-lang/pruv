@@ -1,0 +1,25 @@
+// spec: R-6t-4d accept
+pub fn frame(word: i64) -> u32 {
+    let mut header: [u8; 6] = [1, 2, 3, 4, 5, 6];
+    store_le(inout header, 1, word, 4);
+    return load_le::<u32>(header, 1, 4);
+}
+
+pub fn endian_bytes() -> bool {
+    let mut header: [u8; 6] = [1, 2, 3, 4, 5, 6];
+    store_le(inout header, 1, 305419896, 4);
+    return header[0] == 1 && header[1] == 120 && header[2] == 86
+        && header[3] == 52 && header[4] == 18 && header[5] == 6;
+}
+pub fn endian_reads() -> bool {
+    let a: [u8; 8] = [1, 2, 0, 0, 0, 0, 0, 128];
+    return load_le::<u8>(a, 1, 1) == 2 && load_le::<u16>(a, 0, 2) == 513
+        && load_le::<u64>(a, 0, 8) == 9223372036854776321;
+}
+
+pub fn contract_read(a: [u8]) -> bool
+    requires len(a) == 8
+    requires load_le::<u64>(a, 0, 8) == 9223372036854776321
+{
+    return true;
+}

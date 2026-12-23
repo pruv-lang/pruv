@@ -1,0 +1,5 @@
+fn partial(a: str, b: str) -> i64 requires len(a) > 0 { return str_cmp(a, b); }
+fn bad() -> () ! alloc {
+  let mut names: Vec<ref str> = vec_new::<ref str>();
+  vec_sort_by::<ref str>(inout names, partial);
+}

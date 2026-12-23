@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "ensures"}, "kept": ["invariant 0 < i ==> m == min(k_1 in 0..i: a[k_1])"], "note": "The comparison points the wrong way (< gives the minimum) while the contract promises max: the min candidate stays but the max ensures must not be proved"}

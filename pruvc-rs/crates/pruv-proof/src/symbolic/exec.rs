@@ -1,0 +1,101 @@
+use super::*;
+
+impl<'a> FnVerifier<'a> {
+    pub(super) fn exec_call(
+        &mut self,
+        e: &Expr,
+        args: &[Val],
+        st: &mut State,
+        g: &[Ast],
+        code: bool,
+        rty: Option<Ty>,
+    ) -> R<Val> {
+        let z = self.z.clone();
+        let arg = |i: usize| {
+            args.get(i)
+                .ok_or_else(|| "missing proc_exec argument".to_string())
+        };
+        use pruv_core::foreign::{PROC_EXEC_ERR as ERR, PROC_EXEC_OUT as OUT};
+
+        let Expr::Call(call) = e else {
+            return Err("proc_exec: expected call".into());
+        };
+        let old_out = arg(OUT)?.try_arr()?;
+        let old_err = arg(ERR)?.try_arr()?;
+        let out_cap = arg(OUT + 1)?.try_ast()?;
+        let err_cap = arg(ERR + 1)?.try_ast()?;
+        let out_limit = old_out.n.add(out_cap);
+        let err_limit = old_err.n.add(err_cap);
+
+        self.proc_need(
+            st,
+            g,
+            e,
+            code,
+            "precondition of proc_exec (catalog)",
+            z.and(&[
+                out_cap.ge_i(0),
+                err_cap.ge_i(0),
+                out_limit.le_i(MAX_LEN),
+                err_limit.le_i(MAX_LEN),
+            ]),
+        );
+
+        let rt = rty.ok_or("proc_exec: missing result type")?;
+        let res = self.try_fresh("proc_exec", &rt)?;
+        if let Some(wf) = self.wf_of_val(&rt, &res)? {
+            self.assume(st, g, wf);
+        }
+        let (term, ty) = dt_arg(&res)?;
+        let fields = self.model.struct_info(ty)?;
+        let error = fields.accs[1].apply1(term);
+        let out_len = fields.accs[7].apply1(term);
+
+        let bytes = Ty::from_name("array_u8");
+        let out = self.try_fresh("proc_exec_out", &bytes)?;
+        let err = self.try_fresh("proc_exec_err", &bytes)?;
+        for value in [&out, &err] {
+            if let Some(wf) = self.wf_of_val(&bytes, value)? {
+                self.assume(st, g, wf);
+            }
+        }
+        let new_out = out.try_arr()?;
+        let new_err = err.try_arr()?;
+        self.assume(
+            st,
+            g,
+            z.and(&[
+                error.ge_i(0),
+                error.le_i(6),
+                out_len.ge_i(0),
+                out_len.le(out_cap),
+                new_out.n.eq(&old_out.n.add(&out_len)),
+                new_err.n.le(&err_limit),
+            ]),
+        );
+
+        for (old, new) in [(old_out, new_out), (old_err, new_err)] {
+            self.assume(st, g, new.n.ge(&old.n));
+            let i = z.fresh_int_const("proc_exec_prefix");
+            let in_prefix = z.and(&[i.ge_i(0), i.lt(&old.n)]);
+            let same_byte = new.a.select(&i).eq(&old.a.select(&i));
+            self.assume(
+                st,
+                g,
+                z.forall(
+                    std::slice::from_ref(&i),
+                    &in_prefix.implies(&same_byte),
+                    &[],
+                ),
+            );
+        }
+        for (idx, value) in [(OUT, out), (ERR, err)] {
+            let Some(Expr::InoutArg(place)) = call.args.get(idx) else {
+                return Err("proc_exec: missing inout argument".into());
+            };
+            self.store_collection_place(&place.expr, st, value, g)?;
+        }
+        self.post_refine(e, &[OUT, ERR], st, g)?;
+        Ok(res)
+    }
+}

@@ -1,0 +1,15 @@
+// R-6g4-2a: a loop of pushes over an unbounded count; reading one past the pushed count is still out of range
+fn collect(n: i64) -> i64 ! alloc
+  requires 0 <= n
+{
+  let mut v: [i64] = alloc(0, 0);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(v) == i
+    decreases n - i
+  {
+    arr_push(inout v, i);
+    i = i + 1;
+  }
+  return v[n];
+}

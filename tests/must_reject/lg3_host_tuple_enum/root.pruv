@@ -1,0 +1,2 @@
+pub enum Tag { One, Two }
+pub fn read_pair(p: (Vec<i64>, Tag)) -> i64 { return 0; }

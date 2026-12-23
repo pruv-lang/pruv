@@ -1,0 +1,2 @@
+// spec: R-6z1-7c accept
+pub fn identity(x: f64) -> f64 { return x; }

@@ -1,0 +1,4 @@
+mod a;
+type Keep<Point> = crate::a::Point;
+fn f(x: Keep<HashMap<[u16], String>>) -> i64 { return x.x; }
+pub fn main() -> () { return; }

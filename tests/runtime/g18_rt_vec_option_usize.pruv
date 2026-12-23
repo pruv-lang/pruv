@@ -1,0 +1,58 @@
+pub fn f(n: usize) -> i64 ! alloc
+  requires n < 100
+{
+  let mut slot: Vec<Option<usize>> = vec_new::<Option<usize>>();
+  let mut i: usize = 0;
+  while i < n invariant i <= n && len(slot) == i decreases n - i {
+    slot = vec_push::<Option<usize>>(move slot, None::<usize>);
+    i = i + 1;
+  }
+  if n > 2 {
+    match vec_at_mut::<Option<usize>>(inout slot, 1) {
+      Some(e) => { *e = Some::<usize>(7); },
+      None => {}
+    }
+  }
+  let mut s: i64 = 0;
+  let mut j: usize = 0;
+  while j < n invariant j <= n && len(slot) == n && s <= i64(j) * 10 && s >= 0 decreases n - j {
+    match vec_get::<Option<usize>>(slot, j) { Some(v) => { if v < 10 { s = s + i64(v); } }, None => {} }
+    j = j + 1;
+  }
+  return s;
+}
+
+pub fn g(n: usize, k: usize, flip: bool) -> i64 ! alloc
+  requires n < 100 && k < 1000
+{
+  let mut slot: Vec<Option<usize>> = vec_new::<Option<usize>>();
+  let mut flags: Vec<Option<bool>> = vec_new::<Option<bool>>();
+  let mut i: usize = 0;
+  while i < n invariant i <= n && len(slot) == i && len(flags) == i decreases n - i {
+    slot = vec_push::<Option<usize>>(move slot, Some::<usize>(1));
+    flags = vec_push::<Option<bool>>(move flags, None::<bool>);
+    i = i + 1;
+  }
+  if n > 0 {
+    match vec_at_mut::<Option<usize>>(inout slot, 0) {
+      Some(e) => { match *e { Some(old) => { if old < 1000 { *e = Some::<usize>(old + k); } }, None => {} } },
+      None => {}
+    }
+    match vec_at_mut::<Option<bool>>(inout flags, 0) {
+      Some(b) => { *b = Some::<bool>(flip); },
+      None => {}
+    }
+  }
+  if n > 1 {
+    match vec_at_mut::<Option<usize>>(inout slot, i64(n) - 1) {
+      Some(e) => { *e = None::<usize>; },
+      None => {}
+    }
+  }
+  if n == 0 { return -5000; }
+  let mut r: i64 = 0;
+  match vec_get::<Option<usize>>(slot, 0) { Some(v) => { if v < 5000 { r = i64(v); } }, None => { r = -6000; } }
+  match vec_get::<Option<bool>>(flags, 0) { Some(t) => { if t { r = r + 10000; } }, None => { r = r - 10000; } }
+  match vec_get::<Option<usize>>(slot, n - 1) { Some(v) => { if v < 5000 { r = r + 100000 * i64(v); } }, None => { r = r - 100000; } }
+  return r;
+}

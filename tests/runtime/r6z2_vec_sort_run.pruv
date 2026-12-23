@@ -1,0 +1,32 @@
+struct Row { rank: i64, id: String }
+struct Table { rows: Vec<Row> }
+
+fn key(e: Row) -> i64 ensures result == e.rank { return e.rank; }
+
+fn cmp(a: String, b: String) -> i64 { return str_cmp(a, b); }
+
+fn sort_rows(inout t: Table) -> ()
+  ensures len(t.rows) == len(old(t).rows)
+{
+  t.rows.sort_by_key(key);
+}
+
+pub fn stable_order() -> bool ! alloc {
+  let mut rows: Vec<Row> = vec_new::<Row>();
+  rows = vec_push::<Row>(move rows, Row { rank: 1, id: string_from("A") });
+  rows = vec_push::<Row>(move rows, Row { rank: 0, id: string_from("X") });
+  rows = vec_push::<Row>(move rows, Row { rank: 1, id: string_from("B") });
+  let mut t: Table = Table { rows: move rows };
+  sort_rows(inout t);
+  return string_eq(vec_get::<Row>(t.rows, 0).id, "X")
+      && string_eq(vec_get::<Row>(t.rows, 1).id, "A")
+      && string_eq(vec_get::<Row>(t.rows, 2).id, "B");
+}
+
+pub fn comparator_order() -> bool ! alloc {
+  let mut words: Vec<String> = vec_new::<String>();
+  words = vec_push::<String>(move words, string_from("z"));
+  words = vec_push::<String>(move words, string_from("a"));
+  vec_sort_by::<String>(inout words, cmp);
+  return string_eq(vec_get::<String>(words, 0), "a");
+}

@@ -1,0 +1,2 @@
+enum Choice { First, Second }
+trusted rust fn probe(x: (bool, Choice)) -> i64 ensures true = "::std::convert::identity";

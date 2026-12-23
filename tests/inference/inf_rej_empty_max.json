@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "contract_domain"}, "note": "max without an empty-array guard: inference must not hide the domain error (empty range) of max(k in 0..len(a)) in the ensures (index_oob of a[0] may be reported too)"}

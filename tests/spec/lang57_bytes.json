@@ -1,0 +1,12 @@
+{
+  "gen_contains": ["pub fn encode_like(before: &[u8], text: &str) -> ::std::vec::Vec<u8>", ".reserve_exact(", ".extend_from_slice("],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "flags_matrix": [[], ["--no-verify"]],
+    "sig_equal": true,
+    "exit": 0,
+    "stdout_lines": ["ok"],
+    "alloc_balance": true,
+    "llvm": {"alloc_adopted": 16}
+  }
+}

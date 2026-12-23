@@ -1,0 +1,1 @@
+{"expect": "ok", "kept": ["invariant len(out) == n", "invariant 0 <= i", "invariant i <= n"], "absent": ["forall k in 0..i: out[k] == v"], "status": {"fill": "verified"}, "note": "Accepted and compiled (an unused generic definition generates no code). The kind 13 element-equality candidate over the abstract [T] is not generated (G3_SPEC 4.8)."}

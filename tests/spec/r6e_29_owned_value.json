@@ -1,0 +1,1 @@
+{"gen_regex": ["-> ::std::option::Option<::std::string::String>", "-> ::std::result::Result<::std::option::Option<::std::string::String>, i64>", "Some::<::std::string::String>\\("], "gen_absent": [".clone()"]}

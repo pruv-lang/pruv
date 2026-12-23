@@ -1,0 +1,2 @@
+pub struct Entry { turns: Vec<String> }
+pub fn steal(entries: [Entry]) -> Vec<Entry> { return move entries; }

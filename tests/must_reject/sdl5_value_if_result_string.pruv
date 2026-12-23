@@ -1,0 +1,5 @@
+enum Reject { InvalidPacket }
+fn mk(w: bool) -> Result<String, Reject> ! alloc {
+  let x: Result<String, Reject> = if w { Ok(string_new()) } else { Err(Reject::InvalidPacket) };
+  return move x;
+}

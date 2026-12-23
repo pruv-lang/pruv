@@ -1,0 +1,4 @@
+// spec: R-6y-3 reject
+// A closure parameter is only called; passing it on is not supported.
+fn inner(f: Fn(i64) -> i64) -> i64 { return 0; }
+fn outer(f: Fn(i64) -> i64) -> i64 { return inner(f); }

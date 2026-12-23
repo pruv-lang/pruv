@@ -1,0 +1,2 @@
+fn g(v: Vec<usize>) -> bool requires len(v) > 0 ensures result { return vec_get::<usize>(v, 0) < 5; }
+pub fn main() -> () ! io { print(0); }

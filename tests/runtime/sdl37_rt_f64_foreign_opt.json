@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--foreign-checks", "all"], ["--no-verify"]], "rust_externs": {"sdl37_foreign": "tests/runtime/sdl37_foreign.rs"}, "exit": 0, "stdout_contains": "foreign option ok"}

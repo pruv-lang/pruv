@@ -1,0 +1,7 @@
+// spec: R-6g6-3a reject
+// string_eq(subview(s, lo, hi), lit) still needs the cuts proved at UTF-8 character boundaries.
+pub fn ends_ts(s: str) -> bool
+{
+  if len(s) < 3 { return false; }
+  return string_eq(subview(s, len(s) - 3, len(s)), ".ts");
+}

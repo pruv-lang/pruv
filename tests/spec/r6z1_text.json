@@ -1,0 +1,1 @@
+{"gen_contains": ["t.parse::<f64>().ok()", "::std::write!(s, \"{}\", x)"], "run": {"backends": ["rust"], "exit": 0, "flags_matrix": [[], ["--no-verify"]], "stdout_lines": ["E E E inf -inf NaN NaN 1000 0.01 2.5 0.5 5 -0 E E E E inf 9007199254740992 ", "NaN inf -inf -0 0 3 0.30000000000000004 1000000000000000000000 9007199254740992"]}}

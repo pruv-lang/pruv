@@ -1,0 +1,8 @@
+// spec: R-6g8-2b accept
+pub fn tag(c: char, d: char) -> i64 ! alloc {
+  let mut out: String = string_new();
+  out = string_push_char(move out, c);
+  out = string_prepend_char(move out, d);
+  let s: String = string_push_char(move out, 'x');
+  return len(s);
+}

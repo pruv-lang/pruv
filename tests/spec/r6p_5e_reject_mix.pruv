@@ -1,0 +1,5 @@
+// spec: R-6p-5e reject
+// mixing a usize position with an i64 in code still needs a cast
+fn f(s: str, i: usize, k: i64) -> usize {
+  return i + k;
+}

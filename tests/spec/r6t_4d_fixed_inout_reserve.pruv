@@ -1,0 +1,10 @@
+// spec: R-6t-4d reject
+// arr_reserve changes the storage (capacity), so a fixed place cannot be lent
+fn res(inout d: [u8]) -> () ! alloc {
+  arr_reserve(inout d, 8);
+}
+pub fn run() -> i64 ! alloc {
+  let mut a: [u8; 4] = [0; 4];
+  res(inout a);
+  return len(a);
+}

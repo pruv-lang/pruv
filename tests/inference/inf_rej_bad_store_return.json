@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "refinement_assign"}, "note": "A store (20) outside the refined element range 0..=9 right before a return: inferred candidates must not hide the violation"}

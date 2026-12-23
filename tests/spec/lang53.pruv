@@ -1,0 +1,84 @@
+// spec: R-6q-6 R-6b-7 R-6z1-15 R-6u-8 accept
+pub fn offset(s: str, scalar: i64) -> i64
+  ensures result == -1 || (0 <= result && result < len(s))
+{
+  for (i, c) in s.char_indices() {
+    assert is_char_boundary(s, i);
+    if i64(c) == scalar { return i; }
+  }
+  return -1;
+}
+
+pub fn search(s: str, pat: str) -> Option<usize> {
+  let at: Option<usize> = s.find(pat);
+  if let Some(i) = at {
+    assert is_char_boundary(s, i);
+    assert i <= usize(len(s));
+  }
+  return at;
+}
+
+pub fn trimmed_search(s: str, pat: str) -> Option<usize> {
+  return s.trim_matches(' ').find(pat.trim_matches(' '));
+}
+
+pub fn lesser(a: i64, b: i64) -> i64
+  ensures result <= a && result <= b && (result == a || result == b)
+{ return min(a, b); }
+
+pub fn smaller(a: u64, b: u64) -> u64 { return min(a, b); }
+
+pub fn logarithm(x: f64) -> f64
+  ensures f64_is_nan(result) == f64_is_nan(f64_ln(x))
+{ return f64_ln(x); }
+
+pub fn classify(x: i64) -> bool
+  ensures result == ((x >= -5 && x <= -2) || (x >= 60 && x <= 64))
+{ return match x { -5..=-2 => true, 60..=64 => true, _ => false }; }
+
+pub fn continuation(x: u8) -> bool {
+  match x {
+    128..=191 => { return true; }
+    _ => { return false; }
+  }
+}
+
+pub fn bounded(x: f64) -> f64
+  requires f64_is_finite(x) && 0.0 <= x
+  requires x <= 1000.0
+  ensures result == x
+{ return x; }
+
+pub fn lower(x: f64) -> f64
+  requires f64_is_finite(x) && 0.0 <= x
+{ return x; }
+
+pub fn greater(a: i64, b: i64) -> i64
+  ensures result >= a && result >= b && (result == a || result == b)
+{ return max(a, b); }
+
+pub fn larger(a: u64, b: u64) -> u64 { return max(a, b); }
+
+pub fn scalars(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+  ensures (result == 0) == (len(s) == 0)
+{ return s.chars().count(); }
+
+pub fn trimmed_bytes(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+{ return len(s.trim_matches(' ')); }
+
+pub fn whitespace_bytes(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+{ return len(s.trim()); }
+
+pub fn slice_bytes(s: str, i: i64) -> i64
+  requires 0 <= i && i <= len(s) && is_char_boundary(s, i)
+  ensures result == len(s) - i
+{ return len(subview(s, i, len(s))); }
+
+pub fn trim_reads(s: str) -> bool {
+  return is_char_boundary(s.trim(), 0) && s.trim_matches(' ').starts_with("é")
+      && subview(s, 0, len(s)).ends_with(" ") && string_eq(s.trim(), "é")
+      && s.trim() == "é" && s.trim_matches(' ') != "x" && "é" == s.trim();
+}

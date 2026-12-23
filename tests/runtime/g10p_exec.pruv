@@ -1,0 +1,48 @@
+// R-6l-11. Exercise both borrowed vectors and append to nonempty buffers.
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+pub struct Observation {
+  spawned: bool, error: i64, exited: bool, code: i64, timed_out: bool,
+  cancelled: bool, overflow: bool, out_len: i64, err_total: i64,
+  first: i64, last: i64, diagnostic: i64, kept: i64
+}
+pub fn execute(flag: Stop, file: str, mode: [u8], script: [u8], data: [u8],
+               cap: i64, tail: bool, deadline: i64, grace: i64, kill: i64, many: bool,
+               system_root: str) -> Observation ! proc, fs, alloc
+  requires 0 <= cap && cap <= 67108864
+{
+  let mut args: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  vec_push::<ref [u8]>(inout args, mode);
+  vec_push::<ref [u8]>(inout args, script);
+  let mut input: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  let mut sep: i64 = 10;
+  if many {
+    sep = -1;
+    for i in 0..70 invariant len(input) == i { vec_push::<ref [u8]>(inout input, data); }
+  } else {
+    vec_push::<ref [u8]>(inout input, data);
+    vec_push::<ref [u8]>(inout input, str_bytes("end"));
+  }
+  let mut out: [u8] = alloc(1, 42);
+  let mut err: [u8] = alloc(1, 43);
+  let mut names: ProcessArgs = proc_args_push(proc_args_new(), "PRUV_EXEC_MODE");
+  let mut values: ProcessArgs = proc_args_push(proc_args_new(), "child");
+  if len(system_root) > 0 {
+    names = proc_args_push(move names, "SystemRoot");
+    values = proc_args_push(move values, system_root);
+  }
+  let s: ExecStatus = proc_exec(file, args, "", names, values, many, input, sep, inout out, cap,
+                    inout err, 4, tail, deadline, grace, kill, flag);
+  assert len(out) == 1 + s.out_len;
+  assert s.out_len <= cap;
+  assert 1 <= len(err) && len(err) <= 5;
+  assert out[0] == 42 && err[0] == 43;
+  let mut first: i64 = -1;
+  let mut last: i64 = -1;
+  let mut diagnostic: i64 = -1;
+  if len(out) > 1 { first = out[1]; last = out[len(out)-1]; }
+  if len(err) > 1 { diagnostic = err[1]; }
+  return Observation { spawned: s.spawned, error: s.error, exited: s.exited,
+    code: s.code, timed_out: s.timed_out, cancelled: s.cancelled, overflow: s.overflow,
+    out_len: s.out_len, err_total: s.err_total, first: first, last: last,
+    diagnostic: diagnostic, kept: len(err) };
+}

@@ -1,0 +1,6 @@
+// spec: R-6d-8h reject
+trusted rust fn statfs_free(path: str, inout err: i64) -> i64 ! fs ensures true = "::pruv_fs::statfs_free";
+pub fn check_statfs_free(path: str) -> i64 {
+  let mut err: i64 = 0;
+  return statfs_free(path, inout err);
+}

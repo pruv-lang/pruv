@@ -1,0 +1,97 @@
+// spec: R-6d-8a R-6d-8b R-6d-8c R-6d-8d R-6d-8e R-6d-8f R-6d-8g R-6d-8h R-6d-8i R-6d-8j R-6d-8k accept
+trusted rust type ReadFile = "::std::fs::File";
+trusted rust struct Info {
+  kind: i64, size: i64, mtime_ms: f64,
+  mode: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
+  dev_hi: i64, dev_lo: i64, ino_hi: i64, ino_lo: i64
+} = "::pruv_fs::Info";
+trusted rust type WriteFile = "::pruv_fs::WriteFile";
+trusted rust fn close_write(take f: WriteFile, inout err: i64) -> () ! fs ensures true = "::pruv_fs::close_write";
+trusted rust fn stat(f: ReadFile, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::stat";
+trusted rust fn readlink(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::readlink";
+trusted rust fn symlink(target: str, path: str, directory: bool, inout err: i64) -> () ! fs ensures true = "::pruv_fs::symlink";
+trusted rust fn unlink(path: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::unlink";
+trusted rust fn rmdir_if_empty(path: str, inout err: i64) -> bool ! fs ensures true = "::pruv_fs::rmdir_if_empty";
+trusted rust fn chmod(path: str, mode: i64, inout err: i64) -> () ! fs ensures true = "::pruv_fs::chmod";
+trusted rust fn umask(inout err: i64) -> i64 ! fs, proc ensures true = "::pruv_fs::umask";
+trusted rust fn statfs_free(path: str, inout err: i64) -> i64 ! fs ensures true = "::pruv_fs::statfs_free";
+trusted rust fn clone_file(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::clone_file";
+trusted rust fn lock_file(f: ReadFile, inout err: i64) -> bool ! fs ensures true = "::pruv_fs::lock_file";
+trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
+
+fn check_stat(f: ReadFile) -> i64 ! fs {
+  let mut err: i64 = 0;
+  let Some(s) = stat(f, inout err) else { return 0; };
+  return s.mode ^ s.nlink ^ s.mtime_ns ^ s.ctime_ns ^ s.atime_ns;
+}
+
+pub fn check_readlink(path: str) -> String ! fs, alloc {
+  let mut err: i64 = 0;
+  return readlink(path, inout err);
+}
+
+pub fn check_symlink(path: str, other: str) -> i64 ! fs {
+  let mut err: i64 = 0;
+  symlink(other, path, false, inout err);
+  return err;
+}
+
+pub fn check_unlink(path: str) -> i64 ! fs {
+  let mut err: i64 = 0;
+  unlink(path, inout err);
+  return err;
+}
+
+pub fn check_rmdir_if_empty(path: str) -> bool ! fs {
+  let mut err: i64 = 0;
+  return rmdir_if_empty(path, inout err);
+}
+
+pub fn check_chmod(path: str) -> i64 ! fs {
+  let mut err: i64 = 0;
+  chmod(path, 384, inout err);
+  return err;
+}
+
+pub fn check_umask() -> i64 ! fs, proc {
+  let mut err: i64 = 0;
+  return umask(inout err);
+}
+
+pub fn check_statfs_free(path: str) -> i64 ! fs {
+  let mut err: i64 = 0;
+  return statfs_free(path, inout err);
+}
+
+pub fn check_clone_file(path: str, other: str) -> i64 ! fs {
+  let mut err: i64 = 0;
+  clone_file(path, other, inout err);
+  return err;
+}
+
+fn check_lock_file(f: ReadFile) -> bool ! fs {
+  let mut err: i64 = 0;
+  return lock_file(f, inout err);
+}
+
+pub fn check_create_new(path: str) -> i64 ! fs {
+  let mut err: i64 = 0;
+  let Some(h) = create_new(path, inout err) else { return err; };
+  close_write(move h, inout err);
+  return err;
+}
+
+trusted rust fn open_read(path: str, inout err: i64) -> Option<ReadFile> ! fs ensures true = "::pruv_fs::open_read";
+trusted rust fn close(take f: ReadFile) -> () ! fs ensures true = "::pruv_fs::close";
+
+pub fn inspect_locked(path: str) -> i64 ! fs {
+  let mut err: i64 = 0;
+  let Some(f) = open_read(path, inout err) else { return 0; };
+  if !check_lock_file(f) {
+    close(move f);
+    return 0;
+  }
+  let fields: i64 = check_stat(f);
+  close(move f);
+  return fields;
+}

@@ -1,0 +1,1 @@
+{"backend": "llvm", "stage": "codegen", "code": "unsupported_type", "out_contains": ["a trusted rust struct (R-6d-4) needs the Rust backend"], "flags": ["--rust-extern", "host=libhost.rlib"]}

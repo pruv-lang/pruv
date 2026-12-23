@@ -1,0 +1,17 @@
+{
+  "flags_matrix": [
+    [],
+    [
+      "--foreign-checks",
+      "all"
+    ],
+    [
+      "--no-verify"
+    ]
+  ],
+  "rust_externs": {
+    "p12h_adapter": "tests/runtime/p12h_adapter.rs"
+  },
+  "exit": 0,
+  "stdout_lines": []
+}

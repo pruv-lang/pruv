@@ -1,0 +1,5 @@
+// type_mismatch: assigns a str value to a [u8] local (str is not an array)
+fn f(s: str) -> i64 {
+  let b: [u8] = s;
+  return len(b);
+}

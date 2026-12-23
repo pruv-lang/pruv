@@ -1,0 +1,6 @@
+// spec: R-6z-1 reject
+trait Tag { fn tag(self) -> i64; }
+enum E { A, B }
+impl Tag for E { fn tag(self) -> i64 { return 0; } }
+fn keep<T: Tag>(inout x: T) -> i64 { return x.tag(); }
+pub fn run() -> i64 { let mut e: E = E::A; return keep::<E>(inout e); }

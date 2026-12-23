@@ -1,0 +1,5 @@
+fn bad(value: i8, amount: i64) -> i8
+  requires amount == -1
+{
+  return value >> amount;
+}

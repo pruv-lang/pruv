@@ -1,0 +1,326 @@
+trusted rust fn interrupted() -> bool ensures true = "::pruv_str::interrupted";
+pub struct Edge { cwd: String, has_cwd: bool, entry: String, has_entry: bool, title: String, at: String }
+fn newline(b: [u8], start: i64, end: i64) -> i64
+  requires 0 <= start && start <= end && end <= len(b)
+  ensures start <= result && result <= end
+{
+  return find_byte(b,10,start,end);
+}
+pub fn edge(b: [u8], qwen: bool, tail: bool, head: i64) -> Edge ! alloc
+  requires 1 <= head
+{
+  let mut out: Edge = Edge { cwd: string_new(), has_cwd: false, entry: string_new(), has_entry: false, title: string_new(), at: string_new() };
+  let mut end: i64 = len(b);
+  let mut i: i64 = 0;
+  if !tail && end > head { end = head; }
+  if tail && end > head { i = newline(b,end-head,end)+1; }
+  let mut rank: i64 = 0;
+  while i < end
+    invariant 0 <= i && i <= end+1 && end <= len(b)
+    decreases end+1-i
+  {
+    let j: i64 = newline(b,i,end);
+    if j == end && end < len(b) { break; }
+    let raw: str = decode(subview(b,i,j));
+    i = j+1;
+    let bytes: ref [u8] = str_bytes(raw);
+    match crate::parse::parse_json(bytes) {
+      crate::json::JsonParse::Failed(e) => {}
+      crate::json::JsonParse::Parsed(d) => {
+        if tail {
+          let at: String = crate::data::iso(d,crate::data::field(d,0,"timestamp"));
+          if len(at)>0 { out.at = move at; }
+          let found: crate::messages::Title = crate::messages::title(d,qwen);
+          if found.rank>0 && found.rank>=rank {
+            rank = found.rank;
+            let title: String = move found.text;
+            out.title = move title;
+          }
+        } else {
+          if !out.has_cwd && crate::data::kind(d,crate::data::field(d,0,"cwd")) == 4 {
+            out.cwd = crate::data::get(d,0,"cwd");
+            out.has_cwd = true;
+          }
+          if !qwen && !out.has_entry && crate::data::kind(d,crate::data::field(d,0,"entrypoint")) == 4 {
+            out.entry = crate::data::get(d,0,"entrypoint");
+            out.has_entry = true;
+          }
+          if len(out.title) == 0 {
+            let human: String = crate::messages::human(d,qwen);
+            out.title = crate::data::line(human);
+          }
+          if len(out.title)>0 && out.has_cwd && (qwen || out.has_entry) { return move out; }
+        }
+      }
+    }
+  }
+  return move out;
+}
+fn pair(b: [u8], pos: i64, key: [u8], value: [u8]) -> bool
+  requires 0 <= pos && pos <= len(b)
+{
+  if len(key)>len(b)-pos || !eq_range(b,pos,key,0,len(key)) { return false; }
+  let colon: i64 = crate::text::skip_ws(b,pos+len(key));
+  if colon==len(b) || b[colon]!=58 { return false; }
+  let v: i64 = crate::text::skip_ws(b,colon+1);
+  return len(value)<=len(b)-v && eq_range(b,v,value,0,len(value));
+}
+fn dropped(head: str, engine: str) -> bool ! alloc {
+  if engine == "claude" { return crate::claudehead::dropped_user(head); }
+  let b: ref [u8] = str_bytes(head);
+  if engine == "qwen" { return crate::text::dropped_user(b); }
+  let obj: i64 = crate::text::skip_ws(b,0);
+  if obj==len(b) || b[obj]!=123 { return false; }
+  if !pair(b,crate::text::skip_ws(b,obj+1),"\"type\"","\"user\"") { return false; }
+  for i in 0..len(b) {
+    if b[i]==34 && pair(b,i,"\"synthetic_reason\"","\"") { return false; }
+  }
+  return true;
+}
+fn decode(b: [u8]) -> str ! alloc { return string_into_str(string_from_utf8_lossy(b)); }
+
+// Resolve ancestry after scanning. Keep only the effects of a row, never
+// a JSON tree or a position that requires parsing the same row again.
+// Offsets refer to the original byte window. Only escaped or repaired
+// strings need owned storage before ancestry is known.
+struct Part { lo: i64, hi: i64, owned: String }
+fn part(d: crate::json::JsonDocument, id: i64, base: i64) -> Part ! alloc
+  requires crate::json::doc_strings(d)
+{
+  if base >= 0 && base <= 1099511627776 && id >= 0 && id < len(d.tape)/6 && d.tape[6*id+5] == 1 {
+    let lo: i64 = d.tape[6*id+1];
+    let hi: i64 = d.tape[6*id+2];
+    if lo >= 0 && hi >= lo+2 && hi <= 1099511627776 {
+      return Part { lo: base+lo+1, hi: base+hi-1, owned: string_new() };
+    }
+  }
+  return Part { lo: -1, hi: -1, owned: crate::data::text(d,id) };
+}
+struct Slot {
+  uuid: String, parent: String, dropped: bool, at: String, user: bool,
+  replies: Vec<Part>, tools: i64, model: String, plans: Vec<crate::data::Plan>
+}
+fn blank() -> Slot ! alloc
+  ensures result.tools == 0 && len(result.replies) == 0
+{
+  return Slot { uuid: string_new(), parent: string_new(), dropped: false, at: string_new(),
+    user: false, replies: vec_new::<Part>(), tools: 0, model: string_new(), plans: vec_new::<crate::data::Plan>() };
+}
+fn project(d: crate::json::JsonDocument, base: i64, lim: crate::Limits) -> Slot ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  requires crate::limits::ok(lim)
+{
+  let mut row: Slot = blank();
+  row.uuid = crate::data::get(d,0,"uuid");
+  row.parent = crate::data::get(d,0,"parentUuid");
+  row.at = crate::data::iso(d,crate::data::field(d,0,"timestamp"));
+  row.user = crate::data::is(d,0,"type","user");
+  if row.user {
+    if crate::data::field(d,0,"provenance") >= 0 && !crate::data::is(d,0,"provenance","real_user") { return move row; }
+  } else {
+    if !crate::data::is(d,0,"type","assistant") { return move row; }
+    row.model = crate::data::get(d,0,"model");
+  }
+  let msg: i64 = crate::data::field(d,0,"message");
+  let parts: i64 = crate::data::field(d,msg,"parts");
+  if crate::data::kind(d,parts) != 5 { return move row; }
+  if !row.user {
+    let mut plan: crate::data::Plan = crate::data::empty_plan();
+    plan.more = -1;
+    crate::plan::parts_plan(inout plan,d,parts,row.at,true,lim);
+    if plan.more >= 0 { row.plans = vec_push::<crate::data::Plan>(vec_new::<crate::data::Plan>(),move plan); }
+  }
+  assert row.tools == 0 && len(row.replies) == 0;
+  let mut i: i64 = crate::data::first(d,parts);
+  while i >= 0
+    invariant -1 <= i && i < len(d.tape)/6
+    invariant i >= 0 ==> row.tools <= i && len(row.replies) <= i
+    decreases if i < 0 { 0 } else { len(d.tape)-i }
+  {
+    if crate::data::kind(d,i) == 6 && !crate::data::flag(d,i,"thought") {
+      let id: i64 = crate::data::field(d,i,"text");
+      if crate::data::kind(d,id) == 4 {
+        row.replies = vec_push::<Part>(move row.replies,part(d,id,base));
+      } else if crate::data::kind(d,crate::data::field(d,i,"functionCall")) == 6 {
+        row.tools = row.tools+1;
+      }
+    }
+    i = crate::data::next(d,i);
+  }
+  return move row;
+}
+fn chain(b: [u8], take rows: Vec<Slot>, leaf: i64, inout c: crate::turns::Collector,
+         inout model: String, inout plan: crate::data::Plan) -> bool ! alloc
+  requires crate::turns::ok(c) && c.begun == 0
+  requires len(rows) <= crate::limits::WINDOW_MAX
+  ensures crate::turns::ok(c)
+{
+  let mut slots: Vec<Slot> = move rows;
+  let mut by_uuid: HashMap<String,i64> = map_new::<String,i64>();
+  let mut start: i64 = -1;
+  for i in 0..len(slots)
+    invariant crate::turns::ok(c)
+    invariant len(by_uuid) <= i
+  {
+    if interrupted() { return true; }
+    if len(vec_get::<Slot>(slots,i).uuid) > 0 {
+      by_uuid = map_insert::<String,i64>(move by_uuid,string_from(vec_get::<Slot>(slots,i).uuid),i);
+      start = i;
+    }
+  }
+  let mut cursor: i64 = start;
+  if leaf >= 0 { cursor = leaf; }
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut cut: bool = false;
+  while cursor >= 0 && cursor < len(slots)
+    invariant crate::turns::ok(c)
+    invariant len(seen) <= count(j in 0..len(slots): set_contains::<String>(seen,slots[j].uuid))
+    decreases len(slots)+1-len(seen)
+  {
+    if interrupted() { return true; }
+    let added: bool = set_insert::<String>(inout seen,vec_get::<Slot>(slots,cursor).uuid);
+    if !added || len(vec_get::<Slot>(slots,cursor).parent) == 0 { break; }
+    match map_get::<String,i64>(by_uuid,vec_get::<Slot>(slots,cursor).parent) {
+      Some(at) => { cursor = at; }
+      None => { cut = true; cursor = -1; }
+    }
+  }
+  let mut started: bool = false;
+  let mut pending: bool = false;
+  for i in 0..len(slots)
+    invariant crate::turns::ok(c) && c.begun <= i
+    invariant crate::turns::tools_within(c, crate::json::MAX_RECORDS * i)
+  {
+    if interrupted() { return true; }
+    if vec_get::<Slot>(slots,i).dropped {
+      if started { crate::turns::skip_user(inout c); }
+      pending = true;
+      continue;
+    }
+    if start >= 0 && !set_contains::<String>(seen,vec_get::<Slot>(slots,i).uuid) {
+      pending = false;
+      continue;
+    }
+    if !started && pending { crate::turns::skip_user(inout c); }
+    started = true;
+    match vec_at_mut::<Slot>(inout slots,i) {
+      Some(row) => {
+        if len(row.at) != 0 && len(row.at) != 24 { return true; }
+        let mut prompt: String = string_new();
+        for j in 0..len(row.replies)
+          invariant crate::turns::ok(c) && c.begun <= i
+          invariant crate::turns::tools_within(c,crate::json::MAX_RECORDS*i)
+        {
+          let src: ref Part = vec_get::<Part>(row.replies,j);
+          let mut piece: String = string_new();
+          if src.lo >= 0 && src.lo <= src.hi && src.hi <= len(b) {
+            let raw: ref [u8] = subview(b,src.lo,src.hi);
+            piece = string_from_utf8_lossy(raw);
+          } else { piece = string_from(src.owned); }
+          if len(piece) > 1000000000 { return true; }
+          if row.user {
+            if len(prompt) > 1000000000 { return true; }
+            if j > 0 { prompt = string_push_str(move prompt,"\n\n"); }
+            prompt = string_push_str(move prompt,piece);
+          } else { crate::turns::answer(inout c,piece,crate::data::stamp(row.at)); }
+        }
+        if row.user {
+          if len(prompt)<=1000000000 && !crate::text::is_blank(prompt) {
+            crate::turns::begin(inout c,prompt,crate::data::stamp(row.at));
+          }
+        } else {
+          if len(row.model)>0 { model = string_from(row.model); }
+          if let Some(saved) = vec_at_mut::<crate::data::Plan>(inout row.plans,0) {
+            let items: Vec<crate::data::Item> = replace(inout saved.items,vec_new::<crate::data::Item>());
+            let at: String = replace(inout saved.at,string_new());
+            plan = crate::data::Plan { items: move items, at: move at, more: saved.more };
+          }
+          if row.tools >= 0 && row.tools <= crate::json::MAX_RECORDS { crate::turns::tool(inout c,row.tools); }
+        }
+      }
+      None => {}
+    }
+  }
+  return cut;
+}
+
+pub fn read(b: [u8], engine: str, take initial: String, take initial_model: String, lim: crate::Limits) -> crate::data::Record ! alloc
+  requires crate::limits::ok(lim)
+{
+  let w: i64 = lim.window;
+  let mut c: crate::turns::Collector = crate::turns::new_collector(lim);
+  let mut plan: crate::data::Plan = crate::data::empty_plan();
+  let mut tracker: crate::plan::Tracker = crate::plan::tracker();
+  let mut title: String = move initial;
+  let mut model: String = move initial_model;
+  let mut slots: Vec<Slot> = vec_new::<Slot>();
+  let mut leaf: i64 = -1;
+  let mut rank: i64 = 0;
+  let mut omitted: bool = len(b)>w;
+  let mut i: i64 = 0;
+  if omitted { i = newline(b,len(b)-w,len(b))+1; }
+  while i < len(b)
+    invariant 0 <= i && i <= len(b)+1
+    invariant len(b) - i <= w && 1 <= w && w <= crate::limits::WINDOW_MAX
+    invariant len(slots) <= w - len(b) + i && len(slots) <= w
+    invariant crate::turns::ok(c) && c.begun <= w - len(b) + i
+    invariant engine == "qwen" ==> c.begun == 0
+    invariant crate::turns::tools_within(c, crate::json::MAX_RECORDS * (w - len(b) + i))
+    decreases len(b)+1-i
+  {
+    if interrupted() { return crate::data::fail("read-failed"); }
+    let lo: i64 = i;
+    let hi: i64 = newline(b,i,len(b));
+    i = hi+1;
+    if hi-lo > lim.line {
+      let head: str = decode(subview(b,lo,lo+8192));
+      if dropped(head,engine) {
+        if engine == "qwen" {
+          let mut gap: Slot = blank();
+          gap.dropped = true;
+          slots = vec_push::<Slot>(move slots,move gap);
+        } else { crate::turns::skip_user(inout c); }
+      }
+      continue;
+    }
+    if hi == len(b) { break; }
+    // Borrow ordinary lines. Only allocate a replacement for damaged UTF-8.
+    let line: ref [u8] = subview(b,lo,hi);
+    let mut repaired: String = string_new();
+    if !utf8_valid(line) { repaired = string_from_utf8_lossy(line); }
+    let fixed: str = string_into_str(move repaired);
+    let bytes: ref [u8] = if len(fixed)>0 { str_bytes(fixed) } else { line };
+    match crate::parse::parse_json(bytes) {
+      crate::json::JsonParse::Failed(e) => {}
+      crate::json::JsonParse::Parsed(d) => {
+        if crate::data::kind(d,0) == 6 {
+          if engine != "grok" {
+            let found: crate::messages::Title = crate::messages::title(d,engine == "qwen");
+            if found.rank > 0 && found.rank >= rank {
+              rank = found.rank;
+              let text: String = move found.text;
+              title = move text;
+            }
+          }
+          if engine == "qwen" {
+            let row: Slot = project(d,if len(fixed)>0 { -1 } else { lo },lim);
+            if len(row.uuid)>0 && (crate::data::is(d,0,"type","user") || crate::data::is(d,0,"type","assistant") || crate::data::is(d,0,"type","tool_result")) {
+              leaf = len(slots);
+            }
+            slots = vec_push::<Slot>(move slots,move row);
+          } else {
+            if engine == "claude" { crate::plan::track(inout tracker,d); }
+            crate::messages::consume(d,engine,inout c,inout model);
+          }
+        }
+      }
+    }
+  }
+  if engine == "qwen" {
+    let cut: bool = chain(b,move slots,leaf,inout c,inout model,inout plan);
+    omitted = omitted || cut;
+  }
+  if engine == "claude" { plan = crate::plan::last(move tracker, lim); }
+  return crate::data::finish(move c,omitted,move title,move model,move plan);
+}

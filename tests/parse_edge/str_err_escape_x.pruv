@@ -1,0 +1,5 @@
+// string_escape: "\x41" is an unsupported escape; the position is its backslash
+fn f() -> i64 ! alloc {
+  let s: str = "ab\x41";
+  return len(s);
+}

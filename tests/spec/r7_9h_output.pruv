@@ -1,0 +1,23 @@
+// spec: R-7-9h accept
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+trusted rust fn cancelled(flag: Stop) -> bool ! fs ensures true = "::pruv_fs::cancelled";
+
+pub struct Progress { count: i64 }
+pub fn start_progress() -> Progress { return Progress { count: 0 }; }
+
+// The worker fills a JS-allocated buffer. The contract bounds the delivered prefix.
+pub struct Filled { count: i64, used: i64 }
+pub fn fill_progress(inout p: Progress, flag: Stop, inout out: [u8]) -> Filled ! fs
+  ensures 0 <= result.used && result.used <= len(out) {
+  if cancelled(flag) { return Filled { count: 0, used: 0 }; }
+  if len(out) > 0 { out[0] = 97; p.count = 1; return Filled { count: 1, used: 1 }; }
+  return Filled { count: 0, used: 0 };
+}
+
+// A read-only [u8] with the same contract stays a Buffer input.
+pub fn scan_progress(inout p: Progress, flag: Stop, data: [u8]) -> Filled ! fs
+  ensures 0 <= result.used && result.used <= len(data) {
+  if cancelled(flag) { return Filled { count: 0, used: 0 }; }
+  p.count = len(data);
+  return Filled { count: len(data), used: len(data) };
+}

@@ -1,0 +1,22 @@
+// A `requires` beside a read `Option<R>` param whose record owns a String (was internal_error
+// "'string'" on rs/llvm); the other params keep their contract, both back ends.
+pub struct Icons { file: String, at: i64 }
+pub struct D { y: i64 }
+pub fn f(n: i64, icons: Option<Icons>) -> i64
+  requires n < 549755813888
+  requires is_some(icons) ==> len(some_val(icons).file) < 100
+  requires !is_some(icons) || some_val(icons).at >= 0
+{
+  match icons { Some(i) => { return n + len(i.file); }, None => { return n; } }
+}
+pub fn g(n: i64, c: Option<Icons>, d: Option<D>) -> i64
+  requires n > 0 && n < 1000 && is_some(d)
+{
+  match c { Some(i) => { return n + len(i.file); }, None => { return 0 - n; } }
+}
+
+pub fn url(s: str, suffix: str) -> bool
+  requires !s.starts_with("block")
+  requires s.ends_with(suffix)
+  ensures result == s.starts_with("http://")
+{ return s.starts_with("http://"); }

@@ -1,0 +1,4 @@
+{
+  "backend": "llvm",
+  "gen_contains": ["getelementptr inbounds { ptr, i64 }, ptr %out, i32 0, i32 1"]
+}

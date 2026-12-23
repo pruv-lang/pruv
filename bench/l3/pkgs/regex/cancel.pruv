@@ -1,0 +1,49 @@
+mod engine;
+pub trusted rust type Cancel = "::pruv_fs::Cancel";
+trusted rust fn cancelled(flag: Cancel) -> bool ! fs ensures true = "::pruv_fs::cancelled";
+
+fn collect_cancel(flag: Cancel, pat: [u16], f: i64, text: [u16], start: i64, budget: i64) -> Vec<i64> ! fs, alloc {
+  let mut i: i64 = 0;
+  let mut rows: Vec<i64> = vec_new::<i64>();
+  let err: i64 = crate::engine::begin_scan(pat, f, text, start, budget, inout i, inout rows);
+  if err != 0 { return crate::engine::status(err); }
+  while i <= len(text)
+    invariant 0 <= i && i <= len(text) + 1 && budget >= 0
+    decreases len(text) + 2 - i
+  {
+    if cancelled(flag) { return crate::engine::status(4); }
+    let code: i64 = crate::engine::scan(pat, f, text, budget, true, inout i, inout rows);
+    if code == 1 { return move rows; }
+    if code != 0 { return crate::engine::status(code); }
+  }
+  return move rows;
+}
+
+pub fn match_all_cancel(flag: Cancel, pat: [u16], flags: [u16], text: [u16], start: i64, budget: i64) -> Vec<i64> ! fs, alloc {
+  let f: i64 = crate::engine::all_flags(flags);
+  return collect_cancel(flag, pat, f, text, start, budget);
+}
+
+pub fn replace_cancel(flag: Cancel, pat: [u16], flags: [u16], text: [u16], start: i64, budget: i64, tpl: [u16]) -> Vec<i64> ! fs, alloc {
+  let f: i64 = crate::engine::parse_flags(flags);
+  let mut i: i64 = 0;
+  let mut rows: Vec<i64> = vec_new::<i64>();
+  let mut dst: Vec<i64> = vec_new::<i64>();
+  let err: i64 = crate::engine::begin_replace(pat, f, text, start, budget, inout i, inout rows, inout dst);
+  if err != 0 { return crate::engine::status(err); }
+  let mut pos: i64 = 0;
+  let mut code: i64 = 1;
+  while i <= len(text)
+    invariant 0 <= i && i <= len(text) + 1 && budget >= 0 && 0 <= pos && pos <= len(text)
+    decreases len(text) + 2 - i
+  {
+    if cancelled(flag) { return crate::engine::status(4); }
+    code = crate::engine::replace_step(pat, f, text, budget, tpl, inout i, inout pos, inout rows, inout dst);
+    if code != 0 { i = len(text) + 1; }
+  }
+  return crate::engine::replace_finish(code, pos, len(text), move dst);
+}
+
+pub fn replace_text(pat: [u16], flags: [u16], text: [u16], start: i64, budget: i64, tpl: [u16]) -> Vec<i64> ! alloc {
+  return crate::engine::replace_text(pat, flags, text, start, budget, tpl);
+}

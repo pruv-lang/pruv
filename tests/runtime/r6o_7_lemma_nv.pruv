@@ -1,0 +1,7 @@
+// R-6o-7: under --no-verify nothing was proved, so a lemma call stays an ordinary checked call (requires at run time)
+lemma fn pos(x: i64) -> () requires x > 0 ensures x > 0 { }
+
+pub fn f(x: i64) -> i64 {
+  pos(x);
+  return x;
+}

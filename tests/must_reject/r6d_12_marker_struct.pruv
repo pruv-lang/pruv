@@ -1,0 +1,1 @@
+trusted rust struct Pack { len: i64 } = "::host::Pack" drop;

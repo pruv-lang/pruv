@@ -1,0 +1,6 @@
+// spec: R-6e-27 reject
+fn f(inout s: HashSet<i64>, k: i64) -> bool {
+  let removed: bool = set_remove::<i64>(inout s, k);
+  assert set_contains::<i64>(s, k);
+  return removed;
+}

@@ -1,0 +1,260 @@
+// Node entry domains. Integer conversion uses an out-of-domain sentinel for
+// non-integral JS numbers. Each predicate is total, including on that sentinel.
+
+// The same endpoints drive both validation and the JS error text.
+fn bounds(x: i64, lo: i64, hi: i64) -> (bool, i64, i64)
+  ensures result.0 == (lo <= x && x <= hi) && result.1 == lo && result.2 == hi
+{ return (lo <= x && x <= hi, lo, hi); }
+
+pub fn terminal_state(x: i64) -> bool
+  ensures result == (0 <= x && x <= 11)
+{ return 0 <= x && x <= 11; }
+
+pub fn short_text(x: i64) -> bool
+  ensures result == (0 <= x && x <= 4096)
+{ return 0 <= x && x <= 4096; }
+
+pub fn column_bounds(x: i64) -> (bool, i64, i64)
+  ensures result.0 == (0 <= x && x <= 1000000000000000) && result.1 == 0 && result.2 == 1000000000000000
+{ return bounds(x, 0, 1000000000000000); }
+
+pub fn column(x: i64) -> bool
+  ensures result == (0 <= x && x <= 1000000000000000)
+{
+  let domain: (bool, i64, i64) = column_bounds(x);
+  return domain.0;
+}
+
+pub fn clip_size(x: i64) -> bool
+  ensures result == (0 <= x && x <= 1000000)
+{ return 0 <= x && x <= 1000000; }
+
+pub fn input_size_bounds(x: i64) -> (bool, i64, i64)
+  ensures result.0 == (0 <= x && x <= 1000000000000) && result.1 == 0 && result.2 == 1000000000000
+{ return bounds(x, 0, 1000000000000); }
+
+pub fn input_size(x: i64) -> bool
+  ensures result == (0 <= x && x <= 1000000000000)
+{
+  let domain: (bool, i64, i64) = input_size_bounds(x);
+  return domain.0;
+}
+
+pub fn buffer_size_bounds(x: i64) -> (bool, i64, i64)
+  ensures result.0 == (0 <= x && x <= 1099511627776) && result.1 == 0 && result.2 == 1099511627776
+{ return bounds(x, 0, 1099511627776); }
+
+pub fn buffer_size(x: i64) -> bool
+  ensures result == (0 <= x && x <= 1099511627776)
+{
+  let domain: (bool, i64, i64) = buffer_size_bounds(x);
+  return domain.0;
+}
+
+pub fn positive_limit_bounds(x: i64) -> (bool, i64, i64)
+  ensures result.0 == (1 <= x && x <= 1099511627776) && result.1 == 1 && result.2 == 1099511627776
+{ return bounds(x, 1, 1099511627776); }
+
+pub fn positive_limit(x: i64) -> bool
+  ensures result == (1 <= x && x <= 1099511627776)
+{
+  let domain: (bool, i64, i64) = positive_limit_bounds(x);
+  return domain.0;
+}
+
+pub fn png_kind_bounds(x: i64) -> (bool, i64, i64)
+  ensures result.0 == (1 <= x && x <= 3) && result.1 == 1 && result.2 == 3
+{ return bounds(x, 1, 3); }
+
+pub fn pixel_limit_bounds(x: i64) -> (bool, i64, i64)
+  ensures result.0 == (1 <= x && x <= 68719476736) && result.1 == 1 && result.2 == 68719476736
+{ return bounds(x, 1, 68719476736); }
+
+pub fn split_limit(x: i64) -> bool
+  ensures result == (2 <= x && x <= 1099511627776)
+{ return 2 <= x && x <= 1099511627776; }
+
+pub fn split_size(x: i64) -> bool
+  ensures result == (0 <= x && x <= 500000000000)
+{ return 0 <= x && x <= 500000000000; }
+
+pub fn image_side_bounds(x: i64) -> (bool, i64, i64)
+  ensures result.0 == (1 <= x && x <= 65535) && result.1 == 1 && result.2 == 65535
+{ return bounds(x, 1, 65535); }
+
+pub fn orientation_bounds(x: i64) -> (bool, i64, i64)
+  ensures result.0 == (1 <= x && x <= 8) && result.1 == 1 && result.2 == 8
+{ return bounds(x, 1, 8); }
+
+pub fn decimal(x: i64) -> bool
+  ensures result == (-1000000000000000 <= x && x <= 1000000000000000)
+{ return -1000000000000000 <= x && x <= 1000000000000000; }
+
+pub fn entry_count(x: i64) -> bool
+  ensures result == (0 <= x && x <= 10000000)
+{ return 0 <= x && x <= 10000000; }
+
+pub fn small_count(x: i64) -> bool
+  ensures result == (0 <= x && x <= 1000000000)
+{ return 0 <= x && x <= 1000000000; }
+
+pub fn safe_integer_bounds(x: i64) -> (bool, i64, i64)
+  ensures result.0 == (-9007199254740991 <= x && x <= 9007199254740991) && result.1 == -9007199254740991 && result.2 == 9007199254740991
+{ return bounds(x, -9007199254740991, 9007199254740991); }
+
+pub fn safe_integer(x: i64) -> bool
+  ensures result == (-9007199254740991 <= x && x <= 9007199254740991)
+{
+  let domain: (bool, i64, i64) = safe_integer_bounds(x);
+  return domain.0;
+}
+
+pub fn vocabulary(x: i64) -> bool
+  ensures result == (1 <= x && x <= 10000000)
+{ return 1 <= x && x <= 10000000; }
+
+pub fn flag(x: i64) -> bool
+  ensures result == (0 <= x && x <= 1)
+{ return 0 <= x && x <= 1; }
+
+pub fn timestamp(x: i64) -> bool
+  ensures result == (-8640000000000000 <= x && x <= 8640000000000000)
+{ return -8640000000000000 <= x && x <= 8640000000000000; }
+
+pub fn hash_size(x: i64) -> bool
+  ensures result == (0 <= x && x <= 536870912)
+{ return 0 <= x && x <= 536870912; }
+
+pub fn version_part(x: i64) -> bool
+  ensures result == (0 <= x && x <= 134217728)
+{ return 0 <= x && x <= 134217728; }
+
+pub fn page_size(x: i64) -> bool
+  ensures result == (0 <= x && x <= 300000000000)
+{ return 0 <= x && x <= 300000000000; }
+
+pub fn text_size(x: i64) -> bool
+  ensures result == (0 <= x && x <= 100000000000)
+{ return 0 <= x && x <= 100000000000; }
+
+pub fn tile_bounds(x: i64) -> (bool, i64, i64)
+  ensures result.0 == (0 <= x && x <= 3) && result.1 == 0 && result.2 == 3
+{ return bounds(x, 0, 3); }
+
+pub fn tile_width_bounds(x: i64) -> (bool, i64, i64)
+  ensures result.0 == (1 <= x && x <= 768) && result.1 == 1 && result.2 == 768
+{ return bounds(x, 1, 768); }
+
+pub fn tile_height_bounds(x: i64) -> (bool, i64, i64)
+  ensures result.0 == (1 <= x && x <= 432) && result.1 == 1 && result.2 == 432
+{ return bounds(x, 1, 432); }
+
+pub fn coordinate_bounds(x: i64) -> (bool, i64, i64)
+  ensures result.0 == (1 <= x && x <= 1000000000000000) && result.1 == 1 && result.2 == 1000000000000000
+{ return bounds(x, 1, 1000000000000000); }
+
+pub fn coordinate(x: i64) -> bool
+  ensures result == (1 <= x && x <= 1000000000000000)
+{
+  let domain: (bool, i64, i64) = coordinate_bounds(x);
+  return domain.0;
+}
+
+pub fn record_size(x: i64) -> bool
+  ensures result == (0 <= x && x <= 274877906944)
+{ return 0 <= x && x <= 274877906944; }
+
+pub fn paired(a: i64, b: i64) -> bool
+  ensures result == (a == b)
+{ return a == b; }
+
+pub fn can_free(size: i64, free: i64) -> bool
+  ensures result == (free == 0 || free == size)
+{ return free == 0 || free == size; }
+
+pub fn token_id(id: i64, vocab: i64) -> bool
+  ensures result == (0 <= id && id < vocab)
+{ return 0 <= id && id < vocab; }
+
+pub fn initial_entries(has: i64, n: i64) -> bool
+  ensures result == (has != 0 || n == 0)
+{ return has != 0 || n == 0; }
+
+pub fn group_number(n: i64, negative: bool) -> bool
+  ensures result == (-1000000000000000 <= n && n <= 1000000000000000 && !(negative && n == 0))
+{ return decimal(n) && !(negative && n == 0); }
+
+pub fn rgba(n: i64, w: i64, h: i64) -> bool
+  requires 1 <= w && w <= 65535 && 1 <= h && h <= 65535
+  ensures result == (n == 4 * w * h)
+{ return n == 4 * w * h; }
+
+pub fn png_area(w: i64, h: i64) -> bool
+  requires 1 <= w && w <= 1099511627776 && 1 <= h && h <= 1099511627776
+  ensures result == (w <= 1099511627776 / h)
+{ return w <= 1099511627776 / h; }
+
+pub fn unit_count(s: str) -> usize
+  ensures result <= len(s)
+{ return s.encode_utf16().count(); }
+
+// End offsets exclude the separator following each item. Count before
+// allocating so even a rejected list does not need a second copy of its bytes.
+fn pack(texts: Vec<String>, inout ends: [i64], sep: str, limit: i64) -> Option<String> ! alloc
+  requires len(ends) == len(texts) && len(sep) <= 1
+  requires 0 <= limit && limit <= 1000000000000
+  ensures len(ends) == len(old(ends))
+  ensures is_some(result) ==> len(some_val(result)) <= limit
+{
+  let mut total: i64 = 0;
+  for i in 0..len(texts) invariant 0 <= total && total <= limit {
+    if i > 0 { total = total + len(sep); }
+    total = total + len(vec_get::<String>(texts, i));
+    if total > limit { return None; }
+    ends[i] = total;
+  }
+  let mut s: String = string_with_capacity(total);
+  for j in 0..len(texts) invariant len(s) <= total {
+    if j > 0 { s = string_push_str(move s, sep); }
+    if len(s) + len(vec_get::<String>(texts, j)) > total { return None; }
+    s = string_push_str(move s, vec_get::<String>(texts, j));
+  }
+  return Some(move s);
+}
+
+pub fn group_input(texts: Vec<String>, inout ends: [i64]) -> Option<String> ! alloc
+  requires len(ends) == len(texts)
+  ensures len(ends) == len(old(ends))
+  ensures is_some(result) ==> len(some_val(result)) <= 250000000000
+{ return pack(texts, inout ends, "\n", 250000000000); }
+
+pub fn row_input(texts: Vec<String>, inout ends: [i64]) -> Option<String> ! alloc
+  requires len(ends) == len(texts)
+  ensures len(ends) == len(old(ends))
+  ensures is_some(result) ==> len(some_val(result)) <= 180000000000
+{ return pack(texts, inout ends, "\n", 180000000000); }
+
+pub fn range_input(texts: Vec<String>, inout ends: [i64]) -> Option<String> ! alloc
+  requires len(ends) == len(texts)
+  ensures len(ends) == len(old(ends))
+  ensures is_some(result) ==> len(some_val(result)) <= 1000000000000
+{ return pack(texts, inout ends, "", 1000000000000); }
+
+pub struct GroupText { first: i64, last: i64, text: String }
+
+pub fn render_groups(s: str, plan: [i64]) -> Option<Vec<GroupText>> ! alloc
+  ensures is_some(result) ==> len(some_val(result)) * 4 == len(plan)
+{
+  if len(plan) % 4 != 0 { return None; }
+  let mut out: Vec<GroupText> = vec_with_capacity::<GroupText>(usize(len(plan) / 4));
+  for i in 0..len(plan) / 4 invariant len(out) == i {
+    let k: i64 = i * 4;
+    let a: i64 = plan[k + 2];
+    let b: i64 = plan[k + 3];
+    if a < 0 || b < a || b > len(s) || !is_char_boundary(s, a) || !is_char_boundary(s, b) { return None; }
+    out = vec_push::<GroupText>(move out, GroupText {
+      first: plan[k], last: plan[k + 1], text: string_from(subview(s, a, b))
+    });
+  }
+  return Some(move out);
+}

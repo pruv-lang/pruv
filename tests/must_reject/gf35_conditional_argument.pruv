@@ -1,0 +1,4 @@
+fn choose(flag: bool, n: i64) -> i64 {
+  if flag { return n; } else { return 0; }
+}
+fn check(a: [i64]) -> i64 requires choose(false, a[0]) >= 0 { return 0; }

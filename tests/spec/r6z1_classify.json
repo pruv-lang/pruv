@@ -1,0 +1,1 @@
+{"gen_contains": ["(a).min(b)", "(a).max(b)", "(x).clamp(0.0_f64, 1.0_f64)", "(x).is_nan()", "(x).is_infinite()"]}

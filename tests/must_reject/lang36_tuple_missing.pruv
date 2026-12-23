@@ -1,0 +1,6 @@
+fn f(a: bool, b: bool) -> i64 {
+  match (a, b) {
+    (true, _) => { return 0; }
+    (_, false) => { return 1; }
+  }
+}

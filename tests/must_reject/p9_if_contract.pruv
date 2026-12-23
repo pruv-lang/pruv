@@ -1,0 +1,5 @@
+fn f(c: bool, x: i64) -> bool
+  ensures result == is_some(if c { Some::<i64>(x) } else { None::<i64> })
+{
+  return c;
+}

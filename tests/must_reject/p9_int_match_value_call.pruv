@@ -1,0 +1,6 @@
+// R-6u-8: literal arms of a value `match` on a narrow integer test a place (`Option<u8>` has no such form); a
+// call scrutinee is bound with `let` first. An `i64` or `bool` call scrutinee is accepted.
+fn g(k: u8) -> u8 { return k; }
+fn f(k: u8) -> i64 {
+  return match g(k) { 0 => 1, _ => 2 };
+}

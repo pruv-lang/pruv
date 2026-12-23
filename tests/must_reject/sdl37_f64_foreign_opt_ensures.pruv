@@ -1,0 +1,7 @@
+trusted rust fn measure(x: f64) -> Option<i64>
+  ensures true = "::host::measure";
+pub fn sign(x: f64) -> i64
+  ensures result >= 0
+{
+  match measure(x) { Some(v) => { return v; } None => { return 0; } }
+}

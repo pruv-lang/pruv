@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "ensures"}, "dropped": ["i <= len(a)", "j <= len(a) + 5"], "dropped_round": {"j <= len(a) + 5": 2}, "note": "A candidate that stays in round 1 and is dropped in round 2: once the false-at-entry candidate of loop 1 is gone, the entry of loop 2's bound candidate fails; the ensures is really false (n=1000, empty a)"}

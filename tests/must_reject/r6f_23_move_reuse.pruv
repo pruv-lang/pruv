@@ -1,0 +1,6 @@
+pub fn words(n: i64) -> Option<Vec<String>> ! alloc {
+  let v: Vec<String> = vec_new::<String>();
+  let r: Option<Vec<String>> = Some(move v);
+  if n > 0 { return move r; }
+  return Some(move v);
+}

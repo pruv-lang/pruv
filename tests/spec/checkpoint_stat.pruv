@@ -1,0 +1,15 @@
+// spec: R-6d-8a reject
+trusted rust type ReadFile = "::std::fs::File";
+trusted rust struct Info {
+  kind: i64, size: i64, mtime_ms: f64,
+  mode: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
+  dev_hi: i64, dev_lo: i64, ino_hi: i64, ino_lo: i64
+} = "::pruv_fs::Info";
+trusted rust fn stat(f: ReadFile, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::stat";
+fn check_stat(f: ReadFile) -> i64 {
+  let mut err: i64 = 0;
+  let Some(s) = stat(f, inout err) else { return 0; };
+  return s.mode ^ s.nlink ^ s.mtime_ns ^ s.ctime_ns ^ s.atime_ns;
+}
+
+pub fn other() -> i64 { return 0; }

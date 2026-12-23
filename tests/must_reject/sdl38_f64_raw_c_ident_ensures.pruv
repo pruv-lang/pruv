@@ -1,0 +1,6 @@
+// R-6z1-7f raw C entry shape: a NaN argument makes result == x false
+pub fn pass(state: [i64], x: f64) -> f64
+  ensures result == x
+{
+  return x;
+}

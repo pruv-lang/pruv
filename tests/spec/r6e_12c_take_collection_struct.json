@@ -1,0 +1,1 @@
+{"gen_regex": ["fn \\w*finish\\w*\\(c: \\w*Collector\\) -> usize", "\\w*finish\\w*\\(c\\);", "\\w*pass\\w*\\(c\\);"], "gen_absent": [".clone()"]}

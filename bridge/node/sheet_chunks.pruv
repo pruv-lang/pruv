@@ -1,0 +1,89 @@
+// Adapt the checked row plan to owned strings, leaving only the N-API record conversion to Rust.
+pub struct RenderedRow { col1: i64, col2: i64, text: String }
+
+pub fn render_rows(s: str, plan: [i64], row: i64) -> Option<Vec<RenderedRow>> ! alloc
+  requires 1 <= row && row <= 1000000000000000
+  ensures is_some(result) ==> 3 * len(some_val(result)) <= len(plan)
+{
+  let mut head: String = string_from("행 ");
+  head = string_push_int(move head, row);
+  head = string_push_str(move head, ": ");
+  let mut out: Vec<RenderedRow> = vec_new::<RenderedRow>();
+  let mut k: i64 = 0;
+  while k + 3 <= len(plan)
+    invariant 0 <= k && k <= len(plan) && 3 * len(out) <= k
+    decreases len(plan) - k
+  {
+    let n: i64 = plan[k + 2];
+    if n < 0 || n > (len(plan) - k - 3) / 3 { return None; }
+    let mut text: String = string_from(head);
+    for q in 0..n {
+      let p: i64 = k + 3 + 3 * q;
+      let col: i64 = plan[p];
+      let a: i64 = plan[p + 1];
+      let b: i64 = plan[p + 2];
+      if len(text) > 1099511627761 { return None; }
+      if q > 0 { text = string_push_str(move text, " | "); }
+      if col > 0 && col <= 1000000000000000 {
+        text = string_push_str(move text, col_letters(col));
+        text = string_push_str(move text, "=");
+      }
+      if a < 0 || b < a || b > len(s) || !is_char_boundary(s, a) || !is_char_boundary(s, b) || len(text) + b - a > 1099511627776 { return None; }
+      text = string_push_str(move text, subview(s, a, b));
+    }
+    out = vec_push::<RenderedRow>(move out, RenderedRow { col1: plan[k], col2: plan[k + 1], text: move text });
+    k = k + 3 + 3 * n;
+  }
+  return Some(move out);
+}
+
+pub fn sheet_header(name: str) -> String ! alloc
+  requires len(name) <= 1099511627765
+  ensures len(result) == len(name) + 11
+{
+  let mut s: String = string_from("[시트: ");
+  s = string_push_str(move s, name);
+  return string_push_str(move s, "]\n");
+}
+
+fn sheet_text(header: str, texts: Vec<String>, first: i64, last: i64) -> Option<String> ! alloc
+  requires 0 <= first && first <= last && last < len(texts)
+  ensures is_some(result) ==> len(some_val(result)) >= len(header) + last - first
+{
+  let mut s: String = string_from(header);
+  for i in first..last + 1 invariant len(s) >= len(header) && len(s) >= len(header) + i - first - 1 {
+    if len(s) + len(vec_get::<String>(texts, i)) >= 1099511627776 { return None; }
+    if i > first { s = string_push_str(move s, "\n"); }
+    s = string_push_str(move s, vec_get::<String>(texts, i));
+  }
+  return Some(move s);
+}
+
+pub struct Chunk { label: String, row1: i64, row2: i64, col1: i64, col2: i64, text: String }
+
+pub fn render_chunks(header: str, texts: Vec<String>, plan: [i64]) -> Option<Vec<Chunk>> ! alloc
+  ensures is_some(result) ==> len(some_val(result)) * 6 == len(plan)
+{
+  if len(plan) % 6 != 0 { return None; }
+  let mut out: Vec<Chunk> = vec_with_capacity::<Chunk>(usize(len(plan) / 6));
+  for i in 0..len(plan) / 6 invariant len(out) == i {
+    let k: i64 = i * 6;
+    let first: i64 = plan[k];
+    let last: i64 = plan[k + 1];
+    if first < 0 || first > last || last >= len(texts) { return None; }
+    let a: i64 = plan[k + 2];
+    let b: i64 = plan[k + 3];
+    let c: i64 = plan[k + 4];
+    let d: i64 = plan[k + 5];
+    if a < 1 || b < 1 || c < 1 || d < 1 || a > 1000000000000000 || b > 1000000000000000 || c > 1000000000000000 || d > 1000000000000000 { return None; }
+    match sheet_text(header, texts, first, last) {
+      None => { return None; }
+      Some(text) => {
+        out = vec_push::<Chunk>(move out, Chunk {
+          label: string_from(range_of(a, b, c, d)), row1: a, row2: b, col1: c, col2: d, text: move text
+        });
+      }
+    }
+  }
+  return Some(move out);
+}

@@ -1,0 +1,4 @@
+// spec: R-6z2-5 reject
+fn sort(inout v: Vec<i64>, inout offset: i64) -> () {
+  v.sort_by(|a: i64, b: i64| -> i64 { offset = a; return b; });
+}

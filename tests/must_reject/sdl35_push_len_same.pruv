@@ -1,0 +1,6 @@
+// R-6g4-2a: a push with no length precondition still adds one element
+fn f(inout a: [i64]) -> () ! alloc
+  ensures len(a) == len(old(a))
+{
+  arr_push(inout a, 1);
+}

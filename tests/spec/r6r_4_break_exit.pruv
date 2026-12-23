@@ -1,0 +1,9 @@
+// spec: R-6r-4 reject
+// a `break` that leaves the bare loop is an exit: the function still needs a return after it
+fn f(a: [i64]) -> i64 {
+  let mut i: i64 = 0;
+  loop invariant 0 <= i && i <= len(a) decreases len(a) - i {
+    if i == len(a) { break; }
+    i = i + 1;
+  }
+}

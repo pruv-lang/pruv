@@ -1,0 +1,7 @@
+// spec: R-6l-10 accept
+fn terminal(file: str) -> Result<i64> ! proc, alloc {
+  let p: Process = proc_spawn_pty(file, proc_args_new(), "", proc_args_new(), proc_args_new(), 80, 24);
+  if proc_ok(p) { assert proc_stdin_open(p); }
+  let resized: bool = proc_resize(p, 90, 30);
+  return proc_kill(move p);
+}

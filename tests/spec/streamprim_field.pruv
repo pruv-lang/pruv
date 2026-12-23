@@ -1,0 +1,19 @@
+// spec: R-6d-5 accept
+trusted rust type Sha = "::pruv_crypto::Sha256";
+trusted rust fn begin() -> Sha ensures true = "::pruv_crypto::sha256_begin";
+trusted rust fn finish(take h: Sha, inout out: [u8]) -> ()
+  requires len(out) >= 32 ensures true = "::pruv_crypto::sha256_finish_into";
+
+struct Packet { buf: [u8] }
+fn fill(inout s: Packet) -> () requires len(s.buf) >= 32 {
+  let h: Sha = begin();
+  finish(move h, inout s.buf);
+}
+
+pub fn filled_size() -> i64 ! alloc ensures result == 32 {
+  let buf: [u8] = alloc(32, 0);
+  let mut s: Packet = Packet { buf: move buf };
+  fill(inout s);
+  assert len(s.buf) == 32;
+  return len(s.buf);
+}

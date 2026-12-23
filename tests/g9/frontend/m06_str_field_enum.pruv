@@ -1,0 +1,2 @@
+// G9: a str enum payload is accepted
+enum E { A(s: str), B }

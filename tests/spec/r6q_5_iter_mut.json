@@ -1,0 +1,13 @@
+{
+  "gen_contains": ["for x in a.iter_mut() {", "*x = ((*x) * 2i64);", "for y in b.iter_mut().rev() {",
+    "*y = ((((*y) as i64) + 1i64)) as u8;", "for (i, x) in f.iter_mut().enumerate() {", "let i = i as i64;",
+    "for (d, &s) in e.k.iter_mut().zip(src.iter()) {", "'all: for v in w.iter_mut() {", "*v = (!(*v));"],
+  "gen_absent": ["__pruv_for_"],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["6", "0", "3514", "12", "457", "20"],
+    "alloc_balance": true
+  }
+}

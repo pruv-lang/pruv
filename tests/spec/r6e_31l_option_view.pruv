@@ -1,0 +1,29 @@
+// spec: R-6e-31l accept
+// The view local is the source value (tag and payload); the Option<str> spelling is the same view.
+struct Rec { at: Option<String>, n: i64 }
+fn f(r: Rec) -> i64
+  ensures result == 0
+{
+  let o: Option<ref str> = r.at;
+  match r.at {
+    Some(a) => { match o { Some(b) => { return len(a) - len(b); } None => { return 1; } } }
+    None => { match o { Some(b) => { return 2; } None => { return 0; } } }
+  }
+}
+fn g(r: Rec) -> i64 {
+  let o: Option<str> = r.at;
+  match o { Some(s) => { if len(s) > 0 { return i64(s[0]); } return 0; } None => { return -1; } }
+}
+// a read parameter and a tuple field are places too; `Option<str>` of a view local copies the view
+fn h(p: Option<String>, t: (Option<String>, i64)) -> i64 {
+  let o: Option<str> = p;
+  let q: Option<str> = t.0;
+  let c: Option<str> = q;
+  match o { Some(s) => { return len(s); } None => { match c { Some(s) => { return len(s); } None => { return -1; } } } }
+}
+// a field of an inout struct parameter is a place; its root is frozen while the view lives
+fn k(inout r: Rec) -> i64 {
+  let o: Option<str> = r.at;
+  match o { Some(s) => { return len(s); } None => { return 0; } }
+}
+pub fn main() -> () { return; }

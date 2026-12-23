@@ -1,0 +1,34 @@
+struct Turn { valid: bool, x: f64 }
+struct Table { entries: HashMap<i64, Turn> }
+
+fn copy_table(t: Table) -> Table ! alloc { return t; }
+
+pub fn record(x: f64, key: i64) -> f64 ! alloc {
+  let mut m: HashMap<i64, Turn> = map_new::<i64, Turn>();
+  m = map_insert::<i64, Turn>(move m, 1, Turn { valid: false, x: 3.0 });
+  m = map_insert::<i64, Turn>(move m, 1, Turn { valid: true, x: x });
+  let t: Table = Table { entries: move m };
+  let copy: Table = copy_table(t);
+  match map_get::<i64, Turn>(copy.entries, key) {
+    Some(r) => { if r.valid { return r.x; } return 5.0; }
+    None => { return 7.0; }
+  }
+}
+
+pub fn optional(x: f64, key: bool, store_none: bool) -> f64 ! alloc {
+  let mut m: HashMap<bool, Option<f64>> = map_new::<bool, Option<f64>>();
+  m = map_insert::<bool, Option<f64>>(move m, true, Some::<f64>(x));
+  if store_none {
+    m = map_insert::<bool, Option<f64>>(move m, false, None::<f64>);
+  }
+  match map_get::<bool, Option<f64>>(m, key) {
+    Some(o) => {
+      match o {
+        Some(v) => { return v; }
+        None => { return 9.0; }
+      }
+    }
+    None => { return 7.0; }
+  }
+}
+pub fn main() -> () { return; }

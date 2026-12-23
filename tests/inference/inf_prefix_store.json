@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant forall k in 0..i: out[k] == a[n - 1 - k]", "invariant len(out) == n"], "note": "Kind 13: the prefix relation of the output array (a reversal) and the length candidate 4 both stay and prove the two ensures (the ensures binds j, so the candidate's name is k)"}

@@ -1,0 +1,10 @@
+// spec: R-6t-4e reject
+fn fmt(x: u8) -> [u8; 4] requires x <= 9 ensures result[0] == 48 + x {
+    let mut a: [u8; 4] = [48, 49, 50, 51];
+    a[0] = 48 + x;
+    return a;
+}
+pub fn first(x: u8) -> i64 ! alloc requires x <= 9 ensures result == 49 {
+    let v: [u8] = copy(fmt(x));
+    return v[0];
+}

@@ -1,0 +1,5 @@
+fn f(s: [u8]) -> i64 requires len(s) >= 8 {
+  let mut a: [u8; 4] = [0; 4];
+  copy_range(inout a, 2, s, 0, 3);
+  return len(a);
+}

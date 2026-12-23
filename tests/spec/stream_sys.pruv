@@ -1,0 +1,20 @@
+// spec: R-6d-11 accept
+trusted rust fn random_bytes(inout out: [u8]) -> bool ! fs ensures true = "::pruv_host::random_bytes";
+trusted rust fn monotonic_ns() -> i64 ! fs ensures 0 <= result = "::pruv_host::monotonic_ns";
+
+pub fn path_key(name: str) -> String ! alloc {
+  return name.nfc();
+}
+
+pub fn token(inout out: [u8]) -> bool ! fs
+  requires len(out) == 16
+{
+  return random_bytes(inout out);
+}
+
+pub fn elapsed(start: i64) -> i64 ! fs
+  requires 0 <= start
+{
+  let now: i64 = monotonic_ns();
+  return now;
+}

@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--napi-state","Feed16","--napi-sync","proc_unit"],"gen_contains":["a1: Units<'_>","napi_get_value_string_utf16","ts_arg_type = \"string | number[] | Uint16Array\"","pruv_state::Access::Write","fn export_proc_unit(#[napi(ts_arg_type = \"string | number[] | Uint16Array\")] a0: Units<'_>)"]}

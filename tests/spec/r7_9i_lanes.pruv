@@ -1,0 +1,8 @@
+// spec: R-7-9i R-7-9j accept
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+pub fn parallel_job(flag: Stop, n: i64) -> i64 ! proc, fs { return n; }
+pub fn keyed_job(flag: Stop, store: str, n: i64) -> i64 ! proc, fs
+  requires n >= 0
+{ return n; }
+pub fn next_job(flag: Stop, store: str, n: i64) -> i64 ! proc, fs { return n; }
+pub fn numeric_job(n: i64) -> i64 ! proc { return n; }

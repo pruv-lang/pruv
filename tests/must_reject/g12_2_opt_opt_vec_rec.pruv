@@ -1,0 +1,2 @@
+pub struct P { name: String, n: i64 }
+pub fn pick(k: i64) -> Option<Option<Vec<P>>> ! alloc { return None; }

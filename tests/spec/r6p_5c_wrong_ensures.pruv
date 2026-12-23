@@ -1,0 +1,2 @@
+// spec: R-6p-5c reject
+fn f(a: i64) -> i64 ensures result >= 0 { return rem_euclid(a, -7) - 1; }

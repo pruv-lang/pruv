@@ -1,0 +1,10 @@
+// spec: R-6e-26 accept
+trusted rust fn rust_min(a: i64, b: i64) -> i64
+  ensures result <= a && result <= b
+  = "::std::cmp::min";
+
+fn f(k: i64) -> i64 ! alloc {
+  let mut m: HashMap<i64, i64> = map_new::<i64, i64>();
+  m = map_insert::<i64, i64>(move m, k, rust_min(2, 3));
+  return len(m);
+}

@@ -1,0 +1,28 @@
+fn count<const N: i64>(a: [i64; N]) -> i64
+  ensures result == len(a)
+  ensures result == N
+{ return N; }
+
+fn relay<const M: i64>(a: [i64; M]) -> i64
+  ensures result == M
+{ return count::<M>(a); }
+
+fn size_of_n<const N: i64>() -> i64
+  ensures result == N
+{ return N; }
+
+pub fn lengths() -> i64
+  ensures result == 12
+{ return relay([1, 2, 3]) + count::<2>([1, 2]) + size_of_n::<7>() + size_of_n::<0>(); }
+
+const T: [str; 2] = ["a", "é"];
+const NUMS: [i64; WIDTH] = [-4, 2 * WIDTH, 9];
+const WIDTH: i64 = 3;
+const BYTES: [u8; 4] = [255; 4];
+
+pub fn table() -> i64
+  ensures result == 266
+{
+  if T[1] != "é" { return 0; }
+  return NUMS[0] + NUMS[WIDTH - 2] + crate::NUMS[2] + i64(BYTES[3]);
+}

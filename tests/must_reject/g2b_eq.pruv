@@ -1,0 +1,4 @@
+// Only text operands support text equality.
+fn f(a: str, b: [u8]) -> bool {
+  return a == b;
+}

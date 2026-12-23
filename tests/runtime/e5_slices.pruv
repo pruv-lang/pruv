@@ -1,0 +1,39 @@
+struct Score { total: i64 }
+fn weigh(inout scores: [Score], i: i64) -> () {
+  if let Some(s) = vec_at_mut::<Score>(inout scores, i) { s.total = 42; }
+}
+fn forward(inout scores: [Score]) -> () { weigh(inout scores, 1); }
+pub fn check() -> i64 ! alloc {
+  let mut scores: Vec<Score> = vec_new::<Score>();
+  weigh(inout scores, 0);
+  scores.push(Score{total:1});
+  scores.push(Score{total:2});
+  forward(inout scores);
+  if len(scores) != 2 { return -1; }
+  return wrapping_add(vec_get::<Score>(scores,0).total,vec_get::<Score>(scores,1).total);
+}
+fn first(xs: [usize]) -> usize {
+  if len(xs) == 0 { return 0; }
+  return xs[0];
+}
+pub fn page(xs: [usize]) -> usize { return first(xs); }
+
+fn width(xs: [usize]) -> i64 { return len(xs); }
+pub fn span(take v: Vec<usize>) -> i64 {
+  return width(subview(v, 0, len(v)));
+}
+pub fn count(xs: [usize]) -> usize ensures result == usize(len(xs)) {
+  return xs.iter().count();
+}
+
+fn measure(xs: [Score]) -> i64 cost 0 { return len(xs); }
+fn probe(inout xs: [Score]) -> bool cost 1 {
+  let n: i64 = measure(xs);
+  return n == len(xs);
+}
+pub fn metered() -> bool ! alloc {
+  let mut scores: Vec<Score> = vec_new::<Score>();
+  if !probe(inout scores) { return false; }
+  scores.push(Score{total:1});
+  return probe(inout scores);
+}

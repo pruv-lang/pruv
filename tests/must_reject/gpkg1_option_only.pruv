@@ -1,0 +1,3 @@
+pub struct Item { name: String }
+pub struct State { item: Option<Item> }
+pub fn check(inout s: State) -> () {}

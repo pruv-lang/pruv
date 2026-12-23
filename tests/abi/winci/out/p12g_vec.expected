@@ -1,0 +1,2 @@
+fold(&vec![1, 2, 3]) = 3
+bits(&vec![true, false]) = 2

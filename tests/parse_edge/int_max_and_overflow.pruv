@@ -1,0 +1,6 @@
+// Integer limits: the i64 maximum and one above it (the parser accepts both; the range check comes later)
+fn f() -> i64 {
+  let a: i64 = 9223372036854775807;
+  let b: i64 = 9223372036854775808;
+  return a;
+}

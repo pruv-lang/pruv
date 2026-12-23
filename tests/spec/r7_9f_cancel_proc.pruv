@@ -1,0 +1,10 @@
+// spec: R-7-9f accept
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+trusted rust fn cancelled(flag: Stop) -> bool ! fs ensures true = "::pruv_fs::cancelled";
+
+pub fn run_child(flag: Stop, file: str, args: Vec<String>) -> Option<bool> ! proc, fs, alloc {
+  match proc_run(file, args, "", proc_args_new(), proc_args_new(), 10000, 4096, true, false) {
+    Ok(text) => { return Some::<bool>(cancelled(flag)); }
+    Err(code) => { return None::<bool>; }
+  }
+}

@@ -1,0 +1,5 @@
+// contract expansion reject: an assert statement is not expandable
+fn p(w: W) -> bool { assert true; return w.x > 0; }
+fn f(w: W) -> i64 requires p(w) { return w.x; }
+struct W { x: i64 }
+// (p takes a struct, so the R-6-2h ensures symbol does not apply and the body is expanded)

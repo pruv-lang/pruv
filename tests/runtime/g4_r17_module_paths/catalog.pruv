@@ -1,0 +1,26 @@
+// companion module of g4_r17_module_paths (path crate::catalog): public types (one unused, one generic) and a
+// private one
+pub struct Import { x: i64 }
+
+pub enum Kind { Empty, Some(v: i64) }
+
+struct Hidden { h: i64 }
+
+pub struct Spare { s: i64 }
+
+pub struct Pair<T> { l: T, r: T }
+
+pub fn make(x: i64) -> Import
+  requires 0 <= x && x <= 1000
+  ensures result.x == x
+{
+  return Import { x: x };
+}
+
+pub fn hidden(x: i64) -> i64
+  requires 0 <= x && x <= 1000
+  ensures result == x
+{
+  let h: Hidden = Hidden { h: x };
+  return h.h;
+}

@@ -1,0 +1,5 @@
+// spec: R-6p-19 reject
+trusted rust fn view(i: i64) -> ref str from(host) ! io ensures true = "::std::view";
+trusted rust fn tick() -> i64 ! io ensures true = "::std::tick";
+fn user() -> i64 ! io { return tick(); }
+fn bad() -> i64 ! io { let v: ref str = view(0); let x: i64 = user(); return len(v); }

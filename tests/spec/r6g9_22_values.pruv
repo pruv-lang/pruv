@@ -1,0 +1,16 @@
+// spec: R-6g9-22 accept
+fn values() -> i64 ! alloc {
+  let mut f: HashMap<ref str, f64> = map_new::<ref str, f64>();
+  f = map_insert::<ref str, f64>(move f, "a", 1.5);
+  let mut b: HashMap<ref str, bool> = map_new::<ref str, bool>();
+  b = map_insert::<ref str, bool>(move b, "a", true);
+  let mut u: HashMap<ref str, u8> = map_new::<ref str, u8>();
+  u = map_insert::<ref str, u8>(move u, "a", 200);
+  u = map_insert::<ref str, u8>(move u, "a", 201);
+  let mut n: i64 = len(u);
+  match map_get::<ref str, f64>(f, "a") { Some(x) => { if x > 1.0 { n = n + 10; } }, None => {} }
+  match map_get::<ref str, bool>(b, "a") { Some(x) => { if x { n = n + 100; } }, None => {} }
+  match map_get::<ref str, u8>(u, "a") { Some(x) => { if x == 201 { n = n + 1000; } }, None => {} }
+  return n;
+}
+fn checksum() -> i64 ! alloc { return values(); }

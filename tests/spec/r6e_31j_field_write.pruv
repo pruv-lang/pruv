@@ -1,0 +1,9 @@
+// spec: R-6e-31j reject
+// writing a field of a record moved whole into Some is a use after move (Rust E0382)
+struct P { name: String, n: i64 }
+fn f(take p: P) -> i64 ! alloc {
+  let mut q: P = move p;
+  let o: Option<P> = Some::<P>(q);
+  q.name = string_from("zz");
+  return match o { Some(r) => r.n, None => 0 };
+}

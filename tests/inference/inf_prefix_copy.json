@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant forall k in 0..i: out[k] == a[k] * 2", "invariant len(out) == len(a)"], "note": "Kind 13 with the start value copy(a): the length candidate 4 (len(out) == len(a)) and the prefix relation both stay and prove the two ensures (the ensures binds j, so the candidate's name is k)"}

@@ -1,0 +1,6 @@
+// spec: R-6g9-21 reject
+// the source cannot change while the ref local is live
+struct Val { s: i64, e: i64 }
+struct Cap { a: Val, ok: bool }
+struct D { p: [u8], n: i64 }
+fn f() -> i64 { let mut c: Cap = Cap { a: Val { s: 1, e: 2 }, ok: true }; let a: ref Val = c.a; c.a = Val { s: 5, e: 6 }; return a.s; }

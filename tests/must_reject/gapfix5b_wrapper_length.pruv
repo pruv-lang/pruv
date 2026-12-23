@@ -1,0 +1,8 @@
+fn remove_one(inout v: Vec<i64>) -> () requires len(v) == 1 {
+  let x: i64 = v.remove(0);
+}
+fn f(inout v: Vec<i64>) -> i64 requires len(v) == 1 {
+  let last: i64 = len(v) - 1;
+  remove_one(inout v);
+  return vec_get::<i64>(v, last);
+}

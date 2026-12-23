@@ -1,0 +1,2 @@
+pub enum Countdown { Missing, Seconds(s: i64), MinSec(m: i64, s: i64) }
+pub fn bad(n: i64) -> Countdown { return Countdown::MinSec(n); }

@@ -1,0 +1,5 @@
+// An FnOnce parameter called twice on one path.
+fn twice(e: FnOnce(i64) -> ()) -> () {
+  e(1);
+  e(2);
+}

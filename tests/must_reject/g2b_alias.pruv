@@ -1,0 +1,5 @@
+// array_alias: let s: str = t; aliases another str variable (only a literal, copy, substr or a call is allowed)
+fn f(t: str) -> i64 {
+  let s: str = t;
+  return len(s);
+}

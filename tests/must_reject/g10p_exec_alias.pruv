@@ -1,0 +1,13 @@
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+pub fn capture(flag: Stop, file: str) -> i64 ! proc, fs, alloc
+  ensures 0 <= result && result <= 64
+{
+  let mut args: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  let mut out: [u8] = alloc(0, 0);
+  let mut err: [u8] = alloc(0, 0);
+  let s: ExecStatus = proc_exec(file, args, "", proc_args_new(), proc_args_new(), true,
+    args, -1, inout out, 64, inout out, 4, false, 30000, 2000, 1000, flag);
+  assert len(out) == s.out_len;
+  assert len(err) <= 4;
+  return len(out);
+}

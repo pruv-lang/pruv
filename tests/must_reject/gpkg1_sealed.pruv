@@ -1,0 +1,3 @@
+pub sealed struct Child { n: i64 }
+pub struct State { child: Child }
+pub fn check(inout s: State) -> () {}

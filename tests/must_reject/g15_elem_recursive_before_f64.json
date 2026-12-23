@@ -1,0 +1,1 @@
+{"stage": "type", "code": "foreign_owned_type", "line": 3, "col": 1, "message": "crate::Tree cannot be a Vec or HashMap element: it is recursive"}

@@ -1,0 +1,1 @@
+{"backend":"llvm","gen_contains":["define i64 @pruv_abi_read(ptr %a.e)","define void @pruv_abi_make(ptr %out)","call void @pruv_owned_check_v1"],"gen_absent":["pruv_g6_bridge_v1"]}

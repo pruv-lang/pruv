@@ -1,0 +1,1 @@
+{"gen_contains": ["e: impl FnOnce(&mut Obj)"], "run": {"backends": ["rust"], "exit": 0, "flags_matrix": [[], ["--no-verify"]], "stdout_lines": ["50"]}}

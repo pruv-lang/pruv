@@ -1,0 +1,6 @@
+// spec: R-6p-20b reject
+fn count(x: u64) -> i64
+  ensures result < 64
+{
+  return trailing_zeros(x);
+}

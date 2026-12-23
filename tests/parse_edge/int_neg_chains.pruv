@@ -1,0 +1,6 @@
+// Unary folding: - - 5 with spaces and three in a row ---5 (the position is the outermost - token)
+fn f() -> i64 {
+  let a: i64 = - - 5;
+  let b: i64 = ---5;
+  return a + b;
+}

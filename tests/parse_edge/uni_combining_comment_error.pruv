@@ -1,0 +1,5 @@
+// Combining characters in a comment, café résumé (U+0301 after e), then an error on a later line: each combining character counts as one column
+fn f() -> i64 {
+  let a: i64 = 1; // café résumé
+  return a $;
+}

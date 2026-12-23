@@ -1,0 +1,42 @@
+// extractVersionOf: the extraction version key is the SHA-256 of
+// `${sourceVersion}\n${kind}\n${variant}\n${EXTRACTOR_VERSION}` (UTF-8), as 64 lowercase hex digits.
+// EXTRACTOR_VERSION is a fixed text identifying the extractor version.
+
+fn hex_digit(n: i64) -> i64
+  requires 0 <= n && n < 16
+  ensures 48 <= result && result <= 102
+{
+  if n < 10 { return 48 + n; }
+  return 87 + n;
+}
+
+pub fn sha256_hex(s: str) -> str ! alloc
+  requires len(s) <= 536870912
+  ensures len(result) == 64
+{
+  let hash: [u8] = sha256(str_bytes(s));
+  let mut out: String = string_with_capacity(64);
+  for i in 0..32
+    invariant len(out) == 2 * i
+  {
+    out = string_push_char(move out, hex_digit(hash[i] / 16));
+    out = string_push_char(move out, hex_digit(hash[i] % 16));
+  }
+  return string_into_str(move out);
+}
+
+// extractVersionOf(sourceVersion, kind, variant).
+pub fn extract_version_of(source: str, kind: str, variant: str) -> str ! alloc
+  requires len(source) <= 134217728 && len(kind) <= 134217728 && len(variant) <= 134217728
+  ensures len(result) == 64
+{
+  let mut m: String = string_with_capacity(len(source) + len(kind) + len(variant) + 128);
+  m = string_push_str(move m, source);
+  m = string_push_str(move m, "\n");
+  m = string_push_str(move m, kind);
+  m = string_push_str(move m, "\n");
+  m = string_push_str(move m, variant);
+  m = string_push_str(move m, "\n");
+  m = string_push_str(move m, "demo-extractor-1");
+  return sha256_hex(m);
+}

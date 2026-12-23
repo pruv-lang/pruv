@@ -1,0 +1,18 @@
+pub struct R0 { x: f64 }
+pub struct R1 { inner: R0 }
+pub struct R2 { inner: R1 }
+pub struct R3 { inner: R2 }
+pub struct R4 { inner: R3 }
+pub struct R5 { inner: R4 }
+pub struct R6 { inner: R5 }
+pub struct R7 { inner: R6 }
+pub struct R8 { inner: R7 }
+pub struct R9 { inner: R8 }
+pub struct R10 { inner: R9 }
+pub struct R11 { inner: R10 }
+pub struct R12 { inner: R11 }
+pub struct R13 { inner: R12 }
+pub struct R14 { inner: R13 }
+pub struct R15 { inner: R14 }
+pub struct R16 { inner: R15 }
+pub fn update(inout s: R16, x: f64) -> () { s.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.x = x; }

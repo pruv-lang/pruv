@@ -1,0 +1,1 @@
+{"flags":["--rust-extern","pruv_crypto=adapter"],"stage":"codegen","code":"unsupported_type","backend":"llvm"}

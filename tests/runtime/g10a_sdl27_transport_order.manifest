@@ -1,0 +1,1 @@
+{"name": "g10a_sdl27_transport_order", "version": "0.1.0", "root": "g10a_sdl27_transport_order.pruv", "dependencies": {"transport": {"path": "../../bench/l3/pkgs/transport", "version": "0.1"}}}

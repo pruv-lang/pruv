@@ -1,0 +1,2 @@
+// spec: R-7-10 reject
+pub fn inspect(p: Process) -> i64 ! proc { return proc_pid(p); }

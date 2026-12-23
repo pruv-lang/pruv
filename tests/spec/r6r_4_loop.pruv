@@ -1,0 +1,32 @@
+// spec: R-6r-4 accept
+// A bare `loop` with a measure whose only exits are returns ends the function: no trailing return (hand Rust `loop`)
+fn first_neg(a: [i64]) -> i64
+  ensures -1 <= result && result < len(a)
+{
+  let mut i: i64 = 0;
+  loop
+    invariant 0 <= i && i <= len(a)
+    decreases len(a) - i
+  {
+    if i == len(a) { return -1; }
+    if a[i] < 0 { return i; }
+    i = i + 1;
+  }
+}
+
+fn first_dup(a: [i64]) -> i64
+  ensures -1 <= result && result < len(a)
+{
+  let mut i: i64 = 0;
+  'scan: loop invariant 0 <= i && i <= len(a) decreases len(a) - i {
+    if i == len(a) { return -1; }
+    let mut j: i64 = i + 1;
+    while j < len(a) invariant i < j && j <= len(a) decreases len(a) - j {
+      if a[i] == a[j] { break; }
+      j = j + 1;
+    }
+    if j < len(a) { return i; }
+    i = i + 1;
+    continue 'scan;
+  }
+}

@@ -1,0 +1,10 @@
+// spec: R-6e-27 reject
+// os_remove uses set_remove on String keys, which still requires the Rust backend.
+mod ordset;
+
+pub fn count() -> i64 ! alloc
+{
+  let mut s: crate::ordset::OrdSet = crate::ordset::os_new();
+  let a: bool = crate::ordset::os_add(inout s, string_from("b"));
+  return len(s.order);
+}

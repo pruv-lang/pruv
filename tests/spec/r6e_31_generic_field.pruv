@@ -1,0 +1,4 @@
+// spec: R-6e-31 reject
+// an owned array payload field belongs to a non-generic struct
+struct W<T> { o: Option<[i64]>, x: T }
+pub fn main() -> () { return; }

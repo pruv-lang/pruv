@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--napi-async","twice"],"gen_contains":["#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>","AbortSignal.any","fn cancelled()"]}

@@ -1,0 +1,5 @@
+// reserved_name: a name with two underscores a__b
+fn f() -> i64 {
+  let a__b: i64 = 1;
+  return 1;
+}

@@ -1,0 +1,13 @@
+pub enum B { A, C }
+pub enum E { Empty, Value(s: String, x: Option<B>) }
+pub fn f(e: E) -> i64 {
+  match e {
+    E::Empty => { return 0; }
+    E::Value(s, x) => {
+      match x {
+        Some(b) => { match b { B::A => { return 1; } B::C => { return 2; } } }
+        None => { return 3; }
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+// spec: R-6d-8f reject
+trusted rust fn chmod(path: str, mode: i64, inout err: i64) -> () ! fs ensures true = "::pruv_fs::chmod";
+pub fn check_chmod(path: str) -> i64 {
+  let mut err: i64 = 0;
+  chmod(path, 384, inout err);
+  return err;
+}

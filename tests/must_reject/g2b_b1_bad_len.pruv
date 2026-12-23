@@ -1,0 +1,5 @@
+// assert(verify): "안" is 3 bytes in UTF-8, so the assert len == 2 is false (the proof is not vacuous)
+fn f() -> i64 ! alloc {
+  assert len("안") == 2;
+  return 0;
+}

@@ -1,0 +1,10 @@
+// spec: R-6g9-10a reject
+// An element of a record-reference list returned as an owned record escapes the list's loans.
+struct Row { n: i64, id: String }
+fn key(x: Row) -> i64 { return x.n; }
+fn bad(source: Vec<Row>) -> Row ! alloc requires len(source) > 0 {
+  let mut rows: Vec<ref Row> = vec_new::<ref Row>();
+  vec_push::<ref Row>(inout rows, vec_get::<Row>(source, 0));
+  vec_sort_by_key::<ref Row>(inout rows, key);
+  return vec_get::<ref Row>(rows, 0);
+}

@@ -1,0 +1,45 @@
+// spec: R-7-9e accept
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+trusted rust fn cancelled(flag: Stop) -> bool ! fs ensures true = "::pruv_fs::cancelled";
+
+pub fn chunks(flag: Stop, limit: i64) -> i64 ! fs requires limit >= 0 {
+  let mut n: i64 = 0;
+  while n < limit
+    invariant 0 <= n && n <= limit
+    decreases limit - n {
+    if cancelled(flag) { return n; }
+    n = n + 1;
+  }
+  return n;
+}
+
+pub struct Progress { count: i64 }
+pub fn start_progress() -> Progress { return Progress { count: 0 }; }
+pub fn progress_count(p: Progress) -> i64 { return p.count; }
+pub fn run_progress(inout p: Progress, flag: Stop) -> i64 ! proc, fs {
+  p.count = chunks(flag, 8);
+  return p.count;
+}
+
+pub fn run_fs_progress(inout p: Progress, flag: Stop) -> i64 ! fs, alloc {
+  p.count = chunks(flag, 8);
+  return p.count;
+}
+
+// R-7-9h: the worker fills a JS-allocated buffer. The contract bounds the delivered prefix.
+pub struct Filled { count: i64, used: i64 }
+pub fn fill_progress(inout p: Progress, flag: Stop, inout out: [u8]) -> Filled ! fs
+  ensures 0 <= result.used && result.used <= len(out) {
+  let n: i64 = len(out) / 2;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && n <= len(out)
+    decreases n - i {
+    if cancelled(flag) { p.count = i; return Filled { count: i, used: i }; }
+    out[i] = 97 + i % 26;
+    i = i + 1;
+  }
+  p.count = n;
+  return Filled { count: n, used: n };
+}
+

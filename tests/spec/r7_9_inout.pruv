@@ -1,0 +1,2 @@
+// spec: R-7-9 reject
+pub fn update(inout b: [u8]) -> () ! io { print(len(b)); }

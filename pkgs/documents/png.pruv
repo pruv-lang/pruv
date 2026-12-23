@@ -1,0 +1,298 @@
+// ---------------------------------------------------------------- step (encodePng's null check and thinning step)
+// 0 when encodePng returns null; else the smallest s >= 1 with s * s * max_pixels >= width * height (1 when the image
+// fits). `Math.ceil(Math.sqrt(w * h / max))` (f64) is this integer search (README, PNG exactness).
+pub fn png_step(width: i64, height: i64, kind: i64, max_pixels: i64) -> i64
+  requires width <= 16777216 && height <= 16777216
+  requires 1 <= max_pixels && max_pixels <= 281474976710656
+  ensures (!(width > 0 && height > 0) || kind < 1 || kind > 3) ==> result == 0
+  ensures result != 0 ==> 1 <= result && result * result * max_pixels >= width * height
+  ensures result > 1 ==> (result - 1) * (result - 1) * max_pixels < width * height
+  ensures result == 1 ==> 1 <= width && 1 <= height
+  ensures result != 0 ==> width / result >= 1 && height / result >= 1
+  ensures result == 0 && width > 0 && height > 0 && kind >= 1 && kind <= 3 ==> width * height > max_pixels
+{
+  if !(width > 0 && height > 0) || kind < 1 || kind > 3 {
+    return 0;
+  }
+  let n: i64 = width * height;
+  let mut step: i64 = 1;
+  if n > max_pixels {
+    let t: i64 = (n + max_pixels - 1) / max_pixels;
+    let mut lo: i64 = 1;
+    let mut hi: i64 = 16777216;
+    while hi - lo > 1
+      invariant 1 <= lo && lo < hi && hi <= 16777216
+      invariant lo * lo < t && hi * hi >= t
+      decreases hi - lo
+    {
+      let mid: i64 = (lo + hi) / 2;
+      if mid * mid >= t {
+        hi = mid;
+      } else {
+        lo = mid;
+      }
+    }
+    step = hi;
+  }
+  if width / step < 1 || height / step < 1 {
+    return 0;
+  }
+  return step;
+}
+
+// ---------------------------------------------------------------- raw rows
+// The alpha mix of a channel over white paper: `Math.round(d * (a / 255) + 255 * (1 - a / 255))` on integers.
+fn mix(d: i64, a: i64) -> i64
+  requires 0 <= d && d <= 255 && 0 <= a && a <= 255
+  ensures 0 <= result && result <= 255
+{
+  return (2 * (d * a + 255 * (255 - a)) + 255) / 510;
+}
+
+// y * step for a sampled row (column) y < n / step stays inside n.
+lemma fn sample_in(y: i64, step: i64, n: i64) -> ()
+  requires 0 <= y && 1 <= step && 1 <= n && n <= 16777216 && y < n / step
+  ensures 0 <= y * step && y * step + step <= n
+{
+}
+
+// A cell (y, x) of a rows x cols grid with row size `size` (cols <= size) lands inside rows * size.
+lemma fn cell_in(y: i64, x: i64, rows: i64, size: i64) -> ()
+  requires 0 <= y && y < rows && 0 <= x && x < size && rows <= 16777216 && size <= 67108864
+  ensures 0 <= y * size + x && y * size + x < rows * size
+{
+}
+
+// The filtered rows (filter byte 0 + pixels) of the image thinned by `step`; kind 1 = 1-bit (MSB first, rows padded
+// to bytes; inverted when fewer than half the sampled bits are set), 2 = RGB, 3 = RGBA over white. `step` comes from
+// png_step; `data` holds the full image (a shorter buffer reads `undefined` in JS: see encode_png).
+pub fn png_raw(width: i64, height: i64, kind: i64, data: [u8], step: i64) -> [u8] ! alloc
+  requires 1 <= width && width <= 16777216 && 1 <= height && height <= 16777216
+  requires width * height <= 274877906944
+  requires 1 <= kind && kind <= 3 && 1 <= step && width / step >= 1 && height / step >= 1
+  requires kind == 1 ==> len(data) >= height * ((width + 7) >> 3)
+  requires kind == 2 ==> len(data) >= width * height * 3
+  requires kind == 3 ==> len(data) >= width * height * 4
+  ensures kind == 1 ==> len(result) == (height / step) * (1 + width / step)
+  ensures kind != 1 ==> len(result) == (height / step) * (1 + (width / step) * 3)
+{
+  let out_w: i64 = width / step;
+  let out_h: i64 = height / step;
+  let mut channels: i64 = 3;
+  if kind == 1 {
+    channels = 1;
+  }
+  let row_bytes: i64 = 1 + out_w * channels;
+  let mut raw: [u8] = alloc(row_bytes * out_h, 0);
+  if kind == 1 {
+    assert row_bytes == 1 + out_w && row_bytes <= 67108864 && out_h <= 16777216;
+    let bit_row: i64 = (width + 7) >> 3;
+    let mut white: i64 = 0;
+    let mut y: i64 = 0;
+    while y < out_h
+      invariant 0 <= y && y <= out_h
+      invariant len(raw) == row_bytes * out_h
+      invariant 0 <= white && white <= y * out_w
+      decreases out_h - y
+    {
+      if crate::stopped() { return move raw; }
+      sample_in(y, step, height);
+      let sy: i64 = y * step;
+      let mut at: i64 = y * row_bytes + 1;
+      let mut x: i64 = 0;
+      while x < out_w
+        invariant 0 <= x && x <= out_w
+        invariant at == y * row_bytes + 1 + x
+        invariant len(raw) == row_bytes * out_h
+        invariant 0 <= white && white <= y * out_w + x
+        decreases out_w - x
+      {
+        cell_in(y, 1 + x, out_h, row_bytes);
+        sample_in(x, step, width);
+        let sx: i64 = x * step;
+        cell_in(sy, sx >> 3, height, bit_row);
+        let bit: i64 = (data[sy * bit_row + (sx >> 3)] >> (7 - (sx & 7))) & 1;
+        if bit != 0 {
+          raw[at] = 255;
+        }
+        white = white + bit;
+        at = at + 1;
+        x = x + 1;
+      }
+      y = y + 1;
+    }
+    if white * 2 < out_w * out_h {
+      let mut iy: i64 = 0;
+      while iy < out_h
+        invariant 0 <= iy && iy <= out_h
+        invariant len(raw) == row_bytes * out_h
+        decreases out_h - iy
+      {
+        if crate::stopped() { return move raw; }
+        let mut to: i64 = iy * row_bytes + 1;
+        let mut ix: i64 = 0;
+        while ix < out_w
+          invariant 0 <= ix && ix <= out_w
+          invariant to == iy * row_bytes + 1 + ix
+          invariant len(raw) == row_bytes * out_h
+          decreases out_w - ix
+        {
+          cell_in(iy, 1 + ix, out_h, row_bytes);
+          raw[to] = 255 - raw[to];
+          to = to + 1;
+          ix = ix + 1;
+        }
+        iy = iy + 1;
+      }
+    }
+  } else if kind == 2 {
+    let mut y: i64 = 0;
+    while y < out_h
+      invariant 0 <= y && y <= out_h
+      invariant len(raw) == row_bytes * out_h
+      decreases out_h - y
+    {
+      if crate::stopped() { return move raw; }
+      sample_in(y, step, height);
+      let sy: i64 = y * step;
+      let mut at: i64 = y * row_bytes + 1;
+      let mut x: i64 = 0;
+      while x < out_w
+        invariant 0 <= x && x <= out_w
+        invariant at == y * row_bytes + 1 + x * 3
+        invariant len(raw) == row_bytes * out_h
+        decreases out_w - x
+      {
+        sample_in(x, step, width);
+        cell_in(sy, x * step, height, width);
+        let from: i64 = (sy * width + x * step) * 3;
+        cell_in(y, 3 + x * 3, out_h, row_bytes);
+        raw[at] = data[from];
+        raw[at + 1] = data[from + 1];
+        raw[at + 2] = data[from + 2];
+        at = at + 3;
+        x = x + 1;
+      }
+      y = y + 1;
+    }
+  } else {
+    let mut y: i64 = 0;
+    while y < out_h
+      invariant 0 <= y && y <= out_h
+      invariant len(raw) == row_bytes * out_h
+      decreases out_h - y
+    {
+      if crate::stopped() { return move raw; }
+      sample_in(y, step, height);
+      let sy: i64 = y * step;
+      let mut at: i64 = y * row_bytes + 1;
+      let mut x: i64 = 0;
+      while x < out_w
+        invariant 0 <= x && x <= out_w
+        invariant at == y * row_bytes + 1 + x * 3
+        invariant len(raw) == row_bytes * out_h
+        decreases out_w - x
+      {
+        sample_in(x, step, width);
+        cell_in(sy, x * step, height, width);
+        let from: i64 = (sy * width + x * step) * 4;
+        let a: i64 = data[from + 3];
+        cell_in(y, 3 + x * 3, out_h, row_bytes);
+        raw[at] = mix(data[from], a);
+        raw[at + 1] = mix(data[from + 1], a);
+        raw[at + 2] = mix(data[from + 2], a);
+        at = at + 3;
+        x = x + 1;
+      }
+      y = y + 1;
+    }
+  }
+  return move raw;
+}
+
+// The JPEG codec delivers one frame at a time. Reuse the same RGBA plate.
+pub fn rect(inout dst:[u8], stride:i64, x:i64, y:i64, w:i64, h:i64, rgb:[u8]) -> ()
+  requires 1<=stride && stride<=65536 && 0<=x && x<=65536 && 0<=y && y<=65536
+  requires 0<=w && w<=65536 && 0<=h && h<=65536
+{
+  if len(rgb)<3 { return; }
+  for j in 0..h {
+    let at:i64=((j+y)*stride+x)*4;
+    if at+4*w>len(dst) { return; }
+    for i in 0..w {
+      dst[at+4*i]=rgb[0];
+      dst[at+4*i+1]=rgb[1];
+      dst[at+4*i+2]=rgb[2];
+      dst[at+4*i+3]=255;
+    }
+  }
+}
+
+pub fn fitted(inout dst:[u8], stride:i64, x:i64, y:i64, w:i64, h:i64, src:[u8], sw:i64, sh:i64) -> ()
+  requires 1<=stride && stride<=65536 && 0<=x && x<=65536 && 0<=y && y<=65536
+  requires 1<=w && w<=65536 && 1<=h && h<=65536 && 1<=sw && sw<=65536 && 1<=sh && sh<=65536
+{
+  for j in 0..h {
+    let top:i64=j*sh/h;
+    let mut bottom:i64=(j+1)*sh/h;
+    if bottom<=top { bottom=top+1; }
+    if top<0 || bottom>65536 || top>=bottom { return; }
+    let at:i64=((j+y)*stride+x)*4;
+    if at+4*w>len(dst) { return; }
+    for i in 0..w {
+      let left:i64=i*sw/w;
+      let mut right:i64=(i+1)*sw/w;
+      if right<=left { right=left+1; }
+      if left<0 || right>65536 || left>=right { return; }
+      let mut r:i64=0;
+      let mut g:i64=0;
+      let mut b:i64=0;
+      for sy in top..bottom
+        invariant 0<=r && r<=(sy-top)*16711680 && 0<=g && g<=(sy-top)*16711680 && 0<=b && b<=(sy-top)*16711680
+      {
+        let start:i64=sy*sw*4;
+        if start+4*right>len(src) { return; }
+        for sx in left..right
+          invariant 0<=r && r<=(sy-top)*16711680+(sx-left)*255
+          invariant 0<=g && g<=(sy-top)*16711680+(sx-left)*255
+          invariant 0<=b && b<=(sy-top)*16711680+(sx-left)*255
+        {
+          let p:i64=start+4*sx;
+          r=r+src[p];
+          g=g+src[p+1];
+          b=b+src[p+2];
+        }
+      }
+      let n:i64=(right-left)*(bottom-top);
+      if n<=0 { return; }
+      let rr:i64=(2*r+n)/(2*n);
+      let gg:i64=(2*g+n)/(2*n);
+      let bb:i64=(2*b+n)/(2*n);
+      if rr<0 || rr>255 || gg<0 || gg>255 || bb<0 || bb>255 { return; }
+      dst[at+4*i]=rr;
+      dst[at+4*i+1]=gg;
+      dst[at+4*i+2]=bb;
+      dst[at+4*i+3]=255;
+    }
+  }
+}
+
+// Glyphs come from the caller's 5x7 bitmap font, one byte per scan line.
+pub fn label(inout dst:[u8],stride:i64,left:i64,top:i64,w:i64,h:i64,x:i64,y:i64,rows:[u8]) -> () ! alloc
+  requires 1<=stride && stride<=65536 && 0<=left && left<=65536 && 0<=top && top<=65536
+  requires 0<=w && w<=65536 && 0<=h && h<=65536
+  requires -65536<=x && x<=65536 && 0<=y && y<=65536 && len(rows)<=65536
+{
+  let black:[u8]=alloc(3,0);
+  let white:[u8]=alloc(3,255);
+  rect(inout dst,stride,left,top,w,h,black);
+  for i in 0..len(rows) {
+    let yy:i64=y+(i%7)*2;
+    for c in 0..5 {
+      let xx:i64=x+(i/7)*12+c*2;
+      if xx>=0 && xx<=65536 && yy>=0 && yy<=65536 && ((rows[i]>>(4-c))&1)==1 {
+        rect(inout dst,stride,xx,yy,2,2,white);
+      }
+    }
+  }
+}

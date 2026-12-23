@@ -1,0 +1,19 @@
+{
+  "gen_contains": [
+    "out.push(' ');",
+    "::std::char::from_u32_unchecked("
+  ],
+  "run": {
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "4970855"
+    ],
+    "alloc_balance": true
+  }
+}

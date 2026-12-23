@@ -1,0 +1,9 @@
+// contract expansion reject: a loop is not expandable
+fn p(w: W) -> bool {
+  let mut i: i64 = 0;
+  while i < 3 invariant i >= 0 && i <= 3 decreases 3 - i { i = i + 1; }
+  return w.x > i;
+}
+fn f(w: W) -> i64 requires p(w) { return w.x; }
+struct W { x: i64 }
+// (p takes a struct, so the R-6-2h ensures symbol does not apply and the body is expanded)

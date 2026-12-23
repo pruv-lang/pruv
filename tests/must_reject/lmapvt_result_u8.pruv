@@ -1,0 +1,2 @@
+// R-6p-5g: only the direct Option argument admits u8; Result<u8, i64> keeps the parse refusal
+fn channel(x: i64) -> Result<u8, i64> { return Err(x); }

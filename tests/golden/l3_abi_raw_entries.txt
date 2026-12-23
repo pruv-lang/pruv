@@ -1,0 +1,37 @@
+# golden l3_abi_raw_entries.txt: check_raw_entries: generated Rust / LLVM text per case
+raw_entries|clash crate/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=bfc419103176	rust-lib=e60973f50c91
+raw_entries|clash crate/rust	1 case: rust-lib 1	rust-lib=c5239bc10a3c
+raw_entries|clash unsafe/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=bfc419103176	rust-lib=55178811a80d
+raw_entries|clash unsafe/rust	1 case: rust-lib 1	rust-lib=38ebb8d1f8ad
+raw_entries|panic host	1 case: rust-lib 1	rust-lib=608add3165a4
+raw_entries|rustc crate/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=38708c76d57a	rust-lib=a05fdf183621
+raw_entries|rustc crate/rust	1 case: rust-lib 1	rust-lib=03a751e5c2f6
+raw_entries|rustc nokey/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=38708c76d57a	rust-lib=46ebf464986b
+raw_entries|rustc nokey/rust	1 case: rust-lib 1	rust-lib=a23f8f7cd925
+raw_entries|rustc unsafe/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=38708c76d57a	rust-lib=8ec3ca991a84
+raw_entries|rustc unsafe/rust	1 case: rust-lib 1	rust-lib=08c76db8226a
+raw_entries|text c/default/rust	1 case: rust-lib 1	rust-lib=2b0fc440c395
+raw_entries|text c/noverify/rust	1 case: rust-lib 1	rust-lib=c31970d598f5
+raw_entries|text c/trust/rust	1 case: rust-lib 1	rust-lib=b501b2e84526
+raw_entries|text crate/default/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=38708c76d57a	rust-lib=a05fdf183621
+raw_entries|text crate/default/rust	1 case: rust-lib 1	rust-lib=03a751e5c2f6
+raw_entries|text crate/noverify/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=dd8bd30dcfe5	rust-lib=a05fdf183621
+raw_entries|text crate/noverify/rust	1 case: rust-lib 1	rust-lib=696bfcdaae0a
+raw_entries|text crate/trust/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=4be6236e1310	rust-lib=a05fdf183621
+raw_entries|text crate/trust/rust	1 case: rust-lib 1	rust-lib=e0dcde35cf83
+raw_entries|text foreign crate	1 case: rust-lib 1	rust-lib=b556bb54b8e1
+raw_entries|text foreign unsafe	1 case: rust-lib 1	rust-lib=528090485658
+raw_entries|text nokey/default/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=38708c76d57a	rust-lib=46ebf464986b
+raw_entries|text nokey/default/rust	1 case: rust-lib 1	rust-lib=a23f8f7cd925
+raw_entries|text nokey/noverify/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=dd8bd30dcfe5	rust-lib=46ebf464986b
+raw_entries|text nokey/noverify/rust	1 case: rust-lib 1	rust-lib=c088e8b1f3f2
+raw_entries|text nokey/trust/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=4be6236e1310	rust-lib=46ebf464986b
+raw_entries|text nokey/trust/rust	1 case: rust-lib 1	rust-lib=9e6be50b970d
+raw_entries|text print crate	1 case: rust-lib 1	rust-lib=1a59f36c1ff5
+raw_entries|text print unsafe	1 case: rust-lib 1	rust-lib=ee3339c785cd
+raw_entries|text unsafe/default/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=38708c76d57a	rust-lib=8ec3ca991a84
+raw_entries|text unsafe/default/rust	1 case: rust-lib 1	rust-lib=08c76db8226a
+raw_entries|text unsafe/noverify/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=dd8bd30dcfe5	rust-lib=8ec3ca991a84
+raw_entries|text unsafe/noverify/rust	1 case: rust-lib 1	rust-lib=d6233444d71c
+raw_entries|text unsafe/trust/llvm	2 cases: llvm-ir 1, rust-lib 1	llvm-ir=4be6236e1310	rust-lib=8ec3ca991a84
+raw_entries|text unsafe/trust/rust	1 case: rust-lib 1	rust-lib=b14fce61168b

@@ -1,0 +1,6 @@
+// Byte buffers still need string_eq in contracts.
+fn f(a: str, b: [u8]) -> i64
+  requires a == b
+{
+  return 0;
+}

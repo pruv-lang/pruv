@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--napi-async","first_unit"],"gen_contains":["Numbers<'_, u16>"],"gen_absent":["Units<"]}

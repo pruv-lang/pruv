@@ -1,0 +1,130 @@
+// spec: R-6q-4 accept
+struct Bag { items: [i64] }
+
+fn units(a: [u8]) -> i64
+  requires len(a) <= 1000
+  ensures 0 <= result && result <= 255000
+{
+  let mut s: i64 = 0;
+  for x in a.iter() invariant 0 <= s && s <= index(x) * 255 { s = s + x; }
+  return s;
+}
+
+fn last_neg(a: [i64]) -> i64
+  ensures result == -1 || (0 <= result && result < len(a))
+{
+  let mut r: i64 = -1;
+  for (i, x) in a.iter().enumerate() invariant r == -1 || (0 <= r && r < index(x)) {
+    if x < 0 { r = i; }
+  }
+  return r;
+}
+
+fn dot(a: [i64], b: [i64]) -> i64
+  requires len(a) <= 100 && len(b) <= 100
+  requires forall k in 0..len(a): -10 <= a[k] && a[k] <= 10
+  requires forall k in 0..len(b): -10 <= b[k] && b[k] <= 10
+  ensures -10000 <= result && result <= 10000
+{
+  let mut s: i64 = 0;
+  for (x, y) in a.iter().zip(b.iter()) invariant -100 * index(x) <= s && s <= 100 * index(y) {
+    s = s + x * y;
+  }
+  return s;
+}
+
+fn digits_rev(a: [i64]) -> i64
+  requires len(a) <= 3
+  requires forall k in 0..len(a): 0 <= a[k] && a[k] <= 9
+  ensures 0 <= result && result <= 999
+{
+  let mut h: i64 = 0;
+  for x in a.iter().rev()
+    invariant 0 <= h && h <= 999 && (index(x) <= 2 ==> h <= 99) && (index(x) <= 1 ==> h <= 9) && (index(x) == 0 ==> h == 0)
+  {
+    h = h * 10 + x;
+  }
+  return h;
+}
+
+fn bag_first(b: Bag, v: Vec<i64>) -> i64
+  requires len(b.items) <= 100 && len(v) <= 100
+  ensures -1 <= result && result < 100
+{
+  let mut r: i64 = -1;
+  'scan: for (x, y) in b.items.iter().zip(v.iter()) invariant r == -1 {
+    for (j, z) in v.iter().enumerate() invariant r == -1 {
+      if z == x && x == y { r = j; break 'scan; }
+    }
+  }
+  return r;
+}
+
+fn count_rev(v: Vec<bool>) -> i64
+  requires len(v) <= 100
+  ensures 0 <= result && result <= len(v)
+{
+  let mut c: i64 = 0;
+  for t in v.iter().rev() invariant 0 <= c && c <= index(t) {
+    if !t { continue; }
+    c = c + 1;
+  }
+  return c;
+}
+
+fn first_rev(a: [i64]) -> i64
+  requires len(a) >= 1
+  ensures result == a[len(a) - 1]
+{
+  let mut c: i64 = 0;
+  let mut r: i64 = 0;
+  for x in a.iter().rev() invariant c == index(x) && (c >= 1 ==> r == a[len(a) - 1]) {
+    if c == 0 { r = x; }
+    c = c + 1;
+  }
+  return r;
+}
+
+fn fixed_local() -> i64
+  ensures 0 <= result && result <= 30
+{
+  let f: [i64; 3] = [4, 9, 2];
+  let mut m: i64 = 0;
+  for x in f.iter() invariant 0 <= m && m <= 10 * index(x) {
+    if 0 <= x && x <= 10 { m = m + x; }
+  }
+  return m;
+}
+
+pub fn run(k: i64) -> i64 ! alloc {
+  let a: [u8; 4] = [1, 2, 250, 3];
+  let n: [i64; 5] = [3, -1, 4, -5, 9];
+  let e: [i64] = alloc(0, 0);
+  let p: [i64; 3] = [1, 2, 3];
+  let q: [i64; 5] = [4, 5, 6, 7, 8];
+  let d: [i64; 3] = [1, 2, 3];
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, 7);
+  v = vec_push::<i64>(move v, 3);
+  v = vec_push::<i64>(move v, 9);
+  let mut bi: [i64] = alloc(3, 0);
+  bi[0] = 5;
+  bi[1] = 3;
+  bi[2] = 1;
+  let bag: Bag = Bag { items: move bi };
+  let mut w: Vec<bool> = vec_new::<bool>();
+  w = vec_push::<bool>(move w, true);
+  w = vec_push::<bool>(move w, false);
+  w = vec_push::<bool>(move w, true);
+  if k == 0 { return units(a); }
+  if k == 1 { return last_neg(n); }
+  if k == 2 { return last_neg(e); }
+  if k == 3 { return dot(p, q); }
+  if k == 4 { return dot(q, p); }
+  if k == 5 { return digits_rev(d); }
+  if k == 6 { return digits_rev(e); }
+  if k == 7 { return bag_first(bag, v); }
+  if k == 9 { return fixed_local(); }
+  if k == 10 { return first_rev(n); }
+  return count_rev(w);
+}

@@ -1,0 +1,35 @@
+enum Reject { InvalidPacket, InputTooLarge }
+enum Sh { A(x: i64, y: i64), B(f: bool), C(r: Reject), D }
+fn env_check(n: i64) -> Result<(), Reject> {
+  if n < 0 { return Err(Reject::InvalidPacket); }
+  if n > 10 { return Err(Reject::InputTooLarge); }
+  return Ok(());
+}
+fn mk(k: i64) -> Sh {
+  if k == 0 { return Sh::A(5, 65535); }
+  if k == 1 { return Sh::A(5, 7); }
+  if k == 2 { return Sh::B(true); }
+  if k == 3 { return Sh::C(Reject::InputTooLarge); }
+  return Sh::D;
+}
+pub fn code(n: i64) -> i64 {
+  match env_check(n) {
+    Ok(_) => { return 0; }
+    Err(e) => { if e == Reject::InputTooLarge { return 2; } if e != Reject::InvalidPacket { return 9; } return 1; }
+  }
+}
+pub fn eqs() -> i64 {
+  let mut c: i64 = 0;
+  let mut i: i64 = 0;
+  while i < 5 invariant 0 <= i && i <= 5 && 0 <= c && c <= i * 5 decreases 5 - i {
+    let mut j: i64 = 0;
+    while j < 5 invariant 0 <= j && j <= 5 && 0 <= c && c <= i * 5 + j decreases 5 - j {
+      if mk(i) == mk(j) { c = c + 1; }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  let d: bool = Sh::A(5, 65535) != Sh::A(5, 65534) && Sh::C(Reject::InvalidPacket) != Sh::C(Reject::InputTooLarge);
+  if d { return c; }
+  return -1;
+}

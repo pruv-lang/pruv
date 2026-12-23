@@ -1,0 +1,8 @@
+# golden l3_abi_c_handle.txt: check_c_handle: generated bindings / LLVM IR / Rust text per case
+c_handle|raw_entries=c/app	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=a8e93bc90bbd	rust-bindings=7818946e7e9f
+c_handle|raw_entries=c/app2	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=15ee0f66b243	rust-bindings=c05cc47c90f3
+c_handle|raw_entries=crate/app	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=a8e93bc90bbd	rust-bindings=85738c70a7aa
+c_handle|rust-backend raw_entries=c	1 case: rust-lib 1	rust-lib=463a42fc1757
+c_handle|rust-backend raw_entries=crate	1 case: rust-lib 1	rust-lib=d461bcdf7d70
+c_handle|two_programs/twoa	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=960c7f9e75fc	rust-bindings=d34a6649abbc
+c_handle|two_programs/twob	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=0b33d8434e1f	rust-bindings=9d5d1e0ad939

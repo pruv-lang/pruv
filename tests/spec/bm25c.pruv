@@ -1,0 +1,79 @@
+// spec: R-6e-1 R-6e-3 R-6e-22 accept
+enum Postings { One(doc: u32, freq: u32), Many(pairs: Vec<u32>) }
+struct Index { ids: HashMap<String, i64, Fx>, postings: Vec<Postings> }
+
+fn record(inout idx: Index, doc: u32, token: str) -> () ! alloc {
+  match map_get::<String, i64, Fx>(idx.ids, token) {
+    Some(id) => {
+      match vec_at_mut::<Postings>(inout idx.postings, id) {
+        Some(slot) => {
+          match slot {
+            Postings::One(first, freq) => {
+              if first == doc {
+                if freq < 4294967295 { *slot = Postings::One(first, freq + 1); }
+              } else {
+                let mut v: Vec<u32> = vec_with_capacity::<u32>(4);
+                v = vec_push::<u32>(move v, first);
+                v = vec_push::<u32>(move v, freq);
+                v = vec_push::<u32>(move v, doc);
+                v = vec_push::<u32>(move v, 1);
+                *slot = Postings::Many(move v);
+              }
+            }
+            Postings::Many(pairs) => {
+              let n: i64 = len(pairs);
+              if n < 2 { return; }
+              if vec_get::<u32>(pairs, n - 2) == doc {
+                let freq: u32 = vec_get::<u32>(pairs, n - 1);
+                if freq < 4294967295 { pairs[n - 1] = freq + 1; }
+              } else {
+                if n > 1099511627774 { return; }
+                pairs = vec_push::<u32>(move pairs, doc);
+                pairs = vec_push::<u32>(move pairs, 1);
+              }
+            }
+          }
+        }
+        None => {}
+      }
+    }
+    None => {
+      let pos: i64 = len(idx.postings);
+      if pos >= 1099511627776 || len(idx.ids) >= 1099511627776 { return; }
+      idx.ids = map_insert::<String, i64, Fx>(move idx.ids, string_from(token), pos);
+      idx.postings = vec_push::<Postings>(move idx.postings, Postings::One(doc, 1));
+    }
+  }
+}
+
+pub fn build() -> String ! alloc {
+  let mut idx: Index = Index { ids: map_new::<String, i64, Fx>(), postings: vec_with_capacity::<Postings>(1) };
+  record(inout idx, 0, "red");
+  record(inout idx, 0, "red");
+  record(inout idx, 0, "blue");
+  record(inout idx, 1, "red");
+  record(inout idx, 2, "red");
+  record(inout idx, 2, "red");
+  let mut out: String = string_new();
+  for i in 0..len(idx.postings) {
+    if len(out) > 1099511627676 { return string_new(); }
+    out = string_push_str(move out, "[");
+    match vec_get::<Postings>(idx.postings, i) {
+      Postings::One(d, f) => {
+        out = string_push_int(move out, i64(d));
+        out = string_push_str(move out, ",");
+        out = string_push_int(move out, i64(f));
+      }
+      Postings::Many(pairs) => {
+        for j in 0..len(pairs) {
+          if len(out) > 1099511627676 { return string_new(); }
+          if j > 0 { out = string_push_str(move out, ","); }
+          out = string_push_int(move out, i64(vec_get::<u32>(pairs, j)));
+        }
+      }
+    }
+    if len(out) >= 1099511627776 { return string_new(); }
+    out = string_push_str(move out, "]");
+  }
+  return move out;
+}

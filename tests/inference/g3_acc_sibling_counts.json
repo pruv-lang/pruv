@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant i <= len(a)", "invariant i <= n"], "status": {"count_up": "verified", "count_to": "verified"}, "note": "Generic/scalar sibling functions. Both are verified with their own candidates; without --infer both are rejected (no invariant). count_to is a plain root and count_up generates no code."}

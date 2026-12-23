@@ -1,0 +1,1 @@
+{"expect": "ok", "absent": ["forall k_1 in 0..len(a): 0 <= a[k_1] && a[k_1] <= 5", "forall k_1 in 0..i: a[k_1] == (p[k_1] > 2)"], "kept": ["invariant len(a) == 4"], "status": {"f": "verified"}, "note": "Sibling blocks use the same name a for an [i64] and a [bool]. The type table is position based, so the [bool] a gets no integer range candidate and no element candidate"}

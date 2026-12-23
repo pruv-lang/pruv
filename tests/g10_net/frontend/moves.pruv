@@ -1,0 +1,13 @@
+// G10 net: a Socket moves through updates and ends with net_close.
+fn run(host: str, port: i64) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+{
+  let s: Socket = net_connect(host, port);
+  if !net_ok(s) {
+    let failed: Result<i64> = net_close(move s);
+    return 1;
+  }
+  let t: Socket = net_shutdown_write(move s);
+  let r: Result<i64> = net_close(move t);
+  return 0;
+}

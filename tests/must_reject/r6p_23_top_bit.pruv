@@ -1,0 +1,2 @@
+fn g(v: Vec<u64>) -> bool requires len(v) > 0 ensures result { return vec_get::<u64>(v, 0) <= 9223372036854775807; }
+pub fn main() -> () ! io { print(0); }

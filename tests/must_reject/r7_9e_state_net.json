@@ -1,0 +1,1 @@
+{"flags":["--emit","napi","--rust-extern","pruv_fs=adapter","--napi-state","Progress"],"stage":"codegen","code":"napi_glue","line":4}

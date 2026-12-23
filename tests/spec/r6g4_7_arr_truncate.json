@@ -1,0 +1,12 @@
+{
+  "gen_contains": [
+    "p.truncate((n) as usize)",
+    "b.data.truncate((3i64) as usize)"
+  ],
+  "run": {
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["2733"],
+    "alloc_balance": true
+  }
+}

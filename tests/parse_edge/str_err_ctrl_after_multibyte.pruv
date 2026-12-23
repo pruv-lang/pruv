@@ -1,0 +1,5 @@
+// string_character (control character): a real TAB (0x09) after two Hangul characters; checks that the column counts characters, not bytes
+fn f() -> i64 {
+  let s: str = "한글	x";
+  return 0;
+}

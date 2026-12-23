@@ -1,0 +1,3 @@
+pub sealed struct S { n: i64 }
+pub struct Envelope { item: S }
+pub fn bad() -> Envelope { return Envelope { item: S { n: 0 } }; }

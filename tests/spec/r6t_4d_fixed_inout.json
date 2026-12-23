@@ -1,0 +1,1 @@
+{"gen_regex": ["fn [A-Za-z0-9_]*fill[A-Za-z0-9_]*\\(d: &mut \\[u8\\]", "&mut a"]}

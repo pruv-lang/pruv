@@ -1,0 +1,11 @@
+// R-6e-10d: the flushing stop is for unverified code; verified code must prove the drain range (end past len)
+pub fn cut(n: i64) -> i64 ! alloc
+  requires n >= 0
+{
+  let mut x: Vec<i64> = vec_new::<i64>();
+  x = vec_push::<i64>(move x, 1);
+  vec_drain::<i64>(inout x, 0, n);
+  return len(x);
+}
+
+pub fn main() -> () { return; }

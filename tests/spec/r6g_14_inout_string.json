@@ -1,0 +1,5 @@
+{
+  "gen_contains": ["s: &mut ::std::string::String", "put_tag__pruv_body(&mut s, "],
+  "gen_absent": ["mem::take"],
+  "run": {"exit": 0, "flags_matrix": [[], ["--no-verify"]], "stdout_lines": ["11"], "alloc_balance": true}
+}

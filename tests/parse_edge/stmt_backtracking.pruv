@@ -1,0 +1,13 @@
+// Statement backtracking: a[0]; a[1] + 1; p.x; p.x == 1; are expression statements, a[2] = 3; p.x = 4; p.q.r = 5; x = 6; are assignments
+fn f(a: [i64], p: P) -> i64 {
+  a[0];
+  a[1] + 1;
+  p.x;
+  p.x + 1;
+  p.x == 1;
+  a[2] = 3;
+  p.x = 4;
+  p.q.r = 5;
+  x = 6;
+  return a[0] == 1;
+}

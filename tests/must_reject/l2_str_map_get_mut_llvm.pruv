@@ -1,0 +1,9 @@
+// An internal map field is native, but an inout host record cannot expose the table.
+pub struct State { ids: HashMap<String, i64> }
+
+pub fn f(inout state: State, k: str) -> i64 ! alloc {
+  match map_get_mut::<String, i64>(inout state.ids, k) {
+    Some(r) => { r = 1; }
+    None => { } }
+  return len(state.ids);
+}

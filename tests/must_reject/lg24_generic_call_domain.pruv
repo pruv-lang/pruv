@@ -1,0 +1,13 @@
+// The invariant clause checked for an instantiated generic argument is domain-checked first
+struct R {
+  d: i64,
+  invariant d / d == d / d
+}
+
+fn ignore<T>(x: T) -> i64 {
+  return 0;
+}
+
+pub fn run(k: i64) -> i64 {
+  return ignore::<R>(R { d: 0 });
+}

@@ -1,0 +1,14 @@
+pub fn ordered_size(b: [u8]) -> i64 ! alloc
+    requires len(b) <= 67108864
+{
+    let mut paths: Vec<ref [u8]> = vec_new::<ref [u8]>();
+    for row in b.split_byte(0)
+        invariant len(paths) <= index(row)
+        invariant vec_views_len::<ref [u8]>(paths, len(paths)) <= index(row)
+    {
+        if len(row) >= 3 {
+            vec_push::<ref [u8]>(inout paths, subview(row, 2, len(row)));
+        }
+    }
+    return len(paths);
+}

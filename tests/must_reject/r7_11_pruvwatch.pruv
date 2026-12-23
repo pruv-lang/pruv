@@ -1,0 +1,2 @@
+// spec: R-7-11 reject
+pub fn PruvWatch(n: i64) -> i64 { return n; }

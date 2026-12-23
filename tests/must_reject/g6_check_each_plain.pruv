@@ -1,0 +1,2 @@
+struct Plain { label: String }
+trusted rust fn rows() -> Vec<Plain> ! alloc ensures true = "::host::rows" check_each;

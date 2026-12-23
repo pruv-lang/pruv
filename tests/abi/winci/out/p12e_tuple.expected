@@ -1,0 +1,7 @@
+pack(-128, 255, true) = (-128, 255, true)
+123
+direct((17, false)) = 0
+123
+nested((42, sol::Flag { ok: true })) = 42
+widen(((-1, 2), -2147483648)) = ((-1, 2), -2147483648)
+opt(Some((9, true))) = 9

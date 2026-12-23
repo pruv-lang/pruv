@@ -1,0 +1,12 @@
+// R-6e-5a: a value `if` choosing between two key bindings is value_branch_owned
+pub fn probe(n: i64, c: bool) -> i64 ! alloc
+  requires 0 <= n && n <= 10
+{
+  let k: [u16] = alloc(n, 1);
+  let q: [u16] = alloc(n, 2);
+  let m: HashMap<[u16], i64> = map_new::<[u16], i64>();
+  let o: Option<i64> = map_get::<[u16], i64>(m, if c { k } else { q });
+  let p: Option<i64> = map_get::<[u16], i64>(m, k);
+  return 0;
+}
+pub fn main() -> () { return; }

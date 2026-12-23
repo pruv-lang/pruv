@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Feature ideas and questions
+    url: https://github.com/pruv-lang/pruv/discussions
+    about: New features start as a Discussion before any pull request.
+  - name: Report a vulnerability privately
+    url: https://github.com/pruv-lang/pruv/security/advisories/new
+    about: Abusable soundness or memory-safety bugs go here, not in public issues.

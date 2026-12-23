@@ -1,0 +1,6 @@
+// spec: R-6t-4e reject
+pub fn f() -> i64 ! alloc {
+    let a: [u8; 3] = [1, 2, 3];
+    let v: [i64] = copy(a);
+    return len(v);
+}

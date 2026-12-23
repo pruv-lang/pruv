@@ -1,0 +1,10 @@
+// Boundary: str argument and return (out pointer, pruv_check_utf8 at entry, copy and substr in between)
+fn cut(s: str, i: i64) -> str ! alloc
+  requires 0 <= i && i <= len(s)
+  requires is_char_boundary(s, i)
+  ensures len(result) == i
+{
+  let c: str = copy(s);
+  let d: str = substr(c, 0, i);
+  return d;
+}

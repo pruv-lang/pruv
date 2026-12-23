@@ -1,0 +1,5 @@
+fn f(inout v: Vec<String>, i: i64, j: i64) -> ()
+  requires 0 <= i && i < len(v) && 0 <= j && j < len(v)
+{
+  swap(inout v[i], inout v[j]);
+}

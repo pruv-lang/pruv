@@ -1,0 +1,196 @@
+// spec: R-6b-1a R-6g9-8 R-6f-7 R-6q-6 R-6q-6d R-6z1-7 accept
+pub fn decode(b: [u8]) -> Option<ref str> from(b)
+  ensures is_some(result) == utf8_valid(b)
+  ensures is_some(result) ==> len(some_val(result)) == len(b)
+  ensures is_some(result) && len(b) > 0 ==> some_val(result)[0] == b[0]
+{
+  return str_from_utf8_view(b);
+}
+
+pub fn checked_len(b: [u8]) -> i64 {
+  match str_from_utf8_view(b) {
+    Some(s) => { return len(s); }
+    None => { return -1; }
+  }
+}
+
+pub fn decoded(b: [u8]) -> ref str from(b) {
+  let t: Option<ref str> = decode(b);
+  match t {
+    Some(s) => { return s; }
+    None => { return ""; }
+  }
+}
+
+pub fn tail(b: [u8]) -> ref str from(b)
+  requires len(b) > 0
+{
+  match str_from_utf8_view(subview(b, 1, len(b))) {
+    Some(s) => { return s; }
+    None => { return ""; }
+  }
+}
+
+pub fn lossy(b: [u8]) -> String ! alloc
+  ensures (len(b) == 0) == (len(result) == 0)
+{ return string_from_utf8_lossy(b); }
+
+pub fn end_view(s: str) -> ref str from(s) {
+  return subview(s, len(s), len(s));
+}
+
+pub fn scalar_count(text: str) -> usize
+  ensures result <= usize(len(text))
+  ensures (result == 0) == (len(text) == 0)
+{ return text.chars().count(); }
+
+pub fn first_word(text: str) -> i64 {
+  for (i, c) in text.char_indices() {
+    if c.is_letter() || c.is_numeric() { return i64(i); }
+  }
+  return -1;
+}
+
+pub fn clamp_count(n: u64, cap: u64) -> u64 {
+  return min(max(n, 1), cap);
+}
+
+pub fn find_after(s: str, start: i64, pat: str) -> Option<usize>
+  requires 0 <= start && start <= len(s) && is_char_boundary(s, start)
+{
+  return subview(s, start, len(s)).find(pat);
+}
+
+pub fn optional(s: Option<ref str>) -> i64 {
+  match s {
+    Some(t) => { return t.chars().count(); }
+    None => { return -1; }
+  }
+}
+
+pub fn reuse() -> i64 ! alloc {
+  let mut b: [u8] = alloc(5, 65);
+  let v: Option<ref str> = str_from_utf8_view(b);
+  match v {
+    Some(t) => {
+      let n: i64 = len(t);
+      b[0] = 255;
+      match str_from_utf8_view(b) {
+        Some(u) => { return -1; }
+        None => { return n; }
+      }
+    }
+    None => { return -2; }
+  }
+}
+pub fn round_trip(s: str) -> ref str from(s)
+  ensures len(result) == len(s)
+{
+  match str_from_utf8_view(str_bytes(s)) {
+    Some(t) => { return t; }
+    None => { return ""; }
+  }
+}
+
+fn duplicate_bytes(b: [u8]) -> [u8] ! alloc { return copy(b); }
+
+pub fn lossy_copy(b: [u8]) -> String ! alloc {
+  return string_from_utf8_lossy(copy(b));
+}
+
+pub fn lossy_call(b: [u8]) -> String ! alloc {
+  return string_from_utf8_lossy(duplicate_bytes(b));
+}
+
+pub fn bytes_again(b: [u8]) -> ref [u8] from(b) {
+  match str_from_utf8_view(b) {
+    Some(s) => { return str_bytes(s); }
+    None => { return []; }
+  }
+}
+
+pub fn static_empty() -> i64 {
+  match str_from_utf8_view([]) {
+    Some(s) => { return len(s); }
+    None => { return -1; }
+  }
+}
+
+pub fn decoded_count(b: [u8]) -> usize {
+  match str_from_utf8_view(b) {
+    Some(s) => { return s.chars().count(); }
+    None => { return 0; }
+  }
+}
+
+pub fn lossy_count(b: [u8]) -> usize ! alloc {
+  return string_from_utf8_lossy(b).chars().count();
+}
+
+pub fn none16(s: [u16]) -> ref [u16] from(s) { return []; }
+
+pub fn suffix(b: [u8], n: i64) -> Option<ref [u8]> from(b) {
+  if n < 0 || n > len(b) { return None::<ref [u8]>; }
+  return Some::<ref [u8]>(subview(b, n, len(b)));
+}
+
+pub fn pick_view(a: str, b: str, first: bool) -> Option<ref str> from(a, b) {
+  if first { return Some(a); }
+  return Some(b);
+}
+
+pub fn present_three(a: Option<ref str>, b: Option<ref str>, c: Option<ref str>) -> bool {
+  match a {
+    None => { return false; }
+    Some(x) => {
+      match b {
+        None => { return false; }
+        Some(y) => {
+          match c {
+            None => { return false; }
+            Some(z) => { return x == y && y == z; }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn selected(widths: [f64], index: Option<usize>) -> f64 {
+  match index {
+    None => { return -1.0; }
+    Some(i) => {
+      if i < usize(len(widths)) { return widths[i]; }
+      return -2.0;
+    }
+  }
+}
+
+pub fn previous(sent: Option<f64>, now: f64) -> f64 {
+  match sent {
+    None => { return now; }
+    Some(at) => { return at; }
+  }
+}
+
+pub struct Weight { value: f64, tag: Option<usize> }
+pub fn agrees(items: [f64], pick: Option<f64>, weight: Weight) -> bool {
+  match pick {
+    None => { return len(items) == 0; }
+    Some(n) => { return len(items) > 0 && items[0] == n && n == weight.value; }
+  }
+}
+
+pub fn split_mark(items: [f64], pick: Option<f64>) -> i64 {
+  match pick {
+    None => { return -1; }
+    Some(n) => { if len(items) > 0 && items[0] == n { return 1; } return 0; }
+  }
+}
+
+pub fn offset_or_end(index: Option<usize>, items: [f64]) -> usize {
+  match index {
+    Some(i) => { return i; }
+    None => { return usize(len(items)); }
+  }
+}

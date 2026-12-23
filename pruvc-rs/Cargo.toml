@@ -1,0 +1,17 @@
+# Pruv Rust workspace. Design: docs/M3_C4_SPEC.md §2.
+# Dependency versions are written directly in each crate's Cargo.toml instead of using [workspace.dependencies].
+[workspace]
+resolver = "2"
+members = ["crates/pruv-core", "crates/pruv-proof", "crates/pruvc"]
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# Edit-loop profile for local fix iterations (release semantics, no LTO, incremental).
+# Final checks, bench numbers and recorded ratios still use --release.
+[profile.fast-release]
+inherits = "release"
+lto = false
+incremental = true
+codegen-units = 16

@@ -1,0 +1,5 @@
+// reserved_name: a name that is a single underscore _
+fn f() -> i64 {
+  let _: i64 = 1;
+  return 1;
+}

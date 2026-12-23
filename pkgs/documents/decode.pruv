@@ -1,0 +1,94 @@
+pub enum Encoding { Utf8, Utf16Le, Utf16Be, Cp949 }
+pub struct Decoded { encoding: Encoding, text: String }
+
+pub fn looks_binary(data: [u8]) -> bool {
+  for i in 0..len(data) {
+    if i == 8192 { break; }
+    if data[i] == 0 { return true; }
+  }
+  return false;
+}
+
+fn unit(b: [u8], i: i64, big: bool) -> i64
+  requires 0 <= i && i + 2 <= len(b)
+  ensures 0 <= result && result <= 65535
+{
+  if big { return load_be(b, i, 2); }
+  return load_le(b, i, 2);
+}
+
+fn utf16(b: [u8], big: bool) -> String ! alloc
+  requires len(b) <= 104857600
+{
+  let mut out: String = string_with_capacity(len(b));
+  let mut i: i64 = 0;
+  if len(b) >= 2 && unit(b, 0, big) == 65279 { i = 2; }
+  while i < len(b)
+    invariant 0 <= i && i <= len(b) && len(out) <= 4 * i
+    decreases len(b) - i
+  {
+    if i%32768 < 4 && crate::stopped() { break; }
+    if i + 2 > len(b) { out = string_push_char(move out, 65533); break; }
+    let mut cp: i64 = unit(b, i, big);
+    i = i + 2;
+    if cp >= 55296 && cp < 56320 {
+      if i + 2 > len(b) { out = string_push_char(move out, 65533); break; }
+      let low: i64 = unit(b, i, big);
+      if low >= 56320 && low < 57344 {
+        cp = 65536 + (cp - 55296) * 1024 + low - 56320;
+        i = i + 2;
+      } else { cp = 65533; }
+    } else if cp >= 56320 && cp < 57344 { cp = 65533; }
+    out = string_push_char(move out, cp);
+  }
+  return move out;
+}
+
+// ICU euc-kr (the API label returned by decodeBytes is "cp949").
+fn legacy(b: [u8], ks: [u8]) -> String ! alloc
+  requires len(b) <= 104857600 && len(ks) == 17672
+{
+  let mut out: String = string_with_capacity(len(b));
+  let mut i: i64 = 0;
+  while i < len(b)
+    invariant 0 <= i && i <= len(b) && len(out) <= 4 * i
+    decreases len(b) - i
+  {
+    if i%32768 < 4 && crate::stopped() { break; }
+    let lead: i64 = b[i];
+    i = i + 1;
+    let mut cp: i64 = 65533;
+    if lead < 160 && lead != 142 && lead != 143 { cp = lead; }
+    if lead >= 161 && lead <= 254 && i < len(b) && b[i] >= 160 {
+      let trail: i64 = b[i];
+      i = i + 1;
+      if trail >= 161 && trail <= 254 {
+        cp = load_le(ks, ((lead - 161) * 94 + trail - 161) * 2, 2);
+        if cp >= 55296 && cp <= 57343 { cp = 65533; }
+      }
+    }
+    out = string_push_char(move out, cp);
+  }
+  return move out;
+}
+
+pub fn decode_bytes(b: [u8], ks: [u8]) -> Decoded ! alloc
+  requires len(b) <= 104857600 && len(ks) == 17672
+{
+  if len(b) >= 3 && load_be(b, 0, 3) == 15711167 {
+    let mut start: i64 = 3;
+    if len(b) >= 6 && load_be(b, 3, 3) == 15711167 { start = 6; }
+    return Decoded { encoding: Encoding::Utf8, text: lossy(subview(b, start, len(b))) };
+  }
+  if len(b) >= 2 && load_le(b, 0, 2) == 65279 {
+    return Decoded { encoding: Encoding::Utf16Le, text: utf16(subview(b, 2, len(b)), false) };
+  }
+  if len(b) >= 2 && load_be(b, 0, 2) == 65279 {
+    return Decoded { encoding: Encoding::Utf16Be, text: utf16(subview(b, 2, len(b)), true) };
+  }
+  match str_from_utf8_view(b) {
+    Some(s) => { return Decoded { encoding: Encoding::Utf8, text: string_from(s) }; }
+    None => { return Decoded { encoding: Encoding::Cp949, text: legacy(b, ks) }; }
+  }
+}
+fn lossy(b: [u8]) -> String ! alloc { return string_from_utf8_lossy(b); }

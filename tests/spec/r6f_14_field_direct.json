@@ -1,0 +1,19 @@
+{
+  "gen_absent": [
+    "pruv_to_c__Cap(*c)",
+    "pruv_to_c__Cap(c)"
+  ],
+  "run": {
+    "backends": ["rust"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": [
+      "9",
+      "5 7",
+      "pruv: requires violated: crate::step: ((((c.credits >= 0) && (c.credits <= 1000)) && (now >= 0)) && (now <= 1000)) last=0",
+      "pruv: requires violated: crate::step: (!c.starved || ((c.last >= 0) && (c.last <= now))) last=9",
+      "pruv: requires violated: crate::step: (c.small < 200) last=9",
+      "pruv: requires violated: crate::peek: ((c.credits <= 1000) && (c.credits >= -5))"
+    ]
+  }
+}

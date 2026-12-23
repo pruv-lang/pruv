@@ -1,0 +1,5 @@
+{
+  "gen_contains": ["Option<&'a Attachment>"],
+  "run": {"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["ok"], "alloc_balance": true,
+          "llvm": {"alloc_adopted": 1, "ll_contains": ["define ptr @pruv_abi_borrowed__typed("], "ll_absent": ["@pruv_abi_borrowed("]}}
+}

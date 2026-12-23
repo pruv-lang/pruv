@@ -1,0 +1,9 @@
+// G9: a productive cycle (Wrapper::Leaf is the base case)
+struct Holder {
+  item: Wrapper,
+}
+
+enum Wrapper {
+  Leaf,
+  Wrap(holder: Holder),
+}

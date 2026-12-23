@@ -1,0 +1,2 @@
+trusted rust type H = "::std::fs::File" drop;
+fn get(take a: H) -> i64 { return 1; }

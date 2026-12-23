@@ -1,0 +1,6 @@
+// array_alias: the right side of the reassignment is another str variable (s = a;)
+fn f(a: str) -> i64 ! alloc {
+  let mut s: str = "x";
+  s = a;
+  return len(s);
+}

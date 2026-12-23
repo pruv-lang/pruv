@@ -1,0 +1,4 @@
+fn leak(o: Option<ref str>, other: str) -> ref str from(other) {
+  match o { Some(s) => { return s; } None => { return other; } }
+}
+pub fn main() -> () { return; }

@@ -1,0 +1,9 @@
+// spec: R-6p-19 accept
+trusted rust fn view(i: i64) -> ref str from(host) ! io ensures true = "::snap::view";
+trusted rust fn label() -> ref str from(host) ! io ensures true = "::snap::label";
+
+pub fn run() -> bool ! io {
+  let a: ref str = view(0);
+  let b: ref str = label();
+  return string_eq(a, "red") && string_eq(b, "label");
+}

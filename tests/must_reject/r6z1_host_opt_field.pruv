@@ -1,0 +1,3 @@
+// Only `Option<f64>` is an optional host record field; `Option<i64>` is not supported yet
+trusted rust struct Rec { id: i64, n: Option<i64> } = "::host::Rec";
+pub fn f() -> i64 { return 0; }

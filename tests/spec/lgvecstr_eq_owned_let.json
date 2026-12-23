@@ -1,0 +1,7 @@
+{
+  "backend": "llvm",
+  "stage": "type",
+  "code": "foreign_owned_type",
+  "line": 11,
+  "col": 18
+}

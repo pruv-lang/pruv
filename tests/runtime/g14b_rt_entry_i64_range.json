@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 101, "stdout_lines": ["63"], "stderr_contains": "pruv: requires violated: crate::plan: ((((-1 <= pid) && (pid <= 4194304)) && (0 <= sig)) && (sig < 64))"}

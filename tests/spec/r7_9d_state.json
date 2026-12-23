@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--napi-state","Tally","--napi-async","tally_add"],"gen_contains":["pub struct PruvState_Tally","pruv_state::Access::Write","pruv_state::Access::Read","pruv_state::Access::Take","pruv_state::settle"]}

@@ -1,0 +1,2 @@
+fn choose(n: i64) -> i64 { let tag: Option<i64> = None::<i64>; return match tag { Some(x) => n, None => 0 }; }
+fn entry(a: [i64]) -> i64 requires choose(a[0]) >= 0 { return 0; }

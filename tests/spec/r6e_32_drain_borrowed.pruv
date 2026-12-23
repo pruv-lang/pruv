@@ -1,0 +1,2 @@
+// spec: R-6e-32 reject
+fn f(v: Vec<i64>) -> () { vec_drain::<i64>(inout v, 0, 0); }

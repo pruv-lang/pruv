@@ -1,0 +1,7 @@
+// A str parameter is borrowed and cannot be moved
+fn run(t: str) -> i64 ! alloc
+{
+  let mut text: str = "none";
+  text = move t;
+  return len(text);
+}

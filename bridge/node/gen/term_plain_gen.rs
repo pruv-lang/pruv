@@ -1,0 +1,301 @@
+mod pruv_impl {
+#[allow(unused_macros)]
+macro_rules! assert { ($($t:tt)*) => { core::assert!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! eprintln { ($($t:tt)*) => { std::eprintln!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! format_args { ($($t:tt)*) => { core::format_args!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! matches { ($($t:tt)*) => { core::matches!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! panic { ($($t:tt)*) => { core::panic!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! println { ($($t:tt)*) => { std::println!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! unreachable { ($($t:tt)*) => { core::unreachable!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! vec { ($($t:tt)*) => { std::vec!($($t)*) } }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_str_boundary(a: &str, i: i64) -> bool { i >= 0 && (i as u64) <= (a.len() as u64) && a.is_char_boundary(i as usize) }
+
+::std::thread_local! { static PRUV_CTX: ::std::cell::Cell<&'static str> = ::std::cell::Cell::new(""); }
+#[allow(dead_code)]
+struct PruvCtx;
+impl ::std::ops::Drop for PruvCtx { fn drop(&mut self) { PRUV_CTX.with(|c| c.set("")); } }
+#[allow(dead_code)]
+fn pruv_ctx(name: &'static str) -> PruvCtx { PRUV_CTX.with(|c| c.set(name)); PruvCtx }
+#[allow(dead_code)]
+#[cold]
+#[inline(never)]
+fn pruv_ud(what: &str) -> ! {
+    let c: &'static str = PRUV_CTX.with(|c| c.get());
+    if c.is_empty() { panic!("pruv: requires undefined: {}", what) } else { panic!("pruv: foreign contract undefined: {}: {}", c, what) }
+}
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cidx(a: &[i64], i: i128) -> i128 { if i >= 0 && i < (a.len() as i128) { a[i as usize] as i128 } else { pruv_ud("array index out of range") } }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cadd(a: i128, b: i128) -> i128 { a.checked_add(b).unwrap_or_else(|| pruv_ud("i128 overflow in +")) }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_csub(a: i128, b: i128) -> i128 { a.checked_sub(b).unwrap_or_else(|| pruv_ud("i128 overflow in -")) }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cmul(a: i128, b: i128) -> i128 { a.checked_mul(b).unwrap_or_else(|| pruv_ud("i128 overflow in *")) }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cneg(a: i128) -> i128 { a.checked_neg().unwrap_or_else(|| pruv_ud("i128 overflow in unary -")) }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in /") } a.checked_div_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in /")) }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
+
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cidx_str(a: &str, i: i128) -> i128 { if i >= 0 && i < (a.len() as i128) { a.as_bytes()[i as usize] as i128 } else { pruv_ud("array index out of range") } }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cboundary(a: &str, i: i128) -> bool { i >= 0 && i <= (a.len() as i128) && a.is_char_boundary(i as usize) }
+
+#[allow(dead_code)]
+#[cold]
+#[inline(never)]
+fn pruv_g6_req(name: &str, what: &str) -> ! { panic!("pruv: foreign requires violated: {}: {}", name, what) }
+#[allow(dead_code)]
+#[cold]
+#[inline(never)]
+fn pruv_g6_ens(name: &str, what: &str) -> ! { panic!("pruv: foreign ensures violated: {}: {}", name, what) }
+#[allow(dead_code)]
+#[cold]
+#[inline(never)]
+fn pruv_g6_repr(what: &str) -> ! { panic!("pruv: invalid representation: {}", what) }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_g6_charge(budget: &mut i64, n: usize) { let n: i64 = if n > (i64::MAX as usize) { i64::MAX } else { n as i64 }; *budget = budget.saturating_sub(n); if *budget < 0 { pruv_ud("budget") } }
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn pruv_g6_string_with_capacity(n: i64) -> ::std::string::String {
+    if !(n >= 0 && n <= (1i64 << 40)) { pruv_g6_req("string_with_capacity", "0 <= n && n <= 2^40"); }
+    let pruv_r: ::std::string::String = ::std::string::String::with_capacity(if n >= 0 && n <= (1i64 << 40) { n as usize } else { pruv_g6_repr("capacity") });
+    pruv_r
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn pruv_g6_string_into_str(s: ::std::string::String) -> ::std::string::String {
+    s
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn pack__pruv_body(a: i64, skip: bool, e: i64) -> i64 {
+    let mut s: i64 = a;
+    if skip {
+        s = (a + 6i64);
+    }
+    return ((s * 4i64) + e);
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+pub fn pack(a: i64, skip: bool, e: i64) -> i64 {
+    if !(((((0i64 <= a) && (a < 6i64)) && (0i64 <= e)) && (e < 3i64))) { panic!("{}", "pruv: requires violated: pack: ((((0 <= a) && (a < 6)) && (0 <= e)) && (e < 3))"); }
+    pack__pruv_body(a, skip, e)
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline]
+fn emit__pruv_body(skip: bool, c: i64) -> i64 {
+    if (skip && (c == 10i64)) {
+        return pack__pruv_body(0i64, false, 0i64);
+    }
+    if (c == 13i64) {
+        return pack__pruv_body(0i64, true, 2i64);
+    }
+    return pack__pruv_body(0i64, false, 1i64);
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+pub fn emit(skip: bool, c: i64) -> i64 {
+    if !(((0i64 <= c) && (c <= 256i64))) { panic!("{}", "pruv: requires violated: emit: ((0 <= c) && (c <= 256))"); }
+    emit__pruv_body(skip, c)
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline]
+fn trans__pruv_body(st: i64, c: i64) -> i64 {
+    let skip: bool = (st >= 6i64);
+    let mut a: i64 = (st % 6i64);
+    if (a == 5i64) {
+        if (c == 92i64) {
+            return pack__pruv_body(0i64, skip, 0i64);
+        }
+        a = 4i64;
+    }
+    if ((a == 1i64) || (a == 2i64)) {
+        if ((32i64 <= c) && (c <= 47i64)) {
+            return pack__pruv_body(2i64, skip, 0i64);
+        }
+        if (a == 1i64) {
+            if (c == 91i64) {
+                return pack__pruv_body(3i64, skip, 0i64);
+            }
+            if (((((c == 93i64) || (c == 80i64)) || (c == 88i64)) || (c == 94i64)) || (c == 95i64)) {
+                return pack__pruv_body(4i64, skip, 0i64);
+            }
+        }
+        if ((48i64 <= c) && (c <= 126i64)) {
+            return pack__pruv_body(0i64, skip, 0i64);
+        }
+        a = 0i64;
+    }
+    if (a == 3i64) {
+        if ((64i64 <= c) && (c <= 126i64)) {
+            return pack__pruv_body(0i64, skip, 0i64);
+        }
+        return pack__pruv_body(3i64, skip, 0i64);
+    }
+    if (a == 4i64) {
+        if ((c == 7i64) || (c == 156i64)) {
+            return pack__pruv_body(0i64, skip, 0i64);
+        }
+        if (c == 27i64) {
+            return pack__pruv_body(5i64, skip, 0i64);
+        }
+        return pack__pruv_body(4i64, skip, 0i64);
+    }
+    if (c == 27i64) {
+        return pack__pruv_body(1i64, skip, 0i64);
+    }
+    if (c == 155i64) {
+        return pack__pruv_body(3i64, skip, 0i64);
+    }
+    if (((((c == 157i64) || (c == 144i64)) || (c == 159i64)) || (c == 158i64)) || (c == 152i64)) {
+        return pack__pruv_body(4i64, skip, 0i64);
+    }
+    if (((c == 9i64) || (c == 10i64)) || (c == 13i64)) {
+        return emit__pruv_body(skip, c);
+    }
+    if (((c < 32i64) || (c == 127i64)) || ((128i64 <= c) && (c <= 159i64))) {
+        return pack__pruv_body(0i64, skip, 0i64);
+    }
+    return emit__pruv_body(skip, c);
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+pub fn trans(st: i64, c: i64) -> i64 {
+    if !(((((0i64 <= st) && (st < 12i64)) && (0i64 <= c)) && (c <= 256i64))) { panic!("{}", "pruv: requires violated: trans: ((((0 <= st) && (st < 12)) && (0 <= c)) && (c <= 256))"); }
+    trans__pruv_body(st, c)
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline]
+fn class__pruv_body(s: &str, i: i64) -> i64 {
+    let b: i64 = ((unsafe { *s.as_bytes().get_unchecked((i) as usize) }) as i64);
+    if (b < 128i64) {
+        return b;
+    }
+    if ((b == 194i64) && ((i + 1i64) < (s.len() as i64))) {
+        if (((unsafe { *s.as_bytes().get_unchecked(((i + 1i64)) as usize) }) as i64) < 160i64) {
+            return ((unsafe { *s.as_bytes().get_unchecked(((i + 1i64)) as usize) }) as i64);
+        }
+    }
+    return 256i64;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+pub fn class(s: &str, i: i64) -> i64 {
+    let pruv_big_0 = (s.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", s) }
+    if pruv_big_0 { pruv_len_slow(s.len()) }
+    if !(((0i64 <= i) && (i < (s.len() as i64)))) { panic!("{}", "pruv: requires violated: class: ((0 <= i) && (i < len(s)))"); }
+    class__pruv_body(s, i)
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn next__pruv_body(s: &str, i: i64) -> i64 {
+    let mut j: i64 = (i + 1i64);
+    while ((j < (s.len() as i64)) && (!pruv_str_boundary(s, j))) {
+        j = (j + 1i64);
+    }
+    return j;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline]
+pub fn next(s: &str, i: i64) -> i64 {
+    let pruv_big_0 = (s.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", s) }
+    if pruv_big_0 { pruv_len_slow(s.len()) }
+    if !(((0i64 <= i) && (i < (s.len() as i64)))) { panic!("{}", "pruv: requires violated: next: ((0 <= i) && (i < len(s)))"); }
+    next__pruv_body(s, i)
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn term_plain__pruv_body(state: i64, data: &str) -> ::std::string::String {
+    let mut st: i64 = state;
+    let mut out: ::std::string::String = pruv_g6_string_with_capacity((data.len() as i64));
+    let mut i: i64 = 0i64;
+    while (i < (data.len() as i64)) {
+        let j: i64 = next__pruv_body(data, i);
+        let t: i64 = trans__pruv_body(st, class__pruv_body(data, i));
+        st = (t / 4i64);
+        let e: i64 = (t % 4i64);
+        if (e == 1i64) {
+            out.push_str(unsafe { (data).get_unchecked(((i) as usize)..((j) as usize)) });
+        }
+        if (e == 2i64) {
+            out.push_str("\u{a}");
+        }
+        i = j;
+    }
+    return pruv_g6_string_into_str(out);
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline]
+pub fn term_plain(state: i64, data: &str) -> ::std::string::String {
+    let pruv_big_0 = (data.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", data) }
+    if pruv_big_0 { pruv_len_slow(data.len()) }
+    if !(((0i64 <= state) && (state < 12i64))) { panic!("{}", "pruv: requires violated: term_plain: ((0 <= state) && (state < 12))"); }
+    if !(((data.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: term_plain: (len(data) <= 1000000000000)"); }
+    term_plain__pruv_body(state, data)
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn term_state__pruv_body(state: i64, data: &str) -> i64 {
+    let mut st: i64 = state;
+    let mut i: i64 = 0i64;
+    while (i < (data.len() as i64)) {
+        st = (trans__pruv_body(st, class__pruv_body(data, i)) / 4i64);
+        i = next__pruv_body(data, i);
+    }
+    return st;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline]
+pub fn term_state(state: i64, data: &str) -> i64 {
+    let pruv_big_0 = (data.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", data) }
+    if pruv_big_0 { pruv_len_slow(data.len()) }
+    if !(((0i64 <= state) && (state < 12i64))) { panic!("{}", "pruv: requires violated: term_state: ((0 <= state) && (state < 12))"); }
+    if !(((data.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: term_state: (len(data) <= 1000000000000)"); }
+    term_state__pruv_body(state, data)
+}
+
+}
+#[allow(unused_imports)]
+pub use self::pruv_impl::*;

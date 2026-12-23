@@ -1,0 +1,14 @@
+// R-6e-29b: untyped Some / None / Ok / Err of an owned String value
+fn mk(x: i64) -> Option<String> ! alloc {
+  if x > 0 { return Some(string_from("hello")); }
+  return None;
+}
+fn feed(x: i64) -> Result<Option<String>, i64> ! alloc {
+  if x > 5 { return Ok(Some(string_from("ab"))); }
+  if x >= 0 { return Ok(mk(x)); }
+  return Err(x);
+}
+pub fn run(x: i64) -> i64 ! alloc {
+  let r: Result<Option<String>, i64> = feed(x);
+  match r { Ok(o) => { match o { Some(s) => { return len(s); } None => { return 0; } } } Err(e) => { return e; } }
+}

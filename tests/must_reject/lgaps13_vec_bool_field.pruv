@@ -1,0 +1,4 @@
+// spec: R-6e-3 reject
+// A [bool] buffer field still keeps a struct out of Vec elements
+struct B { flags: [bool] }
+fn f(v: Vec<B>) -> i64 { return len(v); }

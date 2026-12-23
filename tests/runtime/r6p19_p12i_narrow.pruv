@@ -1,0 +1,8 @@
+// spec: R-6p-19 accept
+trusted rust fn row(i: u8, width: u16, offset: i32, mask: u64, upper: bool) -> ref str from(host) ! io
+  ensures true = "::snap::row";
+
+pub fn check(i: u8, width: u16, offset: i32, mask: u64, upper: bool, expected: str) -> bool ! io {
+  let v: ref str = row(i, width, offset, mask, upper);
+  return string_eq(v, expected);
+}

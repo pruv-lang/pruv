@@ -1,0 +1,507 @@
+// Mammoth HTML tokenization from bench/l0/parse_html. Keep byte spans until rendering.
+// JS whitespace (\s and trim) at byte i: its byte length, or 0.
+fn ws_len(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= 3 && i + result <= len(s)
+{
+  let b: i64 = s[i];
+  if (9 <= b && b <= 13) || b == 32 { return 1; }
+  if b == 194 {
+    if i + 1 < len(s) {
+      if s[i + 1] == 160 { return 2; }
+    }
+    return 0;
+  }
+  if i + 2 >= len(s) { return 0; }
+  let c: i64 = s[i + 1];
+  let d: i64 = s[i + 2];
+  if b == 225 && c == 154 && d == 128 { return 3; }
+  if b == 226 && c == 128 {
+    if (128 <= d && d <= 138) || d == 168 || d == 169 || d == 175 { return 3; }
+  }
+  if b == 226 && c == 129 && d == 159 { return 3; }
+  if b == 227 && c == 128 && d == 128 { return 3; }
+  if b == 239 && c == 187 && d == 191 { return 3; }
+  return 0;
+}
+fn clen(s: str, i: i64, b: i64) -> i64
+  requires 0 <= i && i < b && b <= len(s)
+  ensures 1 <= result && result <= 4 && i + result <= b
+{
+  let x: i64 = s[i];
+  let mut l: i64 = 1;
+  if x >= 192 { l = 2; }
+  if x >= 224 { l = 3; }
+  if x >= 240 { l = 4; }
+  if i + l > b { l = b - i; }
+  return l;
+}
+
+fn lower(x: i64) -> i64 {
+  if 65 <= x && x <= 90 { return x + 32; }
+  return x;
+}
+
+// Byte classes: 0 hex digit, 1 decimal digit, 2 ASCII letter, 3 letter or digit, 4 attribute name
+// ([\w:.-]), 5 attribute name start ([a-zA-Z_:]).
+fn is_cls(x: i64, cls: i64) -> bool {
+  let digit: bool = 48 <= x && x <= 57;
+  let letter: bool = (65 <= x && x <= 90) || (97 <= x && x <= 122);
+  if cls == 0 { return digit || (65 <= x && x <= 70) || (97 <= x && x <= 102); }
+  if cls == 1 { return digit; }
+  if cls == 2 { return letter; }
+  if cls == 3 { return digit || letter; }
+  if cls == 4 { return digit || letter || x == 95 || x == 58 || x == 46 || x == 45; }
+  return letter || x == 95 || x == 58;
+}
+
+// The end of the run of class cls from k, before b.
+fn run_cls(s: str, k: i64, b: i64, cls: i64) -> i64
+  requires 0 <= k && k <= b && b <= len(s)
+  ensures k <= result && result <= b
+{
+  let mut i: i64 = k;
+  while i < b && is_cls(s[i], cls)
+    invariant k <= i && i <= b
+    decreases b - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// The end of the whitespace run from k, before b.
+fn skip_ws(s: str, k: i64, b: i64) -> i64
+  requires 0 <= k && k <= b && b <= len(s)
+  ensures k <= result && result <= b
+{
+  let mut i: i64 = k;
+  let mut go: i64 = 1;
+  while go == 1 && i < b
+    invariant k <= i && i <= b && 0 <= go && go <= 1
+    decreases b - i + go
+  {
+    let l: i64 = ws_len(s, i);
+    if l == 0 {
+      go = 0;
+    } else {
+      i = i + l;
+      if i > b { i = b; }
+    }
+  }
+  return i;
+}
+
+// lower(s[a..b]) == w
+fn word_is(s: str, a: i64, b: i64, w: str) -> bool
+  requires 0 <= a && a <= b && b <= len(s)
+{
+  if b - a != len(w) { return false; }
+  let mut k: i64 = 0;
+  while k < len(w)
+    invariant 0 <= k && k <= len(w) && a + len(w) == b
+    decreases len(w) - k
+  {
+    let x: i64 = s[a + k];
+    let y: i64 = w[k];
+    if lower(x) != y { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+fn find_angle(s: str, k: i64) -> i64
+  requires 0 <= k && k <= len(s)
+  ensures result == -1 || (k <= result && result < len(s))
+{
+  let mut i: i64 = k;
+  while i < len(s)
+    invariant k <= i && i <= len(s)
+    decreases len(s) - i
+  {
+    let x: i64 = s[i];
+    if x == 60 || x == 62 { return i; }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// The first "-->" at or after k, or -1.
+fn find_close(s: str, k: i64) -> i64
+  requires 0 <= k && k <= len(s)
+  ensures result == -1 || (k <= result && result + 3 <= len(s))
+{
+  let mut i: i64 = k;
+  while i + 3 <= len(s)
+    invariant k <= i && i <= len(s)
+    decreases len(s) - i
+  {
+    if s[i] == 45 && s[i + 1] == 45 && s[i + 2] == 62 { return i; }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// The first '"' in [k, b), or -1.
+fn find_quote(s: str, k: i64, b: i64) -> i64
+  requires 0 <= k && k <= b && b <= len(s)
+  ensures result == -1 || (k <= result && result < b)
+{
+  let mut i: i64 = k;
+  while i < b
+    invariant k <= i && i <= b
+    decreases b - i
+  {
+    let x: i64 = s[i];
+    if x == 34 { return i; }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// The end of the last non-whitespace character in [w, r), or w.
+fn last_solid(s: str, w: i64, r: i64) -> i64
+  requires 0 <= w && w <= r && r <= len(s)
+  ensures w <= result && result <= r
+{
+  let mut k: i64 = w;
+  let mut q: i64 = w;
+  while k < r
+    invariant w <= k && k <= r && w <= q && q <= k
+    decreases r - k
+  {
+    let l: i64 = ws_len(s, k);
+    if l > 0 {
+      k = k + l;
+      if k > r { k = r; }
+    } else {
+      k = k + clen(s, k, r);
+      q = k;
+    }
+  }
+  return q;
+}
+
+// The tag at s[i] == '<': [end, closing, name start, name end, attribute text end, self-closing],
+// end -1 when no tag matches. The attribute text is s[name end..attribute text end].
+fn tag_info(s: str, i: i64) -> [i64] ! alloc
+  requires 0 <= i && i < len(s)
+  ensures len(result) == 6
+  ensures result[0] == -1 || (i < result[2] && result[2] < result[3] && result[3] <= result[4] && result[4] < result[0] && result[0] <= len(s))
+{
+  let n: i64 = len(s);
+  let mut r: [i64] = alloc(6, 0);
+  r[0] = -1;
+  let mut ns: i64 = i + 1;
+  let mut cl: i64 = 0;
+  if ns < n {
+    if s[ns] == 47 { ns = ns + 1; cl = 1; }
+  }
+  if ns >= n { return r; }
+  if !is_cls(s[ns], 2) { return r; }
+  let ne: i64 = run_cls(s, ns + 1, n, 3);
+  if ne >= n { return r; }
+  let mut end: i64 = -1;
+  let mut q: i64 = ne;
+  let mut sc: i64 = 0;
+  if ws_len(s, ne) == 0 {
+    if s[ne] == 62 {
+      end = ne + 1;
+    } else {
+      if s[ne] == 47 && ne + 1 < n {
+        if s[ne + 1] == 62 { end = ne + 2; sc = 1; }
+      }
+    }
+  } else {
+    let w: i64 = skip_ws(s, ne, n);
+    let e: i64 = find_angle(s, w);
+    if e >= 0 {
+      if s[e] == 62 {
+        let mut rr: i64 = e;
+        if e - 1 >= w {
+          if s[e - 1] == 47 { rr = e - 1; sc = 1; }
+        }
+        q = last_solid(s, w, rr);
+        end = e + 1;
+      }
+    }
+  }
+  if end < 0 { return r; }
+  r[0] = end;
+  r[1] = cl;
+  r[2] = ns;
+  r[3] = ne;
+  r[4] = q;
+  r[5] = sc;
+  return r;
+}
+
+fn wanted(s: str, a: i64, b: i64, which: i64) -> bool ! alloc
+  requires 0 <= a && a <= b && b <= len(s)
+{
+  if which == 0 { return word_is(s, a, b, "href"); }
+  if which == 1 { return word_is(s, a, b, "colspan"); }
+  return word_is(s, a, b, "rowspan");
+}
+
+// The value start of the last attribute name="value" in s[a..q] named href (which 0), colspan (1)
+// or rowspan (2), or -1; the value ends at the next '"'. Matches are found left to right without
+// overlap, as by the attribute regex.
+fn last_attr(s: str, a: i64, q: i64, which: i64) -> i64 ! alloc
+  requires 0 <= a && a <= q && q <= len(s)
+  ensures result == -1 || (a <= result && result <= q)
+{
+  let mut k: i64 = a;
+  let mut res: i64 = -1;
+  let mut nq: i64 = q + 1;
+  while k < q
+    invariant a <= k && k <= q && (res == -1 || (a <= res && res <= q))
+    decreases q - k
+  {
+    let mut nx: i64 = k + 1;
+    if is_cls(s[k], 5) {
+      let ke: i64 = run_cls(s, k + 1, q, 4);
+      nx = ke;
+      let m: i64 = skip_ws(s, ke, q);
+      if m < q {
+        if s[m] == 61 {
+          let m2: i64 = skip_ws(s, m + 1, q);
+          if m2 < q {
+            if s[m2] == 34 {
+              let vs: i64 = m2 + 1;
+              if vs < nq {
+                let c: i64 = find_quote(s, vs, q);
+                if c >= 0 {
+                  if wanted(s, k, ke, which) { res = vs; }
+                  nx = c + 1;
+                } else {
+                  nq = vs;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    k = nx;
+  }
+  return res;
+}
+
+// Names s[a1..b1] and s[a2..b2] equal ignoring ASCII case (false for ranges outside s).
+fn same_name(s: str, a1: i64, b1: i64, a2: i64, b2: i64) -> bool {
+  if a1 < 0 || b1 < a1 || b1 > len(s) || a2 < 0 || b2 < a2 || b2 > len(s) { return false; }
+  if b1 - a1 != b2 - a2 { return false; }
+  let mut k: i64 = 0;
+  while k < b1 - a1
+    invariant 0 <= k && k <= b1 - a1
+    decreases b1 - a1 - k
+  {
+    let x: i64 = s[a1 + k];
+    let y: i64 = s[a2 + k];
+    if lower(x) != lower(y) { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// The stack depth after a closing tag s[a..b]: below its last open element of that name, else d.
+fn close_to(s: str, stk: [i64], d: i64, a: i64, b: i64) -> i64
+  requires 0 <= d && 3 * d <= len(stk)
+  ensures 0 <= result && result <= d
+{
+  let mut k: i64 = d;
+  while k > 0
+    invariant 0 <= k && k <= d
+    decreases k
+  {
+    if same_name(s, stk[3 * k - 2], stk[3 * k - 1], a, b) { return k - 1; }
+    k = k - 1;
+  }
+  return d;
+}
+
+fn is_void(s: str, a: i64, b: i64) -> bool ! alloc
+  requires 0 <= a && a <= b && b <= len(s)
+{
+  return word_is(s, a, b, "br") || word_is(s, a, b, "img") || word_is(s, a, b, "hr");
+}
+
+
+struct Token { parent:i64,depth:i64,kind:i64,start:i64,end:i64 }
+
+fn kind_of(s:str,a:i64,b:i64) -> i64
+  requires 0<=a && a<=b && b<=len(s)
+{
+  if word_is(s,a,b,"p") { return 1; }
+  if word_is(s,a,b,"h1") { return 2; }
+  if word_is(s,a,b,"h2") { return 3; }
+  if word_is(s,a,b,"h3") { return 4; }
+  if word_is(s,a,b,"h4") { return 5; }
+  if word_is(s,a,b,"h5") { return 6; }
+  if word_is(s,a,b,"h6") { return 7; }
+  if word_is(s,a,b,"br") { return 8; }
+  if word_is(s,a,b,"img") { return 9; }
+  if word_is(s,a,b,"ul") { return 10; }
+  if word_is(s,a,b,"ol") { return 11; }
+  if word_is(s,a,b,"li") { return 12; }
+  if word_is(s,a,b,"table") { return 13; }
+  if word_is(s,a,b,"thead") { return 14; }
+  if word_is(s,a,b,"tbody") { return 15; }
+  if word_is(s,a,b,"tfoot") { return 16; }
+  if word_is(s,a,b,"tr") { return 17; }
+  if word_is(s,a,b,"td") { return 18; }
+  if word_is(s,a,b,"th") { return 19; }
+  if word_is(s,a,b,"strong") { return 20; }
+  if word_is(s,a,b,"em") { return 21; }
+  if word_is(s,a,b,"u") { return 22; }
+  if word_is(s,a,b,"sup") { return 23; }
+  if word_is(s,a,b,"sub") { return 24; }
+  if word_is(s,a,b,"a") { return 25; }
+  if word_is(s,a,b,"script") { return 26; }
+  if word_is(s,a,b,"style") { return 27; }
+  if word_is(s,a,b,"div") { return 28; }
+  return -1;
+}
+
+fn decode(s:str,a:i64,b:i64) -> String ! alloc {
+  if a<0 || a>=b || b>len(s) || b>1099511627772 || !is_char_boundary(s,a) || !is_char_boundary(s,b) { return string_new(); }
+  return crate::rich::decode_entities(subview(s,a,b));
+}
+
+fn attr(s:str,a:i64,b:i64,which:i64) -> String ! alloc {
+  if a<0 || a>=b || b>len(s) { return string_new(); }
+  let start:i64=last_attr(s,a,b,which);
+  if start<0 { return string_new(); }
+  return decode(s,start,find_quote(s,start,b));
+}
+
+fn tokenize(s:str) -> Option<Vec<Token>> ! alloc {
+  let mut stk:[i64]=alloc(384,0);
+  let mut tokens:Vec<Token> =vec_new::<Token>();
+  let mut i:i64=0;
+  let mut d:i64=0;
+  let mut noclose:i64=len(s)+1;
+  while i<len(s)
+    invariant 0<=i && i<=len(s) && 0<=d && d<=128 && len(stk)==384 && len(tokens)<=i
+    decreases len(s)-i
+  {
+    if crate::stopped() { return None; }
+    let mut par:i64=-1;
+    if d>0 { par=stk[3*d-3]; }
+    if s[i]==60 {
+      if i+3<len(s) && i+4<noclose && s[i+1]==33 && s[i+2]==45 && s[i+3]==45 {
+        let end:i64=find_close(s,i+4);
+        if end>=0 { i=end+3; continue; }
+        noclose=i+4;
+      }
+      let r:[i64]=tag_info(s,i);
+      if r[0]>=0 {
+        if r[1]==1 { d=close_to(s,stk,d,r[2],r[3]); }
+        else {
+          let tag:i64=kind_of(s,r[2],r[3]);
+          let t:Token=Token { parent:par,depth:d,kind:tag,start:r[3],end:r[4] };
+          if r[5]==0 && !is_void(s,r[2],r[3]) {
+            if d>=128 { return None; }
+            stk[3*d]=len(tokens);
+            stk[3*d+1]=r[2];
+            stk[3*d+2]=r[3];
+            d=d+1;
+          }
+          tokens=vec_push::<Token>(move tokens,move t);
+        }
+        i=r[0];
+        continue;
+      }
+    }
+    let mut end:i64=i+1;
+    if s[i]!=60 {
+      while end<len(s) && s[end]!=60
+        invariant i<end && end<=len(s)
+        decreases len(s)-end
+      { end=end+1; }
+    }
+    let mut keep:bool=true;
+    if d==0 {
+      let raw:String=decode(s,i,end);
+      let trim:(usize,usize)=crate::chunker::trim_bounds(raw);
+      keep=trim.1>trim.0;
+    }
+    if keep {
+      tokens=vec_push::<Token>(move tokens,Token { parent:par,depth:d,kind:0,start:i,end:end });
+    }
+    i=end;
+  }
+  return Some::<Vec<Token>>(move tokens);
+}
+
+pub struct Tree { roots:i64, kind:[i64], first:[i64], count:[i64], text:Vec<String>, colspan:Vec<String>, rowspan:Vec<String>, href:Vec<String>, images:i64 }
+
+// Stable grouping by depth gives each parent a contiguous range of children.
+fn arrange(s:str,tokens:Vec<Token>) -> Option<Tree> ! alloc {
+  let n:i64=len(tokens);
+  if n>=1099511627776 { return None; }
+  let mut levels:[i64]=alloc(129,0);
+  let mut children:[i64]=alloc(n,0);
+  for t in tokens.iter() invariant len(levels)==129 && len(children)==n {
+    if t.depth<0 || t.depth>=129 || levels[t.depth]>=n { return None; }
+    levels[t.depth]=levels[t.depth]+1;
+    if t.parent>=0 {
+      if t.parent>=n || children[t.parent]>=n { return None; }
+      children[t.parent]=children[t.parent]+1;
+    }
+  }
+  let roots:i64=levels[0];
+  let mut sum:i64=0;
+  for i in 0..129 invariant len(levels)==129 && 0<=sum && sum<=n {
+    let c:i64=levels[i];
+    if c<0 || c>n-sum { return None; }
+    levels[i]=sum;
+    sum=sum+c;
+  }
+  let mut order:[i64]=alloc(n,0);
+  for i in 0..n invariant len(levels)==129 && len(order)==n {
+    let t:ref Token=vec_get::<Token>(tokens,i);
+    if t.depth<0 || t.depth>=129 { return None; }
+    let at:i64=levels[t.depth];
+    if at<0 || at>=n { return None; }
+    order[at]=i;
+    levels[t.depth]=at+1;
+  }
+  let mut out:Tree=Tree { roots:roots,kind:alloc(n,0),first:alloc(n,0),count:alloc(n,0),text:vec_new::<String>(),colspan:vec_new::<String>(),rowspan:vec_new::<String>(),href:vec_new::<String>(),images:0 };
+  let mut pos:i64=roots;
+  for i in 0..n
+    invariant len(out.kind)==n && len(out.first)==n && len(out.count)==n && out.images<=i
+    invariant len(out.text)==i && len(out.href)==i && len(out.colspan)==i && len(out.rowspan)==i
+  {
+    let k:i64=order[i];
+    if k<0 || k>=n || pos<0 || pos>n || children[k]<0 || children[k]>n-pos || crate::stopped() { return None; }
+    let t:ref Token=vec_get::<Token>(tokens,k);
+    out.kind[i]=t.kind;
+    out.first[i]=pos;
+    out.count[i]=children[k];
+    pos=pos+children[k];
+    let mut text:String=string_new();
+    let mut href:String=string_new();
+    let mut colspan:String=string_new();
+    let mut rowspan:String=string_new();
+    if t.kind==0 { text=decode(s,t.start,t.end); }
+    if t.kind==9 { out.images=out.images+1; }
+    if t.kind==25 { href=attr(s,t.start,t.end,0); }
+    if t.kind==18 || t.kind==19 {
+      colspan=attr(s,t.start,t.end,1);
+      rowspan=attr(s,t.start,t.end,2);
+    }
+    out.text=vec_push::<String>(move out.text,move text);
+    out.href=vec_push::<String>(move out.href,move href);
+    out.colspan=vec_push::<String>(move out.colspan,move colspan);
+    out.rowspan=vec_push::<String>(move out.rowspan,move rowspan);
+  }
+  return Some::<Tree>(move out);
+}
+
+pub fn parse(s:str) -> Option<Tree> ! alloc {
+  match tokenize(s) {
+    Some(tokens) => { return arrange(s,tokens); }
+    None => { return None; }
+  }
+}

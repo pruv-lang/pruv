@@ -1,0 +1,3 @@
+// The special UTF-16 key table still has no inout parameter form.
+fn grow(inout v: HashMap<[u16], bool>) -> () {
+}

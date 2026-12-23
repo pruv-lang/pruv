@@ -1,0 +1,4 @@
+fn append(s: str, other: str, inout out: Vec<ref str>) -> () from(s) ! alloc {
+  let v: ref str = subview(other, 0, len(other));
+  vec_push::<ref str>(inout out, v);
+}

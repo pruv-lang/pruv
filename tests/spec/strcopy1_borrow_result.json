@@ -1,0 +1,1 @@
+{"backend": "rust", "gen_contains": ["let mut word: &'static str = \"ask\";", "word = \"deny\";", "wrap__pruv_body(word)", "out.push_str((w).as_str());", "width__pruv_body((out).as_str())", "let mut pick: ::std::string::String"]}

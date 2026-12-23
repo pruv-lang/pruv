@@ -1,0 +1,4 @@
+// Unary folding: --5 becomes one IntLit 5 without a Unary (checked by the '--' folding part of diff_parse.py)
+fn f() -> i64 {
+  return --5;
+}

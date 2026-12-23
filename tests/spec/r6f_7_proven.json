@@ -1,0 +1,5 @@
+{
+  "flags": ["--proven-entries"],
+  "gen_contains": ["pub fn clip<'a>(s: &'a PruvStr) -> &'a str"],
+  "run": {"backends": ["rust"], "exit": 0, "flags_matrix": [["--proven-entries"]], "stdout_lines": ["abc abc"]}
+}

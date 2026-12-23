@@ -1,0 +1,3 @@
+fn f(s: str, i: usize) -> u8 {
+  return s[i];
+}

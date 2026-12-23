@@ -1,0 +1,4 @@
+fn bad() -> String ! alloc {
+  let parts: Vec<String> = vec_new::<String>();
+  return parts.join(false);
+}

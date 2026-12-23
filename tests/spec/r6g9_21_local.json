@@ -1,0 +1,1 @@
+{"backend": "rust", "gen_contains": ["let d: &D = &"], "gen_absent": ["clone("]}

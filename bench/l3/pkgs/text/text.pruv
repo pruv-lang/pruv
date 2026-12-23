@@ -1,0 +1,352 @@
+// Text helpers (JS string semantics): ECMAScript whitespace, trim, one_line, clip_bytes,
+// engine_line and the raw-prefix dropped_user scanner.
+// one_line follows bench/l0/one_line.pruv. clip_bytes accepts up to 100_000_000 bytes and keeps genuine U+FFFD
+// (no trailing-U+FFFD stripping).
+// ECMAScript whitespace: TAB LF VT FF CR SPACE U+00A0 U+1680 U+2000..U+200A U+2028 U+2029 U+202F U+205F
+// U+3000 U+FEFF (not U+180E, U+200B, U+0085).
+
+// Byte length of the whitespace scalar starting at boundary i, else 0.
+pub fn space_len(s: str, i: i64) -> i64
+  requires 0 <= i && i <= len(s)
+  ensures 0 <= result && result <= 3
+  ensures result <= len(s) - i
+{
+  let bytes: ref [u8] = str_bytes(s);
+  return ws_at(bytes, i);
+}
+
+// End of the character starting at boundary i.
+fn next(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures i < result && result <= len(s)
+  ensures is_char_boundary(s, result)
+{
+  let mut j: i64 = i + 1;
+  while j < len(s) && !is_char_boundary(s, j)
+    invariant i < j && j <= len(s)
+    decreases len(s) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+// trim() of the text is empty.
+pub fn is_blank(s: str) -> bool
+{
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s)
+    decreases len(s) - i
+  {
+    let w: i64 = space_len(s, i);
+    if w == 0 { return false; }
+    i = i + w;
+  }
+  return true;
+}
+
+pub fn is_blank_bytes(s: [u8]) -> bool
+{
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s)
+    decreases len(s) - i
+  {
+    let w: i64 = ws_at(s, i);
+    if w == 0 { return false; }
+    i = i + w;
+  }
+  return true;
+}
+
+// Start of the character ending at boundary k (the previous boundary, not below lo).
+fn prev(s: str, k: i64, lo: i64) -> i64
+  requires 0 <= lo && lo < k && k <= len(s) && is_char_boundary(s, lo)
+  ensures lo <= result && result < k && is_char_boundary(s, result)
+{
+  let mut j: i64 = k - 1;
+  while j > lo && !is_char_boundary(s, j)
+    invariant lo <= j && j < k
+    decreases j
+  {
+    j = j - 1;
+  }
+  return j;
+}
+
+// Bounds of trim(s): skip leading whitespace forward and trailing whitespace backward.
+pub struct Span { lo: i64, hi: i64 }
+pub fn trim_span(s: str) -> Span
+  ensures 0 <= result.lo && result.lo <= result.hi && result.hi <= len(s)
+  ensures is_char_boundary(s, result.lo) && is_char_boundary(s, result.hi)
+{
+  let n: i64 = len(s);
+  let mut i: i64 = 0;
+  let mut lo: i64 = n;
+  while i < n
+    invariant 0 <= i && i <= n && is_char_boundary(s, i)
+    invariant 0 <= lo && lo <= n && is_char_boundary(s, lo)
+    decreases n - i
+  {
+    if space_len(s, i) == 0 { lo = i; i = n; } else { i = next(s, i); }
+  }
+  let mut k: i64 = n;
+  let mut hi: i64 = n;
+  while k > lo
+    invariant lo <= k && k <= n && is_char_boundary(s, k)
+    invariant lo <= hi && hi <= n && is_char_boundary(s, hi)
+    decreases k
+  {
+    let j: i64 = prev(s, k, lo);
+    if space_len(s, j) == k - j { k = j; hi = j; } else { hi = k; k = lo; }
+  }
+  return Span { lo: lo, hi: hi };
+}
+
+pub fn byte_boundary(s: str, i: i64) -> bool
+  requires 0 <= i && i <= len(s)
+  ensures result == is_char_boundary(s, i)
+{
+  if i == len(s) { return true; }
+  return (s[i] & 192) != 128;
+}
+
+pub fn trim_span_bytes(s: str) -> Span
+  ensures 0 <= result.lo && result.lo <= result.hi && result.hi <= len(s)
+  ensures is_char_boundary(s, result.lo) && is_char_boundary(s, result.hi)
+{
+  let n: i64 = len(s);
+  let mut i: i64 = 0;
+  let mut lo: i64 = n;
+  while i < n
+    invariant 0 <= i && i <= n && is_char_boundary(s, i)
+    invariant 0 <= lo && lo <= n && is_char_boundary(s, lo)
+    decreases n - i
+  {
+    if space_len(s, i) == 0 { lo = i; break; }
+    let mut j: i64 = i + 1;
+    while j < n && !byte_boundary(s, j)
+      invariant i < j && j <= n
+      decreases n - j
+    { j = j + 1; }
+    i = j;
+  }
+  let mut k: i64 = n;
+  let mut hi: i64 = n;
+  while k > lo
+    invariant lo <= k && k <= n && is_char_boundary(s, k)
+    invariant lo <= hi && hi <= n && is_char_boundary(s, hi)
+    decreases k
+  {
+    let mut j: i64 = k - 1;
+    while j > lo && !byte_boundary(s, j)
+      invariant lo <= j && j < k
+      decreases j
+    { j = j - 1; }
+    if space_len(s, j) == k - j { k = j; hi = j; } else { hi = k; k = lo; }
+  }
+  return Span { lo: lo, hi: hi };
+}
+
+// ECMAScript String.prototype.trim.
+pub fn trim(s: str) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  let b: Span = trim_span(s);
+  return subview(s, b.lo, b.hi);
+}
+
+// Byte equality of two strings.
+pub fn same(a: str, b: str) -> bool
+  ensures result ==> len(a) == len(b)
+{
+  if len(a) != len(b) { return false; }
+  let mut i: i64 = 0;
+  while i < len(a)
+    invariant 0 <= i && i <= len(a) && len(a) == len(b)
+    decreases len(a) - i
+  {
+    let x: i64 = a[i];
+    let y: i64 = b[i];
+    if x != y { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// lit occurs in s at byte position at.
+fn eq_at(s: str, at: i64, lit: str) -> bool
+  requires 0 <= at && at <= len(s) && len(lit) <= len(s) - at
+{
+  let mut k: i64 = 0;
+  while k < len(lit)
+    invariant 0 <= k && k <= len(lit)
+    decreases len(lit) - k
+  {
+    let x: i64 = s[at + k];
+    let y: i64 = lit[k];
+    if x != y { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// one_line: text.replace(/\s+/g, ' ').trim().slice(0, max) counted in UTF-16 units. One scalar walk as the
+// hand Rust: whitespace sets a pending separator, one space is written before the next non-whitespace scalar
+// when something is already written. A cut inside a surrogate pair omits the whole scalar (a Pruv str cannot
+// hold a lone surrogate); a pending separator space is kept when it fits, as slice would keep it.
+pub fn one_line(s: str, max: i64) -> str ! alloc
+  requires len(s) <= 100_000_000_000
+  requires 0 <= max && max <= 100_000_000_000
+  ensures len(result) <= len(s)
+{
+  let mut out: String = string_new();
+  let mut pending: bool = false;
+  let mut u: i64 = 0;
+  for c in s.chars()
+    invariant len(out) <= index(c) && (!pending || len(out) + 1 <= index(c))
+    invariant 0 <= u && u <= max
+  {
+    if is_es_ws(c) { pending = true; continue; }
+    if pending && len(out) > 0 {
+      if u + 1 > max { break; }
+      out = string_push_char(move out, ' ');
+      u = u + 1;
+    }
+    pending = false;
+    let mut w: i64 = 1;
+    if i64(c) >= 65536 { w = 2; }
+    if u + w > max { break; }
+    out = string_push_char(move out, c);
+    u = u + w;
+  }
+  return string_to_str(out);
+}
+
+fn is_es_ws(c: char) -> bool
+{
+  let v: i64 = i64(c);
+  return (9 <= v && v <= 13) || v == 32 || v == 160 || v == 5760 || (8192 <= v && v <= 8202) || v == 8232
+    || v == 8233 || v == 8239 || v == 8287 || v == 12288 || v == 65279;
+}
+
+// Longest UTF-8 boundary prefix within the byte budget (genuine U+FFFD is kept).
+pub fn clip_bytes(s: str, max: i64) -> ref str from(s)
+  requires 0 <= max && max <= 100_000_000
+  requires len(s) <= 100_000_000
+  ensures len(result) <= max
+  ensures len(result) <= len(s)
+  ensures is_char_boundary(s, len(result))
+  ensures forall t in 0..len(result): result[t] == s[t]
+  ensures len(result) == len(s) || (forall t in len(result)+1..max+1: !is_char_boundary(s, t))
+  ensures len(s) <= max ==> len(result) == len(s)
+  ensures len(result) + 3 >= max || len(result) + 3 >= len(s)
+{
+  return subview(s, 0, floor_char_boundary(s, max));
+}
+
+// engine_line: trimmed text is one of the two interrupt lines, or (only for a task-notification
+// origin) starts with <task-notification> and ends with </task-notification>, non-overlapping.
+pub fn engine_line(text: str, task_origin: bool) -> bool
+{
+  let b: Span = trim_span(text);
+  let m: i64 = b.hi - b.lo;
+  // Literals go straight to eq_at as &'static str (R-6g9-3: a borrowed-only `let x: str = "..."` local would be one too).
+  if m == 29 && eq_at(text, b.lo, "[Request interrupted by user]") { return true; }
+  if m == 42 && eq_at(text, b.lo, "[Request interrupted by user for tool use]") { return true; }
+  if task_origin && m >= 39 {
+    if eq_at(text, b.lo, "<task-notification>") && eq_at(text, b.hi - 20, "</task-notification>") { return true; }
+  }
+  return false;
+}
+
+// ---- dropped_user: byte scanner for the four raw-prefix regexes ----
+// The prefix is read as replacement-decoded UTF-8: whitespace is recognised as UTF-8 sequences, every
+// invalid byte counts as non-whitespace and is not a brace.
+
+fn ws_at(head: [u8], p: i64) -> i64
+  requires 0 <= p && p <= len(head)
+  ensures 0 <= result && result <= 3
+  ensures result <= len(head) - p
+{
+  if p >= len(head) { return 0; }
+  let b: i64 = head[p];
+  if (9 <= b && b <= 13) || b == 32 { return 1; }
+  if b == 194 {
+    if p + 1 < len(head) && head[p + 1] == 160 { return 2; }
+    return 0;
+  }
+  if b != 225 && b != 226 && b != 227 && b != 239 { return 0; }
+  if len(head) - p < 3 { return 0; }
+  let c: i64 = head[p + 1];
+  if b == 225 && c == 154 && head[p + 2] == 128 { return 3; }
+  if b == 226 {
+    let d: i64 = head[p + 2];
+    if c == 128 && ((128 <= d && d <= 138) || d == 168 || d == 169 || d == 175) { return 3; }
+    if c == 129 && d == 159 { return 3; }
+  }
+  if b == 227 && c == 128 && head[p + 2] == 128 { return 3; }
+  if b == 239 && c == 187 && head[p + 2] == 191 { return 3; }
+  return 0;
+}
+
+// Position after the whitespace run starting at p.
+pub fn skip_ws(head: [u8], p: i64) -> i64
+  requires 0 <= p && p <= len(head)
+  ensures p <= result && result <= len(head)
+{
+  let mut q: i64 = p;
+  while q < len(head)
+    invariant p <= q && q <= len(head)
+    decreases len(head) - q
+  {
+    let w: i64 = ws_at(head, q);
+    if w == 0 { return q; }
+    q = q + w;
+  }
+  return q;
+}
+
+// Find the next complete needle, skipping positions with a different first byte.
+fn find(head: [u8], needle: [u8], start: i64) -> Option<i64>
+  requires 0 <= start && start <= len(head) && len(needle) > 0
+  ensures is_some(result) ==> (start <= some_val(result) && some_val(result) + len(needle) <= len(head))
+{
+  let end: i64 = len(head) - len(needle) + 1;
+  let mut p: i64 = start;
+  while p < end
+    invariant start <= p && p <= len(head)
+    decreases len(head) - p
+  {
+    let q: i64 = find_byte(head, needle[0], p, end);
+    if q == end { return None::<i64>; }
+    if eq_range(head, q, needle, 0, len(needle)) { return Some(q); }
+    p = q + 1;
+  }
+  return None::<i64>;
+}
+
+fn key_colon_val(head: [u8], key: [u8], val: [u8]) -> bool
+  requires len(key) > 0
+{
+  let mut start: i64 = 0;
+  while start < len(head)
+    invariant 0 <= start && start <= len(head)
+    decreases len(head) - start
+  {
+    let Some(p) = find(head, key, start) else { return false; };
+    let colon: i64 = skip_ws(head, p + len(key));
+    if colon < len(head) && head[colon] == 58 {
+      let v: i64 = skip_ws(head, colon + 1);
+      if len(val) <= len(head) - v && eq_range(head, v, val, 0, len(val)) { return true; }
+    }
+    start = p + 1;
+  }
+  return false;
+}
+
+pub fn dropped_user(head: [u8]) -> bool ! alloc
+{
+  return key_colon_val(head, "\"type\"", "\"user\"") && key_colon_val(head, "\"provenance\"", "\"real_user\"");
+}

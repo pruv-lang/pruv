@@ -1,0 +1,1 @@
+{"stage":"codegen","code":"unsupported_type","flags":["--backend","llvm","--emit","ll","--rust-bindings","/tmp/pruv_gpkg1_enum_only.rs"]}

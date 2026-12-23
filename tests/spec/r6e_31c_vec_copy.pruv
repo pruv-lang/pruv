@@ -1,0 +1,4 @@
+// spec: R-6e-31c reject
+// copying a borrowing struct with an Option<Vec<i64>> field clones the Vec
+struct S { src: ref [u8], o: Option<Vec<i64>> }
+fn f(s: S) -> S from(s) { return s; }

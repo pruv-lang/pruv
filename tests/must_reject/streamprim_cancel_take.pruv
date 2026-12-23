@@ -1,0 +1,4 @@
+// spec: R-7-9e reject
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+trusted rust fn drop_flag(take flag: Stop) -> () ! fs ensures true = "::std::mem::drop";
+pub fn consume(take flag: Stop) -> () ! fs { drop_flag(move flag); }

@@ -1,0 +1,4 @@
+pred fn skip(units: [u16]) -> bool { return true; }
+fn f(take o: Option<[u16]>) -> bool
+  ensures is_some(o) || skip(some_val(o))
+{ return true; }

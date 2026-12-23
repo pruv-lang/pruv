@@ -1,0 +1,10 @@
+// spec: R-6q-6a accept
+// tuple index places for iter() and iter_mut()
+fn sum(p: ([i64], i64)) -> i64 requires len(p.0) < 10 {
+  let mut n: i64 = 0;
+  for x in p.0.iter() invariant 0 <= index(x) { if x > 0 && x < 100 && n < 1000 && n > 0 - 1000 { n = n + 1; } }
+  return n;
+}
+fn zero(inout p: ([i64], i64)) -> () {
+  for x in p.0.iter_mut() { *x = 0; }
+}

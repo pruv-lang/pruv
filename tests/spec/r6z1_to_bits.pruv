@@ -1,0 +1,13 @@
+// spec: R-6z1-12 accept
+// f64_to_bits is Rust f64::to_bits; a non-NaN value has its IEEE 754 pattern
+fn one_bits() -> u64
+  ensures result == 4607182418800017408
+{
+  return f64_to_bits(1.0);
+}
+
+fn zero_signs() -> bool
+  ensures result
+{
+  return f64_to_bits(0.0) != f64_to_bits(-0.0);
+}

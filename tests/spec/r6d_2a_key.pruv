@@ -1,0 +1,11 @@
+// spec: R-6d-2a reject
+// A sort key reaching a trusted function is sorted with, but two of its calls are not equal in the proof.
+trusted rust fn tick(x: i64) -> i64 ensures true = "::std::convert::identity";
+fn inner(x: i64) -> i64 { return tick(x); }
+fn key(x: i64) -> i64 { return inner(x); }
+fn sort(inout v: Vec<i64>) -> () {
+  v.sort_by_key(key);
+  let a: i64 = key(0);
+  let b: i64 = key(0);
+  assert a == b;
+}

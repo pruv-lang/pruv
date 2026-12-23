@@ -1,0 +1,5 @@
+// syntax: let without a type (let a = 1;)
+fn f() -> i64 {
+  let a = 1;
+  return a;
+}

@@ -1,0 +1,1 @@
+{"backend": "rust", "gen_contains": ["fn span__pruv_body(c: &Cap) -> i64 {", "if c.ok {", "let a: &Val = &c.a;", "span__pruv_body(c)", "width__pruv_body((*a))", "return (*c);", "on_reply__pruv_body(&w)"]}

@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "exit": 0, "alloc_balance": true, "sig_equal": true, "llvm": {"alloc_adopted": 2, "alloc_taken": 1}, "stdout_lines": ["ab!!! 1 true", "53 8 true", "fresh 8", "\"fresh\" 1"]}

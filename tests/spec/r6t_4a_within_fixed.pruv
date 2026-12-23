@@ -1,0 +1,7 @@
+// spec: R-6t-4a reject
+// R-6t-4a: copy_within stays a [T] buffer operation; a fixed place is refused (copy of tests/must_reject/sdlang_4_within_fixed.pruv)
+fn f() -> i64 {
+  let mut a: [u8; 4] = [0; 4];
+  copy_within(inout a, 0, 1, 2);
+  return len(a);
+}

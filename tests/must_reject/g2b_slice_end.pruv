@@ -1,0 +1,5 @@
+// utf8_boundary(verify): substr("é", 0, 1) is in range, but the end 1 is inside é (2 bytes), so the boundary obligation fails
+fn f() -> i64 ! alloc {
+  let t: str = substr("é", 0, 1);
+  return len(t);
+}

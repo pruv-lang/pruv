@@ -1,0 +1,2 @@
+// spec: R-6p-5b reject
+pred fn under(k: usize, n: i64) -> bool { return k + n < 10; }

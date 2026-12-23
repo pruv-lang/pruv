@@ -1,0 +1,6 @@
+// spec: R-6g4-4a reject
+fn f() -> () ! alloc {
+  let mut a: [i64] = alloc(8, 0);
+  arr_reserve(inout a, 16);
+  a = resize(a, 3, 0);
+}

@@ -1,0 +1,2 @@
+// G9: a str struct field is accepted
+struct P { name: str, n: i64 }

@@ -1,0 +1,9 @@
+// Boundary: [bool] argument and return (out pointer, pruv_check_bool at entry, a copy in between)
+fn bools(a: [bool]) -> [bool] ! alloc
+  requires len(a) <= 1_000_000
+  ensures len(result) == len(a)
+{
+  let t: [bool] = copy(a);
+  let c: [bool] = copy(t);
+  return c;
+}

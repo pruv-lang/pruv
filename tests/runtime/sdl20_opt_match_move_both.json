@@ -1,0 +1,8 @@
+{
+  "exit": 0,
+  "flags_matrix": [["--no-verify", "--trust-callers"]],
+  "trust_driver": "sdl18_opt_match_move.rs",
+  "stdout_lines": ["true"],
+  "alloc_balance": true,
+  "llvm_fn_absent": {"both": ["call void @pruv_clone__"]}
+}

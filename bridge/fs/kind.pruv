@@ -1,0 +1,66 @@
+// Windows entry kind from attributes, reparse tag and FSCTL_GET_REPARSE_POINT bytes.
+// Follows libuv lstat: symlinks are links; junctions only when the target is
+// \??\X:\ (not \??\Volume{...}); app execution links only with at least three
+// strings and an X:\ target. Other reparse points (cloud files, dedup, WCI)
+// keep their file or directory kind. Results use the fs wire values.
+// tag -1 means a listed reparse point could not be opened for its tag; it stays a
+// link like libuv scandir, which reports every reparse point as a link.
+
+fn u16_at(d: [u8], i: i64) -> i64
+  requires 0 <= i && i + 1 < len(d)
+  ensures 0 <= result && result < 65536
+{ return d[i] + d[i + 1] * 256; }
+
+fn letter(c: i64) -> bool
+  ensures result == ((65 <= c && c <= 90) || (97 <= c && c <= 122))
+{ return (65 <= c && c <= 90) || (97 <= c && c <= 122); }
+
+// Junction substitute name: \??\ then a drive letter and colon, then the end or \.
+fn drive_junction(d: [u8]) -> bool {
+  if len(d) < 16 { return false; }
+  let off: i64 = 16 + u16_at(d, 8);
+  let size: i64 = u16_at(d, 10) / 2;
+  if size < 6 || off + 2 * size > len(d) { return false; }
+  if u16_at(d, off) != 92 || u16_at(d, off + 2) != 63 || u16_at(d, off + 4) != 63 || u16_at(d, off + 6) != 92 { return false; }
+  if !letter(u16_at(d, off + 8)) || u16_at(d, off + 10) != 58 { return false; }
+  return size == 6 || u16_at(d, off + 12) == 92;
+}
+
+// End of the NUL-terminated UTF-16 string at i, or -1 when the buffer ends first.
+fn wide_end(d: [u8], i: i64) -> i64
+  requires 0 <= i
+  ensures result == -1 || (i <= result && result + 1 < len(d))
+{
+  let mut j: i64 = i;
+  while j < len(d) - 1 invariant i <= j decreases len(d) - j {
+    if u16_at(d, j) == 0 { return j; }
+    j = j + 2;
+  }
+  return -1;
+}
+
+// Third string of the list after the count at byte 8 must start with X:\.
+fn app_target(d: [u8]) -> bool {
+  if len(d) < 12 { return false; }
+  if u16_at(d, 8) + u16_at(d, 10) * 65536 < 3 { return false; }
+  let first: i64 = wide_end(d, 12);
+  if first <= 12 { return false; }
+  let second: i64 = wide_end(d, first + 2);
+  if second <= first + 2 { return false; }
+  let t: i64 = second + 2;
+  if t + 5 >= len(d) { return false; }
+  return letter(u16_at(d, t)) && u16_at(d, t + 2) == 58 && u16_at(d, t + 4) == 92;
+}
+
+pub fn entry_kind(attributes: i64, tag: i64, data: [u8]) -> i64
+  ensures 1 <= result && result <= 3
+{
+  if (attributes & 1024) != 0 {
+    if tag == -1 { return 3; }
+    if tag == 2684354572 { return 3; }
+    if tag == 2684354563 && drive_junction(data) { return 3; }
+    if tag == 2147483675 && app_target(data) { return 3; }
+  }
+  if (attributes & 16) != 0 { return 2; }
+  return 1;
+}

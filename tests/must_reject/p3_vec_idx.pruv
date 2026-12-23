@@ -1,0 +1,2 @@
+// Vec bracket indexing remains contract-only
+fn f(v: Vec<i64>, i: usize) -> i64 requires i64(i) < len(v) { return v[i]; }

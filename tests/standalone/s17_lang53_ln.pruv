@@ -1,0 +1,6 @@
+// expect: run
+pub fn logarithm(x: f64) -> f64 { return f64_ln(x); }
+
+pub fn main() -> () ! io {
+  print(logarithm(2.0) > 0.0);
+}

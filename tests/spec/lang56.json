@@ -1,0 +1,5 @@
+{
+  "gen_contains": ["Option<&Snap>", "Vec<&'a str>", "&[&str]", "push length exceeds 2^40"],
+  "run": {"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["ok"], "alloc_balance": true,
+          "llvm": {"alloc_adopted": 12, "ll_contains": ["@pruv_abi_names__typed("], "ll_absent": ["@pruv_abi_names("]}}
+}

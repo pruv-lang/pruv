@@ -1,0 +1,5 @@
+trusted rust fn read(x: f64) -> f64
+  ensures true = "::std::primitive::f64::abs";
+pub fn checked(x: f64) -> f64
+  ensures result == x
+{ return read(x); }

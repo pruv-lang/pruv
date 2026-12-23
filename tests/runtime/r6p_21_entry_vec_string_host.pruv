@@ -1,0 +1,20 @@
+pub struct Seen { key: String, at_ms: Option<i64> }
+pub struct Tagged { name: String, labels: Vec<String> }
+pub fn count_both(current: Vec<Seen>, keys: Vec<String>) -> i64
+  ensures result == len(current) + len(keys)
+{ return len(current) + len(keys); }
+pub fn count_tagged(rows: Vec<Tagged>, keys: Vec<String>, one: Tagged) -> i64
+  ensures result == len(rows) + len(keys) + len(one.labels)
+{ return len(rows) + len(keys) + len(one.labels); }
+pub fn probe() -> i64 ! alloc {
+    let current: Vec<Seen> = vec_push::<Seen>(vec_new::<Seen>(), Seen { key: string_from("a"), at_ms: Some(3) });
+    let keys: Vec<String> = vec_push::<String>(vec_push::<String>(vec_new::<String>(), string_from("x")), string_from("y"));
+    let a: i64 = count_both(current, keys);
+    let rows: Vec<Tagged> = vec_push::<Tagged>(vec_new::<Tagged>(), Tagged { name: string_from("n"), labels: vec_new::<String>() });
+    let zs: Vec<String> = vec_push::<String>(vec_new::<String>(), string_from("z"));
+    let labels: Vec<String> = vec_push::<String>(vec_new::<String>(), string_from("l"));
+    let one: Tagged = Tagged { name: string_from("m"), labels: move labels };
+    let b: i64 = count_tagged(rows, zs, one);
+    return a;
+}
+pub fn main() -> () { return; }

@@ -1,0 +1,7 @@
+# Samples whose llvm rows expect pruvc exit 1 with codegen/unsupported_type ("the llvm codegen layer").
+# Non-scalar collection elements are not on LLVM yet (Option/Result results of trusted rust fns
+# run on LLVM since R-6z1-7e)
+tests/runtime/g6_v05_option_elems.pruv
+# R-6e-5a: [u16]-keyed maps are Rust only (LLVM has no HashMap yet)
+# Rust catalog helpers for scalar ranges and reverse byte search.
+tests/runtime/text_span.pruv

@@ -1,0 +1,5 @@
+// spec: R-6e-29c reject
+// the payload of an Option<String> in a requires is a string: comparing it with an integer is rejected
+fn f(take o: Option<String>) -> i64 requires is_some(o) && some_val(o) > 1 {
+  match o { Some(s) => { return len(s); } None => { return 0; } }
+}

@@ -1,0 +1,4 @@
+// unsupported_type: Option<str> is not supported (Option takes only i64)
+fn f() -> Option<str> {
+  return None;
+}

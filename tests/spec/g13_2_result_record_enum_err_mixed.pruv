@@ -1,0 +1,30 @@
+// spec: R-6f-16 accept
+pub enum Refusal { Shape, Models }
+pub struct Head { name: String, n: i64 }
+pub fn build_head(code: i64) -> Result<Head, Refusal> ! alloc {
+  if code != 0 { return Err(Refusal::Shape); }
+  return Ok(Head { name: string_new(), n: 1 });
+}
+
+// Native and word results for the same record in one module.
+pub struct LogTail { text: String, dropped: u32 }
+pub fn new_tail(s: str, n: u32) -> LogTail ! alloc {
+  return LogTail { text: string_from(s), dropped: n };
+}
+pub fn old_tail(xs: Vec<i64>) -> LogTail ! alloc {
+  return LogTail { text: string_new(), dropped: 9 };
+}
+pub fn text_width(value: Option<ref str>) -> i64 {
+  match value { Some(s) => { return len(s); } None => { return -1; } }
+}
+
+pub struct Output { text: String, dropped: u32, score: f64 }
+pub fn measured_output(slot: bool) -> Result<Output, Refusal> ! alloc {
+  if slot { return Err(Refusal::Models); }
+  return Ok(Output { text: string_from("ok"), dropped: 7, score: 1.5 });
+}
+
+pub struct LegacyBytes { a: bool, b: bool, data: [u8] }
+pub fn legacy_bytes() -> Result<LegacyBytes, Refusal> {
+  return Err(Refusal::Models);
+}

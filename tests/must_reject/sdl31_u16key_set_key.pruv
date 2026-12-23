@@ -1,0 +1,7 @@
+pub fn probe(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 10
+{
+  let s: HashSet<[u16]> = set_new::<[u16]>();
+  return 0;
+}
+pub fn main() -> () { return; }

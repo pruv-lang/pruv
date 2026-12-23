@@ -1,0 +1,13 @@
+// spec: R-6e-27 accept
+fn f(k: i64) -> bool ! alloc
+  ensures result
+{
+  let mut s: HashSet<i64> = set_new::<i64>();
+  let first: bool = set_insert::<i64>(inout s, k);
+  let again: bool = set_insert::<i64>(inout s, k);
+  assert first && !again && len(s) == 1;
+  let present: bool = set_contains::<i64>(s, k);
+  let removed: bool = set_remove::<i64>(inout s, k);
+  assert len(s) == 0;
+  return present && removed;
+}

@@ -1,0 +1,1 @@
+{"stage": "type", "code": "foreign_owned_type", "line": 3, "col": 25, "message": "field values cannot have the collection type Vec<crate::Tok>: element crate::Tok: field crate::Tok.flags is the view type [bool]"}

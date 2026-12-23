@@ -1,0 +1,58 @@
+{
+  "out_of_domain": [
+    {
+      "case": "Lone UTF-16 surrogates",
+      "reason": "N-API replaces these with U+FFFD before Rust receives UTF-8."
+    },
+    {
+      "case": "Non-English default locales",
+      "reason": "Locale tailoring can differ from the explicit en contract."
+    }
+  ],
+  "accepted": [
+    {
+      "runtime": "node",
+      "version": "26.4.0",
+      "reason": "Node orders Han by radical and stroke where Electron 44.12.1 and ICU4X 2.3.0 use a different Han order, including U+4E16 vs U+4E17. Electron is authoritative.",
+      "bucket": "sweep",
+      "numeric": false,
+      "base": false,
+      "pairs": 4420,
+      "positions": 310335,
+      "fingerprint": "f39ce747c5c35ba0142b99553a30e9a5dfe34bf92fa9ff9007035004947e31ea"
+    },
+    {
+      "runtime": "node",
+      "version": "26.4.0",
+      "reason": "Node orders Han by radical and stroke where Electron 44.12.1 and ICU4X 2.3.0 use a different Han order, including U+4E16 vs U+4E17. Electron is authoritative.",
+      "bucket": "sweep",
+      "numeric": true,
+      "base": false,
+      "pairs": 4420,
+      "positions": 310335,
+      "fingerprint": "f39ce747c5c35ba0142b99553a30e9a5dfe34bf92fa9ff9007035004947e31ea"
+    },
+    {
+      "runtime": "node",
+      "version": "26.4.0",
+      "reason": "Node orders Han by radical and stroke where Electron 44.12.1 and ICU4X 2.3.0 use a different Han order, including U+4E16 vs U+4E17. Electron is authoritative.",
+      "bucket": "sweep",
+      "numeric": false,
+      "base": true,
+      "pairs": 4420,
+      "positions": 310335,
+      "fingerprint": "997a08225c5b819721475d189ba387216646ea601eceafc3195679075595ce7f"
+    },
+    {
+      "runtime": "node",
+      "version": "26.4.0",
+      "reason": "Node orders Han by radical and stroke where Electron 44.12.1 and ICU4X 2.3.0 use a different Han order, including U+4E16 vs U+4E17. Electron is authoritative.",
+      "bucket": "sweep",
+      "numeric": true,
+      "base": true,
+      "pairs": 4420,
+      "positions": 310335,
+      "fingerprint": "997a08225c5b819721475d189ba387216646ea601eceafc3195679075595ce7f"
+    }
+  ]
+}

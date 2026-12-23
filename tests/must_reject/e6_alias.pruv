@@ -1,0 +1,7 @@
+pub struct Row { id: String }
+pub fn bad(inout first: Option<Row>) -> () ! alloc {
+  if let Some(f) = first {
+    if let Some(g) = first { g.id = string_new(); }
+    f.id = string_new();
+  }
+}

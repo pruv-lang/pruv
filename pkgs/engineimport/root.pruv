@@ -1,0 +1,108 @@
+mod json;
+mod jstr;
+mod lex;
+mod parse;
+mod access;
+mod text;
+mod time;
+mod limits;
+mod turns;
+mod claudehead;
+mod tailtext;
+mod data;
+mod bound;
+mod plan;
+mod messages;
+mod window;
+mod exports;
+mod catalog;
+mod policy;
+pub fn bindings(input: [u8], temporary_prefix: str) -> Vec<crate::bound::Binding> ! alloc { return crate::bound::index(input,temporary_prefix); }
+
+pub fn inspect(engine: str, b: [u8], meta: [u8], activity: [u8], live_pid: i64, folder: str, thread: str, path: str, mtime: i64, now: i64, size: i64, lim: crate::Limits) -> crate::catalog::Import ! alloc
+  requires now >= 0
+  requires crate::limits::ok(lim)
+  ensures len(result.list) <= 50
+{
+  return crate::catalog::inspect(engine,b,meta,activity,live_pid,folder,thread,path,mtime,now,size,lim);
+}
+// Incremental Codex read (R-7-9d). Feed pages newest first while codex_more holds.
+pub fn codex_start(head: [u8], folder: str, thread: str, lim: crate::Limits) -> crate::catalog::CodexState ! alloc
+  requires crate::limits::ok(lim)
+  ensures crate::catalog::codex_ok(result)
+{ return crate::catalog::codex_start(head,folder,thread,lim); }
+// Successful thread/read with a string cwd and no listing. Pass untrimmed fields.
+pub fn codex_start_fields(cwd: str, name: str, model: str, folder: str, thread: str, lim: crate::Limits) -> crate::catalog::CodexState ! alloc
+  requires crate::limits::ok(lim)
+  ensures crate::catalog::codex_ok(result)
+{ return crate::catalog::codex_start_fields(cwd,name,model,folder,thread,lim); }
+pub fn codex_more(s: crate::catalog::CodexState) -> bool { return crate::catalog::codex_more(s); }
+pub fn codex_page(take s: crate::catalog::CodexState, page: [u8]) -> crate::catalog::CodexState ! alloc
+  requires crate::catalog::codex_ok(s)
+  ensures crate::catalog::codex_ok(result)
+{ return crate::catalog::codex_page(move s,page); }
+// Reserve an unchanged prompt/reply pair before the remaining fields of a page.
+pub fn codex_borrow_pair(inout s: crate::catalog::CodexState, prompt: i64, reply: i64, start: str, end: str) -> i64 ! alloc
+  requires crate::catalog::codex_ok(s)
+  ensures crate::catalog::codex_ok(s)
+  ensures result >= -2 && result < crate::limits::TURNS_MAX
+{ return crate::exports::borrow_pair(inout s.acc,prompt,reply,start,end); }
+pub fn codex_decoded(inout s: crate::catalog::CodexState, take fields: Vec<crate::exports::Field>, more: bool) -> () ! alloc
+  requires crate::catalog::codex_ok(s)
+  ensures crate::catalog::codex_ok(s)
+{ crate::exports::decoded_page(inout s.acc,move fields,more); }
+pub fn codex_finish(take s: crate::catalog::CodexState) -> crate::catalog::Import ! alloc
+  requires crate::catalog::codex_ok(s)
+  ensures len(result.list) <= 50
+{ return crate::catalog::codex_finish(move s); }
+// The Claude, Grok and Qwen history read, with the given title and model as the starting values. `b` is the
+// buffer `inspect` takes: the `prefix` span of `ranges` followed by its `suffix` span (the whole file when
+// `suffix` is 0). The read covers the last `lim.window` bytes of `b`, skips the partial first line and sets
+// `omitted` when `b` is longer than the window.
+pub fn window_read(b: [u8], engine: str, initial: str, initial_model: str, lim: crate::Limits) -> crate::data::Record ! alloc
+  requires crate::limits::ok(lim)
+{ return crate::window::read(b,engine,string_from(initial),string_from(initial_model),lim); }
+// Listing fields from the first (`tail` false) or last `lim.head` bytes of a Claude, Grok or Qwen file, over
+// the same `ranges` buffer as `window_read`.
+pub fn window_edge(b: [u8], engine: str, tail: bool, lim: crate::Limits) -> crate::window::Edge ! alloc
+  requires crate::limits::ok(lim)
+{ return crate::window::edge(b,engine=="qwen",tail,lim.head); }
+pub fn policies(input: [u8], home: str) -> crate::policy::Policy ! alloc
+  requires len(home) <= 1099511627754
+{ return crate::policy::policy(input,home); }
+pub fn directory(input: [u8], folder: str, now: i64, lim: crate::Limits) -> Vec<crate::catalog::Listing> ! alloc
+  requires now >= 0
+  requires crate::limits::ok(lim)
+{ return crate::catalog::directory(input,folder,now,lim); }
+
+// The limits every entry applies for this request; `rejected` names the first one outside the package range.
+// Entries require accepted limits, so a host that skips this check gets a precondition failure instead.
+pub fn effective_limits(asked: crate::Limits) -> crate::Effective ! alloc { return crate::limits::effective(asked); }
+
+// The eight read limits; see limits.pruv for their meaning and ranges.
+pub struct Limits { window: i64, line: i64, turns: i64, reply: i64, total: i64, head: i64, items: i64, text: i64 }
+
+// applied: the values every entry uses for this request (equal to the request when accepted).
+// rejected: the first limit outside its range ("" when accepted).
+pub struct Effective { applied: Limits, rejected: String }
+
+// Keep exactly the spans inspected by the list and history readers: the first `head` bytes and the last
+// max(`head`, `window`) bytes when there is a gap, else the whole file. The history reader takes the last
+// `window` bytes of the joined buffer and the listing tail the last `head` bytes, so both stay inside the
+// suffix for every accepted pair of limits. OpenCode needs at most one byte above the 32 MiB export threshold.
+pub struct Ranges { prefix: i64, suffix: i64 }
+pub fn ranges(engine: str, size: i64, lim: crate::Limits) -> Ranges
+  requires size >= 0
+  requires crate::limits::ok(lim)
+  ensures result.prefix >= 0 && result.suffix >= 0 && result.prefix+result.suffix <= size
+{
+  let mut tail: i64 = lim.window;
+  if lim.head > tail { tail = lim.head; }
+  if (engine=="claude" || engine=="qwen" || engine=="grok") && size>tail+lim.head {
+    return Ranges { prefix: lim.head, suffix: tail };
+  }
+  if engine=="opencode" && size>33554432 {
+    return Ranges { prefix: 33554433, suffix: 0 };
+  }
+  return Ranges { prefix: size, suffix: 0 };
+}

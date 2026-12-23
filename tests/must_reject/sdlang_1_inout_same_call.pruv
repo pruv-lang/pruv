@@ -1,0 +1,4 @@
+// (R-6d-3b), R-6d-3c: a String place lent next to an inout of an overlapping place is inout_alias
+struct Turn { prompt: String, used: i64 }
+fn h(inout t: Turn, s: str) -> () { t.used = len(s); }
+fn g(inout t: Turn) -> () { h(inout t, t.prompt); }

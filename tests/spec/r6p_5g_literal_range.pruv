@@ -1,0 +1,2 @@
+// spec: R-6p-5g reject
+fn f() -> Option<u8> { return Some(256); }

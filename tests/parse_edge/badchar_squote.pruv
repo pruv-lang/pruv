@@ -1,0 +1,4 @@
+// bad_char: a single quote '; %r in the message gives the form "'" (the choice of quotes changes)
+fn main() -> () ! io {
+  let c: i64 = 'a';
+}

@@ -1,0 +1,1 @@
+{"stage": "type", "code": "call_in_contract", "line": 3, "col": 10, "message": "function F cannot be applied in a contract of H: its own proof reaches this application (a cycle)"}

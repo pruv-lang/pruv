@@ -1,0 +1,161 @@
+pub struct Ocr { confidence: f64, blurry: bool }
+pub enum Loc { Cells(sheet: String, range: String, row1: i64, row2: i64, col1: i64, col2: i64), Page(page: usize), Lines(first: usize, last: usize), Block(first: usize, last: usize), Image }
+pub struct Draft { loc: Loc, text: String, ocr: Option<Ocr> }
+
+pub fn space(c: char) -> bool {
+  return i64(c) == 65279 || (i64(c) != 133 && c.is_whitespace());
+}
+
+pub fn trim_bounds(s: str) -> (usize, usize)
+  ensures 0 <= result.0 && result.0 <= result.1 && result.1 <= len(s)
+  ensures is_char_boundary(s, result.0) && is_char_boundary(s, result.1)
+{
+  // Only these lead and trailing bytes can be ECMAScript whitespace.
+  if len(s)>0 {
+    let a:i64=s[0];
+    let z:i64=s[len(s)-1];
+    if a>32 && a!=194 && a!=225 && a!=226 && a!=227 && a!=239 &&
+       z>32 && (z<128 || (z>138 && z!=159 && z!=160 && z!=168 && z!=169 && z!=175 && z!=191)) {
+      return (0,len(s));
+    }
+  }
+  let mut lo: usize = 0;
+  let mut hi: usize = 0;
+  for (i, c) in s.char_indices()
+    invariant 0 <= lo && lo <= hi && hi <= index(c)
+    invariant is_char_boundary(s, lo) && is_char_boundary(s, hi)
+  {
+    if i>=32768 && i%32768<4 && crate::stopped() { break; }
+    if !space(c) {
+      if hi == 0 { lo = usize(i); }
+      hi = usize(i) + c.len_utf8();
+    }
+  }
+  return (lo, hi);
+}
+
+// The caller has already trimmed the tail. A leading gap is free.
+fn cut(s: str, limit: i64) -> usize
+  requires 2 <= limit && limit <= 10000000 && len(s) > 0
+  ensures result > 0 && result <= len(s) && is_char_boundary(s, result)
+{
+  let mut units: i64 = 0;
+  let mut line: usize = 0;
+  let mut word: usize = 0;
+  for (i, c) in s.char_indices()
+    invariant 0 <= units && units <= limit && units <= 2 * index(c)
+    invariant 0 <= line && line <= index(c) && is_char_boundary(s, line)
+    invariant 0 <= word && word <= index(c) && is_char_boundary(s, word)
+  {
+    if units == 0 && space(c) { continue; }
+    if units * 2 >= limit {
+      if c == '\n' { line = usize(i); }
+      if c == ' ' { word = usize(i); }
+    }
+    units = units + i64(c.len_utf16());
+    if units > limit {
+      if line > 0 { return line; }
+      if word > 0 { return word; }
+      return usize(i);
+    }
+  }
+  return len(s);
+}
+
+fn trimmed(s: str) -> String ! alloc {
+  let bounds: (usize, usize) = trim_bounds(s);
+  return string_from(subview(s, bounds.0, bounds.1));
+}
+
+pub fn split_text(s: str, limit: i64) -> Vec<String> ! alloc
+  requires 2 <= limit && limit <= 10000000
+  ensures len(result) <= len(s)
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let bounds: (usize, usize) = trim_bounds(s);
+  let mut lo: usize = bounds.0;
+  let hi: usize = bounds.1;
+  while lo < hi
+    invariant 0 <= lo && lo <= hi && is_char_boundary(s, lo) && len(out) <= lo
+    decreases hi - lo
+  {
+    if crate::stopped() { break; }
+    let at: usize = lo + cut(subview(s, lo, hi), limit);
+    out = vec_push::<String>(move out, trimmed(subview(s, lo, at)));
+    lo = at;
+  }
+  return move out;
+}
+
+pub fn extend(take drafts: Vec<Draft>, s: str, limit: i64, loc: Loc, ocr: Option<Ocr>) -> Vec<Draft> ! alloc
+  requires 2 <= limit && limit <= 10000000
+{
+  let mut out: Vec<Draft> = move drafts;
+  let bounds: (usize, usize) = trim_bounds(s);
+  let mut lo: usize = bounds.0;
+  let hi: usize = bounds.1;
+  while lo < hi
+    invariant 0 <= lo && lo <= hi && is_char_boundary(s, lo)
+    decreases hi - lo
+  {
+    if crate::stopped() { break; }
+    let at: usize = lo + cut(subview(s, lo, hi), limit);
+    if len(out) < 1099511627776 {
+      out = vec_push::<Draft>(move out, Draft { loc: loc, text: trimmed(subview(s, lo, at)), ocr: ocr });
+    }
+    lo = at;
+  }
+  return move out;
+}
+
+fn location(block: bool, first: usize, last: usize) -> Loc {
+  if block { return Loc::Block(first, last); }
+  return Loc::Lines(first, last);
+}
+
+pub struct Group { out: Vec<Draft>, joined: String, size: i64, first: usize, last: usize }
+
+pub fn empty() -> Group ! alloc
+  ensures result.size == 0 && len(result.joined) == 0 {
+  return Group { out: vec_new::<Draft>(), joined: string_new(), size: 0, first: 0, last: 0 };
+}
+
+pub fn flush(inout g: Group, block: bool) -> () ! alloc
+  requires 0 <= g.size && len(g.joined) <= 4 * g.size ensures g.size == 0 && len(g.joined) == 0 {
+  if g.size > 0 {
+    let bounds:(usize,usize)=trim_bounds(g.joined);
+    let mut t:String=string_new();
+    if bounds.0==0 && bounds.1==len(g.joined) {
+      t=replace(inout g.joined,string_new());
+    } else {
+      let body:ref str=g.joined;
+      t=string_from(subview(body,bounds.0,bounds.1));
+    }
+    if len(t) > 0 && len(g.out) < 1099511627776 {
+      let draft: Draft = Draft { loc: location(block, g.first, g.last), text: move t, ocr: None }; g.out = vec_push::<Draft>(move g.out, move draft);
+    }
+    g.joined = string_truncate(move g.joined, 0);
+    g.size = 0;
+  }
+}
+
+pub fn add(inout g: Group, block: bool, n: usize, s: str, units:i64, limit: i64) -> () ! alloc
+  requires 2 <= limit && limit <= 10000000 && 0 <= g.size && g.size <= limit + 1 && len(g.joined) <= 4 * g.size
+  ensures 0 <= g.size && g.size <= limit + 1 && len(g.joined) <= 4 * g.size
+{
+  if units<0 || units>1099511627776 || len(s)>4*units { return; }
+  if units > limit {
+    flush(inout g, block);
+    g.out = extend(move g.out, s, limit, location(block, n, n), None);
+    return;
+  }
+  if g.size > 0 && g.size + units + 1 > limit { flush(inout g, block); }
+  if g.size == 0 {
+    g.first = n;
+    if limit <= 8192 && len(s)>0 { g.joined = string_with_capacity(limit+len(s)); }
+  }
+  else { g.joined = string_push_char(move g.joined, '\n'); }
+  g.joined = string_push_str(move g.joined, s);
+  g.size = g.size + units + 1;
+  g.last = n;
+}

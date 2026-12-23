@@ -1,0 +1,14 @@
+trusted rust fn bits(x: f64) -> u64
+  ensures true = "::std::primitive::f64::to_bits";
+trusted rust fn decode(x: u64) -> f64
+  ensures true = "::std::primitive::f64::from_bits";
+pub fn encode(x: f64) -> u64 { return bits(x); }
+pub fn restore(x: u64) -> f64 { return decode(x); }
+trusted rust fn pair(t: (f64, bool), b: [u8]) -> (bool, f64)
+  ensures result.1 == t.0 || (f64_is_nan(result.1) && f64_is_nan(t.0))
+  = "::sdl36_foreign::pair";
+pub fn use_pair(x: f64, b: [u8]) -> f64 {
+  let t: (bool, f64) = pair((x, true), b);
+  if t.0 { return t.1; }
+  return 1.0;
+}

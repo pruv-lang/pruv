@@ -1,0 +1,25 @@
+// G3 runtime: Option of a user struct. `f` takes an `Option<Point>` parameter,
+// which is an admissible nominal payload.
+struct Point {
+  x: i64,
+  y: i64,
+}
+
+fn f(o: Option<Point>) -> i64 {
+  return 0;
+}
+
+fn px(o: Option<Point>) -> i64 {
+  match o {
+    Some(p) => { return p.x; }
+    None => { return -1; }
+  }
+}
+
+fn origin() -> Option<Point> {
+  return Some::<Point>(Point { x: 0, y: 0 });
+}
+
+fn nowhere() -> Option<Point> {
+  return None::<Point>;
+}

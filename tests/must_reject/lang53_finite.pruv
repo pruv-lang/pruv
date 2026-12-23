@@ -1,0 +1,2 @@
+fn bounded(x: f64) -> f64 requires f64_is_finite(x) && 0.0 <= x requires x <= 1000.0 { return x; }
+fn bad() -> f64 { return bounded(1001.0); }

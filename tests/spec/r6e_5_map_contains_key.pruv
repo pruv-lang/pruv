@@ -1,0 +1,5 @@
+// spec: R-6e-5 reject
+// A String-keyed map_contains takes a text key; an i64 key is a type error.
+fn bad(m: HashMap<String, i64>) -> bool { return map_contains::<String, i64>(m, 3); }
+
+pub fn run() -> i64 { return 0; }

@@ -1,0 +1,8 @@
+// spec: R-5-1 reject
+// The source may be the destination itself (memmove semantics), but an index argument that reads the destination
+// still aliases it, so the inout_alias rule rejects it.
+pub fn f(inout a: [u8]) -> ()
+  requires 6 <= len(a)
+{
+  copy_range(inout a, 0, a, len(a) - 2, 2);
+}

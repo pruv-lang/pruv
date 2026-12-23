@@ -1,0 +1,8 @@
+// Boundary: array return (out pointer, no sret)
+fn arr(a: [i64]) -> [i64] ! alloc
+  requires len(a) <= 1_000_000
+  ensures len(result) == len(a)
+{
+  let c: [i64] = copy(a);
+  return c;
+}

@@ -1,0 +1,1 @@
+{"gen_contains": ["(if wire { env_check_wire(n) } else { env_check(n) })", "(if w { Ok::<(), Reject>(()) } else { Err::<(), Reject>(Reject::InputTooLarge) })"]}

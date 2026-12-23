@@ -1,0 +1,5 @@
+// A fixed-array literal in requires is proved at the call site
+fn g(i: i64, w: i64) -> i64
+  requires 0 <= i && i < 2 && [w, 7][i] >= 0
+{ return i; }
+fn f() -> i64 { return g(0, -1); }

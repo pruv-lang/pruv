@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["20 4 true false a=héllo,b=xyz", "2 -1 true false false", "6 3 -1 6", "0 -1"], "alloc_balance": true, "alloc_adopted": 29, "ll_contains": ["@pruv_str_map_insert", "@pruv_strs_map_insert"]}

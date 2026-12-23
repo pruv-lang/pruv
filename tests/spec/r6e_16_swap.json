@@ -1,0 +1,1 @@
+{"gen_contains":["let t = p.text.first;","let t = p.first;"],"gen_absent":[".clone()"]}

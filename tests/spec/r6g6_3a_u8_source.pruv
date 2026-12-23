@@ -1,0 +1,6 @@
+// spec: R-6g6-3a reject
+// string_eq over a subview needs a str source; a [u8] subview is not a str range.
+pub fn f(b: [u8]) -> bool
+{
+  return string_eq(subview(b, 0, 0), "");
+}

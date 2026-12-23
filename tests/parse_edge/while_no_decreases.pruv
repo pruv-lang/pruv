@@ -1,0 +1,7 @@
+// syntax: while without a decreases clause (the error is at '{')
+fn f(n: i64) -> () {
+  let mut i: i64 = 0;
+  while i < n invariant i >= 0 {
+    i = i + 1;
+  }
+}

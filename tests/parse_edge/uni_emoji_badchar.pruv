@@ -1,0 +1,4 @@
+// bad_char: an emoji outside a comment (one 4-byte character)
+fn f() -> i64 {
+  return 1 + 😀;
+}

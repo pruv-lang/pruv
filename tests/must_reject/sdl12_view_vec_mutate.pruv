@@ -1,0 +1,9 @@
+// R-6e-31h: the vector stays borrowed while the Some binder of its element field is live
+struct Turn { p: String, at: Option<String> }
+fn f(inout v: Vec<Turn>) -> i64 ! alloc {
+  if let Some(s) = vec_get::<Turn>(v, 0).at {
+    vec_clear::<Turn>(inout v);
+    return len(s);
+  }
+  return 0;
+}

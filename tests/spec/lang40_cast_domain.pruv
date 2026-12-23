@@ -1,0 +1,4 @@
+// spec: R-6z1-4 accept
+pub fn check_domain(x: i64) -> bool requires f64(u64(x)) < 0.0 { return true; }
+pub fn wide_domain(x: u64) -> bool requires f64(x) >= 0.0 { return true; }
+pub fn narrow(x: f64) -> u8 { return u8(x); }

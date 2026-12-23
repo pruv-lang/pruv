@@ -1,0 +1,24 @@
+// R-6q-6: `for c in s.chars()` over a str and a String place, with `index(c)` (bytes visited) in the invariant
+pub fn count_chars(s: str) -> i64 ensures 0 <= result && result <= len(s) {
+  let mut n: i64 = 0;
+  for c in s.chars() invariant 0 <= n && n <= index(c) { n = n + 1; }
+  return n;
+}
+
+pub fn count_a(s: str) -> i64 ensures 0 <= result && result <= len(s) {
+  let mut n: i64 = 0;
+  for ch in s.chars() invariant 0 <= n && n <= index(ch) {
+    if ch != 'a' { continue; }
+    n = n + 1;
+  }
+  return n;
+}
+
+// rebuilds the text one character at a time; the width of each character is at most 4 bytes
+pub fn copy_text(s: str) -> i64 ! alloc requires len(s) <= 1000 {
+  let mut out: String = string_new();
+  for c in s.chars() invariant len(out) <= 4 * index(c) { out = string_push_char(move out, i64(c)); }
+  let mut n: i64 = 0;
+  for c in out.chars() invariant 0 <= n && n <= index(c) { if i64(c) >= 128 { n = n + 1; } }
+  return n;
+}

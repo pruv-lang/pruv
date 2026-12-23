@@ -1,0 +1,5 @@
+// string_character (control character): line 3 has a real DEL (0x7F) byte between a and b of "ab"
+fn f() -> i64 {
+  let s: str = "ab";
+  return 0;
+}

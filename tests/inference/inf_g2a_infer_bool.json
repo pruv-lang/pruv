@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "assert"}, "absent": ["forall k in 0..i: b[k] == (k > 1)"], "note": "A loop over an [i64] and a [bool] together. No candidate (kind 13) reads bool array elements, and the false assert after the loop is still rejected"}

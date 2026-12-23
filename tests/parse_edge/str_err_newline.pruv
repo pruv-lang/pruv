@@ -1,0 +1,6 @@
+// string_character (line break): a real line break in the literal; the position is that line break (a column on the same line)
+fn f() -> i64 {
+  let s: str = "ab
+cd";
+  return 0;
+}

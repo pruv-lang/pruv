@@ -1,0 +1,6 @@
+{
+  "run": {
+    "backends": ["rust", "llvm"], "exit": 0,
+    "ll_contains": ["shl i8 ", "ashr i8 ", "lshr i16 ", "shl i32 "]
+  }
+}

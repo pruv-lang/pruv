@@ -1,0 +1,8 @@
+// R-6e-32: under --no-verify the vec_drain range is checked at run time and a range past the end stops
+pub fn run(x: i64) -> i64 ! alloc {
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, 1);
+  v = vec_push::<i64>(move v, 2);
+  vec_drain::<i64>(inout v, 0, x);
+  return len(v);
+}

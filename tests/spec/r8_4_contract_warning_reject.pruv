@@ -1,0 +1,8 @@
+// spec: R-8-4 reject
+// A warning never changes the verdict: a function with an always-true requires and a false ensures is rejected.
+fn count(n: u64) -> u64
+  requires true
+  ensures result == n + 1
+{
+  return n;
+}

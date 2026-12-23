@@ -1,0 +1,11 @@
+{
+  "gen_contains": [
+    "let names: [&'static str; 0] = [];"
+  ],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["0 0"]
+  }
+}

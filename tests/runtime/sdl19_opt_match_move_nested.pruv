@@ -1,0 +1,25 @@
+// R-6e-31k: on the taken branch, kept takes the Some payload. On the other branch, o still owns it.
+struct P { s: String }
+
+pub fn nested(c: bool) -> bool ! alloc {
+  let mut o: Option<P> = Some::<P>(P { s: string_from("first") });
+  let mut kept: P = P { s: string_from("initial") };
+  match o {
+    Some(q) => { if c { kept = q; } }
+    None => {}
+  }
+  o = Some::<P>(P { s: string_from("second") });
+  match o {
+    Some(q) => {
+      if c { return string_eq(kept.s, "first") && string_eq(q.s, "second"); }
+      return string_eq(kept.s, "initial") && string_eq(q.s, "second");
+    }
+    None => { return false; }
+  }
+}
+
+pub fn run() -> bool ! alloc {
+  let moved: bool = nested(true);
+  let retained: bool = nested(false);
+  return moved && retained;
+}

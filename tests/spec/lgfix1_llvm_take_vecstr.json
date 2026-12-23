@@ -1,0 +1,14 @@
+{
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "alloc_balance": true,
+    "stdout_lines": [
+      "3 2 13"
+    ],
+    "alloc_adopted": 2
+  }
+}

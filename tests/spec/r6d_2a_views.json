@@ -1,0 +1,10 @@
+{
+  "flags": ["--proven-entries"],
+  "gen_contains": ["get_unchecked", "s.push('x');", "pub fn pruv_bind_first"],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "stdout_lines": ["5"],
+    "llvm_fn_absent": {"first": ["@pruv_panic_vec_get_v1", "1099511627772"]}
+  }
+}

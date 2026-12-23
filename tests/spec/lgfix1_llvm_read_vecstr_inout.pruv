@@ -1,0 +1,16 @@
+// spec: R-6f-20 accept
+pub fn tally(words: Vec<String>, inout counts: [i64]) -> ()
+  requires len(counts) == len(words)
+  ensures len(counts) == len(old(counts))
+{
+  let n: i64 = len(counts);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(counts) == n && len(words) == n
+    decreases n - i
+  {
+    counts[i] = len(vec_get::<String>(words, i));
+    i = i + 1;
+  }
+  return;
+}

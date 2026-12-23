@@ -1,0 +1,32 @@
+// spec: R-6r-4c accept
+fn refresh_deadline(take l: Loop, ms: i64, slot: i64) -> Loop ! async
+  requires 0 <= ms && ms <= 86400000
+  requires 0 <= slot && slot < ev_cap(l)
+{
+  let before: i64 = ev_now_ms(l);
+  let ok: bool = ev_ok(l);
+  let error: i64 = ev_error(l);
+  let cap: i64 = ev_cap(l);
+  let count: i64 = ev_count(l);
+  let last: i64 = ev_last(l);
+  let event_slot: i64 = ev_event_slot(l);
+  let event_kind: i64 = ev_event_kind(l);
+  let kind: i64 = ev_kind(l, slot);
+  let eof: bool = ev_eof(l, slot);
+  let write_open: bool = ev_write_open(l, slot);
+  let size: i64 = ev_size(l);
+  let exit_code: i64 = ev_exit(l);
+  let l2: Loop = ev_refresh(move l);
+  let now: i64 = ev_now_ms(l2);
+  let deadline: i64 = now + ms;
+  assert now >= before && 0 <= now && now <= 4611686018427387904;
+  assert deadline >= before;
+  assert ev_ok(l2) == ok && ev_error(l2) == error;
+  assert ev_cap(l2) == cap && ev_count(l2) == count && ev_last(l2) == last;
+  assert ev_event_slot(l2) == event_slot && ev_event_kind(l2) == event_kind;
+  assert ev_kind(l2, slot) == kind && ev_eof(l2, slot) == eof && ev_write_open(l2, slot) == write_open;
+  assert ev_size(l2) == size && ev_exit(l2) == exit_code;
+  return move l2;
+}
+
+pub fn main() -> () { return; }

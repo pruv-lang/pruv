@@ -1,0 +1,6 @@
+// spec: R-6g9-23 reject
+fn first(inout v: Vec<String>) -> ref str from(v)
+  requires len(v) > 0
+{
+  return vec_get::<String>(v, 0);
+}

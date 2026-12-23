@@ -1,0 +1,5 @@
+enum Packet { Data(tape: [i64]), Empty }
+pred fn ignored(tape: [i64]) -> bool { return true; }
+fn packet(p: Packet, q: Packet) -> bool
+  ensures is_variant(q, Packet::Data) ==> ignored(variant_field(p, Packet::Data, tape))
+{ return true; }

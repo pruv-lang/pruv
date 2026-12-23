@@ -1,0 +1,122 @@
+pub struct Item { name: String, text: String, skip: bool }
+pub fn choose(items: Vec<Item>) -> String ! alloc {
+  let mut picked: i64 = 0;
+  for i in 0..len(items) {
+    if string_eq(vec_get::<Item>(items, i).name, "wanted") { picked = i; break; }
+  }
+  if picked < 0 || picked >= len(items) { return string_new(); }
+  let item: ref Item = vec_get::<Item>(items, picked);
+  if item.skip { return string_new(); }
+  let text: ref str = item.text;
+  return string_from(text);
+}
+pub fn item_count(items: Vec<Item>) -> i64 { return len(items); }
+pub fn keep_items(take items: Vec<Item>) -> Vec<Item> ! alloc { return move items; }
+pub fn queued_count(items: Vec<Item>) -> i64 { return len(items); }
+pub fn read_column(values: Vec<f64>) -> f64 {
+  if len(values) == 0 { return 0.0; }
+  return vec_get::<f64>(values, 0);
+}
+pub fn sample(a: [f64], b: [i64]) -> i64 {
+  if len(a) != len(b) || len(b) == 0 { return -1; }
+  return b[0];
+}
+pub fn widths(a: Vec<u32>, b: Vec<i32>, c: Vec<u64>, d: Vec<usize>) -> u32 {
+  if len(a) == 0 { return u32(0); }
+  return vec_get::<u32>(a, 0);
+}
+pub fn queued(values: [f64]) -> f64 {
+  if len(values) == 0 { return 0.0; }
+  return values[0];
+}
+pub fn write_first(inout b: [u8], nums: [f64]) -> () {
+  if len(b) > 0 { b[0] = 1; }
+}
+// A sync inout column writes into the caller's Float64Array in place.
+pub fn fill_column(inout out: [f64], from: [f64]) -> i64 {
+  let mut n: i64 = 0;
+  for i in 0..len(from) {
+    if i >= len(out) { break; }
+    out[i] = from[i] * 2.0;
+    n = i + 1;
+  }
+  return n;
+}
+pub fn echo(text: str) -> String ! alloc { return string_from(text); }
+// An optional owned record transfers its floating-point column intact.
+pub struct ColumnBatch { values: Vec<f64> }
+pub fn batch(take values: Vec<f64>, keep: bool) -> Option<ColumnBatch> ! alloc {
+  if keep { return Some::<ColumnBatch>(ColumnBatch { values: move values }); }
+  return None::<ColumnBatch>;
+}
+fn matches_text(s: String) -> bool { return string_eq(s, "ok"); }
+pub fn compare_text(items: Vec<Item>) -> bool {
+  if len(items) == 0 { return false; }
+  let item: ref Item = vec_get::<Item>(items, 0);
+  return str_cmp(item.text, "ok") == 0;
+}
+pub fn repeat_name(items: Vec<Item>) -> String ! alloc {
+  if len(items) == 0 { return string_new(); }
+  let item: ref Item = vec_get::<Item>(items, 0);
+  let name: ref str = item.name;
+  if string_eq(item.name, name) { return string_from(name); }
+  return string_new();
+}
+pub fn repeat_read(items: Vec<Item>) -> bool ! alloc {
+  if len(items) == 0 { return false; }
+  let item: ref Item = vec_get::<Item>(items, 0);
+  return string_eq(item.text, "ok") && matches_text(item.text) && string_eq(string_to_str(item.text), "ok");
+}
+pub fn checked_count(items: Vec<Item>) -> i64 requires len(items) > 0 { return len(items); }
+pub fn called_count(items: Vec<Item>) -> i64 { return len(items); }
+pub fn forward_count(items: Vec<Item>) -> i64 { return called_count(items); }
+pub fn write_snapshot(inout b: [u8], take nums: Vec<f64>) -> f64 ! alloc {
+  if len(b) > 0 { b[0] = 1; }
+  if len(nums) > 0 { return vec_get::<f64>(nums, 0); }
+  return -1.0;
+}
+fn item_flag(item: Item) -> bool { return item.skip; }
+pub fn whole_row(items: Vec<Item>) -> bool {
+  if len(items) == 0 { return false; }
+  let item: ref Item = vec_get::<Item>(items, 0);
+  return item_flag(item);
+}
+// R-7-9k: a read-only [u16] of a synchronous entry also takes a JS string.
+// Feed16 digests code units pushed in pieces; units_digest is the one-shot form.
+pub struct Feed16 { units: i64, lines: i64, hash: i64 }
+pub pred fn feed_ok(f: Feed16) -> bool {
+  return 0 <= f.lines && f.lines <= f.units && f.units <= 1099511627776 && 0 <= f.hash && f.hash < 1000000007;
+}
+pub fn feed_begin() -> Feed16 ensures feed_ok(result) { return Feed16 { units: 0, lines: 0, hash: 0 }; }
+pub fn feed_push(inout f: Feed16, units: [u16]) -> bool requires feed_ok(f) ensures feed_ok(f) {
+  if len(units) > 1099511627776 - f.units { return false; }
+  let mut i: i64 = 0;
+  while i < len(units)
+    invariant 0 <= i && i <= len(units) && 0 <= f.lines && f.lines <= f.units && f.units + len(units) - i <= 1099511627776
+      && 0 <= f.hash && f.hash < 1000000007
+    decreases len(units) - i {
+    let u: i64 = i64(units[i]);
+    if u == 10 { f.lines = f.lines + 1; }
+    f.hash = (f.hash * 65537 + u) % 1000000007;
+    f.units = f.units + 1;
+    i = i + 1;
+  }
+  return true;
+}
+pub fn feed_finish(take f: Feed16) -> i64 { return f.hash; }
+pub fn feed_lines(f: Feed16) -> i64 { return f.lines; }
+pub fn units_digest(units: [u16]) -> i64 {
+  let mut h: i64 = 0;
+  for i in 0..len(units) invariant 0 <= h && h < 1000000007 {
+    h = (h * 65537 + i64(units[i])) % 1000000007;
+  }
+  return h;
+}
+pub fn units_pair(a: [u16], b: [u16]) -> i64 {
+  if len(a) == 0 || len(b) == 0 { return -1; }
+  return i64(a[0]) * 65536 + i64(b[len(b) - 1]);
+}
+pub fn unit_at(units: [u16], i: i64) -> i64 {
+  if i < 0 || i >= len(units) { return -1; }
+  return i64(units[i]);
+}

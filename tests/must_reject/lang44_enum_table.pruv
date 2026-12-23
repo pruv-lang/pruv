@@ -1,0 +1,2 @@
+enum Key { Empty, Number(value: i64) }
+fn wrong() -> i64 { let keys: [Key; 1] = [Key::Empty]; return 0; }

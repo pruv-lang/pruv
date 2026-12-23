@@ -1,0 +1,1 @@
+{"stage": "codegen", "code": "unsupported_type", "line": 2, "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_sdl34_fm_map_field_llvm_bindings.rs"]}

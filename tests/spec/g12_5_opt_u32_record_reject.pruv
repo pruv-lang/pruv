@@ -1,0 +1,8 @@
+// spec: R-6e-33a reject
+// The plain integer record exception does not recurse into child records.
+pub struct Child { n: u32 }
+pub struct AB { ahead: u64, behind: Child }
+pub fn ahead_behind(code: i64) -> Option<AB> {
+  if code != 0 { return None; }
+  return Some(AB { ahead: 1, behind: Child { n: 2 } });
+}

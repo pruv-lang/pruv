@@ -1,0 +1,3 @@
+fn bad(units: [u16]) -> bool {
+  return units.iter().any(|unit: i64| -> i64 { return unit; });
+}

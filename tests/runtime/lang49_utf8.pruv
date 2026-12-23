@@ -1,0 +1,2 @@
+pub enum Entry { Empty, Text(s: String) }
+pub fn count(v: Vec<Entry>) -> i64 { return len(v); }

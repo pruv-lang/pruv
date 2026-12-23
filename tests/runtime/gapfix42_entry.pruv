@@ -1,0 +1,22 @@
+// spec: R-6e-33a R-6p-9 R-6p-23
+pub struct Sample { byte: u8, unit: u16, wide: u32, delta: i32, index: usize }
+pub fn read_sample(x: Option<Sample>) -> Option<Sample> {
+    match x {
+        None => { return None; }
+        Some(s) => { return Some(s); }
+    }
+}
+pub fn sample_result(b: u8, u: u16, w: u32, d: i32, i: usize, valid: bool) -> Result<Sample, i64> {
+    if !valid { return Err(0 - 7); }
+    return Ok(Sample { byte: b, unit: u, wide: w, delta: d, index: i });
+}
+pub fn choose(a: Option<usize>, b: Option<usize>) -> Option<usize> {
+    match a {
+        Some(i) => { return Some(i); }
+        None => { return b; }
+    }
+}
+pub struct Size { width: i64, height: i64 }
+pub struct Span { first: usize, middle: usize, last: usize }
+pub fn frame_size(w: i64, h: i64) -> Size { return Size { width: w, height: h }; }
+pub fn span(a: usize, b: usize, c: usize) -> Span { return Span { first: a, middle: b, last: c }; }

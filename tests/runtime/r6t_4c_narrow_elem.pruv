@@ -1,0 +1,2 @@
+fn put(s: [u8]) -> [u8; 4] requires len(s) >= 4 { let mut d: [u8; 4] = [0; 4]; for i in 0..4 { d[i] = s[i]; } return d; }
+fn sum4(s: [u8]) -> i64 requires len(s) >= 4 { let d: [u8; 4] = put(s); return i64(d[0]) + i64(d[1]) + i64(d[2]) + i64(d[3]); }

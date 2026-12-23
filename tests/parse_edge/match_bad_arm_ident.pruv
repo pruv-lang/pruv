@@ -1,0 +1,7 @@
+// syntax: wrong match arm; Foo(x) is neither Some/None/Ok/Err nor Enum::Variant
+fn f(o: Option<i64>) -> i64 {
+  match o {
+    Foo(x) => { return 1; }
+    None => { return 2; }
+  }
+}

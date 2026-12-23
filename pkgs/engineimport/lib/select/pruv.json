@@ -1,0 +1,1 @@
+{"name":"select","version":"0.1.0","root":"select.pruv","dependencies":{"lex":{"path":"../lex","version":"0.1"}}}

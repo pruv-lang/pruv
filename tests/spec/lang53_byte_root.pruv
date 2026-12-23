@@ -1,0 +1,10 @@
+// spec: R-6g9-22 R-6q-4 reject
+pub fn reject() -> i64 ! alloc {
+  let mut a: [u8] = alloc(3, 0);
+  let mut s: HashSet<ref [u8]> = set_new::<ref [u8]>();
+  for k in a.split_byte(0) invariant len(s) <= index(k) {
+    let fresh: bool = set_insert::<ref [u8]>(inout s, k);
+  }
+  a[0] = 23;
+  return len(s);
+}

@@ -1,0 +1,1 @@
+{"flags": ["--lib", "bench/l3/lib"], "run": {"backends": ["rust", "llvm"], "exit": 0, "flags_matrix": [["--lib", "bench/l3/lib"], ["--lib", "bench/l3/lib", "--no-verify"]], "stdout_lines": ["1"]}}

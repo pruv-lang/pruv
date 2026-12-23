@@ -1,0 +1,12 @@
+{
+  "backend": "rust",
+  "gen_contains": [
+    "-> &'static str",
+    "1u128 << 40",
+    "let v: &str = text(0"
+  ],
+  "flags": [
+    "--rust-extern",
+    "snap=libsnap.rlib"
+  ]
+}

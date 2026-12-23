@@ -1,0 +1,7 @@
+// R-6e-31l: an Option<str> local only views a place
+fn mk(t: str) -> Option<String> ! alloc { return Some(string_from(t)); }
+fn f(t: str) -> i64 ! alloc {
+  let o: Option<str> = mk(t);
+  match o { Some(s) => { return len(s); } None => { return 0; } }
+}
+pub fn main() -> () { return; }

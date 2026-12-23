@@ -1,0 +1,66 @@
+// Owned enum field extraction, sibling drop, and a set alongside ordered entries.
+struct Binding { key: String, session: String }
+struct Index { seen: HashSet<String>, entries: Vec<Binding> }
+enum Action { Write(items: Vec<Binding>), Create(subject: String), Delete }
+struct Waiting { action: Action, label: String }
+
+// Force LLVM to discover host adapters while traversing the native set and map fields.
+trusted rust fn blen(s: str) -> i64
+  ensures result == len(s)
+  = "::lg1_2_host::blen";
+
+struct Tracker { waiting: HashMap<String, Waiting>, tasks: Vec<Binding> }
+
+fn finish(take tracker: Tracker) -> i64 {
+  return len(tracker.waiting);
+}
+
+fn extract(take call: Waiting) -> Action {
+  let action: Action = move call.action;
+  return move action;
+}
+
+fn add(inout out: Index, key: str) -> () ! alloc
+  requires len(out.seen) < 100 && len(out.entries) < 100
+  ensures len(out.seen) <= len(old(out).seen) + 1 && len(out.entries) <= len(old(out).entries) + 1
+{
+  if set_insert::<String>(inout out.seen,key) {
+    out.entries = vec_push::<Binding>(move out.entries, Binding { key: string_from(key), session: string_from("id") });
+  }
+}
+
+fn take_subject(take call: Waiting) -> String ! alloc {
+  let action: Action = extract(move call);
+  match action {
+    Action::Write(items) => { return string_new(); }
+    Action::Create(subject) => { return move subject; }
+    Action::Delete => { return string_new(); }
+  }
+}
+
+fn run() -> () ! alloc, io {
+  let mut out: Index = Index { seen: set_new::<String>(), entries: vec_new::<Binding>() };
+  add(inout out,"a");
+  add(inout out,"a");
+  add(inout out,"b");
+  print(len(out.seen));
+  let entries: Vec<Binding> = move out.entries;
+  let call: Waiting = Waiting { action: Action::Write(move entries), label: string_from("drop") };
+  let action: Action = extract(move call);
+  match action {
+    Action::Write(items) => { print(len(items)); }
+    Action::Create(subject) => { print(len(subject)); }
+    Action::Delete => { print(0); }
+  }
+  let mut tracker: Tracker = Tracker { waiting: map_new::<String, Waiting>(), tasks: vec_new::<Binding>() };
+  let pending: Waiting = Waiting { action: Action::Create(string_from("abc")), label: string_from("label") };
+  tracker.waiting = map_insert::<String, Waiting>(move tracker.waiting,string_from("key"),move pending);
+  match map_take::<String, Waiting>(inout tracker.waiting,"key") {
+    Some(removed) => {
+      let subject: String = take_subject(move removed);
+      print(blen(subject));
+    }
+    None => { print(-1); }
+  }
+  print(finish(move tracker));
+}

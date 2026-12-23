@@ -1,0 +1,13 @@
+// spec: R-6-5 accept
+// The keyword is contextual, and each branch has its own proof-only binding.
+fn f() -> i64 {
+  let ghost: i64 = 4;
+  if ghost > 0 {
+    ghost let snapshot: i64 = ghost;
+    assert snapshot == 4;
+  } else {
+    ghost let snapshot: i64 = 0;
+    assert snapshot == 0;
+  }
+  return ghost;
+}

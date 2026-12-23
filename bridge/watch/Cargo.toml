@@ -1,0 +1,17 @@
+[package]
+name = "pruv_watch"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+fault = []
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "=1.1.6", features = ["fs", "event"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO",
+    "Win32_System_Threading", "Win32_Security",
+] }

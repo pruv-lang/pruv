@@ -1,0 +1,7 @@
+// An internal map field is native, but an inout host record cannot expose the table.
+pub struct State { ids: HashMap<String, i64> }
+
+pub fn f(inout state: State, k: str) -> bool ! alloc {
+  let removed: bool = map_remove::<String, i64>(inout state.ids, k);
+  return removed;
+}

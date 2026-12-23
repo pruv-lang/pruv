@@ -1,0 +1,5 @@
+// An error on the line after a Hangul comment: the column must count characters, not bytes 가나다라마바사
+fn f() -> i64 {
+  let a: i64 = 1; // 줄 끝 한글 주석
+  return a $;
+}

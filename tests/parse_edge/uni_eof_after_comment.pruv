@@ -1,0 +1,2 @@
+// A file that ends in a non-ASCII comment without a final newline: the end-of-file column of unclosed block = characters on the last line + 1
+fn f() -> i64 { // 끝 주석 한글😀

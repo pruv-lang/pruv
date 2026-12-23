@@ -1,0 +1,9 @@
+// A postcondition cannot assume a matched record has an empty vector.
+pub struct Item { label: Option<String> }
+pub struct State { items: Vec<Item>, other: Vec<Item> }
+pub fn projected(s: Option<State>) -> i64
+  ensures result == 0
+{
+  if let Some(data) = s { return len(data.items); }
+  return 0;
+}

@@ -1,0 +1,4 @@
+// G6: Vec<u8> is not a valid type argument yet; scalar u8 itself is a value type
+fn f(v: Vec<u8>) -> i64 {
+  return len(v);
+}

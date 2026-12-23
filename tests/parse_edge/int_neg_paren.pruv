@@ -1,0 +1,6 @@
+// Unary folding: an integer in parentheses folds too; -(5) is IntLit -5, -(-(5)) is IntLit 5
+fn f() -> i64 {
+  let a: i64 = -(5);
+  let b: i64 = -(-(5));
+  return a + b;
+}

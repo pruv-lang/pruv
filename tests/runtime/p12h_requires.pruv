@@ -1,0 +1,4 @@
+trusted rust fn limited(x: u64, y: u64) -> u64
+  requires x < 18446744073709551615
+  ensures true = "::std::cmp::min";
+pub fn probe(x: u64) -> u64 { return limited(x, x); }

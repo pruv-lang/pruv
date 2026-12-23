@@ -1,0 +1,9 @@
+pub struct Row { id: String }
+pub fn bad(inout first: Option<Row>) -> i64 ! alloc {
+  if let Some(f) = first {
+    let y: ref str = f.id;
+    f.id = string_new();
+    return len(y);
+  }
+  return 0;
+}

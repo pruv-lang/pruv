@@ -1,0 +1,1 @@
+{"stage":"codegen","code":"unsupported_type","message":"f64 needs the Rust backend","flags":["--backend","llvm","--emit","ll","--rust-bindings","/tmp/pruv_gpkg1_depth.rs"]}

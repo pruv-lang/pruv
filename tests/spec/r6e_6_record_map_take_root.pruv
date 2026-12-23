@@ -1,0 +1,8 @@
+// spec: R-6e-6 R-6e-16 accept
+// A take struct may own a String-keyed map of owned records (hand Rust `fn consume(s: State)`)
+struct Run { since: i64 }
+struct State { runs: HashMap<String, Run> }
+
+fn consume(take s: State) -> i64 {
+  return len(s.runs);
+}

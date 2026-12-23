@@ -1,0 +1,421 @@
+// The search slot is read synchronously before any subsequent search.
+trusted rust fn re_check(pat: [u16], flags: i64, unicode: bool) -> i64 ensures true = "::pruv_regex::re_check";
+trusted rust fn re_find_utf16(pat: [u16], flags: i64, text: [u16], start: i64, budget: i64) -> i64 ensures true = "::pruv_regex::re_find_utf16";
+trusted rust fn re_find_ucs2(pat: [u16], flags: i64, text: [u16], start: i64, budget: i64) -> i64 ensures true = "::pruv_regex::re_find_ucs2";
+trusted rust fn re_at_utf16(pat: [u16], flags: i64, text: [u16], start: i64, budget: i64) -> i64 ensures true = "::pruv_regex::re_at_utf16";
+trusted rust fn re_at_ucs2(pat: [u16], flags: i64, text: [u16], start: i64, budget: i64) -> i64 ensures true = "::pruv_regex::re_at_ucs2";
+trusted rust fn re_groups(tok: i64) -> i64 ensures true = "::pruv_regex::re_groups";
+trusted rust fn re_span(tok: i64, g: i64, end: bool) -> i64 ensures true = "::pruv_regex::re_span";
+trusted rust fn re_name_unit(tok: i64, g: i64, k: i64) -> i64 ensures true = "::pruv_regex::re_name_unit";
+
+fn bit(c: i64) -> i64
+  ensures 0 <= result && result <= 64
+{
+  if c == 105 { return 1; }
+  if c == 109 { return 2; }
+  if c == 115 { return 4; }
+  if c == 117 { return 8; }
+  if c == 118 { return 16; }
+  if c == 103 { return 32; }
+  if c == 121 { return 64; }
+  return 0;
+}
+
+pub fn parse_flags(flags: [u16]) -> i64
+  ensures -1 <= result && result <= 127
+{
+  let mut f: i64 = 0;
+  let mut j: i64 = 0;
+  while j < len(flags)
+    invariant 0 <= j && j <= len(flags)
+    invariant 0 <= f && f <= 127
+    decreases len(flags) - j
+  {
+    let b: i64 = bit(flags[j]);
+    if b == 0 { return -1; }
+    if f / b % 2 == 1 || f + b > 127 { return -1; }
+    f = f + b;
+    j = j + 1;
+  }
+  if f / 8 % 4 == 3 { return -1; }
+  return f;
+}
+
+fn pair(text: [u16], i: i64) -> bool {
+  return 0 <= i && i < len(text) - 1 && 55296 <= text[i] && text[i] <= 56319 &&
+    56320 <= text[i+1] && text[i+1] <= 57343;
+}
+
+pub fn advance_index(text: [u16], i: i64, unicode: bool) -> i64
+  requires 0 <= i && i <= len(text)
+  ensures i < result && result <= len(text) + 1
+{
+  if unicode && pair(text, i) && i < len(text) { return i + 2; }
+  return i + 1;
+}
+
+pub fn status(code: i64) -> Vec<i64> ! alloc {
+  return vec_push::<i64>(vec_new::<i64>(), code);
+}
+
+fn record(tok: i64, s: i64, e: i64, size: i64, inout rows: Vec<i64>) -> bool ! alloc {
+  let n: i64 = re_groups(tok);
+  if n < 0 || n >= 1099511627776 || len(rows) >= 1099511627776 { return false; }
+  rows = vec_push::<i64>(move rows, n + 1);
+  let mut g: i64 = 0;
+  while g <= n
+    invariant 0 <= g && g <= n + 1 && 0 <= n && n < 1099511627776
+    decreases n + 1 - g
+  {
+    let mut a: i64 = s;
+    let mut b: i64 = e;
+    if g > 0 {
+      a = re_span(tok, g, false);
+      b = re_span(tok, g, true);
+    }
+    if !(a == -1 && b == -1) && !(0 <= a && a <= b && b <= size) { return false; }
+    if len(rows) > 1099511627773 { return false; }
+    rows = vec_push::<i64>(move rows, a);
+    rows = vec_push::<i64>(move rows, b);
+    let pos: i64 = len(rows);
+    rows = vec_push::<i64>(move rows, 0);
+    let mut k: i64 = 0;
+    let mut c: i64 = re_name_unit(tok, g, k);
+    while c >= 0
+      invariant 0 <= k && k <= 1099511627776
+      invariant 0 <= pos && pos < len(rows)
+      decreases 1099511627776 - k
+    {
+      if c > 65535 || len(rows) >= 1099511627776 || k >= 1099511627776 { return false; }
+      rows = vec_push::<i64>(move rows, c);
+      k = k + 1;
+      c = re_name_unit(tok, g, k);
+    }
+    if c != -1 { return false; }
+    let old_count: i64 = replace(inout rows[pos], k);
+    g = g + 1;
+  }
+  return true;
+}
+
+// Normalize only the initial cursor. Subsequent Unicode searches start on a boundary.
+fn initial(text: [u16], start: i64, f: i64) -> i64
+  ensures 0 <= result && result <= len(text) + 1
+{
+  if f < 32 || start <= 0 { return 0; }
+  if start > len(text) { return len(text) + 1; }
+  if f / 8 % 4 != 0 && pair(text, start - 1) { return start - 1; }
+  return start;
+}
+
+fn validate(pat: [u16], f: i64, budget: i64) -> i64
+  ensures result == 0 ==> budget >= 0
+{
+  if f < 0 { return 3; }
+  if budget < 0 { return 5; }
+  if re_check(pat, f, f / 8 % 4 != 0) != 0 { return 3; }
+  return 0;
+}
+
+// A successful step appends one complete record and advances even on empty matches.
+fn step(pat: [u16], f: i64, text: [u16], budget: i64, inout i: i64, inout rows: Vec<i64>) -> i64 ! alloc
+  requires 0 <= i && i <= len(text) && budget >= 0
+  ensures result == 0 ==> old(i) < i && i <= len(text) + 1
+{
+  let unicode: bool = f / 8 % 4 != 0;
+  let mut tok: i64 = 0;
+  if f >= 64 {
+    if unicode { tok = re_at_utf16(pat, f, text, i, budget); }
+    else { tok = re_at_ucs2(pat, f, text, i, budget); }
+  } else if unicode { tok = re_find_utf16(pat, f, text, i, budget); }
+  else { tok = re_find_ucs2(pat, f, text, i, budget); }
+  if tok == -1 { return 1; }
+  if tok == -2 { return 2; }
+  if tok == -3 { return 3; }
+  if tok < 0 { return 5; }
+  let s: i64 = re_span(tok, 0, false);
+  let e: i64 = re_span(tok, 0, true);
+  if s < i || e < s || e > len(text) { return 5; }
+  if f >= 64 && s != i { return 5; }
+  let ok: bool = record(tok, s, e, len(text), inout rows);
+  if !ok { return 5; }
+  if s == e { i = advance_index(text, e, unicode); }
+  else { i = e; }
+  return 0;
+}
+
+pub fn exec(pat: [u16], flags: [u16], text: [u16], start: i64, budget: i64) -> Vec<i64> ! alloc {
+  let f: i64 = parse_flags(flags);
+  let err: i64 = validate(pat, f, budget);
+  if err != 0 { return status(err); }
+  let mut i: i64 = initial(text, start, f);
+  let mut next: i64 = start;
+  if f >= 32 { next = 0; }
+  let mut rows: Vec<i64> = vec_push::<i64>(vec_push::<i64>(vec_new::<i64>(), 0), next);
+  let mut code: i64 = 1;
+  if i <= len(text) { code = step(pat, f, text, budget, inout i, inout rows); }
+  if code == 1 { return vec_push::<i64>(vec_push::<i64>(vec_new::<i64>(), 1), next); }
+  if code != 0 { return status(code); }
+  if len(rows) < 5 { return status(5); }
+  if f >= 32 {
+    let e: i64 = vec_get::<i64>(rows, 4);
+    let prev: i64 = replace(inout rows[1], e);
+  }
+  return move rows;
+}
+
+pub fn all_flags(flags: [u16]) -> i64 {
+  let f: i64 = parse_flags(flags);
+  if f < 0 || f / 32 % 2 == 0 { return -1; }
+  return f;
+}
+
+pub fn replace_start(f: i64, start: i64) -> i64 {
+  if f / 32 % 2 == 1 { return 0; }
+  return start;
+}
+
+// A cancel worker yields after each successful step. A synchronous caller
+// runs the same loop to completion. Only a yield returns zero.
+pub fn scan(pat: [u16], f: i64, text: [u16], budget: i64, once: bool, inout i: i64, inout rows: Vec<i64>) -> i64 ! alloc
+  requires 0 <= i && i <= len(text) + 1 && budget >= 0
+  ensures result == 0 ==> old(i) < i && i <= len(text) + 1
+{
+  while i <= len(text)
+    invariant old(i) <= i && 0 <= i && i <= len(text) + 1 && budget >= 0
+    decreases len(text) + 2 - i
+  {
+    let code: i64 = step(pat, f, text, budget, inout i, inout rows);
+    if code != 0 { return code; }
+    if f / 32 % 2 == 0 { return 1; }
+    if once { return 0; }
+  }
+  return 1;
+}
+
+pub fn begin_scan(pat: [u16], f: i64, text: [u16], start: i64, budget: i64, inout i: i64, inout rows: Vec<i64>) -> i64 ! alloc
+  requires len(rows) == 0
+  ensures result == 0 ==> (budget >= 0 && 0 <= i && i <= len(text) + 1)
+{
+  let err: i64 = validate(pat, f, budget);
+  if err != 0 { return err; }
+  i = initial(text, start, f);
+  rows = vec_push::<i64>(move rows, 0);
+  rows = vec_push::<i64>(move rows, start);
+  return 0;
+}
+
+fn collect(pat: [u16], f: i64, text: [u16], start: i64, budget: i64) -> Vec<i64> ! alloc {
+  let mut i: i64 = 0;
+  let mut rows: Vec<i64> = vec_new::<i64>();
+  let err: i64 = begin_scan(pat, f, text, start, budget, inout i, inout rows);
+  if err != 0 { return status(err); }
+  let code: i64 = scan(pat, f, text, budget, false, inout i, inout rows);
+  if code != 1 { return status(code); }
+  return move rows;
+}
+
+pub fn match_all(pat: [u16], flags: [u16], text: [u16], start: i64, budget: i64) -> Vec<i64> ! alloc {
+  let f: i64 = all_flags(flags);
+  return collect(pat, f, text, start, budget);
+}
+
+// Replacement segments use source 0 for the input (including captures), 1 for the template.
+fn segment(inout dst: Vec<i64>, src: i64, a: i64, b: i64) -> bool ! alloc {
+  if a == b { return true; }
+  if len(dst) > 1099511627773 { return false; }
+  dst = vec_push::<i64>(move dst, src);
+  dst = vec_push::<i64>(move dst, a);
+  dst = vec_push::<i64>(move dst, b);
+  return true;
+}
+
+fn after_record(rows: [i64], r: i64, size: i64) -> i64
+  requires 0 <= r && r < len(rows)
+  ensures result == -1 || (r < result && result <= len(rows))
+{
+  let n: i64 = rows[r];
+  if n <= 0 || n > len(rows) { return -1; }
+  let mut p: i64 = r + 1;
+  let mut g: i64 = 0;
+  while g < n
+    invariant 0 <= g && g <= n && n <= len(rows)
+    invariant r < p && p <= len(rows) && r >= 0
+    decreases n - g
+  {
+    if p > len(rows) - 3 { return -1; }
+    let a: i64 = rows[p];
+    let b: i64 = rows[p+1];
+    if !(a == -1 && b == -1) && !(0 <= a && a <= b && b <= size) { return -1; }
+    let k: i64 = rows[p+2];
+    if k < 0 || k > len(rows) - p - 3 { return -1; }
+    p = p + 3 + k;
+    g = g + 1;
+  }
+  return p;
+}
+
+// Replace setup: validate, place the cursor and open the segment list.
+pub fn begin_replace(pat: [u16], f: i64, text: [u16], start: i64, budget: i64, inout i: i64, inout rows: Vec<i64>, inout dst: Vec<i64>) -> i64 ! alloc
+  requires len(rows) == 0 && len(dst) == 0
+  ensures result == 0 ==> (budget >= 0 && 0 <= i && i <= len(text) + 1)
+{
+  let err: i64 = begin_scan(pat, f, text, replace_start(f, start), budget, inout i, inout rows);
+  if err != 0 { return err; }
+  dst = vec_push::<i64>(move dst, 0);
+  return 0;
+}
+
+// One replace step: scan once, substitute the new record into dst, then drop it.
+// 0 continues, 1 means the input is done, anything else is an error status.
+pub fn replace_step(pat: [u16], f: i64, text: [u16], budget: i64, tpl: [u16], inout i: i64, inout pos: i64, inout rows: Vec<i64>, inout dst: Vec<i64>) -> i64 ! alloc
+  requires 0 <= i && i <= len(text) + 1 && budget >= 0 && 0 <= pos && pos <= len(text)
+  ensures 0 <= pos && pos <= len(text)
+  ensures result == 0 ==> old(i) < i && i <= len(text) + 1
+{
+  vec_truncate::<i64>(inout rows, 2);
+  if len(rows) != 2 { return 5; }
+  let code: i64 = scan(pat, f, text, budget, true, inout i, inout rows);
+  if code != 0 && code != 1 { return code; }
+  if len(rows) == 2 { return 1; }
+  let size: i64 = len(text);
+  if len(rows) < 6 { return 5; }
+  let next: i64 = after_record(rows, 2, size);
+  if next != len(rows) { return 5; }
+  let a: i64 = vec_get::<i64>(rows, 3);
+  let b: i64 = vec_get::<i64>(rows, 4);
+  if a < pos || b < a || b > size { return 5; }
+  let prefix: bool = segment(inout dst, 0, pos, a);
+  if !prefix { return 5; }
+  let ok: bool = substitute(rows, 2, tpl, inout dst, size);
+  if !ok { return 5; }
+  pos = b;
+  return code;
+}
+
+// After the last step (0 or 1), push the tail. Otherwise return the error status.
+pub fn replace_finish(code: i64, pos: i64, size: i64, take dst: Vec<i64>) -> Vec<i64> ! alloc {
+  if code != 0 && code != 1 { return status(code); }
+  let mut out: Vec<i64> = move dst;
+  let tail: bool = segment(inout out, 0, pos, size);
+  if !tail { return status(5); }
+  return move out;
+}
+
+pub fn replace_text(pat: [u16], flags: [u16], text: [u16], start: i64, budget: i64, tpl: [u16]) -> Vec<i64> ! alloc {
+  let f: i64 = parse_flags(flags);
+  let mut i: i64 = 0;
+  let mut rows: Vec<i64> = vec_new::<i64>();
+  let mut dst: Vec<i64> = vec_new::<i64>();
+  let err: i64 = begin_replace(pat, f, text, start, budget, inout i, inout rows, inout dst);
+  if err != 0 { return status(err); }
+  let mut pos: i64 = 0;
+  let mut code: i64 = 1;
+  while i <= len(text)
+    invariant 0 <= i && i <= len(text) + 1 && budget >= 0 && 0 <= pos && pos <= len(text)
+    decreases len(text) + 2 - i
+  {
+    code = replace_step(pat, f, text, budget, tpl, inout i, inout pos, inout rows, inout dst);
+    if code != 0 { i = len(text) + 1; }
+  }
+  return replace_finish(code, pos, len(text), move dst);
+}
+
+// -2 means no named captures, -1 an absent capture. Otherwise return its row.
+fn lookup(rows: [i64], r: i64, group: i64, tpl: [u16], lo: i64, hi: i64) -> i64
+  requires 0 <= r && r < len(rows)
+  requires 0 <= lo && lo <= hi && hi <= len(tpl)
+{
+  let mut p: i64 = r + 1;
+  let mut g: i64 = 0;
+  let mut absent: i64 = -2;
+  while g < rows[r] && p <= len(rows) - 3
+    invariant 0 <= r && r < len(rows) && 0 <= p && p <= len(rows)
+    invariant 0 <= g && g <= p
+    invariant 0 <= lo && lo <= hi && hi <= len(tpl)
+    decreases len(rows) - p
+  {
+    if g == group { return p; }
+    let k: i64 = rows[p+2];
+    if k < 0 || k > len(rows) - p - 3 { return -2; }
+    if k > 0 {
+      absent = -1;
+      if group == -1 && k == hi - lo && rows[p] >= 0 {
+        let mut j: i64 = 0;
+        while j < k && rows[p+3+j] == tpl[lo+j]
+          invariant 0 <= j && j <= k
+          invariant 0 <= p && k <= len(rows) - p - 3
+          invariant 0 <= lo && k == hi - lo && hi <= len(tpl)
+          decreases k - j
+        { j = j + 1; }
+        if j == k { return p; }
+      }
+    }
+    p = p + 3 + k;
+    g = g + 1;
+  }
+  return absent;
+}
+
+fn substitute(rows: [i64], r: i64, tpl: [u16], inout dst: Vec<i64>, size: i64) -> bool ! alloc
+  requires 0 <= r && r <= len(rows) - 4
+{
+  let mut j: i64 = 0;
+  let mut literal: i64 = 0;
+  let mut scan_names: bool = true;
+  while j < len(tpl) - 1
+    invariant 0 <= literal && literal <= j && j <= len(tpl)
+    invariant 0 <= r && r <= len(rows) - 4
+    decreases len(tpl) - j
+  {
+    let mut used: i64 = 0;
+    let mut src: i64 = 0;
+    let mut a: i64 = 0;
+    let mut b: i64 = 0;
+    let mut cap: i64 = -2;
+    if tpl[j] == 36 {
+      let c: i64 = tpl[j+1];
+      if c == 36 { used = 2; src = 1; a = j; b = j + 1; }
+      if c == 38 { used = 2; a = rows[r+1]; b = rows[r+2]; }
+      if c == 96 { used = 2; b = rows[r+1]; }
+      if c == 39 { used = 2; a = rows[r+2]; b = size; }
+      if 48 <= c && c <= 57 {
+        let mut n: i64 = c - 48;
+        used = 2;
+        if j + 2 < len(tpl) && 48 <= tpl[j+2] && tpl[j+2] <= 57 {
+          let nn: i64 = n * 10 + tpl[j+2] - 48;
+          if nn > 0 && nn < rows[r] { n = nn; used = 3; }
+        }
+        if n > 0 && n < rows[r] { cap = lookup(rows, r, n, tpl, 0, 0); }
+        else { used = 0; }
+      }
+      if c == 60 && scan_names {
+        let mut h: i64 = j + 2;
+        while h < len(tpl) && tpl[h] != 62
+          invariant 0 <= j && j + 2 <= h && h <= len(tpl)
+          decreases len(tpl) - h
+        { h = h + 1; }
+        if h < len(tpl) {
+          cap = lookup(rows, r, -1, tpl, j+2, h);
+          if cap != -2 { used = h - j + 1; }
+          else { scan_names = false; }
+        } else { scan_names = false; }
+      }
+    }
+    if used > 0 {
+      if used > len(tpl) - j { return false; }
+      if cap >= 0 {
+        if cap > len(rows) - 2 { return false; }
+        a = rows[cap];
+        b = rows[cap+1];
+      }
+      let prefix: bool = segment(inout dst, 1, literal, j);
+      if !prefix { return false; }
+      let part: bool = segment(inout dst, src, a, b);
+      if !part { return false; }
+      j = j + used;
+      literal = j;
+    } else { j = j + 1; }
+  }
+  return segment(inout dst, 1, literal, len(tpl));
+}

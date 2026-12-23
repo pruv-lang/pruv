@@ -1,0 +1,4 @@
+// Now parses as a string literal (print_type comes from the checker)
+fn main() -> () ! io {
+  print("hi");
+}

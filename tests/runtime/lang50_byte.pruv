@@ -1,0 +1,9 @@
+pub fn space(c: u8) -> bool { return c == 32; }
+fn next(c: u8) -> u8 requires c < 255 { return c + 1; }
+pub fn first(s: str) -> bool
+    requires len(s) > 0
+    ensures result == space(s[0])
+{ return space(s[0]); }
+pub fn advance(b: [u8], i: i64) -> u8
+    requires 0 <= i && i < len(b) && b[i] < 255
+{ return next(b[i]); }

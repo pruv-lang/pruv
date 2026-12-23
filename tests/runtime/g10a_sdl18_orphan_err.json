@@ -1,0 +1,22 @@
+{
+  "backends": [
+    "rust",
+    "llvm"
+  ],
+  "flags_matrix": [
+    [
+      "--no-verify"
+    ],
+    [
+      "--no-verify",
+      "--foreign-checks",
+      "all"
+    ]
+  ],
+  "exit": 0,
+  "g6_drop_balance": true,
+  "proc_hook": "read2",
+  "stdout_lines": [
+    "result -80000"
+  ]
+}

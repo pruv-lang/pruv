@@ -1,0 +1,10 @@
+// spec: R-6q-7 reject
+struct Turn { name: String }
+struct State { rows: Vec<Turn>, seen: bool }
+fn measure(inout state: State) -> i64 ! alloc {
+  for row in state.rows.iter() {
+    state.rows = vec_new::<Turn>();
+    return len(row.name);
+  }
+  return 0;
+}

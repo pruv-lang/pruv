@@ -1,0 +1,5 @@
+// call_in_contract: a user function with a mutable local cannot be expanded in a contract (a requires alone
+// expands, R-6-2e; a struct parameter keeps it out of the R-6-2h ensures symbols)
+struct W { x: i64 }
+fn g(w: W) -> i64 requires w.x > 0 { let mut y: i64 = w.x; y = y + 0; return y; }
+fn f(w: W) -> i64 requires g(w) > 0 { return w.x; }

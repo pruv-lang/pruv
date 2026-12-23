@@ -1,0 +1,7 @@
+// R-6e-31l: the source is an Option<String> place
+struct Rec { at: Option<[u8]>, n: i64 }
+fn f(r: Rec) -> i64 {
+  let o: Option<ref str> = r.at;
+  match o { Some(s) => { return len(s); } None => { return 0; } }
+}
+pub fn main() -> () { return; }

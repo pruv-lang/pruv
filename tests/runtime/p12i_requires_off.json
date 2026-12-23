@@ -1,0 +1,10 @@
+{
+  "flags_matrix": [
+    [
+      "--foreign-checks",
+      "off"
+    ]
+  ],
+  "exit": 0,
+  "stdout_lines": []
+}

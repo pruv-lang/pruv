@@ -1,0 +1,13 @@
+// spec: R-6d-8n reject
+trusted rust type Stop = "::pruv_fs::Cancel";
+trusted rust struct Entry { name: String, kind: i64 } = "::pruv_fs::Entry";
+trusted rust fn readdir_bounded(path: str, max: i64, time_ms: i64, flag: Stop, inout limited: i64, inout err: i64) -> Vec<Entry> ! fs, alloc ensures true = "::pruv_fs::readdir_bounded";
+
+fn count_bounded(path: str, flag: Stop) -> i64 ! alloc {
+  let mut limited: i64 = 0;
+  let mut err: i64 = 0;
+  let entries: Vec<Entry> = readdir_bounded(path, 64, 200, flag, inout limited, inout err);
+  return len(entries);
+}
+
+pub fn other() -> i64 { return 0; }

@@ -1,0 +1,9 @@
+// R-6e-31l: a wrong length claim about the view is rejected
+struct Rec { at: Option<String>, n: i64 }
+fn f(r: Rec) -> i64
+  ensures result == 0
+{
+  let o: Option<ref str> = r.at;
+  match o { Some(b) => { return len(b); } None => { return 0; } }
+}
+pub fn main() -> () { return; }

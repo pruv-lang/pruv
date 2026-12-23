@@ -1,0 +1,12 @@
+// An inout call may be a call argument (R-6g-1), but a[0] + 1 in bump may overflow
+fn bump(inout a: [i64]) -> i64
+  requires len(a) >= 1
+{
+  a[0] = a[0] + 1;
+  return a[0];
+}
+
+fn demo() -> () ! io, alloc {
+  let mut d: [i64] = alloc(2, 0);
+  print(bump(inout d));
+}

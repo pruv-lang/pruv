@@ -1,0 +1,3 @@
+// syntax: unclosed block (the end of the file is at column 1 of the next line)
+fn f() -> () {
+  let a: i64 = 1;

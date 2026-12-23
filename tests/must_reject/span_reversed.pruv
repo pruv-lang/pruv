@@ -1,0 +1,4 @@
+fn bad(s: str) -> i64 {
+  let (lo, hi): (i64, i64) = str_char_span(s, 2, 1);
+  return hi;
+}

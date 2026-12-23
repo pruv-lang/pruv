@@ -1,0 +1,5 @@
+// syntax: ';' where an expression is expected: expected an expression, found ';'
+fn f() -> i64 {
+  let a: i64 = ;
+  return a;
+}

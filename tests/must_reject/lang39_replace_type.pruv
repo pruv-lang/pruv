@@ -1,0 +1,3 @@
+fn bad_pattern(text: str) -> String ! alloc {
+  return text.replace(true, "x");
+}

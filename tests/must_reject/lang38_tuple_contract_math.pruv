@@ -1,0 +1,1 @@
+fn f(x: u8, i: i64) -> bool requires i == 0 ensures [(x + 1, true)][i].0 <= 255 { return true; }

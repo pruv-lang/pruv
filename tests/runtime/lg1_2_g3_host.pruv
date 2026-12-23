@@ -1,0 +1,24 @@
+trusted rust struct Seed { engine: i64, model: String, turns: Vec<i64>, ok: bool } = "::lg1_2_host::Seed";
+
+trusted rust fn seed_weight(s: Seed) -> i64
+  requires s.engine >= 0 && s.engine < 100 && len(s.model) < 1000 && len(s.turns) == 0
+  ensures s.ok ==> result == s.engine + len(s.model) + 1
+  = "::lg1_2_host::seed_weight";
+
+trusted rust fn seed_store(take s: Seed) -> i64
+  requires len(s.turns) < 1000
+  ensures result >= 0 && result < 1000
+  = "::lg1_2_host::seed_store";
+
+pub fn run(e: i64) -> i64 ! alloc
+  requires 0 <= e && e < 10
+{
+  let mut m: String = string_new();
+  m = string_push_str(move m, "gpt");
+  let t: Vec<i64> = vec_new::<i64>();
+  let s: Seed = Seed { engine: e, model: move m, turns: move t, ok: true };
+  let w: i64 = seed_weight(s);
+  assert w == e + 4;
+  let n: i64 = seed_store(move s);
+  return w * 10 + n;
+}

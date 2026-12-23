@@ -1,0 +1,9 @@
+// spec: R-6p-19 reject
+struct Row { f: str }
+trusted rust fn view(i: i64) -> ref str from(host) ! io ensures true = "::std::view";
+
+fn bad() -> i64 ! io, alloc {
+  let mut r: Row = Row { f: "" };
+  r.f = view(0);
+  return len(r.f);
+}

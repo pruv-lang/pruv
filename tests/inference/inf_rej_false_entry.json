@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "ensures"}, "dropped": ["i <= len(a)"], "note": "The counter starts at 5, so i <= len(a) is false at entry (len(a) can be smaller): the candidate is dropped and result <= len(a) must not be proved"}

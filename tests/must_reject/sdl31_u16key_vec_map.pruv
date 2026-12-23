@@ -1,0 +1,3 @@
+fn f(v: Vec<HashMap<[u16], i64>>) -> i64 { return 0; }
+pub fn probe(n: i64) -> i64 { return 0; }
+pub fn main() -> () { return; }

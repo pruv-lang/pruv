@@ -1,0 +1,6 @@
+fn append_during_iteration(take words: Vec<String>) -> () ! alloc {
+  let mut v: Vec<String> = move words;
+  for word in v.iter() {
+    v = vec_push::<String>(move v, string_from(word));
+  }
+}

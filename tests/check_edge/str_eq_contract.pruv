@@ -1,0 +1,6 @@
+// A precondition can compare two whole str values.
+fn f(a: str, b: str) -> i64
+  requires a != b
+{
+  return 0;
+}

@@ -1,0 +1,3 @@
+fn count(x: char) -> i64 {
+  return trailing_zeros(x);
+}

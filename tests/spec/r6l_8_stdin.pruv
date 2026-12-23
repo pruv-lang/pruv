@@ -1,0 +1,6 @@
+// spec: R-6l-8 reject
+fn write(file: str) -> Result<i64> ! proc, alloc {
+  let mut p: Process = proc_spawn_detached(file, proc_args_new(), "");
+  if proc_ok(p) { p = proc_write_str(move p, "hello"); }
+  return proc_kill(move p);
+}

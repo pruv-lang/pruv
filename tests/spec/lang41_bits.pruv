@@ -1,0 +1,62 @@
+// spec: R-6p-20 accept
+pub fn base32_shift(value: u16) -> u16
+  requires value < 128
+  ensures result == value * 32
+{
+  return value << 5;
+}
+
+pub fn low_byte(value: u16, amount: u16) -> u16
+  requires amount < 16
+  ensures result <= 255
+{
+  return (value >> amount) & 255;
+}
+
+pub fn bits_u8(x: u8, mask: u8, amount: i64) -> u8
+  requires 0 <= amount && amount < 8
+{
+  return ((x << amount) | (x >> amount)) ^ (x & mask);
+}
+
+pub fn bits_u16(x: u16, mask: u16, amount: i64) -> u16
+  requires 0 <= amount && amount < 16
+{
+  return ((x << amount) | (x >> amount)) ^ (x & mask);
+}
+
+pub fn bits_u32(x: u32, mask: u32, amount: i64) -> u32
+  requires 0 <= amount && amount < 32
+{
+  return ((x << amount) | (x >> amount)) ^ (x & mask);
+}
+
+pub fn bits_usize(x: usize, mask: usize, amount: i64) -> usize
+  requires 0 <= amount && amount < 64
+{
+  return ((x << amount) | (x >> amount)) ^ (x & mask);
+}
+
+pub fn bits_i8(x: i8, mask: i8, amount: i64) -> i8
+  requires 0 <= amount && amount < 8
+{
+  return ((x << amount) | (x >> amount)) ^ (x & mask);
+}
+
+pub fn bits_i16(x: i16, mask: i16, amount: i64) -> i16
+  requires 0 <= amount && amount < 16
+{
+  return ((x << amount) | (x >> amount)) ^ (x & mask);
+}
+
+pub fn bits_i32(x: i32, mask: i32, amount: i64) -> i32
+  requires 0 <= amount && amount < 32
+{
+  return ((x << amount) | (x >> amount)) ^ (x & mask);
+}
+
+pub fn bits_isize(x: isize, mask: isize, amount: i64) -> isize
+  requires 0 <= amount && amount < 64
+{
+  return ((x << amount) | (x >> amount)) ^ (x & mask);
+}

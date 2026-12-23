@@ -1,0 +1,39 @@
+// R-6o-8: `reveal F, G in { .. }` is proof-only: the block's statements run as written, the reveal emits nothing,
+// and the facts proved inside the block carry the code after it
+pub opaque pred fn sorted_to(a: [i64], n: i64) -> bool {
+  return 0 <= n && n <= len(a) && (forall k in 1..n: a[k - 1] <= a[k]);
+}
+pub opaque pred fn bounded(a: [i64], n: i64) -> bool {
+  return 0 <= n && n <= len(a) && (forall k in 0..n: 0 <= a[k] && a[k] <= 1000);
+}
+
+fn spread(a: [i64], n: i64) -> i64
+  requires sorted_to(a, n) && bounded(a, n) && n >= 1
+  ensures 0 <= result && result <= 1000
+{
+  let mut d: i64 = 0;
+  reveal sorted_to, bounded in {
+    assert 1 <= n && n <= len(a);
+    assert 0 <= a[0] && a[n - 1] <= 1000;
+    if n > 1 { d = a[n - 1] - a[0]; }
+  }
+  if d < 0 { d = 0; }
+  return d;
+}
+
+pub fn run(x: i64) -> i64 ! alloc
+  requires 0 <= x && x <= 10
+{
+  let mut a: [i64] = alloc(5, 0);
+  let mut i: i64 = 0;
+  while i < 5 invariant 0 <= i && i <= 5 && len(a) == 5 invariant forall k in 0..i: a[k] == x * k decreases 5 - i {
+    a[i] = x * i;
+    i = i + 1;
+  }
+  reveal sorted_to, bounded in {
+    assert forall k in 1..5: a[k - 1] <= a[k];
+    assert sorted_to(a, 5);
+    assert bounded(a, 5);
+  }
+  return spread(a, 5);
+}

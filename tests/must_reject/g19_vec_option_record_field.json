@@ -1,0 +1,1 @@
+{"stage": "type", "code": "foreign_owned_type", "line": 4, "col": 28, "message": "field xs cannot have the collection type Vec<Option<crate::W>>"}

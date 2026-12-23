@@ -1,0 +1,5 @@
+fn f(s: str, i: usize) -> bool
+  requires s[i] == 0
+{
+  return true;
+}

@@ -1,0 +1,1 @@
+{"flags": ["--rust-extern", "pruv_fs=adapter"], "gen_contains": ["use ::std::fs::File as pruv_m_t_1_8_ReadFile", "file: ::std::option::Option<pruv_m_t_1_8_ReadFile>"], "gen_regex_absent": ["derive.*\\n(pub )?struct .*_(Store|Pack)"]}

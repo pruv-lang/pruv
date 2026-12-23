@@ -1,0 +1,12 @@
+// spec: R-6g9-22 reject
+fn touch(inout v: Vec<String>) -> i64 { return len(v); }
+fn run() -> i64 ! alloc
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("ab"));
+  let mut s: HashSet<ref str> = set_new::<ref str>();
+  let a: bool = set_insert::<ref str>(inout s, vec_get::<String>(v, 0));
+  let z: i64 = touch(inout v);
+  return len(s);
+}
+fn main() -> i64 ! alloc { return run(); }

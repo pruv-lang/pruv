@@ -1,0 +1,1 @@
+{"flags":["--rust-extern","pruv_host=adapter"],"gen_contains":["::pruv_host::monotonic_ns(","::pruv_host::random_bytes("]}

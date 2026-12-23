@@ -1,0 +1,90 @@
+// Pointer-sized arithmetic, contracts and tuple patterns with literals beyond 32 bits, trailing_zeros
+// and find_byte. Both backends give the 64-bit answers here; tests/check_codegen_boundaries.py runs the same
+// source as wasm32-unknown-unknown.
+pub struct R { x: isize }
+pub fn min_big(n: usize) -> usize { return min(n, 4294967296); }
+pub fn max_cmp(n: usize) -> bool requires n <= 4294967295 { return max(n + 1, n) == 4294967296; }
+pub fn min_sum(n: usize) -> usize requires n <= 10 { return min(n + 4294967296, 4294967297) - 4294967296; }
+pub fn ceil_big(n: usize) -> usize { return n.div_ceil(4294967296); }
+pub fn product(n: usize) -> bool { return n < 65536 * 65536; }
+pub fn product_sum(n: usize) -> bool requires n <= 10 { return n + 4096 * 1048576 > 8; }
+pub fn shifted(n: usize) -> bool { return n < (usize(1) << 40); }
+pub fn nested_cast() -> bool { return isize(usize(4294967296)) == 4294967296; }
+pub fn cast_sum(n: usize) -> bool requires n <= 10 { return isize(n + 4294967296) == 4294967296; }
+pub fn field_below(r: R) -> isize requires r.x < 2147483648 { return r.x; }
+pub fn field_above(r: R) -> isize requires r.x > -2147483649 { return r.x; }
+pub fn bits(n: usize) -> usize requires (n | 4294967296) == 4294967296 { return n; }
+pub fn tuple(n: usize, b: bool) -> i64 {
+  match (n, b) {
+    (4294967296, true) => { return 1; }
+    (4294967297, true) => { return 3; }
+    (_, _) => { return 2; }
+  }
+}
+pub fn tuple_value(n: usize, b: bool) -> i64 {
+  return match (n, b) { (4294967296, true) => 1, (_, _) => 2 };
+}
+pub fn tuple_option(o: Option<usize>, b: bool) -> i64 {
+  match (o, b) {
+    (Some(4294967296), true) => { return 1; }
+    (_, _) => { return 2; }
+  }
+}
+pub fn tuple_signed(n: isize, b: bool) -> i64 {
+  match (n, b) {
+    (-2147483649, true) => { return 1; }
+    (_, _) => { return 2; }
+  }
+}
+pub fn tuple_local(n: usize, b: bool) -> i64 {
+  let t: (usize, bool) = (n, b);
+  match t {
+    (4294967296, true) => { return 1; }
+    (k, _) => { return 2; }
+  }
+}
+pub fn top(n: usize) -> i64 {
+  match n {
+    4294967296 => { return 1; }
+    4294967297..=4294967300 => { return 3; }
+    _ => { return 2; }
+  }
+}
+pub fn top_value(n: isize) -> i64 { return match n { -2147483649 => 1, _ => 2 }; }
+// Edge cases: a shift past the i64 range, literal division, nested conversions of a variable, a large constant.
+const CAP: usize = 4294967296;
+pub struct U { x: usize }
+pub fn tz_shift() -> i64 { return trailing_zeros(usize(1) << 63); }
+pub fn tz_ishift() -> i64 { return trailing_zeros(isize(1) << 63); }
+pub fn product_div(n: usize) -> bool { return n < (131072 / 2) * 65536; }
+pub fn product_rem(n: usize) -> bool { return n < (65536 % 65537) * (8 / 4) * 32768; }
+pub fn nested_pos() -> bool { return isize(usize(4294967296)) > 0; }
+pub fn cast_chain(x: u64) -> i64 requires x <= 4294967296 { return i64(isize(usize(x))); }
+pub fn cast_store(x: u64) -> isize requires x <= 4294967296 { return isize(usize(x)); }
+pub fn cap_cast() -> bool { return isize(CAP) > 0; }
+pub fn ufield(r: U) -> usize requires r.x < 4294967296 { return r.x; }
+pub fn ufield_above(r: U) -> usize requires r.x > 4294967296 { return r.x; }
+// More cases: shift counts of 32 or more, a constant converted past the 32-bit range, a nested
+// conversion ending in a fixed width, and min inside a constant product.
+const ONE: usize = 1;
+const K: i64 = 32;
+const H: usize = 1073741824;
+const A: usize = 65536;
+pub fn tz_rshift() -> i64 { return trailing_zeros(ONE >> K); }
+pub fn rshift_lit(n: usize) -> usize { return n >> 40; }
+pub fn rshift_by(n: usize, k: i64) -> usize requires 0 <= k && k < 64 { return n >> k; }
+pub fn const_half() -> i64 { return i64(isize(H + H) / 2); }
+pub fn fixed_chain(x: u32) -> i64 { return i64(isize(x)); }
+pub fn min_product(n: usize) -> bool { return n < min(A, A) * A; }
+pub fn tz_zero() -> i64 { return trailing_zeros(usize(0)); }
+pub fn tz(n: usize) -> i64 { return trailing_zeros(n); }
+pub fn tz_signed(n: isize) -> i64 { return trailing_zeros(n); }
+pub fn tz_big(n: usize) -> i64 requires n <= 10 { return trailing_zeros(n + 4294967296); }
+pub fn find(n: i64, at: i64, b: i64, lo: i64, hi: i64) -> i64 ! alloc
+  requires 1 <= n && n <= 100000 && 0 <= at && at < n && 0 <= b && b <= 255
+  requires 0 <= lo && lo <= hi && hi <= n
+{
+  let mut a: [u8] = alloc(n, (b + 1) % 256);
+  a[at] = b;
+  return find_byte(a, b, lo, hi);
+}

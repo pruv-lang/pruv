@@ -1,0 +1,10 @@
+{
+  "exit": 0,
+  "gen_contains": [
+    "panic!(\"{}\", \"pruv: requires violated: crate::g: forall q in 0..len(b): b[q]\")",
+    "panic!(\"{}\", \"pruv: requires violated: crate::g: forall q in 0..len(v): ((v[q] + 1) > 0)\")"
+  ],
+  "gen_absent": [
+    "get_unchecked("
+  ]
+}

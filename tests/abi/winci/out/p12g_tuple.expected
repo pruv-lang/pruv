@@ -1,0 +1,2 @@
+read_text(&sol::make_text()) = 5
+read_text(&sol::keep_text(sol::make_text())) = 5

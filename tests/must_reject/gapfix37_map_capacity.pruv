@@ -1,0 +1,4 @@
+pub fn contains(n: usize) -> bool ! alloc {
+    let m: HashMap<i64, i64> = map_with_capacity::<i64, i64>(n);
+    return map_contains::<i64, i64>(m, 1);
+}

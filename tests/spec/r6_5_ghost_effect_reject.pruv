@@ -1,0 +1,6 @@
+// spec: R-6-5b reject
+// Expected diagnostic: ghost/effect. The caller declares the same effect.
+fn effectful() -> i64 ! alloc { return 1; }
+fn f() -> () ! alloc {
+  ghost let snapshot: i64 = effectful();
+}

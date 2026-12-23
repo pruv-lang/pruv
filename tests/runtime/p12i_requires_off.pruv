@@ -1,0 +1,10 @@
+// The trusted promise discharges the call obligation but is false at u64::MAX.
+trusted rust fn below_max(x: u64) -> u64
+  ensures result < 18446744073709551615 = "::std::convert::identity";
+trusted rust fn limited(x: u64) -> u64
+  requires x < 18446744073709551615
+  ensures true = "::std::convert::identity";
+pub fn probe(x: u64) -> u64 {
+  let n: u64 = below_max(x);
+  return limited(n);
+}

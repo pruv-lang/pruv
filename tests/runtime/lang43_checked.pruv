@@ -1,0 +1,14 @@
+pub fn ceil(n: u64, a: u64) -> u64 { return n.div_ceil(a); }
+pub fn quotient(a: i64, b: i64) -> i64 { return a / b; }
+pub fn remainder(a: i64, b: i64) -> i64 { return a % b; }
+pub fn narrow(a: i32, b: i32) -> i32 { return a / b; }
+pub fn total(xs: [i64]) -> i64 { return xs.iter().sum(); }
+fn mark() -> usize ! io { print(7); return 0; }
+pub fn blit(inout dst: [u8], src: [u8], end: usize, limit: usize) -> () ! io {
+    dst[0..end].copy_from_slice(&src[mark()..limit]);
+}
+pub fn half(x: i64) -> i64 { return x / 2; }
+pub fn contract_quotient(x: i64) -> i64 requires half(x) == -1 { return x; }
+pub fn checked_remainder(x: i64) -> i64 requires remainder(x, -1) == 0 { return x; }
+pub fn checked_quotient(x: i64) -> i64 requires quotient(x, -1) >= 0 { return x; }
+pub fn direct_contract(x: i64) -> i64 requires x % -1 == 0 { return x; }

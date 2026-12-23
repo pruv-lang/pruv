@@ -1,0 +1,3 @@
+pub enum Mode { Idle, Text(value: String) }
+pub struct State { mode: Mode }
+pub fn check(inout s: State) -> () {}

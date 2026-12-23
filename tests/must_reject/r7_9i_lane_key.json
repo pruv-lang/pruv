@@ -1,0 +1,1 @@
+{"flags":["--emit","napi","--napi-key","worker=value"],"stage":"codegen","code":"napi_glue"}

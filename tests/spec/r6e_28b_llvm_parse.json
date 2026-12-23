@@ -1,0 +1,1 @@
+{"backend": "llvm", "gen_contains": ["define internal { i1, i64 } @pruv_parse_i64(", "call { i1, i64 } @pruv_parse_i64(ptr "], "gen_absent": ["call ptr @pruv_copy_v2("]}

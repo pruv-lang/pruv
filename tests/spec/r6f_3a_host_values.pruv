@@ -1,0 +1,33 @@
+// spec: R-6f-3a accept
+pub struct Request { message: Option<String> }
+pub struct Item { request: Request }
+pub enum Event { Admit(item: Item, queue: Vec<Item>) }
+pub fn inspect(event: Event) -> i64 {
+    match event {
+        Event::Admit(item, queue) => {
+            if len(queue) > 0 {
+                let row: ref Item = vec_get::<Item>(queue, 0);
+                if let Some(text) = row.request.message { return len(text); }
+            }
+            return 0;
+        }
+    }
+}
+pub struct Part { text: String }
+pub fn first(parts: Vec<Part>) -> i64 requires len(parts) > 0 {
+    return len(vec_get::<Part>(parts, 0).text);
+}
+pub fn through(parts: Vec<Part>) -> i64 requires len(parts) > 0 { return first(parts); }
+pub fn positive(v: Vec<i64>) -> i64 requires len(v) > 0 requires v[0] > 0 {
+    return vec_get::<i64>(v, 0);
+}
+pub fn byte_count(bytes: [u8]) -> i64 requires len(bytes) <= 2 { return len(bytes); }
+pub fn clear(inout bytes: [u8]) -> () requires len(bytes) > 0 { bytes[0] = 0; }
+pub struct Index { avg: f64, ids: HashMap<String, i64> }
+pub fn build() -> Index ! alloc {
+    return Index { avg: 1.0, ids: map_new::<String, i64>() };
+}
+pub fn encode(valid: bool) -> Option<[u8]> ! alloc {
+    if valid { return Some(alloc(1, 42)); }
+    return None;
+}

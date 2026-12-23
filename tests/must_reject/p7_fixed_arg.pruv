@@ -1,0 +1,3 @@
+// A take parameter would own the array, so a [T; N] is not lent to it
+fn g(take a: [i64]) -> i64 { return len(a); }
+fn f() -> i64 { let a: [i64; 3] = [1, 2, 3]; return g(a); }

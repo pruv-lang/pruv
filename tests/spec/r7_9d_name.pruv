@@ -1,0 +1,5 @@
+// spec: R-7-9d reject
+// The state class would share the JS name of the generated PruvBytes class.
+pub struct PruvBytes { count: i64 }
+pub fn bytes_start() -> PruvBytes { return PruvBytes { count: 0 }; }
+pub fn total(b: [u8]) -> i64 requires len(b) < 1099511627776 { return len(b); }

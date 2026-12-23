@@ -1,0 +1,11 @@
+// R-6q-6c: a supplementary character gives surrogate units, so "no unit is a surrogate" is not provable
+fn f(s: str) -> i64
+  ensures result == 0
+{
+  let mut n: i64 = 0;
+  for u in s.encode_utf16() invariant n == 0 {
+    if i64(u) >= 55296 && i64(u) <= 57343 { n = 1; }
+  }
+  return n;
+}
+pub fn main() -> () { return; }

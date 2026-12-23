@@ -1,0 +1,1 @@
+pub fn count(xs: Vec<Option<String>>) -> i64 ensures result == len(xs) { return len(xs); }

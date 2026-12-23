@@ -1,0 +1,24 @@
+// G4 runtime: a host that include!s the generated Rust at its crate root and declares `extern crate alloc` and
+// `mod x` keeps its own items; the module paths alloc and x come in through a glob, so they give way instead of
+// clashing, and stay reachable as pruv_paths::alloc and pruv_paths::x
+mod alloc;
+mod x;
+mod catalog;
+
+pub fn block(n: i64) -> crate::alloc::Block
+  requires 0 <= n && n <= 1000
+{
+  return crate::alloc::Block { n: n };
+}
+
+pub fn spot(n: i64) -> crate::x::Spot
+  requires 0 <= n && n <= 1000
+{
+  return crate::x::Spot { s: n + 1 };
+}
+
+pub fn entry(n: i64) -> crate::catalog::Entry
+  requires 0 <= n && n <= 1000
+{
+  return crate::catalog::Entry { e: n + 2 };
+}

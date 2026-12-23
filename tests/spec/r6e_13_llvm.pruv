@@ -1,0 +1,4 @@
+// spec: R-6e-13 accept
+fn visit(m: HashMap<String, bool>) -> () {
+  for (k, v) in m {}
+}

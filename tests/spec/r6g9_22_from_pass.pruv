@@ -1,0 +1,15 @@
+// spec: R-6g9-22 reject
+fn count(p: Vec<String>) -> i64 { return len(p); }
+fn gather(p: Vec<String>) -> HashSet<ref str> from(p) ! alloc
+{
+  let mut s: HashSet<ref str> = set_new::<ref str>();
+  if count(p) > 0 {
+    let a: bool = set_insert::<ref str>(inout s, vec_get::<String>(p, 0));
+  }
+  return move s;
+}
+fn main() -> i64 ! alloc {
+  let ids: Vec<String> = vec_new::<String>();
+  let s: HashSet<ref str> = gather(ids);
+  return len(s);
+}

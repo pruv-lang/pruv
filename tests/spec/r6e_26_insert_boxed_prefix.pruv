@@ -1,0 +1,14 @@
+// spec: R-6e-26 accept
+// A map field reached through a boxed recursion field (`a.kid` is a Box edge) keeps the catalog helper.
+struct Row { n: i64 }
+struct B { m: HashMap<i64, Row>, back: Tree }
+struct A { kid: B, n: i64 }
+enum Tree { Leaf, Br(a: A) }
+
+fn put(inout a: A, k: i64) -> i64 ! alloc
+  requires len(a.kid.m) < 1000
+  ensures result == len(a.kid.m)
+{
+  a.kid.m = map_insert::<i64, Row>(move a.kid.m, k, Row { n: 1 });
+  return len(a.kid.m);
+}

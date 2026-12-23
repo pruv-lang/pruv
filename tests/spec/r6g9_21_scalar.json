@@ -1,0 +1,1 @@
+{"stage": "parse", "code": "syntax", "out_contains": ["`ref` takes an array, str or struct type"]}

@@ -1,0 +1,64 @@
+fn key(n: i64, x: i64) -> [u16] ! alloc
+  requires 0 <= n && n <= 4 && 0 <= x && x <= 65535
+{
+  return alloc(n, x);
+}
+
+fn start(take k: [u16]) -> HashMap<[u16], bool> ! alloc
+  ensures len(result) == 1
+{
+  let m: HashMap<[u16], bool> = map_new::<[u16], bool>();
+  return map_insert::<[u16], bool>(move m, move k, true);
+}
+
+fn map_size(m: HashMap<[u16], bool>) -> i64
+  requires len(m) >= 0
+{
+  return len(m);
+}
+
+pub fn probe() -> i64 ! alloc
+{
+  let k: [u16] = key(1, 1);
+  let mut m: HashMap<[u16], bool> = start(move k);
+  let mut i: i64 = 2;
+  while i <= 17
+    invariant 2 <= i && i <= 18
+    invariant 0 <= len(m) && len(m) < i
+    decreases 18 - i
+  {
+    let next_key: [u16] = key(1, i);
+    m = map_insert::<[u16], bool>(move m, move next_key, true);
+    i = i + 1;
+  }
+  let high: [u16] = key(1, 257);
+  m = map_insert::<[u16], bool>(move m, move high, false);
+  match map_get_mut::<[u16], bool>(inout m, key(1, 1)) {
+    Some(v) => { v = false; }
+    None => { return -1; }
+  }
+  match map_get::<[u16], bool>(m, key(1, 1)) {
+    Some(v) => { if v { return -2; } }
+    None => { return -3; }
+  }
+  match map_get::<[u16], bool>(m, key(1, 257)) {
+    Some(v) => { if v { return -4; } }
+    None => { return -5; }
+  }
+  if !map_remove::<[u16], bool>(inout m, key(1, 1)) { return -6; }
+  if map_remove::<[u16], bool>(inout m, key(1, 1)) { return -7; }
+  match map_get::<[u16], bool>(m, key(1, 17)) {
+    Some(v) => { if !v { return -8; } }
+    None => { return -9; }
+  }
+
+  let empty: HashMap<i64, i64> = map_new::<i64, i64>();
+  let scalar: HashMap<i64, i64> = map_insert::<i64, i64>(move empty, 42, 17);
+  match map_get::<i64, i64>(scalar, 42) {
+    Some(v) => { if v != 17 { return -10; } }
+    None => { return -11; }
+  }
+  return map_size(m);
+}
+
+pub fn main() -> () { return; }

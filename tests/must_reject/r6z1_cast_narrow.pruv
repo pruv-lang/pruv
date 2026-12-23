@@ -1,0 +1,4 @@
+// The float may exceed the u8 range
+fn f(x: f64) -> u8 {
+  return u8(x);
+}

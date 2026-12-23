@@ -1,0 +1,214 @@
+{
+  "p12g_tuple.pruv": ["read_text(&sol::make_text())", "read_text(&sol::keep_text(sol::make_text()))"],
+  "p12g_option.pruv": ["read(&sol::make())"],
+  "p12g_enum.pruv": ["read(&sol::make(5))", "read(&sol::make(6))"],
+  "p12g_state.pruv": ["update(&mut sol::State { tag: 1, delta: 2, count: 3, n: 0, ready: true, title: \"x\".to_string(), bytes: Vec::new() })"],
+  "p12g_svec.pruv": ["length(&sol::made())"],
+  "p12g_str.pruv": ["length(&sol::pruv_owned::PruvOwned::from_str(\"text\"))"],
+  "p12g_vec.pruv": ["fold(&vec![1, 2, 3])", "bits(&vec![true, false])"],
+  "opt_ret.pruv": [
+    "get_opt(5)", "get_opt(-3)", "get_opt(0)", "get_opt(1)", "get_opt(1000000)", "get_opt(-1000000)",
+    {"repeat": "get_opt", "args": "(i % 2001) - 1000", "n": 100000}
+  ],
+  "res_ret.pruv": [
+    "get_res(10, 2)", "get_res(7, 0)", "get_res(0, 5)", "get_res(1000000, 1)", "get_res(0, 0)",
+    {"repeat": "get_res", "args": "i % 1001, i % 7", "n": 100000}
+  ],
+  "args_0_1_5.pruv": [
+    "f0()", "f1(5)", "f1(-3)", "f1(0)", "f1(1000000)",
+    "f5(1, 2, 3, 4, 5)", "f5(-1, -2, -3, -4, -5)", "f5(10, -20, 30, -40, 50)",
+    "f5(1000000, 1000000, 1000000, 1000000, 1000000)", "f5(-1000000, -1000000, -1000000, -1000000, -1000000)",
+    {"repeat": "f0", "args": "", "n": 100000},
+    {"repeat": "f1", "args": "(i % 2001) - 1000", "n": 100000},
+    {"repeat": "f5", "args": "(i % 100) - 50, 1, 2, 3, 4", "n": 100000}
+  ],
+  "minmax_opt.pruv": [
+    "opt_max()", "opt_min()",
+    {"repeat": "opt_max", "args": "", "n": 100000},
+    {"repeat": "opt_min", "args": "", "n": 100000}
+  ],
+  "scalar_ret.pruv": [
+    "is_pos(5)", "is_pos(-5)", "is_pos(0)", "twice(21)", "twice(-1000000)", "twice(1000000)", "noop(3)",
+    {"repeat": "twice", "args": "(i % 2001) - 1000", "n": 100000}
+  ],
+  "struct_opt.pruv": [
+    "bump(sol::Cell { v: Some(1), n: 2 }, 3)",
+    "bump(sol::Cell { v: None, n: 0 }, 1000)",
+    "bump(sol::Cell { v: Some(i64::MAX), n: 1000 }, 0)",
+    "bump(sol::Cell { v: Some(i64::MIN), n: 0 }, 1000)",
+    "bump(sol::Cell { v: None, n: 1000 }, 0)",
+    {"repeat": "bump", "args": "sol::Cell { v: if i % 2 == 0 { Some(i) } else { None }, n: i % 1000 }, i % 1001", "n": 100000}
+  ],
+  "tagged_args.pruv": [
+    "unwrap_or(Some(3), 9)", "unwrap_or(None, 9)",
+    "unwrap_or(Some(i64::MAX), 0)", "unwrap_or(Some(i64::MIN), 0)", "unwrap_or(None, i64::MIN)", "unwrap_or(None, i64::MAX)",
+    "res_code(Ok(5))", "res_code(Err(7))", "res_code(Ok(i64::MIN))", "res_code(Err(i64::MAX))",
+    {"repeat": "unwrap_or", "args": "if i % 2 == 0 { Some(i) } else { None }, -i", "n": 100000},
+    {"repeat": "res_code", "args": "if i % 3 == 0 { Ok(i) } else { Err(-i) }", "n": 100000}
+  ],
+  "g2a_u8_ret.pruv": [
+    "bytes(&[])", "bytes(&[1u8, 2, 200])", "bytes(&[0u8, 255, 128])",
+    {"repeat": "bytes", "args": "&[(i % 256) as u8, 0, 255]", "n": 20000}
+  ],
+  "g2a_bool_ret.pruv": [
+    "bools(&[])", "bools(&[true, false, true])", "bools(&[false])",
+    {"repeat": "bools", "args": "&[i % 2 == 0, i % 3 == 0, true]", "n": 20000}
+  ],
+  "g2a_bool_opt.pruv": [
+    "count_opt(&[])", "count_opt(&[false, false])", "count_opt(&[true, false, true])", "count_opt(&[true])",
+    {"repeat": "count_opt", "args": "&[i % 2 == 0, i % 3 == 0, false]", "n": 20000}
+  ],
+  "g2b_str_ret.pruv": [
+    "cut(\"\", 0)", "cut(\"hello\", 0)", "cut(\"hello\", 5)", "cut(\"h\\u{e9}llo\", 3)", "cut(\"h\\u{e9}llo\", 6)",
+    "cut(\"\\u{ac00}\\u{1f600}\", 3)", "cut(\"\\u{ac00}\\u{1f600}\", 7)",
+    {"repeat": "cut", "args": "\"abc\\u{ac00}\", [0i64, 1, 2, 3, 6][(i % 5) as usize]", "n": 20000}
+  ],
+  "arr_ret.pruv": [
+    "arr(&[])", "arr(&[1, 2, 3])", "arr(&[i64::MIN, 0, i64::MAX])",
+    {"repeat": "arr", "args": "&[i, i + 1, i + 2]", "n": 20000}
+  ],
+  "echo_tagged.pruv": [
+    "echo_opt(Some(1))", "echo_opt(None)", "echo_opt(Some(i64::MAX))", "echo_opt(Some(i64::MIN))",
+    "echo_res(Ok(2))", "echo_res(Err(3))", "echo_res(Ok(i64::MIN))", "echo_res(Err(i64::MAX))",
+    {"repeat": "echo_opt", "args": "if i % 3 == 0 { None } else { Some(i) }", "n": 100000},
+    {"repeat": "echo_res", "args": "if i % 3 == 0 { Ok(i) } else { Err(-i) }", "n": 100000}
+  ],
+  "mix7.pruv": [
+    "mix(1, Some(9), 2, 3, 4)", "mix(1, None, 2, 3, 4)",
+    "mix(-1000000, Some(i64::MIN), -1000000, -1000000, -1000000)",
+    "mix(1000000, Some(i64::MAX), 1000000, 1000000, 1000000)",
+    "mix(1000000, None, 1000000, 1000000, 1000000)", "mix(-1000000, None, -1000000, -1000000, -1000000)",
+    {"repeat": "mix", "args": "(i % 1000) - 500, if i % 2 == 0 { Some(i) } else { None }, 1, 2, 3", "n": 100000}
+  ],
+  "slot.pruv": [
+    "make_slot(5)", "make_slot(-5)", "make_slot(0)", "make_slot(1000000)", "make_slot(-1000000)",
+    "slot_opt(sol::Slot { o: Some(i64::MIN), n: 0 })", "slot_opt(sol::Slot { o: Some(i64::MAX), n: 1 })",
+    "slot_opt(sol::Slot { o: None, n: 1 })",
+    {"repeat": "make_slot", "args": "(i % 2001) - 1000", "n": 100000},
+    {"repeat": "slot_opt", "args": "sol::Slot { o: if i % 2 == 0 { Some(i) } else { None }, n: i }", "n": 100000}
+  ],
+  "g3_nested.pruv": [
+    "nest_id(sol::pruv_g3_t_4_Pair_2_ob_ri { first: Some(true), second: Ok(3) })",
+    "nest_id(sol::pruv_g3_t_4_Pair_2_ob_ri { first: None, second: Err(-7) })",
+    "nest_id(sol::pruv_g3_t_4_Pair_2_ob_ri { first: Some(false), second: Ok(i64::MIN) })",
+    "nest_pick(sol::pruv_g3_t_4_Pair_2_ob_ri { first: Some(true), second: Ok(1) }, sol::pruv_g3_t_4_Pair_2_b_ob { first: true, second: Some(false) })",
+    "nest_pick(sol::pruv_g3_t_4_Pair_2_ob_ri { first: None, second: Err(2) }, sol::pruv_g3_t_4_Pair_2_b_ob { first: false, second: None })",
+    {"repeat": "nest_id", "args": "sol::pruv_g3_t_4_Pair_2_ob_ri { first: if i % 3 == 0 { None } else { Some(i % 2 == 0) }, second: if i % 2 == 0 { Ok(i) } else { Err(-i) } }", "n": 20000}
+  ],
+  "g3_empty_struct.pruv": [
+    "marker_id(sol::Marker {})", "hold_marker(sol::Marker {})", "some_marker(sol::Marker {})", "no_marker()",
+    {"repeat": "some_marker", "args": "sol::Marker {}", "n": 20000}
+  ],
+  "g3_option_branches.pruv": [
+    "opt_bool(Some(true))", "opt_bool(Some(false))", "opt_bool(None)", "some_bool(true)", "some_bool(false)", "none_bool()",
+    "flag(Some(true))", "flag(Some(false))", "flag(None)",
+    "opt_point(Some(sol::Point { x: 1, y: -2 }))", "opt_point(Some(sol::Point { x: i64::MIN, y: i64::MAX }))", "opt_point(None)",
+    "opt_res(Some(Ok(5)))", "opt_res(Some(Err(i64::MIN)))", "opt_res(None)",
+    {"repeat": "opt_point", "args": "if i % 2 == 0 { Some(sol::Point { x: i, y: -i }) } else { None }", "n": 20000},
+    {"repeat": "opt_bool", "args": "if i % 3 == 0 { None } else { Some(i % 2 == 0) }", "n": 20000}
+  ],
+  "g3_result_branches.pruv": [
+    "res_bool(Ok(true))", "res_bool(Ok(false))", "res_bool(Err(3))", "ok_bool(true)", "ok_bool(false)", "err_bool(-9)",
+    "code_of(Ok(false))", "code_of(Err(i64::MAX))", "code_of(Err(i64::MIN))",
+    "res_point(Ok(sol::Point { x: 1, y: 2 }))", "res_point(Err(4))",
+    {"repeat": "res_bool", "args": "if i % 3 == 0 { Err(-i) } else { Ok(i % 2 == 0) }", "n": 20000}
+  ],
+  "g3_generic_enum.pruv": [
+    "choice_id(sol::pruv_g3_t_6_Choice_2_b_i::Left(true))", "choice_id(sol::pruv_g3_t_6_Choice_2_b_i::Left(false))",
+    "choice_id(sol::pruv_g3_t_6_Choice_2_b_i::Right(7))", "choice_id(sol::pruv_g3_t_6_Choice_2_b_i::Right(i64::MIN))",
+    "choice_flip(sol::pruv_g3_t_6_Choice_2_b_ob::Left(true))", "choice_flip(sol::pruv_g3_t_6_Choice_2_b_ob::Right(Some(false)))",
+    "choice_flip(sol::pruv_g3_t_6_Choice_2_b_ob::Right(None))",
+    {"repeat": "choice_id", "args": "if i % 2 == 0 { sol::pruv_g3_t_6_Choice_2_b_i::Left(i % 4 == 0) } else { sol::pruv_g3_t_6_Choice_2_b_i::Right(-i) }", "n": 20000}
+  ],
+  "g3_bool_array.pruv": [
+    "first_bool(&[true, false])", "first_bool(&[false])", "head_opt(&[])", "head_opt(&[true])", "head_opt(&[false, true])",
+    "fill_bool(0, true)", "fill_bool(3, true)", "fill_bool(5, false)",
+    {"repeat": "fill_bool", "args": "i % 10, i % 2 == 0", "n": 20000},
+    {"repeat": "head_opt", "args": "&[i % 2 == 0, true]", "n": 20000}
+  ],
+  "g3_wrappers.pruv": [
+    "build(1, true)", "build(i64::MIN, false)", "build(i64::MAX, true)",
+    "swap_ib(sol::pruv_g3_t_4_Pair_2_i_b { first: 5, second: true })",
+    "swap_ib(sol::pruv_g3_t_4_Pair_2_i_b { first: i64::MIN, second: false })",
+    {"repeat": "build", "args": "i, i % 2 == 0", "n": 20000}
+  ],
+  "g3_enum_tags.pruv": [
+    "left_bool(sol::pruv_g3_t_6_Choice_2_b_i::Left(true))", "left_bool(sol::pruv_g3_t_6_Choice_2_b_i::Left(false))",
+    "is_left(sol::pruv_g3_t_6_Choice_2_b_i::Left(true))", "is_left(sol::pruv_g3_t_6_Choice_2_b_i::Right(5))",
+    "opt_is_left(None)", "opt_is_left(Some(sol::pruv_g3_t_6_Choice_2_b_i::Left(false)))",
+    "opt_is_left(Some(sol::pruv_g3_t_6_Choice_2_b_i::Right(i64::MIN)))",
+    {"repeat": "is_left", "args": "if i % 2 == 0 { sol::pruv_g3_t_6_Choice_2_b_i::Left(true) } else { sol::pruv_g3_t_6_Choice_2_b_i::Right(i) }", "n": 20000}
+  ],
+  "g3_legacy_compat.pruv": [
+    "get_opt(5)", "get_opt(-3)", "get_opt(0)", "get_opt(1000000)",
+    "get_res(10, 2)", "get_res(7, 0)", "get_res(0, 5)",
+    "mix(Some(1), Some(true))", "mix(Some(1), None)", "mix(None, Some(true))", "mix(None, None)",
+    {"repeat": "get_opt", "args": "(i % 2001) - 1000", "n": 100000},
+    {"repeat": "get_res", "args": "i % 1001, i % 7", "n": 100000},
+    {"repeat": "mix", "args": "if i % 2 == 0 { Some(i) } else { None }, if i % 3 == 0 { None } else { Some(i % 2 == 0) }", "n": 20000}
+  ],
+  "g3_payload_eq.pruv": [
+    "same_opt(Some(true), Some(true))", "same_opt(Some(false), Some(false))", "same_opt(None, None)",
+    "same_res(Ok(true), Ok(true))", "same_res(Err(5), Err(5))", "same_res(Err(i64::MIN), Err(i64::MIN))",
+    {"repeat": "same_res", "args": "Err(i), Err(i)", "n": 20000}
+  ],
+  "p12d_narrow.pruv": [
+    "id_u8(u8::MIN)",
+    "id_u8(u8::MAX)",
+    "id_u16(u16::MIN)",
+    "id_u16(u16::MAX)",
+    "id_u32(u32::MIN)",
+    "id_u32(u32::MAX)",
+    "id_u64(u64::MIN)",
+    "id_u64(u64::MAX)",
+    "id_usize(usize::MIN)",
+    "id_usize(usize::MAX)",
+    "id_i8(i8::MIN)",
+    "id_i8(i8::MAX)",
+    "id_i16(i16::MIN)",
+    "id_i16(i16::MAX)",
+    "id_i32(i32::MIN)",
+    "id_i32(i32::MAX)",
+    "id_isize(isize::MIN)",
+    "id_isize(isize::MAX)",
+    "positive(u64::MAX)",
+    "round_trip(sol::Mixed { a: 255, b: -32768, c: u64::MAX })",
+    "units(255, -1, u64::MAX, &[])",
+    "units(255, -1, u64::MAX, &[0xD800, 0xFFFF])"
+  ],
+  "p12e_tuple.pruv": [
+    "pack(-128, 255, true)",
+    "direct((17, false))",
+    "nested((42, sol::Flag { ok: true }))",
+    "widen(((-1, 2), -2147483648))",
+    "opt(Some((9, true)))"
+  ],
+  "p12h_trusted.pruv": [
+    "max_u64(1, u64::MAX)",
+    "min_i16(i16::MIN, 0)",
+    "add_pair(255, 1)",
+    "sub_pair(i32::MIN, 1)",
+    "min_u8(u8::MAX, u8::MIN)",
+    "max_u8(u8::MAX, u8::MIN)",
+    "min_u16(u16::MAX, u16::MIN)",
+    "max_u16(u16::MAX, u16::MIN)",
+    "min_u32(u32::MAX, u32::MIN)",
+    "max_u32(u32::MAX, u32::MIN)",
+    "min_u64(u64::MAX, u64::MIN)",
+    "min_usize(usize::MAX, usize::MIN)",
+    "max_usize(usize::MAX, usize::MIN)",
+    "min_i8(i8::MAX, i8::MIN)",
+    "max_i8(i8::MAX, i8::MIN)",
+    "max_i16(i16::MAX, i16::MIN)",
+    "min_i32(i32::MAX, i32::MIN)",
+    "max_i32(i32::MAX, i32::MIN)",
+    "min_i64(i64::MAX, i64::MIN)",
+    "max_i64(i64::MAX, i64::MIN)",
+    "min_isize(isize::MAX, isize::MIN)",
+    "max_isize(isize::MAX, isize::MIN)",
+    "nested(((i64::MIN, true), u8::MAX))",
+    "same_units(&[], &[])",
+    "same_units(&[0xD800], &[0xD800])",
+    "same_units(&[0xD800], &[0xD801])"
+  ]
+}

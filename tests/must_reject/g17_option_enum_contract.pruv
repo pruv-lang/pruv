@@ -1,0 +1,5 @@
+// An unguarded payload read still needs a domain proof.
+pub enum E { N, S(s: String) }
+pub fn f(e: Option<E>, n: i64) -> i64
+    ensures (is_variant(some_val(e), E::N)) == (is_variant(some_val(e), E::N))
+{ return n; }

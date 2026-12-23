@@ -1,0 +1,2 @@
+// spec: R-6p-12 R-6e-31m reject
+pub fn count(inout xs: Option<Vec<i64>>) -> i64 { return 0; }

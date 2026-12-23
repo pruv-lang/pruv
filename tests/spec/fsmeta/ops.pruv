@@ -1,0 +1,313 @@
+trusted rust type ReadFile = "::std::fs::File";
+trusted rust struct Info {
+  kind: i64, size: i64, mtime_ms: f64,
+  mode: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
+  dev_hi: i64, dev_lo: i64, ino_hi: i64, ino_lo: i64
+} = "::pruv_fs::Info";
+trusted rust struct Entry { name: String, kind: i64 } = "::pruv_fs::Entry";
+trusted rust fn lstat(path: str, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::lstat";
+trusted rust fn access(path: str, mode: i64, inout err: i64) -> bool ! fs ensures true = "::pruv_fs::access";
+trusted rust fn stat(f: ReadFile, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::stat";
+trusted rust fn same_file(a: Info, b: Info) -> bool ensures true = "::pruv_fs::same_file";
+trusted rust fn open_read(path: str, inout err: i64) -> Option<ReadFile> ! fs ensures true = "::pruv_fs::open_read";
+trusted rust fn close(take f: ReadFile) -> () ! fs ensures true = "::pruv_fs::close";
+trusted rust fn pread(inout f: ReadFile, offset: i64, count: i64, inout err: i64) -> Option<[u8]> ! fs, alloc
+  requires offset >= 0 && count >= 0
+  ensures is_some(result) ==> len(some_val(result)) <= count = "::pruv_fs::pread";
+trusted rust fn readdir(path: str, inout err: i64) -> Vec<Entry> ! fs, alloc ensures true = "::pruv_fs::readdir";
+trusted rust fn realpath(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::realpath";
+trusted rust fn under_home(win: bool, home: str, real: str) -> bool ensures true = "::pruv_fs::under_home";
+trusted rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
+trusted rust fn is_absolute(win: bool, path: str) -> bool ensures true = "::pruv_fs::is_absolute";
+trusted rust fn join(win: bool, a: str, b: str) -> String ! alloc
+  ensures len(result) <= len(a) + len(b) + 5
+  ensures len(a) + len(b) + 5 > 1099511627776 ==> len(result) == 0 = "::pruv_fs::join";
+trusted rust fn resolve(win: bool, a: str, b: str, inout err: i64) -> String ! fs, alloc
+  ensures (err == 0) == (len(result) > 0)
+  ensures len(a) + len(b) + 4 > 1099511627776 ==> err == 2 = "::pruv_fs::resolve";
+trusted rust fn dirname(win: bool, path: str) -> String ! alloc ensures true = "::pruv_fs::dirname";
+trusted rust fn basename(win: bool, path: str) -> String ! alloc ensures true = "::pruv_fs::basename";
+trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs::separator";
+
+pub fn path_kind(path: str) -> i64 ! fs {
+  let mut err: i64 = 0;
+  let Some(info) = lstat(path, inout err) else { if err == 1 { return -1; } return -2; };
+  return info.kind;
+}
+
+// Check a candidate at this instant. The caller selects the MZ header policy.
+pub fn install_candidate(path: str, exe: bool) -> bool ! fs, alloc {
+  let mut err: i64 = 0;
+  let Some(entry) = lstat(path, inout err) else { return false; };
+  if entry.kind != 1 && entry.kind != 3 { return false; }
+  let real: String = realpath(path, inout err);
+  if err != 0 || path_kind(real) != 1 { return false; }
+  if exe {
+    let Some(f) = open_read(real, inout err) else { return false; };
+    let header: Option<[u8]> = pread(inout f, 0, 2, inout err);
+    close(move f);
+    match header {
+      None => { return false; }
+      Some(bytes) => {
+        if len(bytes) != 2 || bytes[0] != 77 || bytes[1] != 90 { return false; }
+      }
+    }
+  }
+  return access(real, 1, inout err);
+}
+
+pub fn read_in(home: str, path: str, offset: i64, count: i64) -> Option<[u8]> ! fs, alloc
+  requires offset >= 0 && count >= 0
+{
+  let mut err: i64 = 0;
+  let Some(expected) = lstat(path, inout err) else { return None; };
+  if expected.kind != 1 { return None; }
+  let real: String = realpath(path, inout err);
+  if err != 0 || !under_home(is_windows(), home, real) { return None; }
+  let Some(f) = open_read(path, inout err) else { return None; };
+  let Some(actual) = stat(f, inout err) else { close(move f); return None; };
+  if !same_file(expected, actual) { close(move f); return None; }
+  let bytes: Option<[u8]> = pread(inout f, offset, count, inout err);
+  close(move f);
+  return move bytes;
+}
+
+pub fn child_kind(path: str, name: str) -> i64 ! fs, alloc {
+  let mut err: i64 = 0;
+  let win: bool = is_windows();
+  let mut end: i64 = len(name);
+  while end > 0 && (name[end - 1] == 47 || (win && name[end - 1] == 92))
+    invariant 0 <= end && end <= len(name) && is_char_boundary(name, end)
+    decreases end {
+    end = end - 1;
+  }
+  let child: ref str = subview(name, 0, end);
+  let entries: Vec<Entry> = readdir(path, inout err);
+  if err != 0 { return -1; }
+  let mut i: i64 = 0;
+  while i < len(entries) invariant 0 <= i && i <= len(entries) decreases len(entries) - i {
+    let e: ref Entry = vec_get::<Entry>(entries, i);
+    if string_eq(e.name, child) { return e.kind; }
+    i = i + 1;
+  }
+  return 0;
+}
+
+pub fn canonical(path: str) -> String ! fs, alloc {
+  let mut err: i64 = 0;
+  return realpath(path, inout err);
+}
+pub fn within(win: bool, home: str, real: str) -> bool { return under_home(win, home, real); }
+pub fn absolute(win: bool, path: str) -> bool { return is_absolute(win, path); }
+pub fn joined(win: bool, a: str, b: str) -> String ! alloc
+{ return join(win, a, b); }
+pub fn resolved(win: bool, a: str, b: str) -> String ! fs, alloc
+{
+  let mut err: i64 = 0;
+  return resolve(win, a, b, inout err);
+}
+pub fn parent(win: bool, path: str) -> String ! alloc { return dirname(win, path); }
+pub fn base(win: bool, path: str) -> String ! alloc { return basename(win, path); }
+pub fn sep(win: bool) -> String ! alloc { return separator(win); }
+
+// Check the same chain for an exact name or a candidate from a directory scan.
+pub fn has_chats(home: str, name: str) -> bool ! fs, alloc {
+  let win: bool = is_windows();
+  if len(home) + len(name) + len("projects") + len("chats") + 3 * 5 > 1099511627776 { return false; }
+  let projects: String = join(win, home, "projects");
+  if path_kind(projects) != 2 { return false; }
+  let project: String = join(win, projects, name);
+  if path_kind(project) != 2 { return false; }
+  let chats: String = join(win, project, "chats");
+  return path_kind(chats) == 2;
+}
+
+pub fn modified_ms(path: str) -> f64 ! fs {
+  let mut err: i64 = 0;
+  let Some(info) = lstat(path, inout err) else { return -1.0; };
+  return info.mtime_ms;
+}
+
+trusted rust type WriteFile = "::pruv_fs::WriteFile";
+trusted rust type Cancel = "::pruv_fs::Cancel";
+trusted rust fn mkdir(path: str, recursive: bool, inout err: i64) -> () ! fs ensures true = "::pruv_fs::mkdir";
+trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
+trusted rust fn write_all(inout f: WriteFile, data: [u8], inout err: i64) -> () ! fs ensures true = "::pruv_fs::write_all";
+trusted rust fn close_write(take f: WriteFile, inout err: i64) -> () ! fs ensures true = "::pruv_fs::close_write";
+trusted rust fn copy_stream(inout src: ReadFile, inout dst: WriteFile, cancel: Cancel, inout err: i64) -> () ! fs ensures true = "::pruv_fs::copy_stream";
+trusted rust fn rename_exclusive(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_exclusive";
+trusted rust fn remove_tree(path: str, force: bool, inout err: i64) -> () ! fs ensures true = "::pruv_fs::remove_tree";
+trusted rust fn temp_suffix(inout err: i64) -> String ! fs, alloc ensures len(result) <= 12 = "::pruv_fs::temp_suffix";
+trusted rust fn cancelled(flag: Cancel) -> bool ! fs ensures true = "::pruv_fs::cancelled";
+trusted rust fn new_cancel(after: i64) -> Cancel ensures true = "::pruv_fs::new_cancel";
+trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem::drop";
+
+fn allowed(name: str) -> bool {
+  return string_eq(name, "summary.json") || string_eq(name, "chat_history.jsonl")
+    || string_eq(name, "events.jsonl") || string_eq(name, "updates.jsonl")
+    || string_eq(name, "prompt_context.json") || string_eq(name, "resources_state.json")
+    || string_eq(name, "rewind_points.jsonl") || string_eq(name, "signals.json")
+    || string_eq(name, "usage.json") || string_eq(name, "system_prompt.txt")
+    || string_eq(name, "tool_definitions.json") || string_eq(name, "announcement_state.json")
+    || string_eq(name, "title_refresh_idx");
+}
+
+fn valid_thread(thread: str) -> bool
+  ensures result ==> len(thread) <= 128
+{
+  if len(thread) == 0 || len(thread) > 128 { return false; }
+  let mut i: i64 = 0;
+  while i < len(thread) invariant 0 <= i && i <= len(thread) decreases len(thread) - i {
+    let c: i64 = i64(thread[i]);
+    if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+      || (i > 0 && (c == 45 || c == 95))) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// The caller supplies encodeURIComponent(folder) as a single component.
+fn valid_folder(folder: str) -> bool {
+  if len(folder) == 0 || string_eq(folder, ".") || string_eq(folder, "..") { return false; }
+  let mut i: i64 = 0;
+  while i < len(folder) invariant 0 <= i && i <= len(folder) decreases len(folder) - i {
+    if folder[i] == 47 || folder[i] == 92 || folder[i] == 58 || folder[i] == 0 { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// Return 1 for a skipped entry, 0 for a copy or a negative status.
+fn copy_one(home: str, from: str, temp: str, name: str, flag: Cancel) -> i64 ! fs, alloc
+  ensures result <= 1
+{
+  if !allowed(name) { return 1; }
+  let win: bool = is_windows();
+  let mut err: i64 = 0;
+  if len(from) + len(name) + 5 > 1099511627776 || len(temp) + len(name) + 5 > 1099511627776 { return -2; }
+  let src: String = join(win, from, name);
+  let Some(expected) = lstat(src, inout err) else { return 1; };
+  if expected.kind != 1 { return 1; }
+  let real: String = realpath(src, inout err);
+  if err != 0 || !under_home(win, home, real) { return 1; }
+  let dst: String = join(win, temp, name);
+  let Some(input) = open_read(src, inout err) else { return -2; };
+  let Some(actual) = stat(input, inout err) else { close(move input); return -2; };
+  if actual.kind != 1 || !same_file(expected, actual) { close(move input); return -2; }
+  let Some(out) = create_new(dst, inout err) else { close(move input); return -2; };
+  copy_stream(inout input, inout out, flag, inout err);
+  let mut close_err: i64 = 0;
+  close_write(move out, inout close_err);
+  close(move input);
+  if err == 5 { return -5; }
+  if err != 0 || close_err != 0 { return -2; }
+  return 0;
+}
+
+fn stage(home: str, from: str, temp: str, target: str, flag: Cancel) -> i64 ! fs, alloc {
+  let mut err: i64 = 0;
+  let entries: Vec<Entry> = readdir(from, inout err);
+  if err != 0 { return -2; }
+  let mut skipped: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(entries)
+    invariant 0 <= skipped && skipped <= i && i <= len(entries)
+    decreases len(entries) - i {
+    if cancelled(flag) { return -5; }
+    let e: ref Entry = vec_get::<Entry>(entries, i);
+    let status: i64 = copy_one(home, from, temp, e.name, flag);
+    if status < 0 { return status; }
+    skipped = skipped + status;
+    i = i + 1;
+  }
+  if cancelled(flag) { return -5; }
+  let kind: i64 = path_kind(target);
+  if kind != -1 { if kind == -2 { return -2; } return -4; }
+  rename_exclusive(temp, target, inout err);
+  if err == 4 { return -4; }
+  if err != 0 { return -2; }
+  return skipped;
+}
+
+// Keep the removal check separate so a later rollback can use the same policy.
+pub fn remove_session_copy(dest: str, source: str, folder: str, thread: str) -> bool ! fs, alloc {
+  if !valid_thread(thread) || !valid_folder(folder) || len(dest) == 0 || len(source) == 0 { return false; }
+  let win: bool = is_windows();
+  if len(dest) + len("sessions") + len(folder) + len(thread) + 3 * 5 > 1099511627776 { return false; }
+  let sessions: String = join(win, dest, "sessions");
+  let parent_dir: String = join(win, sessions, folder);
+  let target: String = join(win, parent_dir, thread);
+  let kind: i64 = path_kind(target);
+  if kind == -1 { return true; }
+  if kind != 2 { return false; }
+  let mut err: i64 = 0;
+  let home: String = realpath(dest, inout err);
+  if err != 0 { return false; }
+  let real_parent: String = realpath(parent_dir, inout err);
+  if err != 0 { return false; }
+  let original: String = realpath(source, inout err);
+  if err != 0 && err != 1 { return false; }
+  if err == 0 {
+    if string_eq(original, home) || string_eq(original, real_parent)
+      || under_home(win, original, home) || under_home(win, original, real_parent) { return false; }
+    // The home and parent may both be outside the source while the copy contains it.
+    let real_target: String = realpath(target, inout err);
+    if err != 0 || string_eq(original, real_target) || under_home(win, real_target, original)
+      || under_home(win, original, real_target) { return false; }
+  }
+  remove_tree(target, true, inout err);
+  return err == 0;
+}
+
+fn rollback(path: str, owned: Info) -> () ! fs {
+  let mut err: i64 = 0;
+  let Some(current) = lstat(path, inout err) else { return; };
+  if current.kind == 2 && same_file(owned, current) { remove_tree(path, true, inout err); }
+}
+
+// The test passes the verification result as an argument.
+// abort lets that many cancellation checks pass (negative: never, zero: at the start).
+// Nonnegative results count skipped names. Negative results are mapped by the host.
+pub fn copy_session_folder(source: str, dest: str, folder: str, thread: str, verified: bool, abort: i64) -> i64 ! fs, alloc {
+  if !valid_thread(thread) || !valid_folder(folder) || len(dest) == 0 || len(source) == 0 { return -1; }
+  let win: bool = is_windows();
+  let mut err: i64 = 0;
+  let home: String = realpath(source, inout err);
+  if err != 0 { return -1; }
+  let extra: i64 = len("sessions") + len(folder) + len(thread) + 3 * 5;
+  if len(source) + extra > 1099511627776 ||
+     len(dest) + extra + len(".copy-import-") + 12 > 1099511627776 { return -2; }
+  let sessions: String = join(win, source, "sessions");
+  let base_dir: String = join(win, sessions, folder);
+  let from: String = join(win, base_dir, thread);
+  if path_kind(sessions) != 2 || path_kind(base_dir) != 2 || path_kind(from) != 2 { return -1; }
+  let out_sessions: String = join(win, dest, "sessions");
+  let parent_dir: String = join(win, out_sessions, folder);
+  let target: String = join(win, parent_dir, thread);
+  let kind: i64 = path_kind(target);
+  if kind != -1 { if kind == -2 { return -2; } return -4; }
+  let suffix: String = temp_suffix(inout err);
+  if err != 0 { return -2; }
+  let mut leaf: String = string_from(thread);
+  leaf = string_push_str(move leaf, ".copy-import-");
+  leaf = string_push_str(move leaf, suffix);
+  let temp: String = join(win, parent_dir, leaf);
+  mkdir(parent_dir, true, inout err);
+  if err != 0 { return -2; }
+  mkdir(temp, false, inout err);
+  if err != 0 { return -2; }
+  let Some(owned) = lstat(temp, inout err) else { return -2; };
+  if owned.kind != 2 { return -2; }
+  let flag: Cancel = new_cancel(abort);
+  let status: i64 = stage(home, from, temp, target, flag);
+  drop_cancel(move flag);
+  if status < 0 {
+    rollback(temp, owned);
+    return status;
+  }
+  if !verified {
+    rollback(target, owned);
+    return -6;
+  }
+  return status;
+}

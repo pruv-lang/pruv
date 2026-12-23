@@ -1,0 +1,16 @@
+// spec: R-6-5b accept
+// An arithmetic ghost int keeps the solver retry of an ordinary let; a capture-free closure literal is
+// allowed in a ghost initializer.
+pub struct Doc {
+  tape: [i64],
+  invariant len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= 6291456,
+  invariant forall t in 0..len(tape) / 6: (t < tape[6*t+3] && tape[6*t+3] <= len(tape)/6)
+}
+fn f(d: Doc, j: i64) -> () requires 0 <= j && j+1 < len(d.tape)/6 {
+  ghost let v: i64 = j+1;
+  assert d.tape[6*v+3] > v;
+}
+fn ignore(f: Fn(i64) -> i64) -> i64 { return 0; }
+fn h() -> () {
+  ghost let g: i64 = ignore(|x: i64| -> i64 { return x; });
+}

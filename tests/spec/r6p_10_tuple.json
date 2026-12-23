@@ -1,0 +1,20 @@
+{
+  "backend": "llvm",
+  "run": {
+    "backends": [
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [],
+    "ll_contains": [
+      "define void @pruv_abi_mixed(ptr %a.p, ptr %out)",
+      "define i64 @pruv_abi_sub_pair(ptr %a.p)"
+    ]
+  }
+}

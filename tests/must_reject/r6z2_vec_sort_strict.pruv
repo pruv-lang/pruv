@@ -1,0 +1,8 @@
+// spec: R-6z2-5 reject
+fn key(x: i64) -> i64 { return x; }
+fn sort(inout v: Vec<i64>) -> ()
+  requires len(v) == 2 && v[0] == v[1]
+{
+  v.sort_by_key(key);
+  assert v[0] < v[1];
+}

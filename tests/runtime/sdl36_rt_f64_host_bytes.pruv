@@ -1,0 +1,26 @@
+pub fn pick(x: f64, bytes: [u8]) -> f64 {
+  if len(bytes) > 0 && bytes[0] == 42 { return x; }
+  return 1.0;
+}
+
+pub struct Reading { valid: bool, x: f64 }
+pub fn read(r: Reading) -> f64 { return r.x; }
+pub fn update(inout r: Reading, x: f64) -> () { r.x = x; }
+pub fn first(v: Vec<f64>) -> f64 {
+  if len(v) > 0 { return vec_get::<f64>(v, 0); }
+  return 1.0;
+}
+
+pub fn keep(take v: Vec<f64>) -> Vec<f64> { return move v; }
+pub fn reading(x: f64) -> Reading { return Reading { valid: true, x: x }; }
+
+pub struct Select { enabled: bool }
+pub fn choose(s: Select, x: f64) -> f64 {
+  if s.enabled { return x; }
+  return 1.0;
+}
+pub fn append(take v: Vec<f64>, x: f64) -> Vec<f64> ! alloc
+  requires len(v) < 1099511627776
+{
+  return vec_push::<f64>(move v, x);
+}

@@ -1,0 +1,4 @@
+// A narrow Option payload is not supported at the trusted boundary.
+trusted rust fn f(x: Option<u64>) -> i64
+  ensures true
+  = "::std::convert::identity";

@@ -1,0 +1,1 @@
+{"name":"collatecheck","version":"0.1.0","root":"root.pruv","dependencies":{"collate":{"path":"../../../../bench/l3/pkgs/collate","version":"0.1"}}}

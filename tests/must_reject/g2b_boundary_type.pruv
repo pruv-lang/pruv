@@ -1,0 +1,4 @@
+// type_mismatch: the first argument of is_char_boundary is [u8] (it must be str)
+fn f(b: [u8]) -> bool {
+  return is_char_boundary(b, 0);
+}

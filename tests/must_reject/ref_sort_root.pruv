@@ -1,0 +1,9 @@
+fn width(x: str) -> i64 { return len(x); }
+fn bad(inout source: Vec<String>) -> i64 ! alloc requires len(source) == 1 {
+  let word: ref str = vec_get::<String>(source, 0);
+  let mut names: Vec<ref str> = vec_new::<ref str>();
+  vec_push::<ref str>(inout names, word);
+  vec_sort_by_key::<ref str>(inout names, width);
+  vec_clear::<String>(inout source);
+  return len(vec_get::<ref str>(names, 0));
+}

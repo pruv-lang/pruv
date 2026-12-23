@@ -1,0 +1,6 @@
+// string_character: a real line break inside the literal (a string cannot span lines)
+fn f() -> i64 ! alloc {
+  let s: str = "ab
+cd";
+  return len(s);
+}

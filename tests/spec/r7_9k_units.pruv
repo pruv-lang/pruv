@@ -1,0 +1,14 @@
+// spec: R-7-9k accept
+pub struct Feed16 { units: i64, hash: i64 }
+pub fn feed_begin() -> Feed16 { return Feed16 { units: 0, hash: 0 }; }
+pub fn feed_push(inout f: Feed16, units: [u16]) -> bool requires 0 <= f.units && f.units <= 1000000 {
+  if len(units) > 1000000 - f.units { return false; }
+  f.units = f.units + len(units);
+  return true;
+}
+pub fn feed_finish(take f: Feed16) -> i64 { return f.units; }
+pub fn first_unit(units: [u16]) -> i64 {
+  if len(units) == 0 { return -1; }
+  return i64(units[0]);
+}
+pub fn proc_unit(units: [u16]) -> i64 ! proc { return len(units); }

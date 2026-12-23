@@ -1,0 +1,129 @@
+// chunkPage and chunkImage: the PDF page and OCR image chunkers. Both
+// cut the text with splitText (copied below from split_text.pruv, unchanged but for the name) and tag every
+// piece with its place: chunkPage with { kind: 'page', page }, chunkImage with { kind: 'image' }; the
+// optional OCR info is attached by the host when present.
+// splitText: pieces of at most max UTF-16 code units, preferring the last newline, then the last space,
+// at or before max (but not before max / 2), never splitting a surrogate pair, and trimming JS
+// whitespace around every piece. Pruv works on the UTF-16 code units of the JS string.
+// chunk_page returns [page, start0, end0, page, start1, end1, ...] and proves every record carries the
+// page; chunk_image returns [start0, end0, start1, end1, ...]. Starts and ends are unit offsets; the host
+// slices the string.
+// Domain: integer 2 <= max <= 2^40, text at most 5 * 10^11 units (3 * 10^11 for chunk_page, so its
+// three-per-piece result fits an allocation), page any i64 (hosts pass 1-based page numbers). Where
+// a cut of 0 would repeat forever (see split_text.pruv) the cut stays at 1.
+
+// JS String.prototype.trim whitespace (WhiteSpace + LineTerminator), all single units:
+// U+0009..000D, 0020, 00A0, 1680, 2000..200A, 2028, 2029, 202F, 205F, 3000, FEFF.
+fn is_ws(c: i64) -> bool
+{
+  if (9 <= c && c <= 13) || c == 32 || c == 160 || c == 5760 { return true; }
+  if 8192 <= c && c <= 8202 { return true; }
+  return c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
+}
+
+// Last unit at or after lo and at or before hi equal to x, or -1.
+fn last_of(s: [u16], x: i64, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi < len(s)
+  ensures result == -1 || (lo <= result && result <= hi)
+{
+  let mut j: i64 = hi;
+  while j >= lo
+    invariant lo - 1 <= j && j <= hi
+    decreases j - lo + 1
+  {
+    if s[j] == x { return j; }
+    j = j - 1;
+  }
+  return -1;
+}
+
+// splitText in one pass: the unit range of each piece is pushed as it is found.
+fn split_ranges(s: [u16], max: i64) -> [i64] ! alloc
+  requires 2 <= max && max <= 1099511627776
+  requires len(s) <= 500000000000
+  ensures len(result) % 2 == 0 && len(result) <= 2 * len(s)
+{
+  let mut out: [i64] = alloc(0, 0);
+  let mut b: i64 = len(s);
+  while b > 0 && is_ws(s[b - 1])
+    invariant 0 <= b && b <= len(s)
+    decreases b
+  {
+    b = b - 1;
+  }
+  let mut a: i64 = 0;
+  while a < b && is_ws(s[a])
+    invariant 0 <= a && a <= b
+    decreases b - a
+  {
+    a = a + 1;
+  }
+  // A cut at unit j of the rest is kept when 2 * j >= max (not below max * 0.5).
+  let lo: i64 = (max + 1) / 2;
+  while b - a > max
+    invariant 0 <= a && a <= b && b <= len(s)
+    invariant len(out) <= 2 * a && len(out) % 2 == 0
+    decreases b - a
+  {
+    let mut c: i64 = max;
+    let nl: i64 = last_of(s, 10, a + lo, a + max);
+    if nl >= 0 {
+      c = nl - a;
+    } else {
+      let sp: i64 = last_of(s, 32, a + lo, a + max);
+      if sp >= 0 { c = sp - a; }
+    }
+    if c > 1 && 55296 <= s[a + c - 1] && s[a + c - 1] <= 56319 { c = c - 1; }
+    let mut e: i64 = a + c;
+    while e > a && is_ws(s[e - 1])
+      invariant a <= e && e <= a + c
+      decreases e
+    {
+      e = e - 1;
+    }
+    arr_push(inout out, a, e);
+    let mut n: i64 = a + c;
+    while n < b && is_ws(s[n])
+      invariant a + c <= n && n <= b
+      decreases b - n
+    {
+      n = n + 1;
+    }
+    a = n;
+  }
+  if a < b { arr_push(inout out, a, b); }
+  return out;
+}
+
+// chunkPage: one record [page, start, end] per splitText piece.
+pub fn chunk_page(page: i64, s: [u16], max: i64) -> [i64] ! alloc
+  requires 2 <= max && max <= 1099511627776
+  requires len(s) <= 300000000000
+  ensures len(result) % 3 == 0
+  ensures forall t in 0..len(result) / 3: result[3 * t] == page
+{
+  let pairs: [i64] = split_ranges(s, max);
+  let k: i64 = len(pairs) / 2;
+  let mut out: [i64] = alloc(3 * k, 0);
+  let mut i: i64 = 0;
+  while i < k
+    invariant 0 <= i && i <= k && len(out) == 3 * k && len(pairs) == 2 * k
+    invariant forall t in 0..i: out[3 * t] == page
+    decreases k - i
+  {
+    out[3 * i] = page;
+    out[3 * i + 1] = pairs[2 * i];
+    out[3 * i + 2] = pairs[2 * i + 1];
+    i = i + 1;
+  }
+  return out;
+}
+
+// chunkImage: the splitText unit ranges.
+pub fn chunk_image(s: [u16], max: i64) -> [i64] ! alloc
+  requires 2 <= max && max <= 1099511627776
+  requires len(s) <= 500000000000
+  ensures len(result) % 2 == 0
+{
+  return split_ranges(s, max);
+}

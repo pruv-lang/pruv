@@ -1,0 +1,4 @@
+// spec: R-6e-10b reject
+fn bad(inout x: Vec<i64>, n: i64) -> () {
+  x.truncate(n);
+}

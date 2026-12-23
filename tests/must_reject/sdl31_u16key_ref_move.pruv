@@ -1,0 +1,8 @@
+// R-6e-5a: map_insert cannot move a borrowed [u16] parameter (declare it take): type/array_alias
+fn f(k: [u16]) -> HashMap<[u16], i64> ! alloc
+{
+  let mut m: HashMap<[u16], i64> = map_new::<[u16], i64>();
+  m = map_insert::<[u16], i64>(move m, move k, 1);
+  return m;
+}
+pub fn main() -> () { return; }

@@ -1,0 +1,11 @@
+{
+  "gen_contains": ["order.extend_from_slice(tail)", "counts.extend_from_slice(&more)"],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["true"],
+    "alloc_balance": true,
+    "alloc_adopted": 1
+  }
+}

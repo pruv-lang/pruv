@@ -1,0 +1,15 @@
+// Return the allocation intact to the host, as an external-string entry does.
+pub fn output(file: str, args: Vec<String>, cap: i64) -> Option<String> ! proc, alloc {
+  match proc_run(file, args, "", proc_args_new(), proc_args_new(), 3000, cap, false, false) {
+    Ok(text) => { return Some::<String>(move text); }
+    Err(code) => { return None::<String>; }
+  }
+}
+
+// Keep the actual error visible after a recycled buffer has been taken.
+pub fn failure(file: str, args: Vec<String>, timeout: i64, cap: i64) -> i64 ! proc, alloc {
+  match proc_run(file, args, "", proc_args_new(), proc_args_new(), timeout, cap, false, false) {
+    Ok(text) => { return 0; }
+    Err(code) => { return code; }
+  }
+}

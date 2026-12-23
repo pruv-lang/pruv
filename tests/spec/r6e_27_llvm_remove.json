@@ -1,0 +1,1 @@
+{"backend": "llvm", "stage": "codegen", "code": "unsupported_type", "out_contains": ["set_remove needs the Rust backend"]}

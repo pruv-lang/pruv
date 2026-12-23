@@ -1,0 +1,5 @@
+fn rejected() -> i64 {
+  let mut a: [(i64, bool); 2] = [(1, false); 2];
+  a[2] = (9, true);
+  return a[0].0;
+}

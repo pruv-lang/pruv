@@ -1,0 +1,4 @@
+// spec: R-6e-22 R-6f-1 R-6e-22b reject
+// A host entry record that holds Vec<Vec<T>> is refused like a bare nested vector
+pub struct Grid { rows: Vec<Vec<i64>> }
+pub fn count(g: Grid) -> i64 { return len(g.rows); }

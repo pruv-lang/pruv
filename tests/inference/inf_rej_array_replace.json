@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "index_oob"}, "note": "The loop replaces b as a whole (not only IndexAssign), so there is no length candidate len(b) == n and b[n - 1] after the loop must not be proved (t03_array_len_loop without invariants)"}

@@ -1,0 +1,4 @@
+// array_alias: returns a str parameter as it is (copy is needed)
+fn f(s: str) -> str {
+  return s;
+}

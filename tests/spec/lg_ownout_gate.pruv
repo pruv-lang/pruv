@@ -1,0 +1,4 @@
+// spec: R-6f-16 accept
+pub struct Gate { n: i64, open: bool }
+pub fn new_gate() -> Gate { return Gate { n: 9, open: true }; }
+pub fn reset(inout g: Gate) -> () { g.n = 0; g.open = false; }

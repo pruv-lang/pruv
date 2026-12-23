@@ -1,0 +1,254 @@
+// Boundary values are checked before entering verified code.
+pub struct Point { left_x: i32, right: u32, scale: f64, active: bool }
+pub fn echo_point(p: Point) -> Point { return p; }
+pub fn next_value(n: i64) -> i64
+  requires 0 <= n && n <= 9007199254740991
+{
+  return n + 1;
+}
+pub fn count_value(n: usize) -> usize { return n; }
+pub fn wide_value(n: u64) -> u64 { return n; }
+pub fn maybe_value(n: Option<i64>) -> Option<i64> { return n; }
+pub fn round_trip(take data: [u8]) -> [u8] ! alloc { return move data; }
+pub fn names(take data: Vec<String>) -> Vec<String> ! alloc { return move data; }
+pub fn try_values(yes: bool) -> Result<Vec<i64>, i64> ! alloc {
+  if yes {
+    let v: Vec<i64> = vec_push::<i64>(vec_new::<i64>(), 42);
+    return Ok(move v);
+  }
+  return Err(3);
+}
+fn hidden(n: i64) -> i64 { return n; }
+
+fn text_size(s: str) -> i64 ensures result == len(s) { return len(s); }
+
+pub fn total_bytes(texts: Vec<String>) -> i64 ! alloc
+  requires len(texts) <= 1000000
+{
+  let mut total: i64 = 0;
+  for i in 0..len(texts) invariant 0 <= total && total <= i * 1099511627776 {
+    let n: i64 = text_size(vec_get::<String>(texts, i));
+    total = total + n;
+  }
+  return total;
+}
+
+pub fn check_words(texts: Vec<String>) -> Result<i64, i64> ! alloc {
+  for i in 0..len(texts) {
+    let n: i64 = text_size(vec_get::<String>(texts, i));
+    if n > 0 {
+      if n > 1 { return Err(i); }
+    }
+  }
+  return Ok(len(texts));
+}
+
+pub fn at_text(texts: Vec<String>, i: i64) -> i64 ! alloc
+  requires 0 <= i && i < len(texts)
+{
+  return len(vec_get::<String>(texts, i));
+}
+
+pub fn tally(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+  ensures (result == 0) == (len(s) == 0)
+{ return s.chars().count(); }
+
+pub fn digest(b: [u8]) -> [u8] ! alloc
+  ensures len(result) == 32
+  ensures forall k in 0..32: 0 <= result[k] && result[k] <= 255
+  cost 33
+{ return sha256(b); }
+
+pub fn borrow(inout b: [u8]) -> () {
+  if len(b) > 0 { b[0] = 0; }
+}
+
+pub fn transfer(inout b: [u8], src: [u8], inout c: [u8]) -> ()
+  requires len(b) > 0 && len(src) > 0 && len(c) > 0
+{
+  b[0] = src[0];
+  c[0] = 1;
+}
+
+pub fn larger(a: i64, b: i64) -> i64
+  ensures result >= a && result >= b && (result == a || result == b)
+{ return max(a, b); }
+
+pub fn unsigned_max(a: u32, b: u32) -> u32 { return max(a, b); }
+
+pub fn lookup(rows: HashMap<String, String>) -> i64 { return len(rows); }
+
+// The proc effect selects the per-entry FIFO in Node.
+pub fn run_command(file: str, args: Vec<String>, timeout_ms: Option<i64>, locale: Option<String>) -> Option<String> ! proc, alloc {
+  let mut ms: i64 = 3000;
+  match timeout_ms {
+    Some(n) => { ms = n; }
+    None => {}
+  }
+  let names: ProcessArgs = proc_args_push(proc_args_new(), "LC_ALL");
+  let mut values: ProcessArgs = proc_args_new();
+  match locale {
+    Some(s) => { values = proc_args_push(move values, s); }
+    None => { values = proc_args_push(move values, "C"); }
+  }
+  let r: Result<String, i64> = proc_run(file, args, "", names, values, ms, 2097152, true, false);
+  match r {
+    Ok(text) => { return Some::<String>(move text); }
+    Err(code) => { return None::<String>; }
+  }
+}
+
+pub fn snapshot(b: [u8]) -> [u8] ! io, alloc { return sha256(b); }
+
+// A rejected task must also release its lane.
+pub fn serial_value(n: i64) -> Result<i64, i64> ! proc requires n != -2 {
+  if n < 0 { return Err(1); }
+  return Ok(n);
+}
+
+pub fn async_point(p: Point) -> Point ! io { return p; }
+pub fn async_unit() -> () ! io { return; }
+
+// The Node host owns this child until close, and polls it to reap the leader.
+pub fn spawn_detached(file: str, script: str) -> Process ! proc, alloc {
+  let flags: ProcessArgs = proc_args_push(proc_args_new(), "-e");
+  let args: ProcessArgs = proc_args_push(move flags, script);
+  return proc_spawn_detached(file, args, "");
+}
+
+pub fn capture_start_id(pid: i64) -> Option<String> ! proc, alloc {
+  if pid <= 0 { return None::<String>; }
+  let id: Result<String, i64> = proc_start_id(pid);
+  match id {
+    Ok(value) => { return Some::<String>(move value); }
+    Err(code) => { return None::<String>; }
+  }
+}
+
+pub fn is_alive(pid: i64) -> bool ! proc { return proc_alive(pid); }
+
+enum Identity { Same, Gone, Other, Unknown }
+enum Delivery { Sent, Gone, Denied }
+
+fn same_process(pid: i64, recorded: Option<String>) -> Identity ! proc, alloc {
+  let now: Option<String> = capture_start_id(pid);
+  match now {
+    Some(value) => {
+      if let Some(old) = recorded {
+        if string_eq(value, old) { return Identity::Same; }
+        return Identity::Other;
+      }
+      return Identity::Unknown;
+    }
+    None => {
+      if is_alive(pid) { return Identity::Unknown; }
+      return Identity::Gone;
+    }
+  }
+}
+
+// A group can outlive its leader. Check again before escalating to KILL.
+fn can_signal(pid: i64, recorded: Option<String>) -> bool ! proc, alloc {
+  let state: Identity = same_process(pid, recorded);
+  match state {
+    Identity::Same => { return true; }
+    Identity::Gone => { return true; }
+    Identity::Other => { return false; }
+    Identity::Unknown => { return false; }
+  }
+}
+
+fn signal_group(pid: i64, force: bool) -> Delivery ! proc {
+  let sent: Option<bool> = proc_signal(pid, true, force);
+  match sent {
+    Some(ok) => {
+      if ok { return Delivery::Sent; }
+      return Delivery::Gone;
+    }
+    None => { return Delivery::Denied; }
+  }
+}
+
+pub fn wait_group_gone(pid: i64, timeout_ms: i64) -> bool ! proc {
+  let mut left: i64 = timeout_ms;
+  while left > 0 decreases left {
+    if proc_group_gone(pid) { return true; }
+    let step: i64 = if left < 50 { left } else { 50 };
+    proc_pause(step);
+    left = left - step;
+  }
+  return proc_group_gone(pid);
+}
+
+// Some(true) means confirmed empty, Some(false) means still present.
+// None means identity or delivery could not be established.
+pub fn terminate_process_tree(pid: i64, recorded: Option<String>, grace_ms: i64) -> Option<bool> ! proc, alloc {
+  if pid <= 1 { return None::<bool>; }
+  if !can_signal(pid, recorded) { return None::<bool>; }
+  let term: Delivery = signal_group(pid, false);
+  match term {
+    Delivery::Gone => { return Some::<bool>(true); }
+    Delivery::Denied => { return None::<bool>; }
+    Delivery::Sent => {}
+  }
+  if wait_group_gone(pid, grace_ms) { return Some::<bool>(true); }
+  if !can_signal(pid, recorded) { return None::<bool>; }
+  let kill: Delivery = signal_group(pid, true);
+  match kill {
+    Delivery::Gone => { return Some::<bool>(true); }
+    Delivery::Denied => { return None::<bool>; }
+    Delivery::Sent => { return Some::<bool>(wait_group_gone(pid, 1000)); }
+  }
+}
+
+// Transferring a piped child to JS closes stdin and drains unexposed output.
+pub fn spawn_piped(file: str, script: str) -> Process ! proc, alloc {
+  let flags: ProcessArgs = proc_args_push(proc_args_new(), "-e");
+  let args: ProcessArgs = proc_args_push(move flags, script);
+  return proc_spawn(file, args, "");
+}
+
+// These exports opt into same-turn execution with --napi-sync.
+pub fn launch_now(file: str, script: str) -> Process ! proc, alloc {
+  return spawn_detached(file, script);
+}
+
+pub fn start_marker(pid: i64) -> Option<String> ! proc, alloc {
+  let id: Result<String, i64> = proc_start_marker(pid);
+  match id {
+    Ok(value) => { return Some::<String>(move value); }
+    Err(code) => { return None::<String>; }
+  }
+}
+
+pub fn raw_signal(pid: i64, group: bool, sig: i64) -> i64 ! proc {
+  return proc_signal_raw(pid, group, sig);
+}
+
+pub fn write_bytes(path: str, data: [u8]) -> Result<i64, i64> ! fs {
+  let f: File = file_create(path);
+  if !file_writable(f) { return Err(1); }
+  let g: File = file_write_bytes(move f, data);
+  if !file_close(move g) { return Err(2); }
+  return Ok(len(data));
+}
+
+pub fn write_now(path: str, data: [u8]) -> Result<i64, i64> ! fs {
+  return write_bytes(path, data);
+}
+
+// Only these launches retain the pipes across the JS transfer.
+pub fn interactive(file: str, script: str, tty: bool, system_root: str) -> Process ! proc, alloc {
+  let args: ProcessArgs = proc_args_push(proc_args_push(proc_args_new(), "-e"), script);
+  if tty {
+    let mut names: ProcessArgs = proc_args_push(proc_args_new(), "TERM");
+    let mut values: ProcessArgs = proc_args_push(proc_args_new(), "xterm-256color");
+    if len(system_root) > 0 {
+      names = proc_args_push(move names, "SystemRoot");
+      values = proc_args_push(move values, system_root);
+    }
+    return proc_spawn_pty(file, args, "", names, values, 80, 24);
+  }
+  return proc_spawn_stream(file, args, "", proc_args_new(), proc_args_new());
+}

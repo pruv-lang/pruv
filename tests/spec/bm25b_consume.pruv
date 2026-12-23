@@ -1,0 +1,28 @@
+// spec: R-6e-13a accept
+struct Value { s: String }
+fn take_pair(take key: String, take value: Value) -> () {}
+fn consume(take m: HashMap<String, Value>) -> () {
+  for (k, v) in move m { take_pair(move k, move v); }
+}
+struct Index { ids: HashMap<String, i64>, count: i64 }
+fn sibling(take idx: Index) -> i64 {
+  for (k, v) in move idx.ids { assert len(k) >= 0; }
+  return idx.count;
+}
+fn borrow_inside(take m: HashMap<String, i64, Fx>) -> () ! alloc {
+  for (k, v) in move m {
+    let mut a: HashMap<ref str, i64, Fx> = map_new::<ref str, i64, Fx>();
+    a = map_insert::<ref str, i64, Fx>(move a, k, v);
+  }
+}
+fn param_read(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 1000 && n <= 1000
+{
+  let mut o: String = string_push_str(move out, "\n");
+  let mut i: usize = 0;
+  while i < n invariant i <= n && len(o) <= i + len(out) + 1 decreases n - i {
+    o = string_push_str(move o, "x");
+    i = i + 1;
+  }
+  return move o;
+}

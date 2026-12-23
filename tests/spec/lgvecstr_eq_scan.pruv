@@ -1,0 +1,42 @@
+// spec: R-6f-9a accept
+pub fn find(ids: Vec<String>, id: str) -> i64
+  ensures result == -1 || (0 <= result && result < len(ids))
+  ensures result == -1 ==> (forall k in 0..len(ids): !string_eq(ids[k], id))
+  ensures forall k in 0..len(ids): k == result ==> string_eq(ids[k], id)
+{
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids)
+    invariant forall k in 0..i: !string_eq(ids[k], id)
+    decreases len(ids) - i
+  {
+    if string_eq(vec_get::<String>(ids, i), id) { return i; }
+    i = i + 1;
+  }
+  return -1;
+}
+
+pub fn find_let(names: Vec<String>, id: str) -> i64
+  ensures result == -1 || (0 <= result && result < len(names))
+  ensures result == -1 ==> (forall k in 0..len(names): !string_eq(names[k], id))
+  ensures forall k in 0..len(names): k == result ==> string_eq(names[k], id)
+{
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    invariant forall k in 0..i: !string_eq(names[k], id)
+    decreases len(names) - i
+  {
+    let e: ref str = vec_get::<String>(names, i);
+    if string_eq(e, id) { return i; }
+    i = i + 1;
+  }
+  return -1;
+}
+
+pub fn first_len(words: Vec<String>) -> i64
+  ensures 0 <= result && result <= 1099511627776
+{
+  if len(words) == 0 { return 0; }
+  return len(vec_get::<String>(words, 0));
+}

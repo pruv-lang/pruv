@@ -1,0 +1,39 @@
+fn first(t: (Option<u32>, i64)) -> u32 {
+    match t.0 { Some(n) => { return n; } None => { return 0; } }
+}
+fn pair() -> (Vec<u64>, i64) ! alloc {
+    let mut v: Vec<u64> = vec_new::<u64>();
+    v = vec_push::<u64>(move v, 18446744073709551615);
+    return (move v, 7);
+}
+fn halve(v: Vec<u64>) -> u64 requires len(v) > 0 {
+    let x: u64 = vec_get::<u64>(v, 0);
+    if x > 9223372036854775807 { return x / 2; }
+    return 0;
+}
+fn iters(a: Vec<u32>, b: Vec<i32>) -> i64 {
+    let mut s: i64 = 0;
+    for (i, x) in a.iter().enumerate() invariant s >= 0 && s <= index(x) { if x > 4000000000 { s = s + 1; } }
+    for x in a.iter().rev() invariant s >= 0 && s <= len(a) + index(x) { if x == 0 { s = s + 1; } }
+    for (x, y) in a.iter().zip(b.iter()) invariant s >= 0 && s <= len(a) * 2 + index(x) { if y < 0 && x > 0 { s = s + 1; } }
+    return s;
+}
+fn at_mut() -> u64 ! alloc {
+    let mut v: Vec<u64> = vec_new::<u64>();
+    v = vec_push::<u64>(move v, 18446744073709551614);
+    match vec_at_mut::<u64>(inout v, 0) { Some(n) => { *n = *n + 1; return *n; } None => { return 0; } }
+}
+pub fn run() -> () ! alloc, io {
+    print(first((Some(4294967295), 4)));
+    let (v, k): (Vec<u64>, i64) = pair();
+    if len(v) > 0 { print(vec_get::<u64>(v, 0)); print(halve(v)); }
+    print(k);
+    let mut a: Vec<u32> = vec_new::<u32>();
+    a = vec_push::<u32>(move a, 4294967295);
+    a = vec_push::<u32>(move a, 0);
+    let mut b: Vec<i32> = vec_new::<i32>();
+    b = vec_push::<i32>(move b, -2147483648);
+    b = vec_push::<i32>(move b, 1);
+    print(iters(a, b));
+    print(at_mut());
+}

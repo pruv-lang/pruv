@@ -1,0 +1,43 @@
+{
+  "name": "engineimport",
+  "version": "0.4.0",
+  "root": "root.pruv",
+  "dependencies": {
+    "json": {
+      "path": "lib/json",
+      "version": "0.1.0"
+    },
+    "jstr": {
+      "path": "lib/jstr",
+      "version": "0.1.0"
+    },
+    "lex": {
+      "path": "lib/lex",
+      "version": "0.1.0"
+    },
+    "parse": {
+      "path": "lib/parse",
+      "version": "0.1.0"
+    },
+    "access": {
+      "path": "lib/access",
+      "version": "0.1.0"
+    },
+    "text": {
+      "path": "lib/text",
+      "version": "0.1.0"
+    },
+    "time": {
+      "path": "lib/time",
+      "version": "0.1.0"
+    },
+    "claudehead": {
+      "path": "lib/claudehead",
+      "version": "0.1.0"
+    },
+    "tailtext": {
+      "path": "lib/tailtext",
+      "version": "0.1.0"
+    }
+  }
+}

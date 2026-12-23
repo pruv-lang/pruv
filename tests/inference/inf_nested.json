@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant 0 <= i", "invariant i <= len(a)", "invariant 0 <= j", "invariant j <= len(a)"], "note": "Nested loops without user invariants: the inner index a[i] needs the outer candidate 0 <= i, and result == len(a) after the loop needs i <= len(a)"}

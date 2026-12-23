@@ -1,0 +1,3 @@
+fn grow(text: str) -> String ! alloc {
+  return text.replace("", "x");
+}

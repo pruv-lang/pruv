@@ -1,0 +1,2 @@
+// Only the receiver may be inout.
+trait Bump { fn bump(self, inout d: i64) -> i64; }

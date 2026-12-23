@@ -1,0 +1,6 @@
+pub struct Binding { key: String, session: String }
+struct Index { seen: HashSet<String>, entries: Vec<Binding> }
+pub fn count() -> i64 ! alloc {
+  let x: Index = Index { seen: set_new::<String>(), entries: vec_new::<Binding>() };
+  return len(x.entries);
+}

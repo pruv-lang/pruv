@@ -1,0 +1,15 @@
+// spec: R-6d-3 accept
+struct Item { title: String, n: i64 }
+
+trusted rust fn is_ascii(s: str) -> bool
+  ensures true
+  = "::std::primitive::str::is_ascii";
+
+fn f(item: Item, take s: String) -> i64
+  requires len(item.title) < 100 && len(s) < 100
+{
+  let a: bool = is_ascii(item.title);
+  let b: bool = is_ascii(s);
+  if a && b { return len(s); }
+  return 0;
+}

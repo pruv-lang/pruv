@@ -1,0 +1,36 @@
+struct Words { items: Option<Vec<String>> }
+
+fn copy_words(w: Words) -> Words ! alloc { return w; }
+
+fn names(present: bool) -> Option<Vec<String>> ! alloc {
+  if present {
+    let v: Vec<String> = vec_new::<String>();
+    let w: Vec<String> = vec_push::<String>(move v, string_from("owned"));
+    return Some(move w);
+  }
+  return None;
+}
+
+fn unwrap(take o: Option<Vec<String>>) -> Vec<String> ! alloc {
+  match o {
+    Some(v) => { return move v; }
+    None => { return vec_new::<String>(); }
+  }
+}
+
+fn first_byte(s: str) -> i64 {
+  if len(s) == 0 { return -1; }
+  return s[0];
+}
+
+pub fn probe(present: bool) -> i64 ! alloc {
+  let unused: Option<Vec<String>> = names(true);
+  let mut original: Words = Words { items: names(present) };
+  let duplicate: Words = copy_words(original);
+  original.items = None::<Vec<String>>;
+  let v: Vec<String> = unwrap(move duplicate.items);
+  if len(v) == 0 { return -1; }
+  return first_byte(vec_get::<String>(v, 0));
+}
+
+pub fn main() -> () { return; }

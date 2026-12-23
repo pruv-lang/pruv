@@ -1,0 +1,48 @@
+// spec: R-6d-12 R-6d-12f accept
+trusted rust type ReadFile = "::std::fs::File" drop ! fs;
+struct Slot { file: ReadFile, offset: i64 }
+struct Store { files: Vec<Option<Slot>>, other: Option<Slot> }
+
+fn edit(inout s: Store, i: i64) -> () ! fs, alloc
+  requires 0 <= i && i < len(s.files)
+{
+  let mut j: i64 = i;
+  if let Some(p) = inout s.files[j] {
+    j = -1;
+    p.offset = 42;
+    if let Some(q) = inout s.other {
+      q.offset = p.offset;
+    }
+  }
+  let old: Option<Slot> = replace(inout s.files[i], None::<Slot>);
+  if let Some(prev) = old {
+    assert prev.offset == 42;
+  }
+  vec_clear::<Option<Slot>>(inout s.files);
+}
+
+fn offset(inout slots: Vec<Option<Slot>>, i: i64) -> i64
+  requires 0 <= i && i < len(slots)
+{
+  let Some(p) = inout slots[i] else { return -1; };
+  return p.offset;
+}
+
+fn inspect(inout store: Store) -> i64 {
+  match inout store.other {
+    Some(p) => { return p.offset; }
+    None => { return 0; }
+  }
+}
+
+fn borrow_root(inout slot: Option<Slot>) -> i64 {
+  let Some(p) = inout slot else { return 0; };
+  return p.offset;
+}
+
+fn create(take p: Slot) -> i64 ! fs, alloc {
+  let mut v: Vec<Option<Slot>> = vec_new::<Option<Slot>>();
+  v = vec_push::<Option<Slot>>(move v, None::<Slot>);
+  v = vec_push::<Option<Slot>>(move v, Some::<Slot>(move p));
+  return len(v);
+}

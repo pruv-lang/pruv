@@ -1,0 +1,1 @@
+{"backend":"llvm","gen_contains":["s: pruv__adopt_string(pruv__out[2] as *mut u8, pruv__out[3], pruv__out[4])"]}

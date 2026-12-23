@@ -1,0 +1,4 @@
+pub struct Request { message: Option<String> }
+pub struct Item { request: Request }
+pub enum Event { Admit(item: Item, queue: Vec<Item>) }
+pub fn inspect(take event: Event) -> bool { return true; }

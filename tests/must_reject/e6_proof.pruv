@@ -1,0 +1,6 @@
+pub struct Row { id: String, n: i64 }
+pub fn bad(inout first: Option<Row>) -> () ! alloc
+  ensures is_some(first) ==> some_val(first).n == 0
+{
+  if let Some(f) = first { f.n = 7; return; }
+}

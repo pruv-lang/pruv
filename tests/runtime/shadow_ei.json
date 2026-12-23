@@ -1,0 +1,1 @@
+{"backends":["rust","llvm"],"flags_matrix":[[]],"rust_externs":{"lg1_2_host":"tests/runtime/lg1_2_host.rs"},"exit":0,"stdout_lines":["2","2","3","0"],"alloc_balance":true}

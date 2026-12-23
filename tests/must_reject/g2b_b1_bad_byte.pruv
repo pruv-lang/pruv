@@ -1,0 +1,6 @@
+// assert(verify): the second byte of "é" is 169 but the assert claims 168 (index 1 is in range, so index_oob holds)
+fn f() -> i64 ! alloc {
+  let e: str = "é";
+  assert e[1] == 168;
+  return 0;
+}

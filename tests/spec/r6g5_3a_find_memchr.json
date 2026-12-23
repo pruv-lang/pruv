@@ -1,0 +1,8 @@
+{
+  "gen_contains": [
+    "get_unchecked(",
+    "#[cfg(not(target_arch = \"wasm32\"))] { unsafe extern \"C\" { fn memchr",
+    "memchr(pruv_s.as_ptr()",
+    "#[cfg(target_arch = \"wasm32\")] { pruv_s.iter().position("
+  ]
+}

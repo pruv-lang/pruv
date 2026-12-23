@@ -1,0 +1,6 @@
+{
+  "flags_matrix": [[], ["--foreign-checks", "all"]],
+  "rust_externs": {"snap": "tests/runtime/r6p19_p12i_host.rs"},
+  "exit": 0,
+  "stdout_lines": []
+}

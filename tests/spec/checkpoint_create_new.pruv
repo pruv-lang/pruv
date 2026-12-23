@@ -1,0 +1,10 @@
+// spec: R-6d-8k reject
+trusted rust type WriteFile = "::pruv_fs::WriteFile";
+trusted rust fn close_write(take f: WriteFile, inout err: i64) -> () ! fs ensures true = "::pruv_fs::close_write";
+trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
+pub fn check_create_new(path: str) -> i64 {
+  let mut err: i64 = 0;
+  let Some(h) = create_new(path, inout err) else { return err; };
+  close_write(move h, inout err);
+  return err;
+}

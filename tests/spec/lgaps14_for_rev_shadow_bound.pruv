@@ -1,0 +1,36 @@
+// spec: R-6q-1 accept
+// A quantifier that rebinds the loop variable of a reverse-range invariant keeps its own binder in the
+// body, but its bounds are outside that scope and name the loop variable.
+fn all_pos(a: [i64]) -> bool
+  ensures result ==> forall k in 0..len(a): a[k] > 0
+{
+  for i in (0..len(a)).rev()
+    invariant forall i in i..len(a): a[i] > 0
+  {
+    if a[i] <= 0 { return false; }
+  }
+  return true;
+}
+
+// The upper bound names the loop variable, and a nested quantifier rebinds it again inside an outer one.
+fn all_pos_nested(a: [i64]) -> bool
+  ensures result ==> forall k in 0..len(a): a[k] > 0
+{
+  for i in (0..len(a)).rev()
+    invariant forall k in i..len(a): forall i in k..k+1: a[i] > 0
+    invariant forall i in 0..i: i >= 0
+    invariant !(exists i in i..len(a): a[i] <= 0)
+  {
+    if a[i] <= 0 { return false; }
+  }
+  return true;
+}
+
+fn checksum() -> i64 ! alloc {
+  let mut r: i64 = 0;
+  if all_pos([3, 1, 2]) { r = r + 10; }
+  if !all_pos([3, 0, 2]) { r = r + 1; }
+  if all_pos_nested([5, 4]) { r = r + 100; }
+  if !all_pos_nested([5, -4]) { r = r + 1000; }
+  return r;
+}

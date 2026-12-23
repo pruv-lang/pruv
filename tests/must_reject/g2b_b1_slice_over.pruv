@@ -1,0 +1,5 @@
+// string_slice_range(verify): substr("ab", 0, 3) has hi above len, so the range obligation fails (utf8_boundary follows too; run_all only checks that the diagnostic is included)
+fn f() -> i64 ! alloc {
+  let t: str = substr("ab", 0, 3);
+  return len(t);
+}

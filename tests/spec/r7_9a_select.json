@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--napi-async","measure","--napi-async","pick","--napi-async","measure"],"gen_contains":["fn export_measure(env: napi::Env, a0: f64, ","pruv_async::start(env, signal,","PromiseRaw<'static, Option<f64>>"],"gen_absent":["static QUEUE: Queue"]}

@@ -1,0 +1,4 @@
+// A literal that rounds to infinity is rejected
+fn f() -> f64 {
+  return 1e309;
+}

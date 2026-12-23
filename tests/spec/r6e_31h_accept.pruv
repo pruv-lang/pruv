@@ -1,0 +1,16 @@
+// spec: R-6e-31h accept
+// borrowed Option<String> / Option<[T]> places: read parameter, read record field, vec_get element field; if let / let else
+struct Turn { p: String, at: Option<String> }
+fn first(o: Option<[i64]>) -> i64 {
+  if let Some(a) = o { if len(a) > 0 { return a[0]; } }
+  return 0;
+}
+fn at_len(t: Turn) -> i64 {
+  let Some(s) = t.at else { return 0; };
+  return len(s);
+}
+fn elem(v: Vec<Turn>) -> i64 {
+  if len(v) == 0 { return 0; }
+  if let Some(s) = vec_get::<Turn>(v, 0).at { return len(s); }
+  return 0;
+}

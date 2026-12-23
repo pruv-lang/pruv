@@ -1,0 +1,4 @@
+struct P { x: f64 }
+fn put(m: HashMap<i64, P>, m0: HashMap<i64, P>, z: P) -> i64
+  requires map_updated::<i64, P>(m, m0, 1, z)
+{ return 1; }

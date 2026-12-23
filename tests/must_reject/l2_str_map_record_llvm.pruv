@@ -1,0 +1,6 @@
+// Native record values do not add a record-map host adapter.
+pub struct Ttl { a: i64, b: i64 }
+
+pub fn f(m: HashMap<String, Ttl>) -> i64 {
+  return len(m);
+}

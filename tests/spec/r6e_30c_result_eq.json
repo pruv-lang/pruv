@@ -1,0 +1,1 @@
+{"gen_contains": ["return (r == Ok::<(), Reject>(()));"]}

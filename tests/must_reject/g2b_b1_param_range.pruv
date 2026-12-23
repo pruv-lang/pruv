@@ -1,0 +1,6 @@
+// string_slice_range(verify): requires gives only 0 <= i, so i > len(s) is possible and the range obligation of substr(s, i, len(s)) fails (run_all only checks that the diagnostic is included)
+fn f(s: str, i: i64) -> str ! alloc
+  requires 0 <= i
+{
+  return substr(s, i, len(s));
+}

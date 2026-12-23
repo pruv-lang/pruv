@@ -1,0 +1,5 @@
+// contract expansion reject: a nested callee's reason is reported
+// R-6-2e: a callee with requires now expands; q reached with x <= 0 fails in p first (call_requires)
+fn q(x: i64) -> bool requires x > 0 { return x > 1; }
+fn p(x: i64) -> bool { return x > 0 || q(x); }
+fn f(x: i64) -> i64 requires p(x) { return x; }

@@ -1,0 +1,38 @@
+// spec: R-6g9-23 accept
+struct Flat { kinds: Vec<i64>, spoken: Vec<bool>, marker: i64 }
+
+fn update(inout ints: Vec<i64>, inout bits: Vec<bool>, inout flat: Flat, at: i64) -> ()
+  requires 0 <= at && at < len(ints) && at < len(bits)
+  requires at < len(flat.kinds) && at < len(flat.spoken)
+  ensures len(ints) == len(old(ints)) && len(bits) == len(old(bits))
+  ensures len(flat.kinds) == len(old(flat).kinds) && len(flat.spoken) == len(old(flat).spoken)
+  ensures ints[at] == 5 && bits[at] && flat.kinds[at] == 7 && flat.spoken[at]
+  ensures flat.marker == old(flat).marker
+{
+  ints[at] = 5;
+  bits[at] = true;
+  flat.kinds[at] = 7;
+  flat.spoken[at] = true;
+}
+
+fn checksum() -> i64 ! alloc
+  ensures result == 7523
+{
+  let mut ints: Vec<i64> = vec_push::<i64>(vec_new::<i64>(), 0);
+  let mut bits: Vec<bool> = vec_push::<bool>(vec_new::<bool>(), true);
+  let mut flat: Flat = Flat {
+    kinds: vec_push::<i64>(vec_new::<i64>(), 0),
+    spoken: vec_push::<bool>(vec_new::<bool>(), true),
+    marker: 23
+  };
+  ints[0] = 1;
+  bits[0] = false;
+  flat.kinds[0] = 2;
+  flat.spoken[0] = false;
+  assert ints[0] == 1 && !bits[0] && flat.kinds[0] == 2 && !flat.spoken[0];
+  update(inout ints, inout bits, inout flat, 0);
+  if vec_get::<bool>(bits, 0) && vec_get::<bool>(flat.spoken, 0) {
+    return vec_get::<i64>(flat.kinds, 0) * 1000 + vec_get::<i64>(ints, 0) * 100 + flat.marker;
+  }
+  return 0;
+}

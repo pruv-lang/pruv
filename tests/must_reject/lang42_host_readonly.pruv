@@ -1,0 +1,2 @@
+pub trusted rust struct Point { x: i64 } = "::host::Point";
+pub fn change(p: ref Point) -> () { p.x = 3; }

@@ -1,0 +1,1 @@
+{"backend":"llvm","flags":["--manifest","tests/spec/r6z1_host_raw_c_llvm.manifest"]}

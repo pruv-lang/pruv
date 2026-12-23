@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--rust-extern","pruv_fs=adapter"],"gen_contains":["pruv_async::watch(&env, a0)","pruv_proc_run("],"gen_absent":["PruvHandle_Stop"]}

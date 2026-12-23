@@ -1,0 +1,7 @@
+// spec: R-6d-12 reject
+trusted rust type ReadFile = "::std::fs::File" drop;
+struct Pack { file: ReadFile, n: i64 }
+fn f(take a: Pack) -> i64 ! alloc {
+  let b: Pack = a;
+  return b.n;
+}

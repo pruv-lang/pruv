@@ -1,0 +1,143 @@
+pub struct Item { id: String }
+pub struct Batch { items: Option<Vec<Item>> }
+
+pub fn selected(items: Vec<Item>) -> Vec<ref Item> from(items) ! alloc {
+    let mut out: Vec<ref Item> = vec_new::<ref Item>();
+    if len(items) > 1 {
+        vec_push::<ref Item>(inout out, vec_get::<Item>(items, 1));
+        vec_push::<ref Item>(inout out, vec_get::<Item>(items, 0));
+    }
+    return move out;
+}
+
+pub fn copied(b: Batch) -> Batch ! alloc {
+    let mut items: Option<Vec<Item>> = None;
+    items = b.items;
+    return Batch { items: move items };
+}
+
+pub struct Approval { id: Option<String> }
+pub struct Turn { approvals: Vec<Approval> }
+fn keys(t: Turn) -> HashSet<ref str> from(t) ! alloc {
+    let mut ids: HashSet<ref str> = set_new::<ref str>();
+    for i in 0..len(t.approvals) invariant len(ids) <= i {
+        let x: ref Approval = vec_get::<Approval>(t.approvals, i);
+        if let Some(id) = x.id {
+            let added: bool = set_insert::<ref str>(inout ids, id);
+        }
+    }
+    return move ids;
+}
+pub fn remove_once(t: Turn, key: str) -> bool ! alloc {
+    let mut ids: HashSet<ref str> = keys(t);
+    let k: str = copy(key);
+    let removed: bool = set_remove::<ref str>(inout ids, k);
+    let again: bool = set_remove::<ref str>(inout ids, key);
+    assert !again;
+    return removed;
+}
+pub fn remove_mapped(t: Turn, m: HashMap<String, String>, k: str) -> bool ! alloc {
+    let mut ids: HashSet<ref str> = keys(t);
+    match map_get::<String, String>(m, k) {
+        Some(v) => { return set_remove::<ref str>(inout ids, v); },
+        None => { return false; }
+    }
+}
+pub fn length(a: str, b: str, first: bool, second: bool) -> i64 {
+    let mut value: Option<ref str> = None;
+    if first { value = Some(a); }
+    if second { value = Some(b); }
+    if let Some(s) = value { return len(s); }
+    return -1;
+}
+
+pub enum Cell { Null, Num(value: f64), Text(value: String), Blob(value: [u8]) }
+pub struct Row { cells: Vec<Cell> }
+pub struct Table { rows: Vec<Row> }
+pub fn blob_len(tables: [Table]) -> i64 {
+    for i in 0..usize(len(tables)) {
+        let table: ref Table = tables[i];
+        for row in &table.rows {
+            for j in 0..len(row.cells) {
+                match vec_get::<Cell>(row.cells, j) {
+                    Cell::Null => {}
+                    Cell::Num(x) => {}
+                    Cell::Text(s) => {}
+                    Cell::Blob(b) => { return len(b); }
+                }
+            }
+        }
+    }
+    return -1;
+}
+
+pub fn empty(items: Vec<Item>) -> Vec<ref Item> from(items) ! alloc {
+    let mut out: Vec<ref Item> = vec_new::<ref Item>();
+    return move out;
+}
+
+pub struct Source { batches: Vec<Batch> }
+pub fn nested(s: Source) -> Vec<ref Item> from(s) ! alloc {
+    let mut out: Vec<ref Item> = vec_new::<ref Item>();
+    for i in 0..len(s.batches) invariant len(out) <= i {
+        let b: ref Batch = vec_get::<Batch>(s.batches, i);
+        if let Some(items) = b.items {
+            if len(items) > 0 { vec_push::<ref Item>(inout out, vec_get::<Item>(items, 0)); }
+        }
+    }
+    return move out;
+}
+pub fn last(a: str, b: str) -> Option<ref str> from(b) {
+    let mut o: Option<ref str> = None;
+    o = Some(a);
+    o = Some(b);
+    return o;
+}
+pub fn cleared(a: str, b: str) -> Option<ref str> from(b) {
+    let mut o: Option<ref str> = None;
+    o = Some(a);
+    o = None;
+    return o;
+}
+pub fn replaced(b: str) -> Option<ref str> from(b) ! alloc {
+    let mut owner: String = string_from("old");
+    let a: ref str = owner;
+    let mut o: Option<ref str> = None;
+    o = Some(a);
+    o = Some(b);
+    owner = string_new();
+    return o;
+}
+
+pub struct Numbered { id: String, n: i64 }
+pub fn pick(a: Vec<Numbered>, q: Option<Vec<Numbered>>) -> Vec<ref Numbered> from(a) ! alloc {
+    let mut out: Vec<ref Numbered> = vec_new::<ref Numbered>();
+    if let Some(xs) = q {
+        let mut tmp: Vec<ref Numbered> = vec_new::<ref Numbered>();
+        for i in 0..len(xs) invariant len(tmp) == i {
+            vec_push::<ref Numbered>(inout tmp, vec_get::<Numbered>(xs, i));
+        }
+        if len(tmp) > 0 && len(a) > 0 {
+            let first: ref Numbered = vec_get::<ref Numbered>(tmp, 0);
+            if first.n == 1 { vec_push::<ref Numbered>(inout out, vec_get::<Numbered>(a, 0)); }
+        }
+    }
+    return move out;
+}
+
+pub struct Direct { items: Vec<Item> }
+pub fn direct(d: Direct) -> Vec<ref Item> from(d) ! alloc {
+    let mut out: Vec<ref Item> = vec_new::<ref Item>();
+    if len(d.items) > 1 { vec_push::<ref Item>(inout out, vec_get::<Item>(d.items, 1)); }
+    return move out;
+}
+
+pub struct Mixed { items: Vec<Item>, extra: Option<Vec<Item>> }
+pub fn mixed(m: Mixed) -> Vec<ref Item> from(m) ! alloc {
+    let mut out: Vec<ref Item> = vec_new::<ref Item>();
+    if let Some(xs) = m.extra {
+        if len(xs) > 0 { vec_push::<ref Item>(inout out, vec_get::<Item>(xs, 0)); }
+    }
+    if len(m.items) > 1 { vec_push::<ref Item>(inout out, vec_get::<Item>(m.items, 1)); }
+    return move out;
+}

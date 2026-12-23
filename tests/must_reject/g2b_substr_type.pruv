@@ -1,0 +1,5 @@
+// type_mismatch: the second argument of substr is bool (it must be i64)
+fn f(s: str) -> i64 ! alloc {
+  let t: str = substr(s, true, 1);
+  return len(t);
+}

@@ -1,0 +1,4 @@
+struct Turn { x: f64 }
+fn same(a: Turn, b: Turn) -> bool {
+  return a == b;
+}

@@ -1,0 +1,6 @@
+// spec: R-6e-29 accept
+struct P { id: i64, name: Option<String> }
+struct O { p: P, k: i64 }
+fn mk() -> P ! alloc { return P { id: 1, name: Some::<String>(string_from("ab")) }; }
+fn idr(p: P) -> bool { return p.id > 0; }
+fn g() -> bool ! alloc { let p: P = mk(); let q: P = p; return idr(p) && idr(q); }

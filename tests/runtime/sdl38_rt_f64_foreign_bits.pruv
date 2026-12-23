@@ -1,0 +1,21 @@
+trusted rust fn from_bits(bits: i64, present: bool) -> Option<f64>
+  ensures is_some(result) == present = "::host::from_bits";
+trusted rust fn try_bits(bits: i64, code: i64) -> Result<f64>
+  ensures is_ok(result) == (code == 0) = "::host::try_bits";
+pub fn opt_bits(bits: i64, present: bool) -> f64 {
+  match from_bits(bits, present) { Some(v) => { return v; } None => { return 12.5; } }
+}
+pub fn res_val(bits: i64) -> f64 {
+  match try_bits(bits, 0) { Ok(v) => { return v; } Err(e) => { return 12.5; } }
+}
+pub fn res_code(code: i64) -> i64 {
+  match try_bits(0, code) { Ok(v) => { return 0; } Err(e) => { return e; } }
+}
+pub fn via_map(bits: i64, present: bool, key: i64) -> f64 ! alloc {
+  let mut m: HashMap<i64, Option<f64>> = map_new::<i64, Option<f64>>();
+  m = map_insert::<i64, Option<f64>>(move m, 1, from_bits(bits, present));
+  match map_get::<i64, Option<f64>>(m, key) {
+    Some(o) => { match o { Some(v) => { return v; } None => { return 3.0; } } }
+    None => { return 7.0; }
+  }
+}

@@ -1,0 +1,2 @@
+{"gen_contains": ["for pruv_elem in rows.iter() { if let Some(pruv_part) = pruv_elem.e.as_ref() { if (pruv_part.len() as u64) > (1u64 << 40)"], "gen_absent": ["pruv_elem.t.len()"],
+ "run": {"backends": ["rust"], "exit": 0, "stdout_lines": ["3"]}}

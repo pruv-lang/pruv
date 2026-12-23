@@ -1,0 +1,209 @@
+// Turn collector of the engine-import reader (hand `turns.rs`). It follows the L3 `turns` package with the
+// caller's caps: at most `turns` drafts, oldest at the front and the current one at the back; a begin with
+// `turns` drafts pops the oldest, clears both buffers and refills them. Prompts and replies keep at most `reply`
+// bytes each, and `finish` keeps the newest drafts whose prompt and reply bytes fit in `total`.
+
+pub struct Draft { prompt: [u8], reply: [u8], used: i64, tools: i64, created: Option<String>, completed: Option<String>, clipped: bool }
+
+// Final clipping also counts immutable strings held outside the collector.
+// Charges are sparse and sorted by increasing newest-first index.
+pub struct Charge { index: i64, bytes: i64 }
+pub struct Collector { charges: Vec<Charge>, drafts: VecDeque<Draft>, begun: i64, active: bool, lost: bool, lim: crate::Limits }
+
+pub pred fn ok(c: Collector) -> bool {
+  return crate::limits::ok(c.lim) &&
+    0 <= c.begun && c.begun <= 1000000000000 && len(c.drafts) <= c.lim.turns &&
+    (c.begun <= c.lim.turns ==> len(c.drafts) == c.begun) && (c.begun > c.lim.turns ==> len(c.drafts) == c.lim.turns) &&
+    (c.active ==> c.begun >= 1) &&
+    (forall i in 0..len(c.drafts): (
+      (is_some(c.drafts[i].created) ==> len(some_val(c.drafts[i].created)) == 24) && (is_some(c.drafts[i].completed) ==> len(some_val(c.drafts[i].completed)) == 24) &&
+      len(c.drafts[i].prompt) <= c.lim.reply &&
+      len(c.drafts[i].reply) <= c.drafts[i].used && c.drafts[i].used <= c.lim.reply &&
+      0 <= c.drafts[i].tools && c.drafts[i].tools <= 1000000000000000));
+}
+
+// The current draft's tool count is at most limit (always true without a current draft). Each consumer bounds
+// its calls by the input it has read, so `tool` adds without the 10^15 saturation.
+pub pred fn tools_within(c: Collector, limit: i64) -> bool {
+  return !c.active || c.drafts[len(c.drafts) - 1].tools <= limit;
+}
+
+pub fn new_collector(l: crate::Limits) -> Collector ! alloc
+  requires crate::limits::ok(l)
+  ensures ok(result) && result.lim == l && result.begun == 0 && !result.active && !result.lost
+{
+  return Collector { charges: vec_new::<Charge>(), drafts: vec_new::<Draft>(), begun: 0, active: false, lost: false, lim: l };
+}
+
+// begin: new current draft (evicting the oldest once `turns` exist), prompt clipped to `reply` bytes (longest
+// whole-scalar prefix), clipped set when the original exceeded the cap or lost was set, lost cleared,
+// reply/budget/tools/completedAt reset, optional createdAt stored.
+pub fn begin(inout c: Collector, prompt: str, take created: Option<String>) -> () ! alloc
+  requires ok(c) && c.begun < 1000000000000
+  requires is_some(created) ==> len(some_val(created)) == 24
+  requires len(prompt) <= 1000000000
+  ensures ok(c) && c.lim == old(c).lim
+  ensures c.begun == old(c).begun + 1 && c.active && !c.lost
+  ensures len(c.drafts[len(c.drafts) - 1].reply) == 0 && c.drafts[len(c.drafts) - 1].used == 0 && c.drafts[len(c.drafts) - 1].tools == 0 && !is_some(c.drafts[len(c.drafts) - 1].completed)
+{
+  let bytes: ref [u8] = str_bytes(prompt);
+  let n: i64 = clip_len(bytes, c.lim.reply);
+  let cl: bool = len(prompt) > c.lim.reply || c.lost;
+  if len(c.drafts) >= c.lim.turns {
+    match vec_pop_front::<Draft>(inout c.drafts) {
+      Some(d) => {
+        d.prompt = truncate(d.prompt, 0);
+        arr_append(inout d.prompt, bytes, 0, n);
+        d.reply = truncate(d.reply, 0);
+        d.created = move created;
+        d.completed = None::<String>;
+        d.used = 0;
+        d.tools = 0;
+        d.clipped = cl;
+        c.drafts = vec_push::<Draft>(move c.drafts, move d);
+      }
+      None => {}
+    }
+  } else {
+    let mut p: [u8] = alloc(0, 0);
+    arr_append(inout p, bytes, 0, n);
+    let r: [u8] = alloc(0, 0);
+    c.drafts = vec_push::<Draft>(move c.drafts, Draft { prompt: move p, reply: move r, used: 0, tools: 0, created: move created, completed: None::<String>, clipped: cl });
+  }
+  c.begun = c.begun + 1;
+  c.active = true;
+  c.lost = false;
+}
+
+// skip_user: detach the current draft (it stays in drafts) and mark the next one clipped.
+pub fn skip_user(inout c: Collector) -> ()
+  requires ok(c)
+  ensures ok(c) && c.begun == old(c).begun && !c.active && c.lost
+  ensures c.lim == old(c).lim
+{
+  c.active = false;
+  c.lost = true;
+}
+
+// tool: n added to the current draft's tool count; nothing without a current draft.
+pub fn tool(inout c: Collector, n: i64) -> ()
+  requires ok(c)
+  requires 0 <= n && n <= 1000000000000000 && tools_within(c, 1000000000000000 - n)
+  ensures ok(c) && c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
+  ensures c.lim == old(c).lim
+  ensures len(c.drafts) == len(old(c).drafts)
+  ensures c.active ==>
+    c.drafts[len(c.drafts) - 1].tools == old(c).drafts[len(old(c).drafts) - 1].tools + n
+{
+  if !c.active { return; }
+  let k: i64 = len(c.drafts) - 1;
+  match vec_at_mut::<Draft>(inout c.drafts, k) {
+    Some(d) => {
+      d.tools = d.tools + n;
+    }
+    None => {}
+  }
+}
+
+// answer: no current draft => nothing. Otherwise completedAt is updated first (even for empty text or a full
+// reply); empty text or budget >= reply stops there; else the separator and text are appended up to the
+// remaining budget (whole scalars only), the budget counter saturates at reply and clipped is set.
+pub fn answer(inout c: Collector, text: str, take at: Option<String>) -> () ! alloc
+  requires ok(c)
+  requires is_some(at) ==> len(some_val(at)) == 24
+  requires len(text) <= 1000000000
+  ensures ok(c) && c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
+  ensures c.lim == old(c).lim
+  ensures len(c.drafts) == len(old(c).drafts)
+  ensures c.active ==> c.drafts[len(c.drafts) - 1].tools == old(c).drafts[len(old(c).drafts) - 1].tools
+{
+  if !c.active { return; }
+  let cap: i64 = c.lim.reply;
+  let bytes: ref [u8] = str_bytes(text);
+  let k: i64 = len(c.drafts) - 1;
+  match vec_at_mut::<Draft>(inout c.drafts, k) {
+    Some(d) => {
+      if let Some(x) = at { d.completed = Some::<String>(move x); }
+      if len(text) == 0 || d.used >= cap { return; }
+      let mut sep: i64 = 0;
+      if len(d.reply) > 0 { sep = 2; }
+      let room: i64 = cap - d.used;
+      if sep + len(text) <= room {
+        arr_append(inout d.reply, "\n\n", 0, sep);
+        arr_append(inout d.reply, bytes, 0, len(text));
+        d.used = d.used + sep + len(text);
+      } else {
+        if room <= sep {
+          arr_append(inout d.reply, "\n\n", 0, room);
+        } else {
+          let cut: i64 = clip_len(bytes, room - sep);
+          arr_append(inout d.reply, "\n\n", 0, sep);
+          arr_append(inout d.reply, bytes, 0, cut);
+        }
+        d.used = cap;
+        d.clipped = true;
+      }
+    }
+    None => {}
+  }
+}
+
+pub struct Finished { turns: Vec<Draft>, trimmed: bool }
+
+// Keep the newest drafts whose prompt and reply bytes fit in total (hand `finish`).
+pub fn finish(take c: Collector) -> Finished ! alloc
+  requires ok(c)
+{
+  let mut owned: Collector = move c;
+  let mut bytes: i64 = 0;
+  let mut kept: i64 = 0;
+  let mut charge: i64 = 0;
+  let n: i64 = len(owned.drafts);
+  while kept < n
+    invariant 0 <= charge && charge <= len(owned.charges)
+    invariant 0 <= kept && kept <= n && n == len(owned.drafts) && ok(owned)
+    invariant 0 <= bytes && bytes <= owned.lim.total
+    decreases n - kept
+  {
+    let w: i64 = n - 1 - kept;
+    bytes = bytes + len(vec_get::<Draft>(owned.drafts, w).prompt) + len(vec_get::<Draft>(owned.drafts, w).reply);
+    if charge < len(owned.charges) && vec_get::<Charge>(owned.charges,charge).index == kept {
+      let extra: i64 = vec_get::<Charge>(owned.charges,charge).bytes;
+      if extra < 0 || extra > owned.lim.total { break; }
+      bytes = bytes + extra;
+      charge = charge+1;
+    }
+    if bytes > owned.lim.total { break; }
+    kept = kept + 1;
+  }
+  let trimmed: bool = kept < owned.begun;
+  vec_drain::<Draft>(inout owned.drafts, 0, n - kept);
+  let turns: Vec<Draft> = vec_from_deque::<Draft>(move owned.drafts);
+  return Finished { turns: move turns, trimmed: trimmed };
+}
+
+pub fn byte_boundary(s: [u8], i: i64) -> bool
+{
+  return i == 0 || i == len(s) || (0 < i && i < len(s) && (s[i] < 128 || s[i] >= 192));
+}
+
+pub fn clip_len(s: [u8], max: i64) -> i64
+  requires 0 <= max && max <= 100_000_000
+  requires len(s) <= 1_000_000_000
+  ensures result <= max
+  ensures result <= len(s)
+  ensures byte_boundary(s, result)
+  ensures result == len(s) || (forall t in result+1..max+1: !byte_boundary(s, t))
+  ensures len(s) <= max ==> result == len(s)
+{
+  let mut i: i64 = max;
+  if i > len(s) { i = len(s); }
+  while i > 0 && !byte_boundary(s, i)
+    invariant 0 <= i && i <= len(s) && i <= max
+    invariant forall t in i+1..max+1: !byte_boundary(s, t)
+    decreases i
+  {
+    i = i - 1;
+  }
+  return i;
+}

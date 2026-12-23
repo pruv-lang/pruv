@@ -1,0 +1,103 @@
+name: collate-bridge
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - bridge/collate/**
+      - bench/l3/pkgs/collate/**
+      - pruvc-rs/crates/pruv-core/src/check.rs
+      - pruvc-rs/crates/pruv-core/src/foreign_shim.rs
+      - tests/spec/r6d_2a_*
+      - pruvc-rs/crates/pruv-core/src/ast.rs
+      - pruvc-rs/crates/pruv-core/src/codegen.rs
+      - pruvc-rs/crates/pruv-core/src/llvmgen.rs
+      - .github/workflows/collate-bridge.yml
+permissions:
+  contents: read
+env:
+  LANG: en_US.UTF-8
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.4.0'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pruvc-rs
+      - name: Install LLVM 22 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" | sudo tee /etc/apt/sources.list.d/llvm-22.list
+          sudo apt-get update -q
+          sudo apt-get install -y -q llvm-22-dev libpolly-22-dev clang-22 lld-22 libzstd-dev zlib1g-dev libxml2-dev
+          echo "LLVM_SYS_221_PREFIX=/usr/lib/llvm-22" >> "$GITHUB_ENV"
+          # The tests look up clang, opt and llvm-nm on PATH (they must read LLVM 22 IR).
+          echo "/usr/lib/llvm-22/bin" >> "$GITHUB_PATH"
+      - run: cargo build --manifest-path pruvc-rs/Cargo.toml -p pruvc --bin pruvc --bin pruvc-ir-tool --release --locked
+      - run: python3 bridge/collate/parity/pruv/check.py pruvc-rs/target/release/pruvc
+      - run: cargo build --release --locked --manifest-path bridge/collate/Cargo.toml --example order
+      - run: python3 bridge/collate/parity/check.py --mutants
+  parity:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel, windows-latest, windows-11-arm, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.4.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          if ! command -v rustup && [[ "$RUNNER_OS" == Windows && "$RUNNER_ARCH" == ARM64 ]]; then
+            curl -sSfLo "$RUNNER_TEMP/rustup-init.exe" https://static.rust-lang.org/rustup/dist/aarch64-pc-windows-msvc/rustup-init.exe
+            "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal
+            echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+      - run: |
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then rustc -vV | grep 'host: aarch64'; fi
+          cargo test --release --locked --manifest-path bridge/collate/Cargo.toml
+          cargo build --release --locked --manifest-path bridge/collate/Cargo.toml --example order
+          python bridge/collate/parity/size.py
+      - name: Install Electron
+        env:
+          ELECTRON_VERSION: '44.12.1'
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q xvfb libnss3 libgtk-3-0t64 libgbm1 libasound2t64 libxss1
+          fi
+          mkdir -p "$RUNNER_TEMP/electron"
+          cd "$RUNNER_TEMP/electron"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "electron@$ELECTRON_VERSION"
+          # Recent electron packages may fetch the binary on first require and log to stdout: keep only the path line.
+          bin=$(node -p "require('electron')" | tail -n 1)
+          test -f "$bin"
+          echo "ELECTRON_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Compare both runtimes
+        run: |
+          unset ELECTRON_RUN_AS_NODE
+          run=()
+          if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
+          "${run[@]}" python bridge/collate/parity/check.py --electron "$ELECTRON_BIN" --sweep
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collate-${{ matrix.os }}
+          path: |
+            comparison.json
+            size.json

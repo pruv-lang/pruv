@@ -1,0 +1,1 @@
+{"stage": "type", "code": "inout_argument", "line": 4, "out_contains": ["arr_sort(inout name);"]}

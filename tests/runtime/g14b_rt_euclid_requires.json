@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [["--no-verify"]], "exit": 101, "stdout_lines": ["-7", "-7", "7"], "stderr_contains": "requires undefined: division by zero"}

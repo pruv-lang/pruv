@@ -1,0 +1,82 @@
+// Exercise ownership transfer, replacement, growth and read projections.
+pub struct Detail { name: String, notes: Vec<String> }
+pub struct Item { label: Option<String>, info: Option<Detail> }
+pub struct State { items: Vec<Item>, backup: Vec<Item>, extra: Option<Detail>, revision: i64, title: String, data: [u8], tag: Option<i64> }
+
+pub fn update(inout s: State, label: str) -> bool ! alloc {
+  if let Some(item) = vec_at_mut::<Item>(inout s.items, 0) {
+    item.label = Some(string_from(label));
+    return true;
+  }
+  return false;
+}
+pub fn append(inout s: State) -> () ! alloc requires len(s.items) < 1000 {
+  s.items = vec_push::<Item>(move s.items, Item { label: None, info: None });
+}
+pub struct Row { key: String }
+pub struct Input { items: Vec<Row>, backup: Vec<Row> }
+pub fn count(s: Input) -> i64 { return len(s.items); }
+pub fn selected(s: Option<Input>) -> i64 {
+  if let Some(data) = s { return count(data); }
+  return -1;
+}
+pub fn read_backup(s: Option<Input>, other: bool) -> i64 {
+  if let Some(data) = s {
+    if other { return len(data.backup); }
+    return count(data);
+  }
+  return -1;
+}
+
+fn first_key(keys: [String]) -> HashSet<ref str> from(keys) ! alloc {
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  if len(keys) > 0 {
+    let added: bool = set_insert::<ref str>(inout seen, vec_get::<String>(keys, 0));
+  }
+  return move seen;
+}
+pub fn match_label(inout s: State, keys: [String], value: str) -> bool ! alloc {
+  let seen: HashSet<ref str> = first_key(keys);
+  if set_contains::<ref str>(seen, value) { return update(inout s, value); }
+  return false;
+}
+
+// The lifted comparator must project host records through the same shim as its caller.
+pub fn order(rows: [Row]) -> Vec<usize> ! alloc {
+  let mut ids: Vec<usize> = vec_new::<usize>();
+  for i in 0..len(rows) { ids.push(usize(i)); }
+  ids.sort_by(|a: usize, b: usize| -> i64 {
+    if a >= len(rows) || b >= len(rows) { return 0; }
+    return str_cmp(rows[a].key, rows[b].key);
+  });
+  return move ids;
+}
+
+pub fn clear_extra(inout s: State) -> () ! alloc {
+  s.extra = None;
+  s.tag = None;
+  s.backup = vec_new::<Item>();
+}
+pub fn restore(inout s: State) -> () ! alloc {
+  s.extra = Some(Detail{name:string_from("again"),notes:vec_new::<String>()});
+  s.tag = Some(9);
+  s.revision = 2;
+  s.title = string_from("updated");
+  if len(s.data) > 0 { s.data[0] = 42; }
+}
+fn key_size(s: Input) -> i64 {
+  if len(s.backup) == 0 { return -1; }
+  return len(vec_get::<Row>(s.backup, 0).key);
+}
+pub fn through_helper(s: Input) -> i64 { return key_size(s); }
+pub fn only_contract(s: Input) -> i64 requires len(s.backup) > 0 { return len(s.items); }
+
+pub fn by_width(inputs: [Input]) -> Vec<usize> ! alloc {
+  let mut ids: Vec<usize> = vec_new::<usize>();
+  for i in 0..len(inputs) { ids.push(usize(i)); }
+  ids.sort_by_key(|i: usize| -> i64 {
+    if i >= len(inputs) || len(inputs[i].items) == 0 { return 0; }
+    return len(vec_get::<Row>(inputs[i].items, 0).key);
+  });
+  return move ids;
+}

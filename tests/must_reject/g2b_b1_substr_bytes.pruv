@@ -1,0 +1,6 @@
+// assert(verify): substr("héllo", 1, 3) is é (195, 169) but the assert claims the first byte is 104 ('h') (range, boundary and index hold)
+fn f() -> i64 ! alloc {
+  let t: str = substr("héllo", 1, 3);
+  assert t[0] == 104;
+  return 0;
+}

@@ -1,0 +1,7 @@
+// ensures(verify): substr(s, 0, 1) has length 1 but ensures asks for 2 (the range and boundary obligations hold from requires)
+fn h(s: str) -> str ! alloc
+  requires len(s) >= 2 && is_char_boundary(s, 1)
+  ensures len(result) == 2
+{
+  return substr(s, 0, 1);
+}

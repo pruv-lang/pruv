@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[]], "exit": 101, "stdout_lines": [], "stderr_contains": "requires violated: crate::all_short"}

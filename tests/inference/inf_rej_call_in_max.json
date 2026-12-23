@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "ensures"}, "note": "A call inside the term of the max template may violate the callee's requires; assuming such a candidate would accept a false ensures, so it is not generated"}

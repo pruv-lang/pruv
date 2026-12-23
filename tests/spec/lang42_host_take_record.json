@@ -1,0 +1,4 @@
+{
+  "gen_contains": ["::std::mem::drop(action)"],
+  "run": {"backends": ["rust"], "flags_matrix": [[], ["--foreign-checks", "all"]], "exit": 0}
+}

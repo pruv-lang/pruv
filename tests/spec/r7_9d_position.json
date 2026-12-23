@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--napi-state","Tally"],"stage":"codegen","code":"napi_glue"}

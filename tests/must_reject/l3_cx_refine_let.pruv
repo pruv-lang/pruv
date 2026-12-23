@@ -1,0 +1,5 @@
+// contract expansion reject: a refined let is not expandable
+fn p(w: W) -> bool { if w.x < 0 { return false; } let y: i64 | 0..=100 = w.x; return y > 3; }
+fn f(w: W) -> i64 requires p(w) { return w.x; }
+struct W { x: i64 }
+// (p takes a struct, so the R-6-2h ensures symbol does not apply and the body is expanded)

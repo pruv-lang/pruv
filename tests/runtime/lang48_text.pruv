@@ -1,0 +1,44 @@
+pub fn classify(s: str) -> i64
+  ensures (result == 0) == (s == "")
+  ensures (result == 1) == (s == "a")
+  ensures (result == 2) == (s == "ab")
+  ensures (result == 3) == (s == "é")
+{
+  match s {
+    "" => { return 0; }
+    "a" => { return 1; }
+    "ab" => { return 2; }
+    "é" => { return 3; }
+    _ => { return 4; }
+  }
+}
+
+pub fn special(s: str) -> bool
+  ensures result == (s == "|;~,&{}")
+{
+  return match s { "|;~,&{}" => true, _ => false };
+}
+
+pub fn equal(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && eq_range(a, 0, b, 0, len(a)))
+{ return a == b; }
+
+pub fn different(a: str, b: str) -> bool
+  ensures result == !string_eq(a, b)
+{ return a != b; }
+
+pub fn mixed(a: str, b: str) -> bool ! alloc {
+  let owned: String = string_from(a);
+  return owned == b && b == owned && owned == owned;
+}
+
+pub fn guarded(s: str) -> i64
+  requires s != ""
+{ return s[0]; }
+
+pub fn static_match() -> bool {
+  match "x" {
+    "x" => { return match "" { "" => true, _ => false }; }
+    _ => { return false; }
+  }
+}

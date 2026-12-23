@@ -1,0 +1,2 @@
+// An inout [u16] has no JS string form or Node binding (R-7-9k covers read-only inputs only).
+pub fn fill(inout units: [u16]) -> i64 { return len(units); }

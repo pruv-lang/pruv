@@ -1,0 +1,4 @@
+// G3 accepted: Option<bool> as a return type
+fn f() -> Option<bool> {
+  return None::<bool>;
+}

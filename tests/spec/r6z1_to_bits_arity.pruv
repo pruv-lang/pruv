@@ -1,0 +1,5 @@
+// spec: R-6z1-12 reject
+// `f64_to_bits` takes one f64
+fn bits(x: f64, y: f64) -> u64 {
+  return f64_to_bits(x, y);
+}

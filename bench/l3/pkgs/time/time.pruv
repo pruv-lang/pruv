@@ -1,0 +1,444 @@
+mod json;
+mod jstr;
+mod access;
+mod text;
+// Timestamps (JS date values under the restricted domain below):
+//   * JSON integer numbers with has_integer (|v| <= 9007199254740991, "-0" included);
+//   * strings whose trim is nonempty ASCII digits (value <= 9007199254740991);
+//   * strings that are exactly 24 ASCII bytes of canonical UTC ISO text YYYY-MM-DDTHH:mm:ss.sssZ.
+// Integer v: ms = v * 1000 when v < 100000000000 (signed comparison), else ms = v; the result must lie in
+// -62167219200000 (0000-01-01T00:00:00.000Z) .. 253402300799999 (9999-12-31T23:59:59.999Z).
+// Everything else is absent (status 1). Decoder/tape defects are status -4, never "absent".
+// Civil calendar: Euclidean div/rem on days and eras (hand `civil`), then the March-based civil-from-days walk.
+// The shape of the 24-byte text is proved; the calendar arithmetic itself is guarded and tested.
+
+// hand `Option<[u8; 24]>` plus the decoder status: status 0 (at is the stamp, None when absent) or -4 defect
+// (at None). No sentinel status or empty vec.
+pub struct Iso { status: i64, at: Option<[u8; 24]> }
+
+pub fn time_none() -> i64 ensures result == 9223372036854775807 { return 9223372036854775807; }
+pub fn time_min_ms() -> i64 ensures result == -62167219200000 { return -62167219200000; }
+pub fn time_max_ms() -> i64 ensures result == 253402300799999 { return 253402300799999; }
+
+// Seconds-or-milliseconds rule on a safe integer; time_none() when the milliseconds are out of range.
+pub fn integer_time(v: i64) -> i64
+  requires -9007199254740991 <= v && v <= 9007199254740991
+  ensures result == 9223372036854775807 || (-62167219200000 <= result && result <= 253402300799999)
+  ensures (v < 100000000000 && v >= -62167219200) ==> result == v * 1000
+  ensures (v >= 100000000000 && v <= 253402300799999) ==> result == v
+  ensures v < -62167219200 ==> result == 9223372036854775807
+  ensures v > 253402300799999 ==> result == 9223372036854775807
+{
+  match supported_ms(v) {
+    Some(ms) => { return ms; }
+    None => { return time_none(); }
+  }
+}
+
+pub fn supported_ms(v: i64) -> Option<i64>
+  requires -9007199254740991 <= v && v <= 9007199254740991
+  ensures is_some(result) ==> (-62167219200000 <= some_val(result) && some_val(result) <= 253402300799999)
+  ensures (-62167219200 <= v && v <= 253402300799999) ==> is_some(result)
+  ensures is_some(result) ==> ((v < 100000000000 ==> some_val(result) == v * 1000) && (v >= 100000000000 ==> some_val(result) == v))
+{
+  let mut ms: i64 = v;
+  if v < 100000000000 { ms = v * 1000; }
+  if ms < -62167219200000 || ms > 253402300799999 { return None::<i64>; }
+  return Some::<i64>(ms);
+}
+
+fn leap(y: u32) -> bool
+{
+  return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+}
+
+fn month_days(y: u32, m: u32) -> u32
+  ensures 28 <= result && result <= 31
+{
+  if m == 2 {
+    if leap(y) { return 29; }
+    return 28;
+  }
+  if m == 4 || m == 6 || m == 9 || m == 11 { return 30; }
+  return 31;
+}
+
+pub fn canonical_iso(s: str) -> bool
+  ensures result ==> len(s) == 24
+  ensures result ==> (s[4] == 45 && s[7] == 45 && s[10] == 84 && s[13] == 58 && s[16] == 58 && s[19] == 46 && s[23] == 90)
+  ensures result ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= s[i] && s[i] <= 57)))
+{
+  if len(s) != 24 { return false; }
+  let b: ref [u8] = str_bytes(s);
+  return canonical_at(b, 0);
+}
+
+// hand canon: b[p..p+24] is a valid canonical UTC timestamp (year 0000 allowed, Gregorian rules). The shape is
+// checked byte by byte and the first mismatch returns; the fields are then read from the checked digits.
+// One function over bytes: from_string lends its `str` as a `[u8]` view (`str_bytes`).
+pub fn canonical_at(b: [u8], p: i64) -> bool
+  requires 0 <= p && p + 24 <= len(b)
+  ensures result ==> (b[p + 4] == 45 && b[p + 7] == 45 && b[p + 10] == 84 && b[p + 13] == 58 && b[p + 16] == 58 && b[p + 19] == 46 && b[p + 23] == 90)
+  ensures result ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= b[p + i] && b[p + i] <= 57)))
+{
+  let mut i: i64 = 0;
+  while i < 24
+    invariant 0 <= i && i <= 24
+    invariant forall k in 0..i: ((k == 4 || k == 7) ==> b[p + k] == 45) && (k == 10 ==> b[p + k] == 84) && ((k == 13 || k == 16) ==> b[p + k] == 58) && (k == 19 ==> b[p + k] == 46) && (k == 23 ==> b[p + k] == 90)
+    invariant forall k in 0..i: (k == 4 || k == 7 || k == 10 || k == 13 || k == 16 || k == 19 || k == 23 || (48 <= b[p + k] && b[p + k] <= 57))
+    decreases 24 - i
+  {
+    let c: i64 = b[p + i];
+    let ok: bool = match i {
+      4 => c == 45,
+      7 => c == 45,
+      10 => c == 84,
+      13 => c == 58,
+      16 => c == 58,
+      19 => c == 46,
+      23 => c == 90,
+      _ => 48 <= c && c <= 57,
+    };
+    if !ok { return false; }
+    i = i + 1;
+  }
+  let y: u32 = num(b, p, 4);
+  let m: u32 = num(b, p + 5, 2);
+  let d: u32 = num(b, p + 8, 2);
+  let h: u32 = num(b, p + 11, 2);
+  let mi: u32 = num(b, p + 14, 2);
+  let sec: u32 = num(b, p + 17, 2);
+  return 1 <= m && m <= 12 && d >= 1 && d <= month_days(y, m) && h <= 23 && mi <= 59 && sec <= 59;
+}
+
+// Decimal value of the n checked ASCII digits b[a..a+n] (hand closure `n`).
+fn num(b: [u8], a: i64, n: i64) -> u32
+  requires 0 <= a && 0 <= n && n <= 4 && a + n <= len(b)
+  requires forall k in 0..n: 48 <= b[a + k] && b[a + k] <= 57
+  ensures 0 <= result && result <= 9999
+{
+  let mut v: u32 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && 0 <= v && v <= 9999
+    invariant (k <= 0 ==> v == 0) && (k <= 1 ==> v <= 9) && (k <= 2 ==> v <= 99) && (k <= 3 ==> v <= 999)
+    decreases n - k
+  {
+    v = v * 10 + u32(b[a + k] - 48);
+    k = k + 1;
+  }
+  return v;
+}
+
+// Civil date of integer milliseconds (hand `civil`): Euclidean div/rem on days and eras, then the March-based
+// civil-from-days walk.
+pub struct Civil { year: i64, month: i64, day: i64, rem: i64 }
+
+pub fn civil(ms: i64) -> Civil
+  requires -62167219200000 <= ms && ms <= 8640000000000000
+  ensures 0 <= result.rem && result.rem < 86400000
+  ensures 0 <= result.year && 1 <= result.month && result.month <= 12 && 1 <= result.day && result.day <= 31
+{
+  let days: i64 = div_euclid(ms, 86400000);
+  let rem: i64 = rem_euclid(ms, 86400000);
+  let z: i64 = days + 719468;
+  let era: i64 = div_euclid(z, 146097);
+  let doe: i64 = rem_euclid(z, 146097);
+  let yoe: i64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  let doy: i64 = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  let mp: i64 = (5 * doy + 2) / 153;
+  let day: i64 = doy - (153 * mp + 2) / 5 + 1;
+  let mut month: i64 = mp - 9;
+  if mp < 10 { month = mp + 3; }
+  let mut lift: i64 = 0;
+  if month <= 2 { lift = 1; }
+  return Civil { year: yoe + era * 400 + lift, month: month, day: day, rem: rem };
+}
+
+// Canonical text of an integer millisecond value in range.
+pub fn format_iso(ms: i64) -> [u8; 24]
+  requires -62167219200000 <= ms && ms <= 253402300799999
+  ensures (result[4] == 45 && result[7] == 45 && result[10] == 84 && result[13] == 58 && result[16] == 58 && result[19] == 46 && result[23] == 90)
+  ensures (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= result[i] && result[i] <= 57)))
+{
+  // The hand's stack template plus put_digits; consumers copy the stamp
+  // where they own it (a copy of a fixed call result).
+  let c: Civil = civil(ms);
+  let rem: i64 = c.rem;
+  let mut o: [u8; 24] = [48, 48, 48, 48, 45, 48, 48, 45, 48, 48, 84, 48, 48, 58, 48, 48, 58, 48, 48, 46, 48, 48, 48, 90];
+  put_digits(inout o, 0, 4, c.year);
+  put_digits(inout o, 5, 2, c.month);
+  put_digits(inout o, 8, 2, c.day);
+  put_digits(inout o, 11, 2, rem / 3600000);
+  put_digits(inout o, 14, 2, (rem / 60000) % 60);
+  put_digits(inout o, 17, 2, (rem / 1000) % 60);
+  put_digits(inout o, 20, 3, rem % 1000);
+  return o;
+}
+
+// hand put_digits: v as n decimal digits ending at o[at + n - 1].
+fn put_digits(inout o: [u8; 24], at: i64, n: i64, v0: i64) -> ()
+  requires 0 <= at && 0 <= n && at + n <= 24 && 0 <= v0
+  ensures forall q in 0..24: (q < at || q >= at + n) ==> o[q] == old(o)[q]
+  ensures forall q in at..at + n: 48 <= o[q] && o[q] <= 57
+{
+  let mut v: i64 = v0;
+  let mut k: i64 = n;
+  while k > 0
+    invariant 0 <= k && k <= n && 0 <= v
+    invariant forall q in 0..24: (q < at + k || q >= at + n) ==> o[q] == old(o)[q]
+    invariant forall q in at + k..at + n: 48 <= o[q] && o[q] <= 57
+    decreases k
+  {
+    k = k - 1;
+    o[at + k] = u8(48 + v % 10);
+    v = v / 10;
+  }
+}
+
+fn absent() -> Iso
+  ensures result.status == 0 && !is_some(result.at)
+{
+  return Iso { status: 0, at: None::<[u8; 24]> };
+}
+
+fn defect() -> Iso
+  ensures result.status == -4 && !is_some(result.at)
+{
+  return Iso { status: -4, at: None::<[u8; 24]> };
+}
+
+// hand `o.copy_from_slice(..)`: the 24 bytes b[p..p+24].
+fn copy24(b: [u8], p: i64) -> [u8; 24]
+  requires 0 <= p && p + 24 <= len(b)
+  ensures forall k in 0..24: i64(result[k]) == b[p + k]
+{
+  let mut o: [u8; 24] = [u8(0); 24];
+  copy_range(inout o, 0, b, p, 24);
+  return o;
+}
+
+// hand iso_of_int
+fn from_integer(v: i64) -> Iso
+  requires -9007199254740991 <= v && v <= 9007199254740991
+  ensures result.status == 0
+  ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
+  ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
+{
+  match supported_ms(v) {
+    None => { return absent(); }
+    Some(ms) => { return Iso { status: 0, at: Some::<[u8; 24]>(format_iso(ms)) }; }
+  }
+}
+
+// hand `t.bytes().all(|c| c.is_ascii_digit())`.
+fn ascii_digits(t: str) -> bool
+  ensures result ==> (forall k in 0..len(t): 48 <= t[k] && t[k] <= 57)
+{
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= i && i <= len(t)
+    invariant forall k in 0..i: 48 <= t[k] && t[k] <= 57
+    decreases len(t) - i
+  {
+    if t[i] < 48 || t[i] > 57 { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// hand iso_number over the number token b[lo..hi]: a dot or exponent is unset, more than 17 digits after the
+// leading '-' is unset, then `parse::<i64>()` on the borrowed text and the 2^53-1 bound.
+fn from_number(b: [u8], lo: i64, hi: i64) -> Iso
+  requires 0 <= lo && lo <= hi && hi <= len(b)
+  ensures result.status == 0
+  ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
+  ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
+{
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi
+    invariant forall k in lo..i: b[k] < 128
+    decreases hi - i
+  {
+    let c: i64 = b[i];
+    if c == 46 || c == 101 || c == 69 || c >= 128 { return absent(); }
+    i = i + 1;
+  }
+  let mut s: i64 = lo;
+  while s < hi && b[s] == 45
+    invariant lo <= s && s <= hi
+    decreases hi - s
+  {
+    s = s + 1;
+  }
+  if hi - s > 17 { return absent(); }
+  match str_parse_i64(subview(b, lo, hi)) {
+    Some(n) => {
+      if n < -9007199254740991 || n > 9007199254740991 { return absent(); }
+      return from_integer(n);
+    }
+    None => { return absent(); }
+  }
+}
+
+// hand iso_str digit branch: an all-digit trimmed text t drops its leading zeros, more than 16 digits is unset, then parse.
+// (A direct `t.parse::<i64>()` would also accept longer digit strings.)
+fn from_digits(t: str) -> Iso
+  requires len(t) > 0 && (forall k in 0..len(t): 48 <= t[k] && t[k] <= 57)
+  ensures result.status == 0
+  ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
+  ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
+{
+  let mut z: i64 = 0;
+  while z < len(t) && t[z] == 48
+    invariant 0 <= z && z <= len(t)
+    decreases len(t) - z
+  {
+    z = z + 1;
+  }
+  if len(t) - z > 16 { return absent(); }
+  if z == len(t) { return from_integer(0); }
+  match str_parse_i64(subview(t, z, len(t))) {
+    Some(n) => {
+      if n < -9007199254740991 || n > 9007199254740991 { return absent(); }
+      return from_integer(n);
+    }
+    None => { return absent(); }
+  }
+}
+
+fn from_string(v: str) -> Iso
+  ensures result.status == 0
+  ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
+  ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
+{
+  // hand iso_str: the all-digit branch, then the canonical form.
+  let t: ref str = crate::text::trim(v);
+  if len(t) > 0 && ascii_digits(t) { return from_digits(t); }
+  if canonical_iso(v) {
+    // hand `canon(s.as_bytes())` then `copy_from_slice`: the bytes of `v` are lent as a view.
+    let b: ref [u8] = str_bytes(v);
+    return Iso { status: 0, at: Some::<[u8; 24]>(copy24(b, 0)) };
+  }
+  return absent();
+}
+
+// The ISO time of the value with tape id `id` of doc.
+pub fn iso_of(doc: crate::json::JsonDocument, id: i64) -> Iso ! alloc
+  requires crate::json::doc_strings(doc)
+  ensures result.status == 0 || (result.status == -4 && !is_some(result.at))
+  ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
+  ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
+{
+  let k: i64 = crate::access::kind(doc, id);
+  if k < 0 { return defect(); }
+  if k == 3 {
+    let n: crate::access::Number = crate::access::number(doc, id);
+    if n.status != 0 { return defect(); }
+    if !n.has_integer { return absent(); }
+    return from_integer(n.integer);
+  }
+  if k == 4 {
+    match crate::access::plain_str(doc, id) {
+      Some(v) => { return from_string(v); }
+      None => {}
+    }
+    let t: crate::jstr::Text = crate::access::string_text_owned(doc, id);
+    match t {
+      crate::jstr::Text::InternalInvariant(e) => { return defect(); }
+      crate::jstr::Text::Decoded(v) => { return from_string(v); }
+    }
+  }
+  return absent();
+}
+
+// hand codex/opencode `iso` -> Option<String> plus the decoder status (0, or -4 defect with at None). The stamp is
+// owned once: a canonical string is copied from its bytes (hand `s.clone()`), an integer time is formatted on the
+// stack and copied (hand `format_iso` String, one allocation). No `[u8; 24]` hop.
+pub struct IsoText { status: i64, at: Option<String> }
+
+// The 24 checked ASCII bytes as an owned String (one copy).
+fn stamp_string(b: [u8]) -> String ! alloc
+  requires len(b) == 24 && (forall i in 0..24: 0 <= b[i] && b[i] < 128)
+  ensures len(result) == 24
+{
+  return string_from(subview(b, 0, 24));
+}
+
+fn owned(i: Iso) -> IsoText ! alloc
+  requires i.status == 0
+  requires is_some(i.at) ==> (some_val(i.at)[4] == 45 && some_val(i.at)[7] == 45 && some_val(i.at)[10] == 84 && some_val(i.at)[13] == 58 && some_val(i.at)[16] == 58 && some_val(i.at)[19] == 46 && some_val(i.at)[23] == 90)
+  requires is_some(i.at) ==> (forall k in 0..24: (k == 4 || k == 7 || k == 10 || k == 13 || k == 16 || k == 19 || k == 23 || (48 <= some_val(i.at)[k] && some_val(i.at)[k] <= 57)))
+  ensures result.status == 0
+  ensures is_some(result.at) ==> len(some_val(result.at)) == 24
+{
+  match i.at {
+    Some(a) => { return IsoText { status: 0, at: Some::<String>(stamp_string(a)) }; }
+    None => { return IsoText { status: 0, at: None::<String> }; }
+  }
+}
+
+// hand iso_str over a string value: the digit branch, then `canonical_iso(s).then(|| s.clone())`.
+fn text_string(v: str) -> IsoText ! alloc
+  ensures result.status == 0
+  ensures is_some(result.at) ==> len(some_val(result.at)) == 24
+{
+  let t: ref str = crate::text::trim(v);
+  if len(t) > 0 && ascii_digits(t) { return owned(from_digits(t)); }
+  if canonical_iso(v) { return IsoText { status: 0, at: Some::<String>(string_from(v)) }; }
+  return IsoText { status: 0, at: None::<String> };
+}
+
+// time::iso_of with the stamp as an owned String (codex `item::stamp`).
+pub fn iso_text(doc: crate::json::JsonDocument, id: i64) -> IsoText ! alloc
+  requires crate::json::doc_strings(doc)
+  ensures result.status == 0 || (result.status == -4 && !is_some(result.at))
+  ensures is_some(result.at) ==> len(some_val(result.at)) == 24
+{
+  let k: i64 = crate::access::kind(doc, id);
+  if k < 0 { return IsoText { status: -4, at: None::<String> }; }
+  if k == 3 {
+    let n: crate::access::Number = crate::access::number(doc, id);
+    if n.status != 0 { return IsoText { status: -4, at: None::<String> }; }
+    if !n.has_integer { return IsoText { status: 0, at: None::<String> }; }
+    return owned(from_integer(n.integer));
+  }
+  if k == 4 {
+    match crate::access::plain_str(doc, id) {
+      Some(v) => { return text_string(v); }
+      None => {}
+    }
+    let t: crate::jstr::Text = crate::access::string_text_owned(doc, id);
+    match t {
+      crate::jstr::Text::InternalInvariant(e) => { return IsoText { status: -4, at: None::<String> }; }
+      crate::jstr::Text::Decoded(v) => { return text_string(v); }
+    }
+  }
+  return IsoText { status: 0, at: None::<String> };
+}
+
+// Hand `iso(&Value)` over the raw token bytes b[lo..hi] of one JSON value: a quoted token is a string
+// (hand `iso_str`), anything else a number token (hand `iso_number`). The caller keeps only the byte range, not a document.
+pub fn iso_raw(b: [u8], lo: i64, hi: i64) -> Iso ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(b) && hi <= crate::json::MAX_INPUT
+  ensures result.status == 0 || (result.status == -4 && !is_some(result.at))
+  ensures is_some(result.at) ==> (some_val(result.at)[4] == 45 && some_val(result.at)[7] == 45 && some_val(result.at)[10] == 84 && some_val(result.at)[13] == 58 && some_val(result.at)[16] == 58 && some_val(result.at)[19] == 46 && some_val(result.at)[23] == 90)
+  ensures is_some(result.at) ==> (forall i in 0..24: (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19 || i == 23 || (48 <= some_val(result.at)[i] && some_val(result.at)[i] <= 57)))
+{
+  if lo < hi && b[lo] == 34 {
+    if hi - lo >= 2 && find_byte(b, 92, lo + 1, hi - 1) == hi - 1 {
+      let content: ref [u8] = subview(b, lo + 1, hi - 1);
+      if !utf8_valid(content) { return defect(); }
+      return from_string(subview(b, lo + 1, hi - 1));
+    }
+    let t: crate::jstr::Text = crate::jstr::string_text_owned(b, lo, hi);
+    match t {
+      crate::jstr::Text::InternalInvariant(e) => { return defect(); }
+      crate::jstr::Text::Decoded(v) => { return from_string(v); }
+    }
+  }
+  // hand `_ => None`: a token that is not a number (object, array, true, false, null) is unset without a scan.
+  if lo < hi && b[lo] != 45 && (b[lo] < 48 || b[lo] > 57) { return absent(); }
+  return from_number(b, lo, hi);
+}

@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "index_oob"}, "note": "a[i] under while i <= len(a): even if the bound candidate i <= len(a) + 1 stays, the index i == len(a) is index_oob"}

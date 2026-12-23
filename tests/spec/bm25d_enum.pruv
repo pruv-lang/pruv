@@ -1,0 +1,25 @@
+// spec: R-6e-3 R-6e-13 R-6e-13a accept
+enum Entry { Empty, Many(items: Vec<i64>) }
+fn transfer(take e: Entry) -> Entry { return move e; }
+pub fn check() -> i64 ! alloc {
+  let mut m: HashMap<String, Entry> = map_new::<String, Entry>();
+  let xs: Vec<i64> = vec_push::<i64>(vec_new::<i64>(), 4);
+  m = map_insert::<String, Entry>(move m, string_from("doc"), Entry::Many(move xs));
+  let mut before: i64 = 0;
+  for (k, v) in m {
+    match v {
+      Entry::Empty => {}
+      Entry::Many(items) => { if string_eq(k, "doc") { before = len(items); } }
+    }
+  }
+  let mut after: i64 = 0;
+  for (key, value) in move m {
+    let own: Entry = transfer(move value);
+    match own {
+      Entry::Empty => {}
+      Entry::Many(xs2) => { after = len(xs2); }
+    }
+  }
+  if before == 1 { return after; }
+  return -1;
+}

@@ -1,0 +1,2 @@
+pub fn host(p: (String, i64)) -> i64 { return p.1; }
+fn private(p: (String, i64)) -> i64 { return p.1; }

@@ -1,0 +1,21 @@
+{
+  "exit": 0,
+  "gen_absent": [
+    "get_unchecked"
+  ],
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "stdout_lines": [
+      "5"
+    ],
+    "llvm_fn_contains": {
+      "first": [
+        "@pruv_panic_vec_get_v1"
+      ]
+    }
+  }
+}

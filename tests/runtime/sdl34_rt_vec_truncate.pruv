@@ -1,0 +1,34 @@
+fn first(s: str) -> i64 requires len(s) > 0 ensures 0 <= result && result <= 255 { return s[0]; }
+
+pub fn probe() -> i64 ! alloc {
+  let mut x: Vec<i64> = vec_new::<i64>();
+  x.reverse();
+  x = vec_push::<i64>(move x, 1);
+  x.reverse();
+  x = vec_push::<i64>(move x, 2);
+  x = vec_push::<i64>(move x, 3);
+  x = vec_push::<i64>(move x, 4);
+  x.truncate(8);
+  x.reverse();
+  x.truncate(3);
+  x.reverse();
+  x.truncate(3);
+  if len(x) != 3 { return -1; }
+  let digits: i64 = 100 * vec_get::<i64>(x, 0) + 10 * vec_get::<i64>(x, 1) + vec_get::<i64>(x, 2);
+  x.truncate(0);
+  let mut words: Vec<String> = vec_new::<String>();
+  words = vec_push::<String>(move words, string_from("A"));
+  words = vec_push::<String>(move words, string_from("B"));
+  words = vec_push::<String>(move words, string_from("C"));
+  words.truncate(5);
+  words.reverse();
+  words.truncate(2);
+  words.truncate(2);
+  if len(words) != 2 { return -2; }
+  let a: i64 = first(vec_get::<String>(words, 0));
+  let b: i64 = first(vec_get::<String>(words, 1));
+  words.truncate(0);
+  return digits + a * 10 + b + len(words) + len(x);
+}
+
+pub fn main() -> () { return; }

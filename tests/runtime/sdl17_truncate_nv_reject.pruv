@@ -1,0 +1,7 @@
+// R-6g8-2d: under --no-verify the catalog check of string_truncate stops a cut
+// inside a UTF-8 sequence at run time on both backends
+pub fn run(m: i64) -> i64 ! alloc {
+  let mut s: String = string_from("aéb");
+  s = string_truncate(move s, m);
+  return len(s);
+}

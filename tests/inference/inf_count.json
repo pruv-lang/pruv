@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant c == count(k_1 in 0..i: a[k_1] < x)", "invariant c >= 0", "invariant c <= i"], "status": {"count_less": "verified"}, "note": "The conditional count loop of p07 without its invariants: the count candidate (7) and the count range (11)"}

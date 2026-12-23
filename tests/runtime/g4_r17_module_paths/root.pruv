@@ -1,0 +1,59 @@
+// G4 runtime: the public types of modules are also named by their module paths in the generated Rust
+// (crate::catalog::Import as sol::catalog::Import and sol::pruv_paths::catalog::Import), nested modules nest,
+// same-named types of different modules stay apart and a root type of the same name does not clash. `ref` is
+// written r#ref; core and a module named like the --rust-extern crate g6_adapter stay under pruv_paths, so a host
+// that glob-imports the crate still reaches the real crates
+mod catalog;
+mod a;
+mod ref;
+mod core;
+mod g6_adapter;
+
+pub struct Import { n: i64 }
+
+pub fn make(x: i64) -> crate::catalog::Import
+  requires 0 <= x && x <= 1000
+  ensures result.x == x
+{
+  return crate::catalog::make(x);
+}
+
+pub fn inner(x: i64) -> crate::a::inner::Import
+  requires 0 <= x && x <= 1000
+  ensures result.y == x + 1
+{
+  return crate::a::inner::Import { y: x + 1 };
+}
+
+pub fn kind(x: i64) -> crate::catalog::Kind
+  requires 0 <= x && x <= 1000
+{
+  if x == 0 { return crate::catalog::Kind::Empty; }
+  return crate::catalog::Kind::Some(x);
+}
+
+pub fn total(p: crate::catalog::Import, q: crate::a::inner::Import, r: Import) -> i64
+  requires 0 <= p.x && p.x <= 1000
+  requires 0 <= q.y && q.y <= 1000
+  requires 0 <= r.n && r.n <= 1000
+{
+  return p.x + q.y + r.n + crate::catalog::hidden(p.x);
+}
+
+pub fn pin(x: i64) -> crate::ref::Pin
+  requires 0 <= x && x <= 1000
+{
+  return crate::ref::Pin { p: x };
+}
+
+pub fn cell(x: i64) -> crate::core::Cell
+  requires 0 <= x && x <= 1000
+{
+  return crate::core::Cell { c: x };
+}
+
+pub fn adapted(x: i64) -> crate::g6_adapter::Wrapped
+  requires 0 <= x && x <= 1000
+{
+  return crate::g6_adapter::Wrapped { w: x };
+}

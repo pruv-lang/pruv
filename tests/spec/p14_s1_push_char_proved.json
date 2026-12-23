@@ -1,0 +1,1 @@
+{"gen_absent": ["pruv_g6_req(\"string_push_char\", \"c is a Unicode scalar value\")", "pruv_g6_req(\"string_push_char\", \"len(s) + 4 <= 2^40\")"], "gen_contains": ["fn pruv_g6_string_push_char(", "from_u32_unchecked"], "run": {"backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["14"]}}

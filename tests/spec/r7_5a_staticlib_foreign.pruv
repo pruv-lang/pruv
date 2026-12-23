@@ -1,0 +1,2 @@
+// spec: R-7-5a reject
+pub fn lower(s: str) -> String ! alloc { return s.to_lowercase(); }

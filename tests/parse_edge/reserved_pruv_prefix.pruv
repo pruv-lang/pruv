@@ -1,0 +1,4 @@
+// reserved_name: a name that starts with pruv_ (a parameter)
+fn f(pruv_a: i64) -> i64 {
+  return 1;
+}

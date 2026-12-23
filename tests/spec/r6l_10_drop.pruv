@@ -1,0 +1,4 @@
+// spec: R-6l-10 reject
+fn misuse(file: str) -> () ! proc, alloc {
+  proc_spawn_stream(file, proc_args_new(), "", proc_args_new(), proc_args_new());
+}

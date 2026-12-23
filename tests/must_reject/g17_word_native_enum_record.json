@@ -1,0 +1,1 @@
+{"stage": "codegen", "code": "unsupported_type", "line": 8, "col": 5, "message": "the enum E has the native layout, which this entry signature reads or writes as words", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_g17_word_native_enum_record_bindings.rs"]}

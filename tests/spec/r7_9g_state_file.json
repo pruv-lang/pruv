@@ -1,0 +1,1 @@
+{"backend": "none", "flags": ["--emit", "napi", "--rust-extern", "pruv_fs=adapter", "--napi-state", "ReaderState", "--napi-sync", "reader_open", "--napi-sync", "reader_read", "--napi-sync", "reader_finish"], "gen_contains": ["PruvState_ReaderState"], "gen_absent": ["a0.get().clone()"]}

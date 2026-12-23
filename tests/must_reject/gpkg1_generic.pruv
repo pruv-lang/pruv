@@ -1,0 +1,3 @@
+pub struct Child<T> { value: T }
+pub struct State { child: Child<i64> }
+pub fn check(inout s: State) -> () {}

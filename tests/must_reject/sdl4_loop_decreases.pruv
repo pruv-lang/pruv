@@ -1,0 +1,7 @@
+fn f(n: i64) -> i64 {
+  let mut i: i64 = 0;
+  loop invariant 0 <= i && i <= 5 decreases 10 {
+    if i == 5 { return i; }
+    i = i + 1;
+  }
+}

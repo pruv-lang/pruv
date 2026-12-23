@@ -1,0 +1,7 @@
+// syntax: empty parentheses in a match arm pattern E::A() (the error is at '(')
+fn f(e: E) -> i64 {
+  match e {
+    E::A() => { return 1; }
+    E::B => { return 2; }
+  }
+}

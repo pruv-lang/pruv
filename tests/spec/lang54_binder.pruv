@@ -1,0 +1,8 @@
+// spec: R-6b-1a reject
+fn invalid() -> i64 ! alloc {
+  let mut b: [u8] = alloc(2, 1);
+  match str_from_utf8_view(b) {
+    Some(s) => { b[0] = 255; return len(s); }
+    None => { return -1; }
+  }
+}

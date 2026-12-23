@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_contains": "text key map ok", "alloc_balance": true, "gen_contains": ["HashMap<::std::string::String, i64>"], "ll_contains": ["@pruv_str_map_insert", "@pruv_str_map_drop"], "ll_absent": ["hashmap_string"]}

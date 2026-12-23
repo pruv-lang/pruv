@@ -1,0 +1,6 @@
+// A narrowing cast in a host entry requires keeps the value and is undefined outside the target (reached with --no-verify; a checked build proves the domain)
+pub fn low(x: i64) -> i64
+  requires u8(x) < 200
+{
+  return x;
+}

@@ -1,0 +1,6 @@
+pred fn listed(ids: Vec<usize>, index: i64) -> bool {
+  return exists k in 0..len(ids): ids[k] == index;
+}
+fn dropped(keep: [bool]) -> Vec<usize> ! alloc
+  ensures forall j in 0..len(keep): listed(result, j) == keep[j]
+{ return vec_new::<usize>(); }

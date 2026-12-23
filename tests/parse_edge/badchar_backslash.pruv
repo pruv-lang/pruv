@@ -1,0 +1,4 @@
+// bad_char: a backslash; %r escapes it as '\\'
+fn f() -> i64 {
+  return 1 \ 2;
+}

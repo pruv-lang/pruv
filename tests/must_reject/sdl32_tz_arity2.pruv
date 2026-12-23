@@ -1,0 +1,4 @@
+fn main() -> i64 {
+  let x: u8 = 4;
+  return trailing_zeros(x, x);
+}

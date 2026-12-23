@@ -1,0 +1,28 @@
+// spec: R-6d-5a accept
+trusted rust type Sha1 = "::pruv_crypto::Sha1";
+trusted rust fn sha1_begin() -> Sha1 ensures true = "::pruv_crypto::sha1_begin";
+trusted rust fn sha1_update(inout h: Sha1, chunk: [u8]) -> () ensures true = "::pruv_crypto::sha1_update";
+trusted rust fn sha1_finish(take h: Sha1) -> [u8] ! alloc
+  ensures len(result) == 20 = "::pruv_crypto::sha1_finish";
+trusted rust fn sha1_finish_into(take h: Sha1, inout out: [u8]) -> ()
+  requires len(out) >= 20 ensures true = "::pruv_crypto::sha1_finish_into";
+
+// Git object id: SHA-1 over "<kind> <size>\0" and the content.
+pub fn git_object_id(header: [u8], content: [u8], inout id: [u8]) -> ()
+  requires len(id) == 20
+{
+  let mut h: Sha1 = sha1_begin();
+  sha1_update(inout h, header);
+  sha1_update(inout h, content);
+  sha1_finish_into(move h, inout id);
+  assert len(id) == 20;
+}
+
+pub fn digest(a: [u8]) -> [u8] ! alloc
+  ensures len(result) == 20
+{
+  let mut h: Sha1 = sha1_begin();
+  sha1_update(inout h, a);
+  let d: [u8] = sha1_finish(move h);
+  return move d;
+}

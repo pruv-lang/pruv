@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "index_oob"}, "dropped": ["len(b) == n"], "note": "Nested loops: the inner loop gives b a new length, so the outer length candidate is dropped at preservation, and the outer store and the final b[0] must not be proved"}

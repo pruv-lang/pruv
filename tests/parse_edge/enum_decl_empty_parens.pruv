@@ -1,0 +1,5 @@
+// syntax: empty parentheses in an enum variant declaration A() (the error is at '(')
+enum E {
+  A(),
+  B,
+}

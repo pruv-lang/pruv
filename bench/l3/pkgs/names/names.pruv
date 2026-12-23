@@ -1,0 +1,58 @@
+// validThread: the shape check a conversation
+// number must pass before it is used as a file name: /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(thread).
+// Without the m flag, $ only matches at the very end, so a trailing line break fails.
+// Every accepted character is ASCII, so Pruv checks UTF-8 bytes: 1 to 128 bytes, the first an ASCII
+// letter or digit, the rest ASCII letters, digits, '_' or '-'. Any byte of a non-ASCII character fails.
+// Domain: text at most 10^11 UTF-8 bytes.
+
+fn alnum(x: i64) -> bool
+{
+  return (48 <= x && x <= 57) || (65 <= x && x <= 90) || (97 <= x && x <= 122);
+}
+
+// Non-win32 JS regex replacement: one '-' per UTF-16 code unit.
+pub fn project_name(data: [u8]) -> [u8] ! alloc
+  ensures len(result) <= len(data)
+  // Witness: an ASCII first byte always writes one output byte (itself or '-').
+  ensures (len(data) >= 1 && data[0] < 128) ==> len(result) >= 1
+{
+  let mut out: [u8] = alloc(0, 0);
+  arr_reserve(inout out, len(data));
+  let mut i: i64 = 0;
+  while i < len(data)
+    invariant 0 <= len(out) && len(out) <= i && i <= len(data)
+    invariant (len(data) >= 1 && data[0] < 128 && i >= 1) ==> len(out) >= 1
+    decreases len(data) - i
+  {
+    let b: i64 = data[i];
+    if b >= 240 && b <= 244 && len(data) - i >= 4 {
+      arr_push(inout out, 45);
+      arr_push(inout out, 45);
+      i = i + 4;
+    } else {
+      if alnum(b) { arr_push(inout out, b); }
+      else if b < 128 || b >= 192 { arr_push(inout out, 45); }
+      i = i + 1;
+    }
+  }
+  return out;
+}
+
+// Rust shape: s.bytes().skip(1).all(|x| alnum(x) || x == b'_' || x == b'-') after the length and first-byte checks.
+pub fn valid_thread(s: str) -> bool
+  ensures result ==> 1 <= len(s) && len(s) <= 128
+{
+  let n: i64 = len(s);
+  if n < 1 || n > 128 { return false; }
+  if !alnum(s[0]) { return false; }
+  let mut i: i64 = 1;
+  while i < n
+    invariant 1 <= i && i <= n
+    decreases n - i
+  {
+    let x: i64 = s[i];
+    if !(alnum(x) || x == 95 || x == 45) { return false; }
+    i = i + 1;
+  }
+  return true;
+}

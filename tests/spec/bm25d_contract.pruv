@@ -1,0 +1,4 @@
+// spec: R-6e-29 R-6e-29a accept
+fn required(v: Vec<Box<str>>) -> i64 requires len(v) > 0 && len(v[0]) > 0 { return len(v); }
+fn opt(o: Option<Box<str>>) -> i64 requires is_some(o) && len(some_val(o)) > 0 { return 0; }
+pub fn count(xs: Vec<Option<String>>) -> i64 ensures result == len(xs) { return len(xs); }

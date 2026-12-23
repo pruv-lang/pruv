@@ -1,0 +1,40 @@
+// spec: R-6-2h accept
+struct S { xs: [i64] }
+fn pick(b: bool, xs: [i64]) -> i64 { if b { return len(xs); } return 0; }
+fn check(s: S, b: bool) -> i64 requires pick(b,s.xs) >= 0 { return 0; }
+struct P { n: i64 }
+fn both_arms(b: bool,p: P) -> bool { if b { return p.n == 1; } else { return p.n == 2; } }
+fn check_both(b: bool) -> bool ensures both_arms(b,P { n: 1 }) == b { return b; }
+struct Record { v: i64 }
+fn make(n: i64) -> Record ensures result.v == n { return Record { v: n }; }
+fn get(n: i64) -> i64 ensures result == n { return make(n).v; }
+fn check_record() -> i64 ensures get(3) == 3 { return 3; }
+fn sum_args(b: bool, x0: i64, x1: i64, x2: i64, x3: i64, x4: i64,
+            x5: i64, x6: i64, x7: i64, x8: i64, x9: i64) -> i64
+  requires 0 <= x0 && x0 < 120 && 0 <= x1 && x1 < 120 && 0 <= x2 && x2 < 120
+  requires 0 <= x3 && x3 < 120 && 0 <= x4 && x4 < 120 && 0 <= x5 && x5 < 120
+  requires 0 <= x6 && x6 < 120 && 0 <= x7 && x7 < 120 && 0 <= x8 && x8 < 120
+  requires 0 <= x9 && x9 < 120
+{
+  if b { return x0 + x1 + x2 + x3 + x4 + x5 + x6 + x7 + x8 + x9; }
+  return 0;
+}
+fn check_sum(b: bool, n: i64) -> i64
+  requires 0 <= n && n < 100
+  requires sum_args(b, n+0, n+1, n+2, n+3, n+4, n+5, n+6, n+7, n+8, n+9) >= 0
+{ return 0; }
+
+fn skipped(a: [i64]) -> bool
+  ensures !(false && sum_args(false, a[0], 0, 0, 0, 0, 0, 0, 0, 0, 0) > 0)
+{ return true; }
+
+enum Item { Empty, Full(value: i64) }
+fn tag(b: bool, item: Item) -> i64 {
+  if b {
+    match item { Item::Empty => { return 0; } Item::Full(x) => { return x; } }
+  }
+  return 0;
+}
+fn check_constructor(b: bool, x: i64) -> i64
+  requires tag(b, Item::Empty) == 0 && (b ==> tag(b, Item::Full(x)) == x)
+{ return x; }

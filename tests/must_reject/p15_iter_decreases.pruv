@@ -1,0 +1,5 @@
+// An iterator loop generates its own measure
+fn f(a: [i64]) -> ()
+{
+  for x in a.iter() decreases 0 { }
+}

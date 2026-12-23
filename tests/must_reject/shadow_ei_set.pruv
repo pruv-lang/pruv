@@ -1,0 +1,4 @@
+struct Index { seen: HashSet<String>, order: Vec<String> }
+fn add(inout out: Index, key: str) -> bool ! alloc {
+  return set_insert::<String>(inout out.seen,key);
+}

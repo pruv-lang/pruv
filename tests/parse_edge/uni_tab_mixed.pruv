@@ -1,0 +1,5 @@
+// A line that mixes tabs and spaces: a tab counts as one column (syntax error: ';' expected, found 2)
+fn f() -> i64 {
+		  let a: i64 = 1;
+	 	return 1 2;
+}

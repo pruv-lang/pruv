@@ -1,0 +1,26 @@
+{
+  "backends": [
+    "rust",
+    "llvm"
+  ],
+  "flags_matrix": [
+    [
+      "--no-verify"
+    ],
+    [
+      "--no-verify",
+      "--foreign-checks",
+      "all"
+    ]
+  ],
+  "exit": 0,
+  "stdout_contains": "async runtime ok",
+  "g6_drop_balance": true,
+  "gen_contains": [
+    "ended:[p.outq.is_none(),p.errq.is_none()]"
+  ],
+  "gen_absent": [
+    "fn pruv_proc_ended",
+    "pruv_proc_collector(::std::io::empty()"
+  ]
+}

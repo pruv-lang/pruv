@@ -1,0 +1,5 @@
+// syntax: an operator where an identifier is expected: found '+'
+fn f() -> i64 {
+  let + : i64 = 1;
+  return 1;
+}

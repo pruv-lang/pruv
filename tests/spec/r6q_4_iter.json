@@ -1,0 +1,13 @@
+{
+  "gen_contains": ["for &x in a.iter() {", "let x = x as i64;", "for (i, &x) in a.iter().enumerate() {", "let i = i as i64;",
+    "for (&x, &y) in a.iter().zip(b.iter()) {", "for &x in a.iter().rev() {", "'scan: for (&x, &y) in b.items.iter().zip(v.iter()) {",
+    "for &t in v.iter().rev() {"],
+  "gen_absent": ["__pruv_for_", "get_unchecked("],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["256", "3", "-1", "32", "32", "321", "0", "1", "2", "15", "9"],
+    "alloc_balance": true
+  }
+}

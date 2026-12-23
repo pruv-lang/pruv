@@ -1,0 +1,25 @@
+// spec: R-6d-8m accept
+trusted rust type Stop = "::pruv_fs::Cancel";
+trusted rust struct Info {
+  kind: i64, size: i64, mtime_ms: f64,
+  mode: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
+  dev_hi: i64, dev_lo: i64, ino_hi: i64, ino_lo: i64
+} = "::pruv_fs::Info";
+trusted rust struct Entry { name: String, kind: i64 } = "::pruv_fs::Entry";
+trusted rust fn lstat_many(paths: [u8], workers: i64, flag: Stop, inout err: i64) -> Vec<Info> ! fs, alloc ensures true = "::pruv_fs::lstat_many";
+trusted rust fn readdir_many(paths: [u8], workers: i64, flag: Stop, inout ends: Vec<i64>, inout err: i64) -> Vec<Entry> ! fs, alloc ensures true = "::pruv_fs::readdir_many";
+
+fn count_infos(paths: [u8], flag: Stop) -> i64 ! fs, alloc {
+  let mut err: i64 = 0;
+  let infos: Vec<Info> = lstat_many(paths, 4, flag, inout err);
+  return len(infos);
+}
+
+fn count_entries(paths: [u8], flag: Stop) -> i64 ! fs, alloc {
+  let mut err: i64 = 0;
+  let mut ends: Vec<i64> = vec_new::<i64>();
+  let entries: Vec<Entry> = readdir_many(paths, 4, flag, inout ends, inout err);
+  return len(entries) + len(ends);
+}
+
+pub fn other() -> i64 { return 0; }

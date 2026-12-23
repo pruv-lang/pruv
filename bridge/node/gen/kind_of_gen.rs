@@ -1,0 +1,231 @@
+mod pruv_impl {
+#[allow(unused_macros)]
+macro_rules! assert { ($($t:tt)*) => { core::assert!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! eprintln { ($($t:tt)*) => { std::eprintln!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! format_args { ($($t:tt)*) => { core::format_args!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! matches { ($($t:tt)*) => { core::matches!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! panic { ($($t:tt)*) => { core::panic!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! println { ($($t:tt)*) => { std::println!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! unreachable { ($($t:tt)*) => { core::unreachable!($($t)*) } }
+#[allow(unused_macros)]
+macro_rules! vec { ($($t:tt)*) => { std::vec!($($t)*) } }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_str_boundary(a: &str, i: i64) -> bool { i >= 0 && (i as u64) <= (a.len() as u64) && a.is_char_boundary(i as usize) }
+
+#[allow(dead_code)]
+#[cold]
+#[inline(never)]
+fn pruv_ud(what: &str) -> ! { panic!("pruv: requires undefined: {}", what) }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cidx(a: &[i64], i: i128) -> i128 { if i >= 0 && i < (a.len() as i128) { a[i as usize] as i128 } else { pruv_ud("array index out of range") } }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cadd(a: i128, b: i128) -> i128 { a.checked_add(b).unwrap_or_else(|| pruv_ud("i128 overflow in +")) }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_csub(a: i128, b: i128) -> i128 { a.checked_sub(b).unwrap_or_else(|| pruv_ud("i128 overflow in -")) }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cmul(a: i128, b: i128) -> i128 { a.checked_mul(b).unwrap_or_else(|| pruv_ud("i128 overflow in *")) }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cneg(a: i128) -> i128 { a.checked_neg().unwrap_or_else(|| pruv_ud("i128 overflow in unary -")) }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in /") } a.checked_div_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in /")) }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
+
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cidx_str(a: &str, i: i128) -> i128 { if i >= 0 && i < (a.len() as i128) { a.as_bytes()[i as usize] as i128 } else { pruv_ud("array index out of range") } }
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_cboundary(a: &str, i: i128) -> bool { i >= 0 && i <= (a.len() as i128) && a.is_char_boundary(i as usize) }
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline]
+fn pruv_m_f_1_8_ext_from(name: &str) -> i64 {
+    let mut base: i64 = 0i64;
+    let mut dot: i64 = (-1i64);
+    let mut i: i64 = 0i64;
+    while (i < (name.len() as i64)) {
+        let c: i64 = ((unsafe { *name.as_bytes().get_unchecked((i) as usize) }) as i64);
+        if ((c == 47i64) || (c == 92i64)) {
+            base = (i + 1i64);
+            dot = (-1i64);
+        } else {
+            if (c == 46i64) {
+                dot = i;
+            }
+        }
+        i = (i + 1i64);
+    }
+    if (dot > base) {
+        return (dot + 1i64);
+    }
+    return (-1i64);
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
+fn pruv_m_f_1_8_units_to__pruv_body(name: &str, end: i64) -> i64 {
+    let mut n: i64 = 0i64;
+    let mut i: i64 = 0i64;
+    while (i < end) {
+        let c: i64 = ((unsafe { *name.as_bytes().get_unchecked((i) as usize) }) as i64);
+        if ((c < 128i64) || (c >= 192i64)) {
+            n = (n + 1i64);
+        }
+        if (c >= 240i64) {
+            n = (n + 1i64);
+        }
+        i = (i + 1i64);
+    }
+    return n;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
+fn extension_at__pruv_body(name: &str) -> i64 {
+    let at: i64 = pruv_m_f_1_8_ext_from(name);
+    if (at < 0i64) {
+        return (-1i64);
+    }
+    return pruv_m_f_1_8_units_to__pruv_body(name, at);
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline]
+pub fn extension_at(name: &str) -> i64 {
+    let pruv_big_0 = (name.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(name: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", name) }
+    if pruv_big_0 { pruv_len_slow(name.len()) }
+    if !(((name.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: crate::extension_at: (len(name) <= 1000000000000)"); }
+    extension_at__pruv_body(name)
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline]
+fn pruv_m_f_1_4_word(w: &str) -> i64 {
+    let mut k: i64 = 0i64;
+    let mut cap: i64 = 1i64;
+    let mut i: i64 = 0i64;
+    while (i < (w.len() as i64)) {
+        if (cap > 594467302491009i64) {
+            return (-2i64);
+        }
+        let c: i64 = ((unsafe { *w.as_bytes().get_unchecked((i) as usize) }) as i64);
+        k = (((k * 129i64) + (c % 128i64)) + 1i64);
+        cap = (cap * 129i64);
+        i = (i + 1i64);
+    }
+    return k;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
+fn pruv_m_f_1_7_ext_key__pruv_body(name: &str, at: i64) -> i64 {
+    let mut k: i64 = 0i64;
+    let mut cap: i64 = 1i64;
+    let mut i: i64 = at;
+    while (i < (name.len() as i64)) {
+        if (cap > 594467302491009i64) {
+            return (-1i64);
+        }
+        let c: i64 = ((unsafe { *name.as_bytes().get_unchecked((i) as usize) }) as i64);
+        let mut lc: i64 = c;
+        if (c < 128i64) {
+            if ((65i64 <= c) && (c <= 90i64)) {
+                lc = (c + 32i64);
+            }
+            i = (i + 1i64);
+        } else {
+            if ((((c == 226i64) && ((i + 2i64) < (name.len() as i64))) && (((unsafe { *name.as_bytes().get_unchecked(((i + 1i64)) as usize) }) as i64) == 132i64)) && (((unsafe { *name.as_bytes().get_unchecked(((i + 2i64)) as usize) }) as i64) == 170i64)) {
+                lc = 107i64;
+                i = (i + 3i64);
+            } else {
+                return (-1i64);
+            }
+        }
+        k = (((k * 129i64) + lc) + 1i64);
+        cap = (cap * 129i64);
+    }
+    return k;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
+fn pruv_m_f_1_8_is_image(k: i64) -> bool {
+    return ((((((((k == pruv_m_f_1_4_word("png")) || (k == pruv_m_f_1_4_word("jpg"))) || (k == pruv_m_f_1_4_word("jpeg"))) || (k == pruv_m_f_1_4_word("webp"))) || (k == pruv_m_f_1_4_word("gif"))) || (k == pruv_m_f_1_4_word("bmp"))) || (k == pruv_m_f_1_4_word("tif"))) || (k == pruv_m_f_1_4_word("tiff")));
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
+fn pruv_m_f_1_7_is_text(k: i64) -> bool {
+    return ((((((((((((((((((((((((((((((((((((((((((((((k == pruv_m_f_1_4_word("txt")) || (k == pruv_m_f_1_4_word("md"))) || (k == pruv_m_f_1_4_word("markdown"))) || (k == pruv_m_f_1_4_word("log"))) || (k == pruv_m_f_1_4_word("json"))) || (k == pruv_m_f_1_4_word("jsonl"))) || (k == pruv_m_f_1_4_word("yaml"))) || (k == pruv_m_f_1_4_word("yml"))) || (k == pruv_m_f_1_4_word("xml"))) || (k == pruv_m_f_1_4_word("html"))) || (k == pruv_m_f_1_4_word("htm"))) || (k == pruv_m_f_1_4_word("css"))) || (k == pruv_m_f_1_4_word("ini"))) || (k == pruv_m_f_1_4_word("toml"))) || (k == pruv_m_f_1_4_word("cfg"))) || (k == pruv_m_f_1_4_word("conf"))) || (k == pruv_m_f_1_4_word("env"))) || (k == pruv_m_f_1_4_word("rst"))) || (k == pruv_m_f_1_4_word("tex"))) || (k == pruv_m_f_1_4_word("srt"))) || (k == pruv_m_f_1_4_word("vtt"))) || (k == pruv_m_f_1_4_word("js"))) || (k == pruv_m_f_1_4_word("mjs"))) || (k == pruv_m_f_1_4_word("cjs"))) || (k == pruv_m_f_1_4_word("ts"))) || (k == pruv_m_f_1_4_word("tsx"))) || (k == pruv_m_f_1_4_word("jsx"))) || (k == pruv_m_f_1_4_word("py"))) || (k == pruv_m_f_1_4_word("rb"))) || (k == pruv_m_f_1_4_word("go"))) || (k == pruv_m_f_1_4_word("rs"))) || (k == pruv_m_f_1_4_word("java"))) || (k == pruv_m_f_1_4_word("kt"))) || (k == pruv_m_f_1_4_word("swift"))) || (k == pruv_m_f_1_4_word("c"))) || (k == pruv_m_f_1_4_word("h"))) || (k == pruv_m_f_1_4_word("cc"))) || (k == pruv_m_f_1_4_word("cpp"))) || (k == pruv_m_f_1_4_word("hpp"))) || (k == pruv_m_f_1_4_word("cs"))) || (k == pruv_m_f_1_4_word("php"))) || (k == pruv_m_f_1_4_word("sh"))) || (k == pruv_m_f_1_4_word("bat"))) || (k == pruv_m_f_1_4_word("ps1"))) || (k == pruv_m_f_1_4_word("sql"))) || (k == pruv_m_f_1_4_word("svg")));
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
+fn pruv_m_f_1_14_is_unsupported(k: i64) -> bool {
+    return (((((((((((((((k == pruv_m_f_1_4_word("pptx")) || (k == pruv_m_f_1_4_word("ppt"))) || (k == pruv_m_f_1_4_word("hwp"))) || (k == pruv_m_f_1_4_word("hwpx"))) || (k == pruv_m_f_1_4_word("doc"))) || (k == pruv_m_f_1_4_word("xls"))) || (k == pruv_m_f_1_4_word("odt"))) || (k == pruv_m_f_1_4_word("ods"))) || (k == pruv_m_f_1_4_word("odp"))) || (k == pruv_m_f_1_4_word("rtf"))) || (k == pruv_m_f_1_4_word("pages"))) || (k == pruv_m_f_1_4_word("numbers"))) || (k == pruv_m_f_1_4_word("key"))) || (k == pruv_m_f_1_4_word("zip"))) || (k == pruv_m_f_1_4_word("epub")));
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
+fn kind_of__pruv_body(name: &str) -> i64 {
+    let at: i64 = pruv_m_f_1_8_ext_from(name);
+    if (at < 0i64) {
+        return 0i64;
+    }
+    let k: i64 = pruv_m_f_1_7_ext_key__pruv_body(name, at);
+    if (k < 0i64) {
+        return 0i64;
+    }
+    if (k == pruv_m_f_1_4_word("pdf")) {
+        return 1i64;
+    }
+    if (k == pruv_m_f_1_4_word("docx")) {
+        return 2i64;
+    }
+    if (k == pruv_m_f_1_4_word("xlsx")) {
+        return 3i64;
+    }
+    if ((k == pruv_m_f_1_4_word("csv")) || (k == pruv_m_f_1_4_word("tsv"))) {
+        return 4i64;
+    }
+    if pruv_m_f_1_8_is_image(k) {
+        return 5i64;
+    }
+    if pruv_m_f_1_7_is_text(k) {
+        return 6i64;
+    }
+    if pruv_m_f_1_14_is_unsupported(k) {
+        return 7i64;
+    }
+    return 0i64;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline]
+pub fn kind_of(name: &str) -> i64 {
+    let pruv_big_0 = (name.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(name: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", name) }
+    if pruv_big_0 { pruv_len_slow(name.len()) }
+    if !(((name.len() as i64) <= 1000000000000i64)) { panic!("{}", "pruv: requires violated: crate::kind_of: (len(name) <= 1000000000000)"); }
+    kind_of__pruv_body(name)
+}
+
+}
+#[allow(unused_imports)]
+pub use self::pruv_impl::*;

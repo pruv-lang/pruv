@@ -1,0 +1,85 @@
+// spec: R-6q-5 accept
+struct Ent { k: [i64], tag: i64 }
+
+fn scale(inout a: [i64]) -> ()
+  requires forall k in 0..len(a): -1000 <= a[k] && a[k] <= 1000
+  ensures len(a) == len(old(a))
+  ensures forall k in 0..len(a): a[k] == 2 * old(a)[k]
+{
+  for x in a.iter_mut()
+    invariant forall k in 0..index(x): a[k] == 2 * old(a)[k]
+    invariant forall k in index(x)..len(a): a[k] == old(a)[k]
+  {
+    *x = *x * 2;
+  }
+}
+
+fn bump_rev(inout b: [u8]) -> i64
+  requires len(b) <= 100
+  ensures 0 <= result && result <= len(b)
+{
+  let mut n: i64 = 0;
+  for y in b.iter_mut().rev() invariant 0 <= n && n <= index(y) {
+    if *y < 255 { *y = *y + 1; n = n + 1; }
+  }
+  return n;
+}
+
+fn add_index() -> i64
+  ensures result == 12
+{
+  let mut f: [i64; 4] = [0, 1, 2, 3];
+  for (i, x) in f.iter_mut().enumerate()
+    invariant forall k in 0..index(x): f[k] == 2 * k
+    invariant forall k in index(x)..4: f[k] == k
+  {
+    *x = *x + i;
+  }
+  return f[0] + f[1] + f[2] + f[3];
+}
+
+fn copy_into(inout e: Ent, src: [i64]) -> ()
+  requires len(e.k) == len(src)
+  ensures e.tag == old(e).tag && len(e.k) == len(old(e).k)
+  ensures forall k in 0..len(src): e.k[k] == src[k]
+{
+  for (d, s) in e.k.iter_mut().zip(src.iter())
+    invariant forall k in 0..index(d): e.k[k] == src[k]
+    invariant e.tag == old(e).tag
+  {
+    if e.tag >= 0 { *d = s; } else { *d = s; }
+  }
+}
+
+fn flip(inout w: [bool]) -> i64
+  requires len(w) <= 100
+  ensures 0 <= result && result <= len(w)
+{
+  let mut t: i64 = 0;
+  'all: for v in w.iter_mut() invariant 0 <= t && t <= index(v) {
+    *v = !*v;
+    if *v { t = t + 1; continue 'all; }
+  }
+  return t;
+}
+
+pub fn run(k: i64) -> i64 ! alloc {
+  let mut a: [i64] = alloc(3, 5);
+  a[1] = -7;
+  let mut e: [i64] = alloc(0, 0);
+  let mut b: [u8] = alloc(4, 1);
+  b[1] = 255;
+  b[3] = 254;
+  let mut w: [bool] = alloc(3, false);
+  w[0] = true;
+  let mut ki: [i64] = alloc(3, 0);
+  let src: [i64; 3] = [4, 5, 6];
+  let mut ent: Ent = Ent { k: move ki, tag: 1 };
+  if k == 0 { scale(inout a); return a[0] + a[1] + a[2]; }
+  if k == 1 { scale(inout e); return len(e); }
+  if k == 2 { let n: i64 = bump_rev(inout b); return n * 1000 + b[0] + b[1] + b[2] + b[3]; }
+  if k == 3 { return add_index(); }
+  if k == 4 { copy_into(inout ent, src); return ent.k[0] * 100 + ent.k[1] * 10 + ent.k[2] + ent.tag; }
+  if k == 5 { let t: i64 = flip(inout w); if w[0] { return t * 10 + 1; } return t * 10; }
+  return 0;
+}

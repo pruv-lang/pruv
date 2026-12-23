@@ -1,0 +1,7 @@
+// spec: R-6e-13a reject
+fn borrow_outside(take m: HashMap<String, i64, Fx>) -> () ! alloc {
+  let mut a: HashMap<ref str, i64, Fx> = map_new::<ref str, i64, Fx>();
+  for (k, v) in move m {
+    a = map_insert::<ref str, i64, Fx>(move a, k, v);
+  }
+}

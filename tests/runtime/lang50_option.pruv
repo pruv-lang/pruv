@@ -1,0 +1,25 @@
+pub fn valid(o: Option<i64>) -> bool {
+    match o {
+        Some(n) => { return 0 <= n && n <= 100; }
+        None => { return true; }
+    }
+}
+pub fn present(x: Option<i64>) -> bool {
+    return match x { None => false, Some(v) => v >= 0 };
+}
+pub fn read(o: Option<i64>) -> i64
+    requires valid(o)
+    ensures 0 <= result && result <= 100
+    ensures present(o) == is_some(o)
+{
+    match o {
+        Some(n) => { return n; }
+        None => { return 0; }
+    }
+}
+pub enum Route { X, Y }
+pub pred fn routed(r: Option<Route>) -> bool { return r == Some(Route::X); }
+pub fn route(s: str) -> Option<Route> ensures routed(result) ==> len(s) >= 10 {
+    if len(s) >= 10 { return Some(Route::X); }
+    return None;
+}

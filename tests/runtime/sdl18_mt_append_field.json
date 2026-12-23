@@ -1,0 +1,11 @@
+{
+  "backends": ["rust", "llvm"],
+  "exit": 0,
+  "stdout_lines": ["1117"],
+  "llvm_fn_contains": {
+    "run": ["getelementptr inbounds %pruv_t_pruv_m_t_1_5_Block,", "call void @llvm.memcpy.", ", i64 2, i1 false)"]
+  },
+  "llvm_fn_absent": {
+    "run": ["alloca [8 x i8]", "load [8 x i8]", "store [8 x i8]", ", i64 8, i1 false)"]
+  }
+}

@@ -1,0 +1,17 @@
+// spec: R-6g4-4a accept
+fn asm(n: i64) -> [i64] ! alloc
+  requires 0 <= n && n <= 1000
+  ensures len(result) == 28 + n && forall j in 0..len(result): 0 <= result[j] && result[j] <= 1000
+{
+  let mut p: [i64] = alloc(0, 0);
+  arr_reserve(inout p, 28 + n);
+  p = resize(p, 28, 7);
+  let mut i: i64 = 0;
+  while i < n invariant 0 <= i && i <= n && len(p) == 28 + i && (forall j in 0..len(p): 0 <= p[j] && p[j] <= 1000) decreases n - i { arr_push(inout p, i); i = i + 1; }
+  return p;
+}
+
+pub fn checksum() -> i64 ! alloc {
+  let p: [i64] = asm(3);
+  return len(p) * 100 + p[27] + p[30];
+}

@@ -1,0 +1,1 @@
+fn wrong(s: [u8]) -> u32 requires len(s) >= 4 { return load_le::<u32>(s, 0, 2); }

@@ -1,0 +1,561 @@
+// Byte keys preserve arbitrary host rules, including non-UTF-8 suffixes.
+pub trusted rust type Filters = "::watch_host::Rules";
+trusted rust fn suffix(r: Filters, i: i64, p: [u8]) -> bool
+  ensures true = "::watch_host::batch::suffix";
+trusted rust fn listed(r: Filters, p: [u8]) -> bool ensures true = "::watch_host::batch::listed";
+trusted rust fn hidden(r: Filters, p: [u8]) -> bool ensures true = "::watch_host::batch::hidden";
+
+// Windows notifications and the cross-platform rule probe share this mapping.
+fn normalized(win: bool, byte: i64) -> i64
+  ensures (win && byte == 92 && result == 47) || ((!win || byte != 92) && result == byte)
+{
+  if win && byte == 92 { return 47; }
+  return byte;
+}
+
+// Keep a single component as an owned byte slice instead of hashing each ancestor.
+pub fn singleton(size: i64) -> bool
+  ensures result == (size == 1)
+{ return size == 1; }
+
+// Drop, hide, accept, nameless rescan.
+pub fn decide(r: Filters, p: [u8], win: bool, recursive: bool, filter: bool, dot: bool, components: bool, single: bool, key: [u8], n: i64) -> i64
+  requires n >= 0
+  ensures 0 <= result && result <= 3
+  ensures (result == 3) == (len(p) == 0 || !utf8_valid(p))
+  ensures result != 1 || dot || components || single
+  ensures result != 0 || !recursive || n > 0 || filter
+{
+  if len(p) == 0 || !utf8_valid(p) { return 3; }
+  if recursive && n == 0 && !filter && !dot && !components && !single { return 2; }
+  if filter && !listed(r, p) { return 0; }
+  // Walk once, closing each component on a separator or the beginning.
+  let mut end: i64 = len(p);
+  let mut cursor: i64 = end + 1;
+  while cursor > 0
+    invariant 0 <= end && end <= len(p) && 0 <= cursor && cursor <= end + 1
+    decreases cursor
+  {
+    cursor = cursor - 1;
+    if cursor == 0 || normalized(win, p[cursor - 1]) == 47 {
+      let part: ref [u8] = subview(p, cursor, end);
+      if end == len(p) {
+        if !recursive && cursor != 0 { return 0; }
+        let mut k: i64 = 0;
+        while k < n
+          invariant 0 <= k && k <= n
+          decreases n - k
+        {
+          if suffix(r, k, part) { return 0; }
+          k = k + 1;
+        }
+        if !dot && !components && !single { return 2; }
+      } else if single {
+        if end - cursor == len(key) && eq_range(p, cursor, key, 0, len(key)) { return 1; }
+      } else if components && hidden(r, part) { return 1; }
+      if dot && cursor < end && p[cursor] == 46 { return 1; }
+      if cursor > 0 { end = cursor - 1; }
+    }
+  }
+  return 2;
+}
+
+// Kind codes: names, changed, rescan, stopped. Reason 0 means no reason.
+pub struct Pending { kind: i64, count: u32, hidden: u32, overflow: bool, reason: i64 }
+
+pub fn empty(count_only: bool) -> Pending
+  ensures result.count == 0 && result.hidden == 0 && !result.overflow && result.reason == 0
+  ensures (count_only && result.kind == 1) || (!count_only && result.kind == 0)
+{
+  let mut kind: i64 = 0;
+  if count_only { kind = 1; }
+  return Pending { kind: kind, count: 0, hidden: 0, overflow: false, reason: 0 };
+}
+pub fn bump(n: u32) -> u32
+  ensures (n == 4294967295 && result == n) || (n < 4294967295 && result == n + 1)
+{
+  if n == 4294967295 { return n; }
+  return n + 1;
+}
+pub fn rescan(inout b: Pending, why: i64) -> ()
+  ensures b.kind == 2 && b.reason == why && b.overflow == (old(b.overflow) || why == 3)
+  ensures b.count == old(b.count) && b.hidden == old(b.hidden)
+{
+  b.kind = 2;
+  b.reason = why;
+  b.overflow = b.overflow || why == 3;
+}
+pub fn stopped(why: i64) -> Pending
+  ensures result.kind == 3 && result.reason == why
+  ensures result.count == 0 && result.hidden == 0 && !result.overflow
+{
+  return Pending { kind: 3, count: 0, hidden: 0, overflow: false, reason: why };
+}
+// Return the ownership operation: 0 ignore, 1 schedule, 2 insert, 3 clear.
+pub fn apply(inout b: Pending, action: i64, count_only: bool) -> i64
+  requires 0 <= action && action <= 4
+  ensures (result == 0) == (action == 0)
+  ensures (result == 2) == (action == 2 && !count_only && old(b.kind) == 0)
+  ensures (result == 3) == (action >= 3)
+  ensures action != 1 || b.hidden == bump(old(b.hidden))
+  ensures action != 2 || !count_only || b.count == bump(old(b.count))
+  ensures action < 3 || (b.reason == action - 2 && b.kind == 2)
+{
+  if action == 0 { return 0; }
+  if action >= 3 { rescan(inout b, action - 2); return 3; }
+  if action == 1 { b.hidden = bump(b.hidden); }
+  else if count_only { b.count = bump(b.count); }
+  else if b.kind == 0 { return 2; }
+  return 1;
+}
+
+pub fn insert_done(inout b: Pending, size: i64, cap: u32) -> bool
+  ensures result == (size > i64(cap))
+  ensures !result || (b.kind == 2 && b.reason == 3 && b.overflow)
+{
+  if size > i64(cap) { rescan(inout b, 3); return true; }
+  return false;
+}
+pub fn reserve_size(total: u64, size: i64) -> u64
+  requires 0 <= size && size <= 1099511627776 && total <= 18446742974197923838
+  ensures result == total + u64(size) + 1
+{ return total + u64(size) + 1; }
+pub fn default_cap() -> u32 ensures result == 10000 { return 10000; }
+
+// A trailing window restarts on every retained event.
+pub fn schedule(pending: bool, trailing: bool) -> bool
+  ensures result == (!pending || trailing)
+{ return !pending || trailing; }
+
+pub fn visible(inflight: bool) -> bool
+  ensures result == (!inflight)
+{ return !inflight; }
+
+pub fn join_names(kind: i64) -> bool
+  ensures result == (kind == 0)
+{ return kind == 0; }
+
+pub fn delimiter(used: i64) -> bool
+  ensures result == (used > 0)
+{ return used > 0; }
+
+pub fn open_status(directory: bool) -> i64
+  ensures (result == 1) == !directory
+  ensures (result == 0) == directory
+{
+  if !directory { return 1; }
+  return 0;
+}
+
+pub fn wait_call(same: bool) -> bool
+  ensures result == (!same)
+{ return !same; }
+
+pub fn close_after(terminal: bool, panicked: bool) -> bool
+  ensures result == (terminal || panicked)
+{ return terminal || panicked; }
+
+pub fn terminal(kind: i64) -> bool
+  ensures result == (kind == 3)
+{ return kind == 3; }
+
+pub fn after_send(inflight: bool, accepted: bool) -> bool
+  ensures result == (inflight && accepted)
+{ return in_flight(inflight, !accepted); }
+
+pub fn should_wait(due_count: i64) -> bool
+  ensures result == (due_count == 0)
+{ return due_count == 0; }
+
+pub fn earlier(has_deadline: bool, before: bool) -> bool
+  ensures result == (!has_deadline || before)
+{ return !has_deadline || before; }
+// Closed, ready and timed slots, in that order. 0 skip, 1 send, 2 wait.
+pub fn due(closed: bool, ready: bool, timed: bool, expired: bool) -> i64
+  ensures (result == 1) == (!closed && (ready || (timed && expired)))
+  ensures (result == 2) == (!closed && !ready && timed && !expired)
+  ensures 0 <= result && result <= 2
+{
+  if closed { return 0; }
+  if ready || (timed && expired) { return 1; }
+  if timed { return 2; }
+  return 0;
+}
+
+pub fn next_id(id: u64) -> u64
+  ensures id == 18446744073709551615 || result == id + 1
+  ensures (result == 0) == (id == 18446744073709551615)
+{
+  if id == 18446744073709551615 { return 0; }
+  return id + 1;
+}
+
+// Darwin. Ignore history; root changes terminate before loss is considered.
+pub fn mac_record(flags: u32) -> i64
+  ensures (result == 0) == ((flags & 16) != 0)
+  ensures (result == 1) == ((flags & 48) == 32)
+  ensures (result == 2) == ((flags & 176) == 0 && (flags & 15) != 0)
+  ensures 0 <= result && result <= 3
+{
+  if (flags & 16) != 0 { return 0; }
+  if (flags & 32) != 0 { return 1; }
+  if (flags & 15) != 0 && (flags & 128) == 0 { return 2; }
+  return 3;
+}
+pub fn mac_unmount(flags: u32) -> bool
+  ensures result == ((flags & 128) != 0)
+{ return (flags & 128) != 0; }
+pub fn mac_mount(ancestor: bool, below: bool, flags: u32) -> i64
+  ensures (result == 1) == ancestor
+  ensures (result == 2) == (!ancestor && (below || (flags & 15) != 0))
+  ensures 0 <= result && result <= 2
+{
+  if ancestor { return 1; }
+  if below || (flags & 15) != 0 { return 2; }
+  return 0;
+}
+pub fn mac_wait(woken: bool, empty_queue: bool) -> bool
+  ensures result == (!woken && empty_queue)
+{ return !woken && empty_queue; }
+
+// The host supplies component-aware Path operations. 0 ignore, 1 emit,
+// 2 probe root existence. Root metadata can share a callback with a child.
+pub fn mac_path(below: bool, root: bool, flags: u32) -> i64
+  ensures (result == 1) == (below && !root)
+  ensures (result == 2) == (below && root && (flags & 2560) != 0)
+  ensures 0 <= result && result <= 2
+{
+  if !below { return 0; }
+  if !root { return 1; }
+  if (flags & 2560) != 0 { return 2; }
+  return 0;
+}
+
+pub fn mac_stop(present: bool) -> bool
+  ensures result == (!present)
+{ return !present; }
+
+pub fn mac_push(count: i64) -> bool
+  ensures result == (count > 0)
+{ return count > 0; }
+
+pub fn windows_deleted(ok: bool, deleting: bool) -> bool
+  ensures result == (ok && deleting)
+{ return ok && deleting; }
+
+pub fn windows_header(remaining: i64) -> bool
+  ensures result == (remaining >= 12)
+{ return remaining >= 12; }
+
+pub fn windows_payload(remaining: i64, size: i64) -> bool
+  ensures result == (size >= 0 && size % 2 == 0 && remaining >= 12 && size <= remaining - 12)
+{ return size >= 0 && size % 2 == 0 && remaining >= 12 && size <= remaining - 12; }
+
+pub fn windows_next(remaining: i64, size: i64, offset: i64) -> bool
+  ensures result == (offset <= remaining && offset >= 12 && size <= offset - 12)
+{ return offset <= remaining && offset >= 12 && size <= offset - 12; }
+
+pub fn windows_timeout(failed: bool, error: u32, timeout: u32) -> bool
+  ensures result == (failed && error == timeout)
+{ return failed && error == timeout; }
+
+pub fn windows_overflow(count: u32, capacity: u32) -> bool
+  ensures result == (count == 0 || count > capacity)
+{ return count == 0 || count > capacity; }
+
+pub fn windows_retry(error: u32, loss: u32) -> bool
+  ensures result == (error == loss)
+{ return error == loss; }
+pub fn wait_ms(seconds: u64, nanos: u32) -> u32
+  requires nanos < 1000000000
+  ensures result <= 4294967294
+  ensures seconds < 4294968 || result == 4294967294
+{
+  if seconds >= 4294968 { return 4294967294; }
+  let ms: u64 = seconds * 1000 + u64((nanos + 999999) / 1000000);
+  if ms > 4294967294 { return 4294967294; }
+  return u32(ms);
+}
+
+// Linux. A walk shares its budget across all roots in one step.
+pub fn walk_budget() -> i64 ensures result == 256 { return 256; }
+pub fn walked(left: i64) -> i64 requires left > 0 ensures result == left - 1 { return left - 1; }
+pub fn removed(n: i64) -> i64
+  requires 0 <= n && n < 256
+  ensures (n == 255 && result == 0) || (n != 255 && result == n + 1)
+{
+  if n == 255 { return 0; }
+  return n + 1;
+}
+// An initial registration or a loss restarts recursive enumeration.
+pub fn linux_scan(recursive: bool, initial: bool, overflow: bool) -> bool
+  ensures result == (recursive && (initial || overflow))
+{ return recursive && (initial || overflow); }
+
+// Only canonical relative paths built from individual kernel entries occur here.
+pub fn subtree(path: [u8], prefix: [u8]) -> bool
+  ensures result ==> len(prefix) <= len(path)
+  ensures len(prefix) == 0 ==> result
+{
+  if len(prefix) == 0 { return true; }
+  if len(prefix) > len(path) { return false; }
+  if len(prefix) != len(path) && path[len(prefix)] != 47 { return false; }
+  return eq_range(path, 0, prefix, 0, len(prefix));
+}
+
+pub fn linux_attach(present: bool) -> bool
+  ensures result == (!present)
+{ return !present; }
+
+pub fn linux_base(size: i64) -> bool
+  ensures result == (size == 0)
+{ return size == 0; }
+
+pub fn linux_keep(same_id: bool, same_path: bool) -> bool
+  ensures result == (!same_id || !same_path)
+{ return !same_id || !same_path; }
+
+pub fn linux_save(flags: u32, owned: bool) -> bool
+  ensures result == ((flags & 32768) == 0 || owned)
+{ return (flags & 32768) == 0 || owned; }
+
+pub fn linux_retry(error: i64, interrupted: i64) -> bool
+  ensures result == (error == interrupted)
+{ return error == interrupted; }
+
+pub fn linux_busy(ready: bool, walking: bool) -> bool
+  ensures result == (!ready || walking)
+{ return !ready || walking; }
+
+// A negative value preserves the caller's timeout. Busy queues never block.
+pub fn linux_wait(saved: bool, pending: bool, work: bool) -> i64
+  ensures (result == 0) == (saved || pending || work)
+  ensures result == 0 || result == -1
+{
+  if saved || pending || work { return 0; }
+  return -1;
+}
+pub fn linux_ready(ready: bool, empty_walk: bool) -> bool
+  ensures result == (!ready && empty_walk)
+{ return !ready && empty_walk; }
+
+pub fn linux_inject(queued: bool, incoming: bool) -> bool
+  ensures result == (queued || incoming)
+{ return queued || incoming; }
+
+pub fn linux_walk(left: i64) -> bool
+  ensures result == (left > 0)
+{ return left > 0; }
+
+// inotify UAPI bits. ISDIR gates MOVED_FROM | DELETE and MOVED_TO | CREATE.
+pub fn linux_detach(recursive: bool, flags: u32) -> bool
+  ensures result == (recursive && (flags & 1073741824) != 0 && (flags & 576) != 0)
+{ return recursive && (flags & 1073741824) != 0 && (flags & 576) != 0; }
+
+pub fn linux_enqueue(recursive: bool, flags: u32) -> bool
+  ensures result == (recursive && (flags & 1073741824) != 0 && (flags & 384) != 0)
+{ return recursive && (flags & 1073741824) != 0 && (flags & 384) != 0; }
+
+pub fn linux_loss(flags: u32) -> bool
+  ensures result == ((flags & 16384) != 0)
+{ return (flags & 16384) != 0; }
+
+// Linux errno classes supplied by the host: missing, not-dir, loop, no space,
+// other. Stages: attach, read_dir, individual entry. 0 skip, 1 limit,
+// 2 terminal I/O, 3 nameless rescan.
+pub fn linux_failure(stage: i64, error: i64) -> i64
+  ensures (result == 3) == (stage == 2)
+  ensures (result == 1) == (stage == 0 && error == 4)
+  ensures (result == 0) == ((stage == 0 && error >= 1 && error <= 3) || (stage == 1 && error == 1))
+  ensures 0 <= result && result <= 3
+{
+  if stage == 2 { return 3; }
+  if stage == 0 {
+    if error >= 1 && error <= 3 { return 0; }
+    if error == 4 { return 1; }
+  }
+  if stage == 1 && error == 1 { return 0; }
+  return 2;
+}
+// DELETE_SELF | MOVE_SELF | UNMOUNT | IGNORED.
+pub fn linux_removal(flags: u32) -> bool
+  ensures result == ((flags & 44032) != 0)
+{ return (flags & 44032) != 0; }
+
+pub fn linux_event(flags: u32, root: bool, file: bool) -> i64
+  ensures (result == 1) == (linux_removal(flags) && root)
+  ensures (result == 2) == (linux_removal(flags) && !root && (flags & 2048) == 0)
+  ensures (result == 5) == (!linux_removal(flags) && file)
+{
+  return linux_record(linux_removal(flags), (flags & 2048) != 0, root, file);
+}
+
+// 0 ignore, 1 stop, 2 detach, 3 nameless, 4 prefix, 5 join.
+pub fn linux_record(removal: bool, moved: bool, root: bool, file: bool) -> i64
+  ensures (result == 1) == (removal && root)
+  ensures (result == 2) == (removal && !root && !moved)
+  ensures (result == 3) == (!removal && !file && root)
+  ensures (result == 4) == (!removal && !file && !root)
+  ensures (result == 5) == (!removal && file)
+  ensures 0 <= result && result <= 5
+{
+  if removal {
+    if root { return 1; }
+    if moved { return 0; }
+    return 2;
+  }
+  if file { return 5; }
+  if root { return 3; }
+  return 4;
+}
+
+pub fn append_name(take buf: [u8], name: [u8]) -> [u8] ! alloc
+  requires len(buf) + len(name) < 1099511627776
+  ensures len(buf) != 0 || len(result) == len(name)
+  ensures len(buf) == 0 || (len(result) == len(buf) + 1 + len(name) && result[len(buf)] == 0)
+{
+  let mut out: [u8] = move buf;
+  if delimiter(len(out)) { arr_push(inout out, 0); }
+  arr_append(inout out, name, 0, len(name));
+  return move out;
+}
+
+pub fn windows_name(inout path: [u8]) -> ()
+  ensures len(path) == len(old(path))
+{
+  let mut i: i64 = 0;
+  while i < len(path)
+    invariant 0 <= i && i <= len(path)
+    decreases len(path) - i
+  {
+    path[i] = normalized(true, path[i]);
+    i = i + 1;
+  }
+}
+pub fn cancel_ms() -> u32 ensures result == 1000 { return 1000; }
+
+// 0 end, 1 advance, 2 malformed.
+pub fn windows_step(remaining: i64, size: i64, offset: i64) -> i64
+  ensures (result == 0) == (offset == 0)
+  ensures (result == 1) == (offset != 0 && windows_next(remaining, size, offset))
+  ensures 0 <= result && result <= 2
+{
+  if offset == 0 { return 0; }
+  if windows_next(remaining, size, offset) { return 1; }
+  return 2;
+}
+
+// A ready callback never consumes an event batch.
+pub fn dispatch(closed: bool, ready: bool) -> i64
+  ensures (result == 0) == closed
+  ensures (result == 1) == (!closed && ready)
+  ensures (result == 2) == (!closed && !ready)
+  ensures 0 <= result && result <= 2
+{
+  if closed { return 0; }
+  if ready { return 1; }
+  return 2;
+}
+pub fn take_batch(inout pending: Pending, count_only: bool) -> Pending
+  ensures result.kind == old(pending.kind) && result.reason == old(pending.reason)
+  ensures result.overflow == old(pending.overflow)
+  ensures result.count == old(pending.count) && result.hidden == old(pending.hidden)
+  ensures pending.count == 0 && pending.hidden == 0 && !pending.overflow && pending.reason == 0
+  ensures (count_only && pending.kind == 1) || (!count_only && pending.kind == 0)
+{
+  let prior: Pending = pending;
+  pending = empty(count_only);
+  return prior;
+}
+
+// 0 finish this read, 1 retry, 2 report failure.
+pub fn linux_read(error: i64, again: i64, interrupted: i64) -> i64
+  ensures (result == 0) == (error == again)
+  ensures (result == 1) == (error != again && error == interrupted)
+  ensures 0 <= result && result <= 2
+{
+  if error == again { return 0; }
+  if linux_retry(error, interrupted) { return 1; }
+  return 2;
+}
+pub fn linux_flush(removed_count: i64) -> bool
+  ensures result == (removed_count == 0)
+{ return removed_count == 0; }
+
+// 0 skip, 1 enqueue directory, 3 nameless.
+pub fn linux_child(ok: bool, directory: bool) -> i64
+  ensures (result == 3) == !ok
+  ensures (result == 1) == (ok && directory)
+{
+  if !ok { return linux_failure(2, 5); }
+  if directory { return 1; }
+  return 0;
+}
+
+pub fn linux_orphan(count: i64) -> bool
+  ensures result == (count == 0)
+{ return count == 0; }
+
+pub fn mac_keep(id: u64, released: u64) -> bool
+  ensures result == (id != released)
+{ return id != released; }
+
+// Preserve raw OsStr bytes, including absolute replacements.
+pub fn linux_join(base: [u8], child: [u8]) -> [u8] ! alloc
+  requires len(base) + len(child) < 1099511627776
+  ensures len(child) == 0 || child[0] != 47 || len(result) == len(child)
+  ensures (len(child) > 0 && child[0] == 47) || len(result) >= len(base) + len(child)
+  ensures len(result) <= len(base) + len(child) + 1
+  ensures (len(child) > 0 && child[0] == 47) || len(base) == 0 || base[len(base) - 1] == 47 || result[len(base)] == 47
+{
+  if len(child) > 0 && child[0] == 47 { return copy(child); }
+  let mut out: [u8] = alloc(0, 0);
+  arr_reserve(inout out, len(base) + len(child) + 1);
+  arr_append(inout out, base, 0, len(base));
+  if len(base) > 0 && base[len(base) - 1] != 47 { arr_push(inout out, 47); }
+  arr_append(inout out, child, 0, len(child));
+  return move out;
+}
+
+// Pending readiness has priority over the timed batch, even after stop.
+pub fn route(released: bool, ready: bool, stop: bool) -> i64
+  ensures (result == 0) == released
+  ensures (result == 1) == (!released && ready)
+  ensures (result == 2) == (!released && !ready && stop)
+  ensures (result == 3) == (!released && !ready && !stop)
+  ensures 0 <= result && result <= 3
+{
+  if released { return 0; }
+  if ready { return 1; }
+  if stop { return 2; }
+  return 3;
+}
+
+pub fn window_fallback(fits: bool) -> bool
+  ensures result == !fits
+{ return !fits; }
+
+pub fn in_flight(taken: bool, acknowledged: bool) -> bool
+  ensures result == (taken && !acknowledged)
+{ return taken && !acknowledged; }
+
+// Initial attach defers only the limit error. All others fail open.
+pub fn linux_register(error: i64) -> i64
+  ensures (result == 1) == (error == 4)
+  ensures result == 0 || result == 1
+{
+  if linux_failure(0, error) == 1 { return 1; }
+  return 0;
+}
+
+// A failed drain during removal records loss for later delivery.
+// In the event loop it stops every root instead.
+pub fn linux_collect(draining: bool, failed: bool) -> i64
+  ensures (result == 0) == !failed
+  ensures (result == 1) == (failed && draining)
+  ensures (result == 2) == (failed && !draining)
+{
+  if !failed { return 0; }
+  if draining { return 1; }
+  return 2;
+}

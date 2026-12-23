@@ -1,0 +1,12 @@
+# gitleaks config for this repository: the default rules plus a narrow allowlist.
+# Every allowed file holds test fixtures, not secrets, for example
+# SHA-256 hashes. Add a file here only with that kind of reason.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Test fixtures that look like generic API keys (hashes)"
+targetRules = ["generic-api-key"]
+paths = [
+  '''^tests/spec/r7_9i_lanes\.json$''',
+]

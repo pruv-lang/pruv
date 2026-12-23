@@ -1,0 +1,6 @@
+// effect_in_contract: calls copy(s) inside requires (copy is not allowed in contracts)
+fn f(s: str) -> i64
+  requires len(copy(s)) >= 0
+{
+  return 0;
+}

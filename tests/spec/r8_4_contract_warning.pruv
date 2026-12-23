@@ -1,0 +1,9 @@
+// spec: R-8-4 accept
+// An ensures that every value of the declared result type satisfies compiles, with a warning line before ok.
+fn count(n: u64) -> u64
+  requires n <= 1000
+  ensures 0 <= result
+  ensures result == n
+{
+  return n;
+}

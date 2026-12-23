@@ -1,0 +1,10 @@
+{
+  "flags": ["--lib", "bench/l3/lib"],
+  "gen_contains": [".order.push(k)"],
+  "run": {
+    "backends": ["rust"],
+    "exit": 0,
+    "flags_matrix": [["--lib", "bench/l3/lib"], ["--lib", "bench/l3/lib", "--no-verify"]],
+    "stdout_lines": ["bca3! x3y4"]
+  }
+}

@@ -1,0 +1,1 @@
+{"flags":["--emit","napi","--rust-extern","pruv_watch=adapter"],"stage":"codegen","code":"napi_glue","message":"ambiguous JS name watchOpen"}

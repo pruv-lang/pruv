@@ -1,0 +1,5 @@
+fn f(v: Vec<i64>, i: usize) -> bool
+  requires v[i] == 0
+{
+  return true;
+}

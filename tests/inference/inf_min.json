@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant 0 < i ==> m == min(k_1 in 0..i: a[k_1])"], "dropped": ["1 < i ==> m == min(k_1 in 1..i: a[k_1])"], "status": {"min_of": "verified"}, "note": "The minimum version of inf_max: a < comparison gives the min candidate (8)"}

@@ -1,0 +1,4 @@
+fn f() -> bool {
+  let a: [(u8, i64, bool); 2731] = [(u8(1), 2, true); 2731];
+  return true;
+}

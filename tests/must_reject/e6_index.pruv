@@ -1,0 +1,3 @@
+pub struct Posting { ids: Vec<usize> }
+pub struct Index { grams: HashMap<i64,Posting> }
+pub fn read(idx: Index) -> i64 { return len(idx.grams); }

@@ -1,0 +1,4 @@
+// spec: R-6e-30c accept
+// An Option of a plain enum compares with == in code
+enum Reject { InvalidPacket, InputTooLarge }
+fn f(a: Option<Reject>, b: Option<Reject>) -> bool { return a == b; }

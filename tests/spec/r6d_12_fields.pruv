@@ -1,0 +1,30 @@
+// spec: R-6d-12 accept
+trusted rust type ReadFile = "::std::fs::File" drop ! fs;
+trusted rust fn open_read(path: str, inout err: i64) -> Option<ReadFile> ! fs ensures true = "::pruv_fs::open_read";
+trusted rust fn read_next(inout f: ReadFile, inout buf: [u8], inout err: i64) -> i64 ! fs ensures true = "::pruv_fs::read_next";
+struct Pack { file: ReadFile, len: i64 }
+struct Store { file: Option<ReadFile> }
+pub fn probe(path: str) -> i64 ! fs, alloc {
+  let mut err: i64 = 0;
+  let Some(f) = open_read(path, inout err) else { return 0; };
+  let mut p: Pack = Pack { file: move f, len: 1 };
+  let mut buf: [u8] = alloc(1, 0);
+  return read_next(inout p.file, inout buf, inout err);
+}
+
+fn partial(take p: Pack) -> i64 ! fs {
+  let f: ReadFile = move p.file;
+  return p.len;
+}
+
+fn exchange(inout p: Pack, take other: ReadFile) -> ReadFile ! fs {
+  return replace(inout p.file, move other);
+}
+
+fn empty(inout s: Store) -> Option<ReadFile> ! fs {
+  return replace(inout s.file, None::<ReadFile>);
+}
+
+fn scalar(inout p: Pack) -> i64
+  ensures result == old(p.len)
+{ return p.len; }

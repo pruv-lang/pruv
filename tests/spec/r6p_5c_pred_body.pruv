@@ -1,0 +1,4 @@
+// spec: R-6-2e accept
+// div_euclid in a pred body expands
+pred fn p(a: i64) -> bool { return div_euclid(a, 2) > 0; }
+fn f(a: i64) -> i64 requires p(a) { return 0; }

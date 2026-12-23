@@ -1,0 +1,5 @@
+// bad_char: a Hangul character outside a comment (one character after let); the message holds the character itself
+fn f() -> i64 {
+  let 한: i64 = 1;
+  return 1;
+}

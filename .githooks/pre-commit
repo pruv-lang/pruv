@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Block commits that add personal paths, private addresses, e-mail addresses or private links.
+# Enable once per clone: git config core.hooksPath .githooks
+set -u
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+files=()
+while IFS= read -r -d '' f; do files+=("$f"); done < <(git diff --cached --name-only --diff-filter=ACMRT -z)
+[ "${#files[@]}" -eq 0 ] && exit 0
+# check the staged content, not the working tree
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+for f in "${files[@]}"; do
+  mkdir -p "$tmp/$(dirname "$f")"
+  git show ":$f" > "$tmp/$f" 2>/dev/null || true
+done
+(cd "$tmp" && bash "$root/tools/check_clean.sh" "${files[@]}") || {
+  echo "pre-commit: remove the findings above (or rewrite them as repo-relative paths) and commit again" >&2
+  exit 1
+}

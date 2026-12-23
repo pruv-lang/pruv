@@ -1,0 +1,1 @@
+{"backends": ["rust"], "flags_matrix": [[], ["--foreign-checks", "all"], ["--no-verify"]], "rust_externs": {"lg1_2_host": "tests/runtime/lg1_2_host.rs"}, "exit": 0, "stdout_lines": ["40", "90"]}

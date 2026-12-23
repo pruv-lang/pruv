@@ -1,0 +1,3 @@
+{"gen_contains": ["if (pruv_elem.b.len() as u64) > (1u64 << 40)"],
+ "gen_absent": ["pruv_elem.a.len()"],
+ "run": {"backends": ["rust"], "exit": 0, "stdout_lines": ["3"]}}

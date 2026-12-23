@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant 0 <= i", "invariant s == sum(k_1 in 0..i: a[k_1])"], "status": {"sum_array": "verified"}, "note": "The sum loop of p01 without its invariants: counter range, sum definition and sum range candidates let --infer prove it"}

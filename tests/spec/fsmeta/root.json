@@ -1,0 +1,1 @@
+{"flags":["--rust-extern","pruv_fs=adapter"],"gen_contains":["::pruv_fs::access(","::pruv_fs::lstat(","::pruv_fs::open_read(","::pruv_fs::pread("]}

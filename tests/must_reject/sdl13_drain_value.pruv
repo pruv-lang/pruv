@@ -1,0 +1,4 @@
+// R-6e-32: vec_drain is a whole statement
+fn f(inout v: Vec<i64>) -> bool {
+  return vec_drain::<i64>(inout v, 0, 0) == vec_drain::<i64>(inout v, 0, 0);
+}

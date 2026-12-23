@@ -1,0 +1,1 @@
+fn bad(s: str) -> i64 { for d in s.to_lowercase() { return i64(d); } return 0; }

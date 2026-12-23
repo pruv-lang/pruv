@@ -1,0 +1,1 @@
+{"gen_contains": ["&mut |"], "flags": ["--rust-extern", "p13_host=libp13_host.rlib"], "run": {"backends": ["rust"], "flags_matrix": [[], ["--foreign-checks", "all"], ["--no-verify"]], "rust_externs": {"p13_host": "tests/runtime/p13_host.rs"}, "exit": 0, "stdout_lines": ["0", "648"]}}

@@ -1,0 +1,1024 @@
+mod ocr;
+mod jpeg;
+mod pdf;
+mod html;
+mod rich;
+mod png;
+mod search;
+mod sheets;
+mod archive;
+mod word;
+mod chunker;
+mod decode;
+mod zip;
+
+trusted rust fn interrupted() -> bool ensures true = "::pruv_str::interrupted";
+pub fn stopped() -> bool { return interrupted(); }
+
+pub struct Text {
+  chunks: Vec<crate::chunker::Draft>,
+  lines: i64,
+  kept: i64,
+  encoding: crate::decode::Encoding
+}
+
+fn lines(s: str, encoding: crate::decode::Encoding, limit: i64, budget: i64) -> Text ! alloc
+  requires 2 <= limit && limit <= 10000000 && len(s) <= 419430400
+{
+  let mut g: crate::chunker::Group = crate::chunker::empty();
+  let mut start: i64 = 0;
+  let mut used: i64 = 0;
+  let mut n: i64 = 0;
+  let mut kept: i64 = 0;
+  while start < len(s)
+    invariant 0 <= start && start <= len(s) && is_char_boundary(s,start)
+    invariant 0 <= n && n <= start && 0 <= kept && kept <= n
+    invariant 0 <= used && used <= 3 * start
+    invariant 0 <= g.size && g.size <= limit+1 && len(g.joined) <= 4 * g.size
+    decreases len(s)-start
+  {
+    if n%64==0 && interrupted() { break; }
+    let mut next:i64=start;
+    while next<len(s)
+      invariant start<=next && next<=len(s)
+      decreases len(s)-next
+    {
+      let mut stop:i64=next+32768;
+      if stop>len(s) { stop=len(s); }
+      let found:i64=find_byte(s,10,next,stop);
+      if found<stop { next=found; break; }
+      next=stop;
+      if interrupted() { break; }
+    }
+    let mut end:i64=next;
+    if end>start && s[end-1]==13 { end=end-1; }
+    if next==len(s) && end==start { break; }
+    if !is_char_boundary(s,end) { break; }
+    let text:ref str=subview(s,start,end);
+    n=n+1;
+    if used<=budget {
+      let mut units:i64=0;
+      let mut first:i64=0;
+      while first<len(text)
+        invariant 0<=first && first<=len(text) && is_char_boundary(text,first)
+        invariant 0<=units && units<=2*first
+        decreases len(text)-first
+      {
+        let mut last:i64=first+32768;
+        if last>=len(text) { last=len(text); }
+        else {
+          if interrupted() { break; }
+          while last>first && !is_char_boundary(text,last)
+            invariant first<=last && last<=len(text)
+            decreases last-first
+          { last=last-1; }
+        }
+        if last<=first || !is_char_boundary(text,last) { break; }
+        units=units+crate::archive::units(subview(text,first,last));
+        first=last;
+      }
+      if first<len(text) { break; }
+      used=used+units+1;
+      if used<=budget {
+        crate::chunker::add(inout g,false,usize(n),text,units,limit);
+        kept=n;
+      }
+    }
+    if next==len(s) || !is_char_boundary(s,next+1) { break; }
+    start=next+1;
+  }
+  crate::chunker::flush(inout g,false);
+  return Text { chunks: move g.out, lines: n, kept: kept, encoding: encoding };
+}
+
+pub fn looks_binary(b:[u8]) -> bool { return crate::decode::looks_binary(b); }
+
+pub fn read_text(b: [u8], ks: [u8], limit: i64, budget: i64) -> Text ! alloc
+  requires 2 <= limit && limit <= 10000000 && len(b) <= 104857600 && len(ks) == 17672
+{
+  if !(len(b) >= 3 && load_be(b,0,3) == 15711167) {
+    match str_from_utf8_view(b) {
+      Some(s) => { if len(s) <= 104857600 { return lines(s,crate::decode::Encoding::Utf8,limit,budget); } }
+      None => {}
+    }
+  }
+  let d: crate::decode::Decoded = crate::decode::decode_bytes(b,ks);
+  if len(d.text) <= 419430400 { return lines(d.text,d.encoding,limit,budget); }
+  return Text { chunks: vec_new::<crate::chunker::Draft>(), lines: 0, kept: 0, encoding: d.encoding };
+}
+
+pub fn office_parts(b:[u8], budget:i64,sheet:bool) -> Vec<crate::zip::Part> ! alloc {
+  return crate::zip::parts(b,budget,sheet);
+}
+
+pub fn office_metadata(rel:str,types:str,links:str,sheet:bool) -> bool {
+  return crate::zip::metadata(rel,types,links,sheet);
+}
+
+pub fn read_word(b: [u8], limit: i64, budget: i64) -> Option<crate::word::Paragraphs> ! alloc
+  requires 2 <= limit && limit <= 10000000
+{
+  match str_from_utf8_view(b) {
+    Some(s) => { if len(s) <= 314572800 { return crate::word::paragraphs(s,limit,budget); } }
+    None => {}
+  }
+  return None;
+}
+
+pub struct Reader { book:crate::sheets::Book, group:crate::sheets::Group }
+pub fn start_book() -> Reader ! alloc {
+  return Reader { book:crate::sheets::book(),group:crate::sheets::group("") };
+}
+pub fn start_sheet(inout state:Reader,name:str,rows:i64,cols:i64) -> () ! alloc
+  requires len(name)<=1000000
+{
+  if len(state.book.sizes)<1099511627776 {
+    state.book.sizes=vec_push::<crate::sheets::Size>(move state.book.sizes,crate::sheets::Size { rows:rows,cols:cols });
+  }
+  state.group=crate::sheets::group(name);
+}
+pub fn feed_row(inout state:Reader,name:str,n:i64,values:Vec<String>,max:i64,cells:i64,chars:i64) -> bool ! alloc
+  requires 2<=max && max<=10000000
+{
+  crate::sheets::feed(inout state.book,inout state.group,name,n,values,max,cells,chars);
+  return state.book.stopped==0 && !stopped();
+}
+pub fn finish_sheet(inout state:Reader,name:str) -> () ! alloc {
+  crate::sheets::flush(inout state.book,inout state.group,name);
+}
+pub fn viewport(sheets:Vec<crate::sheets::Sheet>,wanted:str,row:i64,col:i64,rows:i64,cols:i64) -> crate::sheets::View {
+  return crate::sheets::viewport(sheets,wanted,row,col,rows,cols);
+}
+
+pub fn read_csv(b: [u8], name: str, tab: bool, max: i64, cells: i64, chars: i64, area:crate::sheets::Area) -> Option<crate::sheets::Book> ! alloc
+  requires 2<=max && max<=10000000
+{
+  if len(name)>1000000 || (len(b)>=3 && load_be(b,0,3)==15711167) { return None; }
+  match str_from_utf8_view(b) {
+    Some(s) => { if len(s)<=104857600 { return crate::sheets::csv(s,name,tab,max,cells,chars,area); } }
+    None => {}
+  }
+  return None;
+}
+
+pub struct Page { n: usize, text: String, ocr: Option<crate::chunker::Ocr> }
+pub struct Body { chunks: Vec<crate::chunker::Draft>, dropped: bool, first: usize, last: usize }
+
+fn cap(take input: Vec<crate::chunker::Draft>, budget:i64) -> Body ! alloc {
+  let mut out: Body = Body { chunks:move input, dropped:false, first:0, last:0 };
+  let mut used:i64=0;
+  let mut keep:i64=0;
+  for c in out.chunks.iter()
+    invariant 0<=used && used<=1099511627776 && 0<=keep && keep<=index(c)
+  {
+    let n:i64=crate::archive::units(c.text);
+    if !out.dropped && used+n<=budget && used+n<=1099511627776 {
+      used=used+n;
+      keep=keep+1;
+    } else {
+      match c.loc {
+        crate::chunker::Loc::Page(p) => { if !out.dropped { out.first=p; } out.last=p; }
+        crate::chunker::Loc::Block(a,b) => { if !out.dropped { out.first=a; } out.last=b; }
+        _ => {}
+      }
+      out.dropped=true;
+    }
+  }
+  if out.dropped && keep<=len(out.chunks) { vec_truncate::<crate::chunker::Draft>(inout out.chunks,keep); }
+  return move out;
+}
+
+pub fn read_pages(pages:Vec<Page>,limit:i64,budget:i64) -> Body ! alloc
+  requires 2<=limit && limit<=10000000
+{
+  let mut out:Vec<crate::chunker::Draft> = vec_new::<crate::chunker::Draft>();
+  for p in pages.iter() {
+    if stopped() { break; }
+    let loc:crate::chunker::Loc=crate::chunker::Loc::Page(p.n);
+    out=crate::chunker::extend(move out,p.text,limit,loc,p.ocr);
+  }
+  return cap(move out,budget);
+}
+
+pub fn query_terms(query:str) -> Vec<String> ! alloc {
+  return crate::search::tokenize(query);
+}
+pub fn term_directory(b:[u8]) -> crate::search::Directory ! alloc {
+  return crate::search::directory(b);
+}
+pub fn recent_index(b:[u8],words:Vec<String>,dir:crate::search::Directory) -> crate::search::Index ! alloc {
+  return crate::search::recent(b,words,dir);
+}
+pub fn collect_hits(source:crate::search::Source,i:i64,minimum:f64) -> Vec<crate::search::Hit> ! alloc {
+  return crate::search::collect_hits(source,i,minimum);
+}
+pub fn rank(take hits:Vec<crate::search::Hit>,budget:f64,limit:f64) -> crate::search::ResultSet ! alloc {
+  return crate::search::rank(move hits,budget,limit);
+}
+
+pub struct Pixels { w:i64, h:i64, data:[u8] }
+pub fn pixels(w:i64,h:i64,kind:i64,data:[u8],max_pixels:i64) -> Option<Pixels> ! alloc {
+  if w<1 || w>16777216 || h<1 || h>16777216 || kind<1 || kind>3 || max_pixels<1 || max_pixels>281474976710656 { return None; }
+  if w*h>274877906944 || (kind==1 && len(data)<h*((w+7)>>3)) || (kind==2 && len(data)<w*h*3) || (kind==3 && len(data)<w*h*4) { return None; }
+  let step:i64=crate::png::png_step(w,h,kind,max_pixels);
+  if step<1 || w/step<1 || h/step<1 { return None; }
+  let raw:[u8]=crate::png::png_raw(w,h,kind,data,step);
+  return Some::<Pixels>(Pixels { w:w/step,h:h/step,data:move raw });
+}
+
+// docaround: byte and line arithmetic for a preview window.
+pub struct Range {
+    target: usize, from: usize, to: usize, max_bytes: usize,
+}
+
+pub struct Scan {
+    from: usize, target: usize, to: usize,
+    newlines: usize, start_offset: Option<usize>, end_offset: Option<usize>,
+    target_start: Option<usize>, target_end: Option<usize>, last_start: usize,
+    prev_start: usize, offset: usize, last: u8,
+}
+
+pub struct Window {
+    shown: usize, start_offset: usize, target_start: usize, target_end: usize, end: usize,
+}
+
+pub struct Totals {
+    total_lines: usize, window: Option<Window>,
+}
+
+pub struct Budget {
+    before_len: usize, target_len: usize, after_len: usize,
+    target_cut: bool, before_cut: bool, after_cut: bool,
+}
+
+pub struct Lines { from: usize, to: usize }
+
+pub fn read_block() -> usize
+  ensures result == 1048576
+{ return 1048576; }
+pub fn default_before() -> i64
+  ensures result == 200
+{ return 200; }
+pub fn default_after() -> i64
+  ensures result == 200
+{ return 200; }
+pub fn default_max_bytes() -> usize
+  ensures result == 262144
+{ return 262144; }
+
+pub fn min(a: usize, b: usize) -> usize
+  ensures a <= b ==> result == a
+  ensures a > b ==> result == b
+{
+    if a <= b { return a; }
+    return b;
+}
+
+pub fn max(a: i64, b: i64) -> i64
+  ensures a >= b ==> result == a
+  ensures a < b ==> result == b
+{
+    if a >= b { return a; }
+    return b;
+}
+
+pub fn around_range(line: i64, before: Option<i64>, after: Option<i64>, max_bytes: Option<usize>) -> Range
+  requires -1099511627776 <= line && line <= 1099511627776
+  requires is_some(before) ==> -1099511627776 <= some_val(before) && some_val(before) <= 1099511627776
+  requires is_some(after) ==> -1099511627776 <= some_val(after) && some_val(after) <= 1099511627776
+  requires is_some(max_bytes) ==> some_val(max_bytes) <= 1099511627776
+  ensures i64(result.target) == max(1, line)
+  ensures 1 <= result.from && result.from <= result.target && result.target <= result.to && result.to <= 2199023255552
+  ensures is_some(before) ==> i64(result.from) == max(1, i64(result.target) - max(0, some_val(before)))
+  ensures !is_some(before) ==> i64(result.from) == max(1, i64(result.target) - 200)
+  ensures is_some(after) ==> i64(result.to) == i64(result.target) + max(0, some_val(after))
+  ensures !is_some(after) ==> i64(result.to) == i64(result.target) + 200
+  ensures is_some(max_bytes) ==> result.max_bytes == some_val(max_bytes)
+  ensures !is_some(max_bytes) ==> result.max_bytes == 262144
+{
+    let mut back: i64 = default_before();
+    let mut ahead: i64 = default_after();
+    let mut budget: usize = default_max_bytes();
+    match before { Some(b) => { back = max(0, b); } None => {} }
+    match after { Some(a) => { ahead = max(0, a); } None => {} }
+    match max_bytes { Some(m) => { budget = m; } None => {} }
+    let target: usize = usize(max(1, line));
+    let behind: usize = usize(back);
+    let mut from: usize = 1;
+    if target > behind { from = target - behind; }
+    return Range { target: target, from: from, to: target + usize(ahead), max_bytes: budget };
+}
+
+pub fn new_scan(from: usize, target: usize, to: usize) -> Scan
+  requires 1 <= from && from <= target && target <= to && to <= 2199023255552
+  ensures 1 <= result.from && result.from <= result.target && result.target <= result.to && result.to <= 2199023255552
+  ensures result.offset <= 1099511627776
+  ensures result.newlines <= result.last_start
+  ensures result.prev_start <= result.last_start && result.last_start <= result.offset
+  ensures is_some(result.start_offset) ==> some_val(result.start_offset) <= result.last_start
+  ensures is_some(result.target_start) ==> some_val(result.target_start) <= result.last_start
+  ensures is_some(result.target_end) ==> some_val(result.target_end) <= result.last_start
+  ensures is_some(result.end_offset) ==> some_val(result.end_offset) <= result.last_start
+  ensures is_some(result.start_offset) == (result.newlines + 1 >= result.from)
+  ensures is_some(result.target_start) == (result.newlines + 1 >= result.target)
+  ensures is_some(result.target_end) == (result.newlines >= result.target)
+  ensures is_some(result.end_offset) == (result.newlines >= result.to)
+  ensures is_some(result.target_start) ==> is_some(result.start_offset) && some_val(result.start_offset) <= some_val(result.target_start)
+  ensures is_some(result.target_end) ==> is_some(result.target_start) && some_val(result.target_start) <= some_val(result.target_end)
+  ensures is_some(result.end_offset) ==> is_some(result.target_end) && some_val(result.target_end) <= some_val(result.end_offset)
+  ensures result.newlines + 1 > result.from ==> is_some(result.start_offset) && some_val(result.start_offset) <= result.prev_start
+  ensures result.last == 10 ==> result.last_start == result.offset && result.newlines > 0
+  ensures result.from == from && result.target == target && result.to == to
+  ensures result.offset == 0 && result.newlines == 0 && result.last == 0
+{
+    let mut start_offset: Option<usize> = None;
+    let mut target_start: Option<usize> = None;
+    if from == 1 { start_offset = Some(0); }
+    if target == 1 { target_start = Some(0); }
+    return Scan { from: from, target: target, to: to, newlines: 0,
+        start_offset: start_offset, end_offset: None, target_start: target_start,
+        target_end: None, last_start: 0, prev_start: 0, offset: 0, last: 0 };
+}
+
+pub fn scan_block(inout s: Scan, block: [u8]) -> ()
+  requires len(block) > 0 && len(block) <= 1048576
+  requires i64(s.offset) + len(block) <= 1099511627776
+  requires 1 <= s.from && s.from <= s.target && s.target <= s.to && s.to <= 2199023255552
+  requires s.offset <= 1099511627776
+  requires s.newlines <= s.last_start
+  requires s.prev_start <= s.last_start && s.last_start <= s.offset
+  requires is_some(s.start_offset) ==> some_val(s.start_offset) <= s.last_start
+  requires is_some(s.target_start) ==> some_val(s.target_start) <= s.last_start
+  requires is_some(s.target_end) ==> some_val(s.target_end) <= s.last_start
+  requires is_some(s.end_offset) ==> some_val(s.end_offset) <= s.last_start
+  requires is_some(s.start_offset) == (s.newlines + 1 >= s.from)
+  requires is_some(s.target_start) == (s.newlines + 1 >= s.target)
+  requires is_some(s.target_end) == (s.newlines >= s.target)
+  requires is_some(s.end_offset) == (s.newlines >= s.to)
+  requires is_some(s.target_start) ==> is_some(s.start_offset) && some_val(s.start_offset) <= some_val(s.target_start)
+  requires is_some(s.target_end) ==> is_some(s.target_start) && some_val(s.target_start) <= some_val(s.target_end)
+  requires is_some(s.end_offset) ==> is_some(s.target_end) && some_val(s.target_end) <= some_val(s.end_offset)
+  requires s.newlines + 1 > s.from ==> is_some(s.start_offset) && some_val(s.start_offset) <= s.prev_start
+  requires s.last == 10 ==> s.last_start == s.offset && s.newlines > 0
+  ensures 1 <= s.from && s.from <= s.target && s.target <= s.to && s.to <= 2199023255552
+  ensures s.offset <= 1099511627776
+  ensures s.newlines <= s.last_start
+  ensures s.prev_start <= s.last_start && s.last_start <= s.offset
+  ensures is_some(s.start_offset) ==> some_val(s.start_offset) <= s.last_start
+  ensures is_some(s.target_start) ==> some_val(s.target_start) <= s.last_start
+  ensures is_some(s.target_end) ==> some_val(s.target_end) <= s.last_start
+  ensures is_some(s.end_offset) ==> some_val(s.end_offset) <= s.last_start
+  ensures is_some(s.start_offset) == (s.newlines + 1 >= s.from)
+  ensures is_some(s.target_start) == (s.newlines + 1 >= s.target)
+  ensures is_some(s.target_end) == (s.newlines >= s.target)
+  ensures is_some(s.end_offset) == (s.newlines >= s.to)
+  ensures is_some(s.target_start) ==> is_some(s.start_offset) && some_val(s.start_offset) <= some_val(s.target_start)
+  ensures is_some(s.target_end) ==> is_some(s.target_start) && some_val(s.target_start) <= some_val(s.target_end)
+  ensures is_some(s.end_offset) ==> is_some(s.target_end) && some_val(s.target_end) <= some_val(s.end_offset)
+  ensures s.newlines + 1 > s.from ==> is_some(s.start_offset) && some_val(s.start_offset) <= s.prev_start
+  ensures s.last == 10 ==> s.last_start == s.offset && s.newlines > 0
+  ensures i64(s.newlines) == i64(old(s.newlines)) + count(k in 0..len(block): block[k] == 10)
+  ensures i64(s.offset) == i64(old(s.offset)) + len(block)
+  ensures i64(s.last) == block[len(block) - 1]
+  ensures s.from == old(s.from) && s.target == old(s.target) && s.to == old(s.to)
+{
+    let n: usize = usize(len(block));
+    // Outside the window, count whole blocks without branching on every byte.
+    // Before "from", either the window is absent at EOF, or the line break
+    // opening it will overwrite last_start before that position is used.
+    if s.newlines + 1 < s.from || s.newlines >= s.to {
+        let more: usize = count_lf(block);
+        if s.newlines + more + 1 < s.from || s.newlines >= s.to {
+            s.newlines = s.newlines + more;
+            s.offset = s.offset + n;
+            s.last = u8(block[n - 1]);
+            s.prev_start = s.last_start;
+            s.last_start = s.offset;
+            return;
+        }
+    }
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n && i64(n) == len(block)
+      invariant i64(s.newlines) == i64(old(s.newlines)) + count(k in 0..i64(i): block[k] == 10)
+      invariant s.offset == old(s.offset)
+      invariant s.from == old(s.from) && s.target == old(s.target) && s.to == old(s.to)
+      invariant i64(old(s.offset)) + len(block) <= 1099511627776
+      invariant 1 <= s.from && s.from <= s.target && s.target <= s.to && s.to <= 2199023255552
+      invariant s.offset <= 1099511627776
+      invariant s.newlines <= s.last_start
+      invariant s.prev_start <= s.last_start && s.last_start <= s.offset + i
+      invariant is_some(s.start_offset) ==> some_val(s.start_offset) <= s.last_start
+      invariant is_some(s.target_start) ==> some_val(s.target_start) <= s.last_start
+      invariant is_some(s.target_end) ==> some_val(s.target_end) <= s.last_start
+      invariant is_some(s.end_offset) ==> some_val(s.end_offset) <= s.last_start
+      invariant is_some(s.start_offset) == (s.newlines + 1 >= s.from)
+      invariant is_some(s.target_start) == (s.newlines + 1 >= s.target)
+      invariant is_some(s.target_end) == (s.newlines >= s.target)
+      invariant is_some(s.end_offset) == (s.newlines >= s.to)
+      invariant is_some(s.target_start) ==> is_some(s.start_offset) && some_val(s.start_offset) <= some_val(s.target_start)
+      invariant is_some(s.target_end) ==> is_some(s.target_start) && some_val(s.target_start) <= some_val(s.target_end)
+      invariant is_some(s.end_offset) ==> is_some(s.target_end) && some_val(s.target_end) <= some_val(s.end_offset)
+      invariant s.newlines + 1 > s.from ==> is_some(s.start_offset) && some_val(s.start_offset) <= s.prev_start
+      invariant i > 0 && block[i - 1] == 10 ==> s.last_start == s.offset + i && s.newlines > 0
+      decreases n - i
+    {
+        let b: u8 = u8(block[i]);
+        i = i + 1;
+        if b == 10 {
+            s.newlines = s.newlines + 1;
+            s.prev_start = s.last_start;
+            let at: usize = s.offset + i;
+            s.last_start = at;
+            if s.newlines + 1 == s.from { s.start_offset = Some(at); }
+            if s.newlines + 1 == s.target { s.target_start = Some(at); }
+            if s.newlines == s.target { s.target_end = Some(at); }
+            if s.newlines == s.to { s.end_offset = Some(at); }
+        }
+    }
+    s.last = u8(block[n - 1]);
+    s.offset = s.offset + n;
+}
+
+pub fn around_totals(state: Scan, size: usize) -> Totals
+  requires size == state.offset
+  requires 1 <= state.from && state.from <= state.target && state.target <= state.to && state.to <= 2199023255552
+  requires state.offset <= 1099511627776
+  requires state.newlines <= state.last_start
+  requires state.prev_start <= state.last_start && state.last_start <= state.offset
+  requires is_some(state.start_offset) ==> some_val(state.start_offset) <= state.last_start
+  requires is_some(state.target_start) ==> some_val(state.target_start) <= state.last_start
+  requires is_some(state.target_end) ==> some_val(state.target_end) <= state.last_start
+  requires is_some(state.end_offset) ==> some_val(state.end_offset) <= state.last_start
+  requires is_some(state.start_offset) == (state.newlines + 1 >= state.from)
+  requires is_some(state.target_start) == (state.newlines + 1 >= state.target)
+  requires is_some(state.target_end) == (state.newlines >= state.target)
+  requires is_some(state.end_offset) == (state.newlines >= state.to)
+  requires is_some(state.target_start) ==> is_some(state.start_offset) && some_val(state.start_offset) <= some_val(state.target_start)
+  requires is_some(state.target_end) ==> is_some(state.target_start) && some_val(state.target_start) <= some_val(state.target_end)
+  requires is_some(state.end_offset) ==> is_some(state.target_end) && some_val(state.target_end) <= some_val(state.end_offset)
+  requires state.newlines + 1 > state.from ==> is_some(state.start_offset) && some_val(state.start_offset) <= state.prev_start
+  requires state.last == 10 ==> state.last_start == state.offset && state.newlines > 0
+  ensures size == 0 ==> result.total_lines == 0
+  ensures size > 0 && state.last == 10 ==> result.total_lines == state.newlines
+  ensures size > 0 && state.last != 10 ==> result.total_lines == state.newlines + 1
+  ensures is_some(result.window) == (result.total_lines > 0 && state.from <= result.total_lines && is_some(state.start_offset))
+  ensures is_some(result.window) ==> some_val(result.window).start_offset <= some_val(result.window).target_start && some_val(result.window).target_start <= some_val(result.window).target_end
+  ensures is_some(result.window) ==> some_val(result.window).target_end <= some_val(result.window).end && some_val(result.window).end <= size
+  ensures is_some(result.window) && state.target <= result.total_lines ==> some_val(result.window).shown == state.target
+  ensures is_some(result.window) && state.target > result.total_lines ==> some_val(result.window).shown == result.total_lines
+  ensures is_some(result.window) ==> some_val(result.window).start_offset == some_val(state.start_offset)
+  ensures is_some(result.window) && (!is_some(state.target_start) || state.target > result.total_lines) && state.last == 10 ==> some_val(result.window).target_start == state.prev_start
+  ensures is_some(result.window) && (!is_some(state.target_start) || state.target > result.total_lines) && state.last != 10 ==> some_val(result.window).target_start == state.last_start
+  ensures is_some(result.window) && is_some(state.target_start) && state.target <= result.total_lines ==> some_val(result.window).target_start == some_val(state.target_start)
+  ensures is_some(result.window) && (!is_some(state.target_end) || state.target > result.total_lines) ==> some_val(result.window).target_end == size
+  ensures is_some(result.window) && is_some(state.target_end) && state.target <= result.total_lines ==> some_val(result.window).target_end == some_val(state.target_end)
+  ensures is_some(result.window) && is_some(state.end_offset) ==> some_val(result.window).end == some_val(state.end_offset)
+  ensures is_some(result.window) && !is_some(state.end_offset) ==> some_val(result.window).end == size
+{
+    let mut total_lines: usize = state.newlines;
+    if state.last != 10 { total_lines = total_lines + 1; }
+    if size == 0 { total_lines = 0; }
+    if total_lines == 0 || state.from > total_lines {
+        return Totals { total_lines: total_lines, window: None };
+    }
+    let mut start: usize = 0;
+    match state.start_offset {
+        Some(x) => { start = x; }
+        None => { return Totals { total_lines: total_lines, window: None }; }
+    }
+    let shown: usize = min(state.target, total_lines);
+    let past: bool = state.target > total_lines;
+    let mut target_start: usize = state.last_start;
+    if state.last == 10 { target_start = state.prev_start; }
+    match state.target_start { Some(t) => { if !past { target_start = t; } } None => {} }
+    let mut target_end: usize = size;
+    match state.target_end { Some(t) => { if !past { target_end = t; } } None => {} }
+    let mut end: usize = size;
+    match state.end_offset { Some(e) => { end = e; } None => {} }
+    return Totals { total_lines: total_lines,
+        window: Some(Window { shown: shown, start_offset: start, target_start: target_start, target_end: target_end, end: end }) };
+}
+
+pub fn split_budget(start_offset: usize, target_start: usize, target_end: usize, end: usize, max_bytes: usize) -> Budget
+  requires start_offset <= target_start && target_start <= target_end && target_end <= end && end <= 1099511627776
+  requires max_bytes <= 1099511627776
+  ensures target_end - target_start <= max_bytes ==> result.target_len == target_end - target_start
+  ensures target_end - target_start > max_bytes ==> result.target_len == max_bytes
+  ensures ((target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) < ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2))) && (target_start - start_offset) <= (max_bytes - result.target_len) - (end - target_end) ==> result.before_len == target_start - start_offset
+  ensures ((target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) < ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2))) && (target_start - start_offset) > (max_bytes - result.target_len) - (end - target_end) ==> result.before_len == (max_bytes - result.target_len) - (end - target_end)
+  ensures !((target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) < ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2))) && (target_start - start_offset) <= ((max_bytes - result.target_len) / 2) ==> result.before_len == target_start - start_offset
+  ensures !((target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) < ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2))) && (target_start - start_offset) > ((max_bytes - result.target_len) / 2) ==> result.before_len == (max_bytes - result.target_len) / 2
+  ensures (target_start - start_offset) < ((max_bytes - result.target_len) / 2) && (end - target_end) <= (max_bytes - result.target_len) - (target_start - start_offset) ==> result.after_len == end - target_end
+  ensures (target_start - start_offset) < ((max_bytes - result.target_len) / 2) && (end - target_end) > (max_bytes - result.target_len) - (target_start - start_offset) ==> result.after_len == (max_bytes - result.target_len) - (target_start - start_offset)
+  ensures (target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) <= ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2)) ==> result.after_len == end - target_end
+  ensures (target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) > ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2)) ==> result.after_len == (max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2)
+  ensures result.before_len + result.target_len + result.after_len <= max_bytes
+  ensures result.before_cut == (result.before_len < (target_start - start_offset)) && result.after_cut == (result.after_len < (end - target_end)) && result.target_cut == (target_end - target_start > max_bytes)
+  ensures result.before_len < (target_start - start_offset) ==> target_start - result.before_len >= 1
+{
+    let target_bytes: usize = target_end - target_start;
+    let target_cut: bool = target_bytes > max_bytes;
+    let target_len: usize = min(target_bytes, max_bytes);
+    let before_need: usize = target_start - start_offset;
+    let after_need: usize = end - target_end;
+    let mut before_budget: usize = (max_bytes - target_len) / 2;
+    let mut after_budget: usize = max_bytes - target_len - before_budget;
+    if before_need < before_budget {
+        after_budget = after_budget + (before_budget - before_need);
+    } else if after_need < after_budget {
+        before_budget = before_budget + (after_budget - after_need);
+    }
+    let before_len: usize = min(before_need, before_budget);
+    let after_len: usize = min(after_need, after_budget);
+    return Budget { before_len: before_len, target_len: target_len, after_len: after_len,
+        target_cut: target_cut, before_cut: before_len < before_need, after_cut: after_len < after_need };
+}
+
+pub fn cut_before(buf: [u8], edge: u8) -> usize
+  ensures result <= len(buf)
+  ensures edge == 10 ==> result == 0
+  ensures edge != 10 ==> (forall k in 0..i64(result): k + 1 < i64(result) ==> buf[k] != 10)
+  ensures edge != 10 && result < len(buf) ==> result > 0 && buf[result - 1] == 10
+{
+    if edge == 10 { return 0; }
+    let n: usize = usize(len(buf));
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n && i64(n) == len(buf)
+      invariant forall k in 0..i64(i): buf[k] != 10
+      decreases n - i
+    {
+        if u8(buf[i]) == 10 { return i + 1; }
+        i = i + 1;
+    }
+    return n;
+}
+
+pub fn cut_after(buf: [u8]) -> usize
+  ensures result <= len(buf)
+  ensures result > 0 ==> buf[result - 1] == 10
+  ensures forall k in i64(result)..len(buf): buf[k] != 10
+{
+    let n: usize = usize(len(buf));
+    let mut i: usize = n;
+    while i > 0
+      invariant i <= n && i64(n) == len(buf)
+      invariant forall k in i64(i)..len(buf): buf[k] != 10
+      decreases i
+    {
+        if u8(buf[i - 1]) == 10 { return i; }
+        i = i - 1;
+    }
+    return 0;
+}
+
+pub fn whole_len(buf: [u8]) -> usize
+  ensures result <= len(buf) && len(buf) - i64(result) <= 3
+  ensures result < len(buf) ==> buf[result] >= 192
+  ensures len(buf) > 0 && buf[len(buf) - 1] >= 192 ==> i64(result) == len(buf) - 1
+  ensures len(buf) > 0 && buf[len(buf) - 1] < 128 ==> i64(result) == len(buf)
+{
+    let n: usize = usize(len(buf));
+    let mut at: usize = n;
+    let mut back: usize = 0;
+    while at > 0 && back < 4 && u8(buf[at - 1]) >= 128 && u8(buf[at - 1]) < 192
+      invariant at <= n && i64(n) == len(buf)
+      invariant back <= 4 && at + back == n
+      invariant back > 0 ==> buf[len(buf) - 1] >= 128 && buf[len(buf) - 1] < 192
+      decreases at
+    {
+        at = at - 1;
+        back = back + 1;
+    }
+    if at > 0 && u8(buf[at - 1]) >= 192 {
+        let b: u8 = u8(buf[at - 1]);
+        let mut need: usize = 2;
+        if b >= 240 { need = 4; }
+        else if b >= 224 { need = 3; }
+        if back + 1 < need { return at - 1; }
+    }
+    return n;
+}
+
+pub fn count_lf(buf: [u8]) -> usize
+  ensures result <= len(buf)
+  ensures i64(result) == count(k in 0..len(buf): buf[k] == 10)
+{
+    let n: usize = usize(len(buf));
+    let mut i: usize = 0;
+    let mut count: usize = 0;
+    while i < n
+      invariant i <= n && i64(n) == len(buf)
+      invariant count <= i
+      invariant i64(count) == count(k in 0..i64(i): buf[k] == 10)
+      decreases n - i
+    {
+        if u8(buf[i]) == 10 { count = count + 1; }
+        i = i + 1;
+    }
+    return count;
+}
+
+pub fn window_lines(text: str, used_len: usize, shown: usize, before_lines: usize, total_lines: usize) -> Lines
+  requires used_len <= 1099511627776 && len(text) <= 3298534883328
+  requires 1 <= shown && shown <= total_lines && total_lines <= 1099511627777
+  requires before_lines < shown
+  ensures result.from == shown - before_lines
+  ensures len(text) == 0 && used_len == 0 ==> result.to == result.from - 1
+  ensures len(text) == 0 && used_len != 0 ==> result.to == result.from
+  ensures len(text) > 0 && text[len(text) - 1] == 10 && i64(result.from) + count(k in 0..len(text): text[k] == 10) - 1 <= i64(total_lines) ==> i64(result.to) == i64(result.from) + count(k in 0..len(text): text[k] == 10) - 1
+  ensures len(text) > 0 && text[len(text) - 1] == 10 && i64(result.from) + count(k in 0..len(text): text[k] == 10) - 1 > i64(total_lines) ==> result.to == total_lines
+  ensures len(text) > 0 && text[len(text) - 1] != 10 && i64(result.from) + count(k in 0..len(text): text[k] == 10) <= i64(total_lines) ==> i64(result.to) == i64(result.from) + count(k in 0..len(text): text[k] == 10)
+  ensures len(text) > 0 && text[len(text) - 1] != 10 && i64(result.from) + count(k in 0..len(text): text[k] == 10) > i64(total_lines) ==> result.to == total_lines
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    let mut lines: usize = count_lf(bytes) + 1;
+    if n > 0 && u8(bytes[n - 1]) == 10 { lines = lines - 1; }
+    if n == 0 && used_len == 0 { lines = 0; }
+    let from: usize = shown - before_lines;
+    return Lines { from: from, to: min(from + lines - 1, total_lines) };
+}
+
+pub fn decode_window(bytes:[u8],ks:[u8]) -> String ! alloc
+  requires len(bytes)<=104857600 && len(ks)==17672
+{
+  let d:crate::decode::Decoded=crate::decode::decode_bytes(bytes,ks);
+  return move d.text;
+}
+
+pub fn read_xlsx(meta:str,s:str,max:i64,cells:i64,chars:i64,area:crate::sheets::Area) -> Option<crate::sheets::Book> ! alloc
+  requires 2<=max && max<=10000000
+{
+  if len(s)>314572800 { return None; }
+  return crate::sheets::xlsx(meta,s,max,cells,chars,area);
+}
+
+pub struct RichBody { body:Body, table:String, html:String, blocks:i64, images:i64 }
+pub fn read_rich(s:str,limit:i64,budget:i64) -> Option<RichBody> ! alloc
+  requires 2<=limit && limit<=10000000
+{
+  match crate::html::parse(s) {
+    Some(t) => {
+      let mut out:RichBody=render_rich(t.roots,t.kind,t.first,t.count,t.text,t.colspan,t.rowspan,t.href,limit,budget);
+      out.images=t.images;
+      return Some::<RichBody>(move out);
+    }
+    None => { return None; }
+  }
+}
+
+fn render_rich(roots:i64,kind:[i64],first:[i64],count:[i64],text:Vec<String>,colspan:Vec<String>,rowspan:Vec<String>,href:Vec<String>,limit:i64,budget:i64) -> RichBody ! alloc
+  requires 2<=limit && limit<=10000000
+{
+  let found:Vec<crate::rich::Found> = crate::rich::collect_blocks(roots,kind,first,count,text);
+  let mut numbers:[i64]=alloc(len(kind),0);
+  let mut g:crate::chunker::Group=crate::chunker::empty();
+  let mut table:String=string_from("[");
+  let mut n:i64=0;
+  for item in found.iter()
+    invariant n==index(item) && len(table)<=1099511627776
+    invariant 0<=g.size && g.size<=limit+1 && len(g.joined)<=4*g.size
+  {
+    if item.node<0 || item.node>=len(numbers) || len(table)>1099511627676 || crate::stopped() { break; }
+    if n>0 { table=string_push_str(move table,","); }
+    n=n+1;
+    numbers[item.node]=n;
+    let units:i64=crate::archive::units(item.value);
+    crate::chunker::add(inout g,true,usize(n),item.value,units,limit);
+    table=string_push_str(move table,"{\"n\":");
+    table=string_push_int(move table,n);
+    table=string_push_str(move table,",\"kind\":\"");
+    if item.code==2 { table=string_push_str(move table,"h"); }
+    else if item.code==3 { table=string_push_str(move table,"li"); }
+    else if item.code==4 { table=string_push_str(move table,"tr"); }
+    else { table=string_push_str(move table,"p"); }
+    table=string_push_str(move table,"\",\"chars\":");
+    table=string_push_int(move table,units);
+    table=string_push_str(move table,"}");
+  }
+  crate::chunker::flush(inout g,true);
+  if len(table)<1099511627776 { table=string_push_str(move table,"]"); }
+  let html:String=crate::rich::render_html(roots,kind,first,count,text,colspan,rowspan,href,numbers);
+  return RichBody { body:cap(replace(inout g.out,vec_new::<crate::chunker::Draft>()),budget),table:move table,html:move html,blocks:n,images:0 };
+}
+
+pub fn plate(w:i64,h:i64,rgb:[u8]) -> [u8] ! alloc
+  requires 1<=w && w<=65536 && 1<=h && h<=65536
+{
+  let mut pixels:[u8]=alloc(w*h*4,0);
+  crate::png::rect(inout pixels,w,0,0,w,h,rgb);
+  return move pixels;
+}
+
+pub fn frame(inout dst:[u8], stride:i64, x:i64, y:i64, w:i64, h:i64, src:[u8], sw:i64, sh:i64) -> ()
+  requires 1<=stride && stride<=65536 && 0<=x && x<=65536 && 0<=y && y<=65536
+  requires 1<=w && w<=65536 && 1<=h && h<=65536 && 1<=sw && sw<=65536 && 1<=sh && sh<=65536
+{
+  crate::png::fitted(inout dst,stride,x,y,w,h,src,sw,sh);
+}
+
+pub fn label(inout dst:[u8],stride:i64,left:i64,top:i64,w:i64,h:i64,x:i64,y:i64,rows:[u8]) -> () ! alloc
+  requires 1<=stride && stride<=65536 && 0<=left && left<=65536 && 0<=top && top<=65536
+  requires 0<=w && w<=65536 && 0<=h && h<=65536
+  requires -65536<=x && x<=65536 && 0<=y && y<=65536 && len(rows)<=65536
+{
+  crate::png::label(inout dst,stride,left,top,w,h,x,y,rows);
+}
+
+// Keep spreadsheet policies out of the host's codec callbacks.
+pub fn cell_string(s:str) -> String ! alloc {
+  let t:(usize,usize)=crate::chunker::trim_bounds(s);
+  let value:ref str=subview(s,t.0,t.1);
+  let mut out:String=string_with_capacity(len(value));
+  for (i,c) in value.char_indices()
+    invariant len(out)<=4*index(c)
+  {
+    if len(out)>1099511627772 { break; }
+    if i%32768<4 && stopped() { break; }
+    if i64(c)==13 && i+1<len(value) && value[i+1]==10 { continue; }
+    if i64(c)==10 { out=string_push_char(move out,32); }
+    else { out=string_push_char(move out,c); }
+  }
+  return move out;
+}
+
+pub fn cell_bool(v:bool) -> String ! alloc {
+  if v { return string_from("TRUE"); }
+  return string_from("FALSE");
+}
+
+pub fn cell_precision(n:f64) -> i64 {
+  if n<1000000000000000.0 && n> -1000000000000000.0 && f64_floor(n)==n { return 0; }
+  return 15;
+}
+
+pub fn cell_date(parts:Vec<i64>) -> String ! alloc {
+  if len(parts)!=6 { return string_from("Invalid Date"); }
+  let mut out:String=string_push_int(string_new(),vec_get::<i64>(parts,0));
+  for i in 1..5
+    invariant len(out)<=128*i
+  {
+    if i==3 && vec_get::<i64>(parts,3)==0 && vec_get::<i64>(parts,4)==0 && vec_get::<i64>(parts,5)==0 { break; }
+    let n:i64=vec_get::<i64>(parts,i);
+    if i==3 { out=string_push_str(move out," "); }
+    else if i==4 { out=string_push_str(move out,":"); }
+    else { out=string_push_str(move out,"-"); }
+    if n<10 { out=string_push_str(move out,"0"); }
+    out=string_push_int(move out,n);
+  }
+  return move out;
+}
+
+pub fn codec_window(rows:Vec<crate::sheets::Row>,cut:i64) -> Vec<crate::sheets::Cell> ! alloc {
+  return crate::sheets::rectangle(rows,cut);
+}
+
+pub fn sheet_window(grid:crate::sheets::Grid, area:crate::sheets::Area) -> Vec<crate::sheets::Cell> ! alloc {
+  return crate::sheets::window(grid,area);
+}
+
+pub struct Pdf { body:Body, count:i64 }
+pub fn read_pdf(bytes:[u8],limit:i64,budget:i64,pages:i64) -> Option<Pdf> ! alloc
+  requires 2<=limit && limit<=10000000
+{
+  match str_from_utf8_view(bytes) {
+    Some(s) => {
+      if len(s)>104857600 { return None; }
+      match crate::pdf::parse(s,pages) {
+        Some(data) => { return Some::<Pdf>(Pdf {body:read_pages(data,limit,budget),count:len(data)}); }
+        None => {}
+      }
+    }
+    None => {}
+  }
+  return None;
+}
+
+pub fn open_chunks(s:str) -> Option<crate::archive::Catalog> ! alloc {
+  return crate::archive::catalog(s);
+}
+
+pub fn chunks(table:crate::archive::Catalog,first:i64,last:i64) -> crate::archive::Selection ! alloc {
+  return crate::archive::select_rows(table,first,last);
+}
+
+// Count the compact block records without building a second tree for preview.
+// Noncanonical JSON is left to the host JSON codec.
+pub fn docx_preview(s:str) -> i64 {
+  if string_eq(s,"[]") { return 0; }
+  if len(s)<2 || s[0]!=91 || s[len(s)-1]!=93 { return -1; }
+  let mut n:i64=0;
+  let mut pos:i64=1;
+  while pos<len(s)-1
+    invariant 1<=pos && pos<len(s) && 0<=n && n<pos
+    decreases len(s)-pos
+  {
+    if n%128==0 && stopped() { return -1; }
+    let mut i:i64=pos;
+    if n>0 {
+      if s[i]!=44 { return -1; }
+      i=i+1;
+    }
+    if !is_char_boundary(s,i) { return -1; }
+    let first:i64=crate::zip::skip(s,i,"{\"n\":");
+    if first<=i || first>=len(s) || s[first]<49 || s[first]>57 { return -1; }
+    i=first;
+    while i<len(s) && s[i]>=48 && s[i]<=57
+      invariant first<=i && i<=len(s)
+      decreases len(s)-i
+    { i=i+1; }
+    if !is_char_boundary(s,i) { return -1; }
+    let tag:i64=crate::zip::skip(s,i,",\"kind\":\"");
+    if tag<i || tag+2>=len(s) { return -1; }
+    i=tag+1;
+    if s[tag]==108 && s[tag+1]==105 { i=i+1; }
+    else if s[tag]==116 && s[tag+1]==114 { i=i+1; }
+    else if s[tag]!=112 && s[tag]!=104 { return -1; }
+    if !is_char_boundary(s,i) { return -1; }
+    let chars:i64=crate::zip::skip(s,i,"\",\"chars\":");
+    if chars<i || chars>=len(s) || s[chars]<49 || s[chars]>57 { return -1; }
+    i=chars;
+    while i<len(s) && s[i]>=48 && s[i]<=57
+      invariant chars<=i && i<=len(s)
+      decreases len(s)-i
+    { i=i+1; }
+    if i>=len(s)-1 || s[i]!=125 { return -1; }
+    pos=i+1;
+    n=n+1;
+  }
+  return n;
+}
+
+pub fn jpeg_orientation(b:[u8]) -> i64 {
+  if len(b)<4 || b[0]!=255 || b[1]!=216 || b[2]!=255 { return 0; }
+  return crate::jpeg::jpeg_orientation(b);
+}
+pub fn jpeg_size(w:i64,h:i64) -> (i64,i64)
+  requires 1<=w && w<=65535 && 1<=h && h<=65535
+{
+  return (crate::jpeg::shrink_width(w,h),crate::jpeg::shrink_height(w,h));
+}
+// The native YCbCr codec can only reduce even-width images with these orientations.
+pub fn attachment_size(b:[u8],orientation:i64) -> (i64,i64)
+{
+  if orientation!=1 && orientation!=6 { return (0,0); }
+  let mut i:i64=2;
+  while i+9<=len(b)
+    invariant 2<=i && i<=1099511627776
+    decreases len(b)+10-i
+  {
+    if b[i]!=255 { break; }
+    let marker:i64=b[i+1];
+    if marker==255 { i=i+1; continue; }
+    if marker==218 || marker==217 { break; }
+    let size:i64=b[i+2]*256+b[i+3];
+    if size<2 { break; }
+    if marker==192 || marker==193 || marker==194 {
+      let w:i64=b[i+7]*256+b[i+8];
+      let h:i64=b[i+5]*256+b[i+6];
+      if w<1 || h<1 || w>8192 || h>8192 || w%2!=0 || (w<=2000 && h<=2000) { break; }
+      return jpeg_size(w,h);
+    }
+    if size+2>len(b)-i { break; }
+    i=i+size+2;
+  }
+  return (0,0);
+}
+
+pub fn jpeg_pixels(b:[u8],w:i64,h:i64,o:i64) -> Option<Pixels> ! alloc {
+  if w<1 || w>65535 || h<1 || h>65535 || len(b)!=w*h*3 || o<1 || o>8 { return None; }
+  let data:[u8]=crate::jpeg::shrink_pixels(b,w,h,o);
+  if len(data)==0 || stopped() { return None; }
+  let size:(i64,i64)=jpeg_size(w,h);
+  if o>=5 { return Some::<Pixels>(Pixels { w:size.1,h:size.0,data:move data }); }
+  return Some::<Pixels>(Pixels { w:size.0,h:size.1,data:move data });
+}
+
+// The async host supplies only the codec response requested by this document.
+// 0: text of next page, 1: image inventory, 2: OCR of picked images, 3: end.
+pub struct PdfJob {
+  last:i64, minimum:i64, limit:i64, tiny:i64, cap:i64, below:f64,
+  pages:Vec<Page>, phase:i64, text:String, scan:bool, attempts:i64,
+  skipped_count:bool, units:i64, confidence:f64,
+  image_notes:Vec<Count>, over_cap:Vec<Count>, lost:Vec<Count>, small:Vec<Count>,
+  skipped:Vec<i64>, unreadable:Vec<i64>, blank:Vec<i64>, blurry:Vec<i64>
+}
+pub struct Count { page:i64, count:i64 }
+
+pub fn start_pdf(total:i64,pages:i64,minimum:i64,limit:i64,tiny:i64,cap:i64,below:f64) -> PdfJob ! alloc {
+  let mut last:i64=total;
+  if pages<last { last=pages; }
+  let mut phase:i64=0;
+  if last<=0 { phase=3; }
+  return PdfJob { last:last, minimum:minimum, limit:limit, tiny:tiny, cap:cap, below:below,
+    pages:vec_new::<Page>(), phase:phase, text:string_new(), scan:false, attempts:0,
+    skipped_count:false, units:0, confidence:0.0,
+    image_notes:vec_new::<Count>(), over_cap:vec_new::<Count>(), lost:vec_new::<Count>(), small:vec_new::<Count>(),
+    skipped:vec_new::<i64>(), unreadable:vec_new::<i64>(), blank:vec_new::<i64>(), blurry:vec_new::<i64>() };
+}
+
+fn count_page(inout list:Vec<Count>,n:i64,value:i64) -> () ! alloc {
+  if value>0 && len(list)<1099511627776 {
+    list=vec_push::<Count>(move list,Count {page:n,count:value});
+  }
+}
+
+fn mark_page(inout list:Vec<i64>,n:i64) -> () ! alloc {
+  if len(list)<1099511627776 { list=vec_push::<i64>(move list,n); }
+}
+
+pub fn pdf_step(inout job:PdfJob,take text:String,early:bool,count:i64,pixels:Vec<f64>,
+                results:Vec<String>,scores:Vec<f64>,failed:bool) -> Vec<i64> ! alloc {
+  if job.phase==3 || len(job.pages)>=1099511627776 { return vec_new::<i64>(); }
+  let n:i64=len(job.pages)+1;
+  let mut ocr:Option<crate::chunker::Ocr> = None;
+  if job.phase==0 {
+    job.scan=crate::pdf::scanned(text,job.minimum);
+    job.text=move text;
+    if job.scan || early {
+      job.phase=1;
+      return vec_new::<i64>();
+    }
+    job.skipped_count=true;
+  } else if job.phase==1 {
+    let p:crate::pdf::Plan=crate::pdf::plan(job.scan,count,pixels,job.attempts,job.limit,job.tiny,job.cap);
+    count_page(inout job.image_notes,n,p.note);
+    count_page(inout job.over_cap,n,p.excess);
+    count_page(inout job.lost,n,p.lost);
+    count_page(inout job.small,n,p.tiny);
+    if p.skipped { mark_page(inout job.skipped,n); }
+    if p.unreadable { mark_page(inout job.unreadable,n); }
+    if p.run && job.attempts<1099511627776 {
+      job.attempts=job.attempts+1;
+      job.phase=2;
+      return move p.pick;
+    }
+  } else {
+    let mut r:crate::pdf::Reading=crate::pdf::combine(job.text,results,scores,failed,job.below);
+    if r.failed { mark_page(inout job.unreadable,n); }
+    if r.blank { mark_page(inout job.blank,n); }
+    if r.blurry { mark_page(inout job.blurry,n); }
+    if r.used && job.units<1099511627776 {
+      job.units=job.units+1;
+      job.confidence=job.confidence+r.confidence;
+      ocr=Some::<crate::chunker::Ocr>(crate::chunker::Ocr { confidence:r.confidence, blurry:r.blurry });
+    }
+    let joined:String=replace(inout r.text,string_new());
+    job.text=move joined;
+  }
+  let body:String=replace(inout job.text,string_new());
+  if len(job.pages)<1099511627776 {
+    job.pages=vec_push::<Page>(move job.pages,Page { n:usize(n),text:move body,ocr:ocr });
+  }
+  job.phase=0;
+  if n>=job.last { job.phase=3; }
+  return vec_new::<i64>();
+}
+
+pub struct OcrText { text:String, confidence:f64, blurry:bool }
+
+pub fn read_ocr(s:str,score:f64,below:f64) -> OcrText ! alloc {
+  let mut out:String=string_with_capacity(len(s));
+  let mut spaces:usize=0;
+  let mut lines:i64=0;
+  for (i,c) in s.char_indices()
+    invariant len(out)<=4*index(c)
+    invariant 0<=spaces && spaces<=index(c)
+    invariant 0<=lines && lines<=2
+  {
+    if i%32768<4 && crate::stopped() { break; }
+    if c=='\n' {
+      if spaces>0 && spaces<=len(out) && is_char_boundary(out,len(out)-spaces) {
+        let end:usize=len(out)-spaces;
+        out=string_truncate(move out,i64(end));
+      }
+      spaces=0;
+      if lines==2 { continue; }
+      lines=lines+1;
+    } else if c==' ' || c=='\t' {
+      spaces=spaces+1;
+    } else {
+      spaces=0;
+      lines=0;
+    }
+    if len(out)<=1099511627772 { out=string_push_char(move out,c); }
+  }
+  let body:ref str=out;
+  let bounds:(usize,usize)=crate::chunker::trim_bounds(body);
+  let confidence:f64=f64_floor(score*10.0+0.5)/10.0;
+  return OcrText { text:string_from(subview(body,bounds.0,bounds.1)), confidence:confidence, blurry:confidence<below };
+}
+
+pub struct ImageBody { body:Body, confidence:f64, blurry:bool, empty:bool }
+
+pub fn read_image(raw:str,score:f64,below:f64,limit:i64,budget:i64) -> ImageBody ! alloc
+  requires 2<=limit && limit<=10000000
+{
+  let clean:OcrText=read_ocr(raw,score,below);
+  let ocr:crate::chunker::Ocr=crate::chunker::Ocr {confidence:clean.confidence,blurry:clean.blurry};
+  let chunks:Vec<crate::chunker::Draft> =crate::chunker::extend(vec_new::<crate::chunker::Draft>(),clean.text,limit,
+    crate::chunker::Loc::Image,Some::<crate::chunker::Ocr>(ocr));
+  return ImageBody {body:cap(move chunks,budget),confidence:clean.confidence,blurry:clean.blurry,empty:len(clean.text)==0};
+}

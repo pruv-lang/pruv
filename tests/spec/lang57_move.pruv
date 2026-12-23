@@ -1,0 +1,53 @@
+// spec: R-6e-16 accept
+// The selected record owns both text and optional record payloads.
+struct Switched { scope: Option<String> }
+struct Pick { account: Option<String>, switched: Option<Switched>, label: String }
+struct Avail { pick: Pick, note: String }
+struct Envelope { item: Avail }
+
+fn fresh(text: str) -> Pick ! alloc {
+  return Pick {
+    account: Some::<String>(string_from("account")),
+    switched: Some::<Switched>(Switched { scope: Some::<String>(string_from("scope")) }),
+    label: string_from(text)
+  };
+}
+
+fn available() -> Avail ! alloc {
+  return Avail { pick: fresh("first"), note: string_from("ok") };
+}
+
+fn selected() -> Pick ! alloc {
+  let a: Avail = available();
+  return move a.pick;
+}
+
+fn pick_size(take p: Pick) -> i64 { return len(p.label); }
+
+fn conditional(extract: bool) -> () ! alloc, io {
+  let mut a: Avail = available();
+  if extract {
+    let p: Pick = move a.pick;
+    print(len(a.note));
+    print(len(p.label));
+  }
+  // Drop a live old pick on just one path. Both paths own the replacement.
+  a.pick = fresh("next");
+  let n: i64 = pick_size(move a.pick);
+  a.pick = fresh("after");
+  print(n);
+  print(len(a.pick.label));
+}
+
+pub fn run() -> () ! alloc, io {
+  let chosen: Pick = selected();
+  print(len(chosen.label));
+  conditional(true);
+  conditional(false);
+  let mut envelope: Envelope = Envelope { item: available() };
+  let original: Pick = move envelope.item.pick;
+  envelope.item.pick = Pick { account: None, switched: None, label: string_from("new") };
+  print(len(envelope.item.pick.label));
+  envelope.item.pick = move original;
+  print(len(envelope.item.pick.label));
+}

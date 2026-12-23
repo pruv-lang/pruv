@@ -1,0 +1,47 @@
+trusted rust fn rust_add_u8(a: u8, b: u8) -> u8
+  ensures true = "::std::primitive::u8::wrapping_add";
+pub fn add_u8(a: u8, b: u8) -> u8 { return rust_add_u8(a, b); }
+
+trusted rust fn rust_sub_u8(a: u8, b: u8) -> u8
+  ensures true = "::std::primitive::u8::wrapping_sub";
+pub fn sub_u8(a: u8, b: u8) -> u8 { return rust_sub_u8(a, b); }
+
+trusted rust fn rust_mul_u8(a: u8, b: u8) -> u8
+  ensures true = "::std::primitive::u8::wrapping_mul";
+pub fn mul_u8(a: u8, b: u8) -> u8 { return rust_mul_u8(a, b); }
+
+trusted rust fn rust_add_i16(a: i16, b: i16) -> i16
+  ensures true = "::std::primitive::i16::wrapping_add";
+pub fn add_i16(a: i16, b: i16) -> i16 { return rust_add_i16(a, b); }
+
+trusted rust fn rust_sub_i16(a: i16, b: i16) -> i16
+  ensures true = "::std::primitive::i16::wrapping_sub";
+pub fn sub_i16(a: i16, b: i16) -> i16 { return rust_sub_i16(a, b); }
+
+trusted rust fn rust_mul_i16(a: i16, b: i16) -> i16
+  ensures true = "::std::primitive::i16::wrapping_mul";
+pub fn mul_i16(a: i16, b: i16) -> i16 { return rust_mul_i16(a, b); }
+
+trusted rust fn rust_add_u32(a: u32, b: u32) -> u32
+  ensures true = "::std::primitive::u32::wrapping_add";
+pub fn add_u32(a: u32, b: u32) -> u32 { return rust_add_u32(a, b); }
+
+trusted rust fn rust_sub_u32(a: u32, b: u32) -> u32
+  ensures true = "::std::primitive::u32::wrapping_sub";
+pub fn sub_u32(a: u32, b: u32) -> u32 { return rust_sub_u32(a, b); }
+
+trusted rust fn rust_mul_u32(a: u32, b: u32) -> u32
+  ensures true = "::std::primitive::u32::wrapping_mul";
+pub fn mul_u32(a: u32, b: u32) -> u32 { return rust_mul_u32(a, b); }
+
+trusted rust fn rust_add_i64(a: i64, b: i64) -> i64
+  ensures true = "::std::primitive::i64::wrapping_add";
+pub fn add_i64(a: i64, b: i64) -> i64 { return rust_add_i64(a, b); }
+
+trusted rust fn rust_sub_i64(a: i64, b: i64) -> i64
+  ensures true = "::std::primitive::i64::wrapping_sub";
+pub fn sub_i64(a: i64, b: i64) -> i64 { return rust_sub_i64(a, b); }
+
+trusted rust fn rust_mul_i64(a: i64, b: i64) -> i64
+  ensures true = "::std::primitive::i64::wrapping_mul";
+pub fn mul_i64(a: i64, b: i64) -> i64 { return rust_mul_i64(a, b); }

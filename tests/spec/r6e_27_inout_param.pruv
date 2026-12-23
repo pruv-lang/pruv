@@ -1,0 +1,7 @@
+// spec: R-6e-27 accept
+fn g(inout s: HashSet<i64>, k: i64) -> bool ! alloc
+  requires len(s) < 1000
+  ensures set_contains::<i64>(s, k)
+{
+  return set_insert::<i64>(inout s, k);
+}

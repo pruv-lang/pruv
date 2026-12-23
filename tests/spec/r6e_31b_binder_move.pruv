@@ -1,0 +1,5 @@
+// spec: R-6e-31b accept
+fn keep(take a: [i64]) -> i64 { return len(a); }
+fn moved(take o: Option<[i64]>) -> i64 {
+  match o { Some(t) => { return keep(move t); } None => { return 0; } }
+}

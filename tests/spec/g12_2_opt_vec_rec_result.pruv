@@ -1,0 +1,30 @@
+// spec: R-6e-31m accept
+pub struct P { name: String, n: i64 }
+fn build(k: i64) -> Option<Vec<P>> ! alloc
+  ensures k < 0 ==> !is_some(result)
+{
+  if k < 0 { return None; }
+  let mut v: Vec<P> = vec_new::<P>();
+  if k > 0 { v = vec_push::<P>(move v, P { name: string_from("a"), n: k }); }
+  return Some(move v);
+}
+
+pub fn pick(k: i64) -> Option<Vec<P>> ! alloc
+  ensures k < 0 ==> !is_some(result)
+{
+  let o: Option<Vec<P>> = build(k);
+  match o {
+    Some(v) => { return Some(move v); },
+    None => { return None; }
+  }
+}
+
+pub enum Kind { Empty, Text(s: String) }
+pub struct Row { note: Option<Kind>, flags: Vec<bool>, n: u32 }
+pub fn rows() -> Option<Vec<Row>> ! alloc {
+  let mut flags: Vec<bool> = vec_new::<bool>();
+  flags = vec_push::<bool>(move flags, true);
+  let mut v: Vec<Row> = vec_new::<Row>();
+  v = vec_push::<Row>(move v, Row { note: Some(Kind::Text(string_from("hello"))), flags: move flags, n: 7 });
+  return Some(move v);
+}

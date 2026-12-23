@@ -1,0 +1,10 @@
+// spec: R-6d-5 reject
+trusted rust type Sha = "::pruv_crypto::Sha256";
+trusted rust fn begin() -> Sha ensures true = "::pruv_crypto::sha256_begin";
+trusted rust fn update(inout h: Sha, chunk: [u8]) -> () ensures true = "::pruv_crypto::sha256_update";
+trusted rust fn finish(take h: Sha) -> [u8] ! alloc ensures len(result) == 32 = "::pruv_crypto::sha256_finish";
+pub fn bad(chunk: [u8]) -> [u8] ! alloc {
+  let mut h: Sha = begin();
+  let first: [u8] = finish(move h);
+  return finish(move h);
+}

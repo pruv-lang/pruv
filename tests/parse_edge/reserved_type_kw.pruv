@@ -1,0 +1,5 @@
+// reserved_name: the Rust keyword type used as a name
+fn f() -> i64 {
+  let type: i64 = 1;
+  return 1;
+}

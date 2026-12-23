@@ -1,0 +1,5 @@
+{
+  "gen_contains": ["match m.get_mut(", "items.push(3i64)", "match m.get("],
+  "gen_absent": [".clone()", "Clone::clone("],
+  "run": {"backends":["rust","llvm"],"flags_matrix":[[],["--no-verify"]],"exit":0,"alloc_balance":true,"stdout_lines":["2"]}
+}

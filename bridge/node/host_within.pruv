@@ -1,0 +1,5 @@
+// Appended to bench/l0/host_within.pruv. JS callers have no proof of the length bound.
+pub fn checked_host_within(host: str, site: str) -> Result<bool, i64> {
+  if len(host) > 4096 || len(site) > 4096 { return Err(1); }
+  return Ok(host_within(host, site));
+}

@@ -1,0 +1,1 @@
+{"stage": "type", "code": "foreign_owned_type", "line": 3, "col": 5, "message": "crate::R cannot be a Vec or HashMap element: field crate::R.bad is the view type [bool]"}

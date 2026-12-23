@@ -1,0 +1,4 @@
+fn rejected() -> i64 {
+  let a: [(i64, bool); 2] = [(1, false); 2];
+  return a[-1].0;
+}

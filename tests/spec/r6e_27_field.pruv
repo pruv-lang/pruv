@@ -1,0 +1,11 @@
+// spec: R-6e-27 accept
+struct Requests { opening: HashSet<String> }
+fn f(inout r: Requests, key: String) -> bool ! alloc
+  requires len(r.opening) < 1099511627776
+  ensures result ==> !set_contains::<String>(r.opening, key)
+{
+  if !set_insert::<String>(inout r.opening, key) { return false; }
+  let present: bool = set_contains::<String>(r.opening, key);
+  assert present;
+  return set_remove::<String>(inout r.opening, key);
+}

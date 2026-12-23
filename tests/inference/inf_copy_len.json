@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant len(b) == len(a)"], "status": {"copy_first": "verified"}, "note": "b comes from alloc(len(a), 0), is filled by element stores only, and b[0] is read after the loop: the length candidate (4) is needed for b[0] to be defined there"}

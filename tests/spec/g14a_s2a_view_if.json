@@ -1,0 +1,1 @@
+{"gen_contains": ["let s: &str = if use_err { err } else { out };"], "gen_absent": [".clone()"]}

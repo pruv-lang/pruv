@@ -1,0 +1,3 @@
+enum E { A(x: Option<u16>), B }
+fn mk(k: i64) -> E { if k > 0 { return E::A(Some(40000)); } return E::A(None); }
+pub fn run(k: i64) -> i64 { let e: E = mk(k); match e { E::A(x) => { match x { Some(v) => { return i64(v); } None => { return -1; } } } E::B => { return -2; } } }

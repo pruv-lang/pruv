@@ -1,0 +1,1 @@
+{"stage": "type", "code": "entry_signature", "line": 4, "col": 5, "message": "host entry crate::probe cannot have the type Vec<crate::Peer> in parameter v"}

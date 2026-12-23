@@ -1,0 +1,1 @@
+{"stage": "type", "code": "foreign_owned_type", "line": 5, "col": 16, "message": "field es cannot have the collection type Vec<crate::E>: element crate::E: field crate::V.text is the view type str"}

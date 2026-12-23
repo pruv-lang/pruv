@@ -1,0 +1,487 @@
+pub trusted rust type Engine = "::pruv_ocr::Engine" drop;
+pub trusted rust type Cancel = "::pruv_fs::Cancel";
+trusted rust fn cancelled(flag: Cancel) -> bool ! fs ensures true = "::pruv_fs::cancelled";
+trusted rust fn open(path:str, langs:str, inout err:i64) -> Engine ! fs ensures true = "::pruv_ocr::open";
+trusted rust fn set_psm(inout e:Engine, mode:i64) -> () ! fs requires 0<=mode && mode<=13 ensures true = "::pruv_ocr::set_psm";
+trusted rust fn dimensions(b:[u8], inout w:i64, inout h:i64) -> bool ! fs ensures true = "::pruv_ocr::header::dimensions";
+trusted rust fn set_encoded(inout e:Engine, b:[u8], orientation:i64) -> i64 ! fs
+  requires 1<=orientation && orientation<=8 && len(b)>0
+  ensures true = "::pruv_ocr::set_encoded";
+trusted rust fn set_pixels(inout e:Engine, b:[u8], offset:i64, w:i64, h:i64, channels:i64, stride:i64) -> i64 ! fs
+  requires 0<=offset && 1<=w && w<=32767 && 1<=h && h<=32767
+  requires channels==1 || channels==3 || channels==4
+  requires w*channels<=stride && stride<=2147483647 && offset+(h-1)*stride+w*channels<=len(b)
+  ensures true = "::pruv_ocr::set_pixels";
+trusted rust fn set_dpi(inout e:Engine, dpi:i64) -> () ! fs requires 1<=dpi && dpi<=2400 ensures true = "::pruv_ocr::set_dpi";
+// Tesseract's Recognize result: 0, or negative when it stopped or failed; positive is a bridge error
+// code. late tells whether Tesseract's own deadline (ms>0) passed. ms 0 means no deadline.
+trusted rust fn recognize(inout e:Engine, flag:Cancel, ms:i64, inout late:bool) -> i64 ! fs
+  requires 0<=ms && ms<=2147483647
+  ensures true = "::pruv_ocr::recognize";
+trusted rust fn text(inout e:Engine, inout err:i64) -> String ! fs, alloc ensures true = "::pruv_ocr::text";
+trusted rust fn mean_conf(inout e:Engine) -> i64 ! fs ensures true = "::pruv_ocr::mean_conf";
+trusted rust fn clear(inout e:Engine) -> () ! fs ensures true = "::pruv_ocr::clear";
+
+pub struct OcrState { engine:Engine, err:i64 }
+// The raw recognized text and mean confidence; the caller cleans and chunks them once (read_image).
+pub struct Page { page:i64, err:i64, text:String, score:f64 }
+
+pub fn ocr_open(path:str, langs:str) -> OcrState ! fs {
+  let mut err:i64=0;
+  let mut engine:Engine=open(path,langs,inout err);
+  if err==0 { set_psm(inout engine,6); }
+  return OcrState { engine:move engine, err:err };
+}
+
+pub fn ocr_status(s:OcrState) -> i64 { return s.err; }
+pub fn ocr_close(take s:OcrState) -> () { return; }
+
+fn failure(page:i64, err:i64) -> Page ! alloc {
+  return Page { page:page, err:err, text:string_new(), score:0.0 };
+}
+
+fn finish(inout s:OcrState, flag:Cancel, page:i64, status:i64, dpi:i64, ms:i64) -> Page ! fs, alloc {
+  let mut err:i64=status;
+  if cancelled(flag) { err=5; }
+  if err==0 && (ms<0 || ms>2147483647 || dpi<0 || dpi>2400) { err=8; }
+  if err==0 {
+    if dpi>0 { set_dpi(inout s.engine,dpi); }
+    let mut late:bool=false;
+    let result:i64=recognize(inout s.engine,flag,ms,inout late);
+    // Past the deadline or with the flag set, even a finished run may miss the line that stopped,
+    // so it is a timeout or a cancel (cancel first); any other stop is a recognition failure.
+    if result>0 { err=result; }
+    if result<=0 {
+      if result<0 { err=10; }
+      if late { err=6; }
+      if cancelled(flag) { err=5; }
+    }
+  }
+  if err!=0 {
+    clear(inout s.engine);
+    return failure(page,err);
+  }
+  let raw:String=text(inout s.engine,inout err);
+  let score:i64=mean_conf(inout s.engine);
+  clear(inout s.engine);
+  if cancelled(flag) { return failure(page,5); }
+  if err!=0 { return failure(page,err); }
+  return Page { page:page, err:0, text:move raw, score:f64(score) };
+}
+
+// Non-JPEG containers Leptonica decodes here: PNG, GIF87a/89a, TIFF (II/MM), WebP. BMP goes
+// through bmp() below because Leptonica rejects compressed, 32-bit and loosely sized BMPs.
+fn encoded(b:[u8]) -> bool {
+  if len(b)<24 { return false; }
+  if b[0]==137 && b[1]==80 && b[2]==78 && b[3]==71 && b[4]==13 && b[5]==10 && b[6]==26 && b[7]==10 { return true; }
+  if b[0]==71 && b[1]==73 && b[2]==70 && b[3]==56 && (b[4]==55 || b[4]==57) && b[5]==97 { return true; }
+  if b[0]==73 && b[1]==73 && b[2]==42 && b[3]==0 { return true; }
+  if b[0]==77 && b[1]==77 && b[2]==0 && b[3]==42 { return true; }
+  return b[0]==82 && b[1]==73 && b[2]==70 && b[3]==70 && b[8]==87 && b[9]==69 && b[10]==66 && b[11]==80;
+}
+
+// The byte at i, or 0 outside the data.
+fn byte(b:[u8], i:i64) -> i64
+  ensures 0<=result && result<=255
+{
+  if i>=0 && i<len(b) { return b[i]; }
+  return 0;
+}
+
+fn le16(b:[u8], i:i64) -> i64
+  requires 0<=i && i<=1099511627776
+  ensures 0<=result && result<=65535
+{
+  return byte(b,i)+256*byte(b,i+1);
+}
+
+fn le32(b:[u8], i:i64) -> i64
+  requires 0<=i && i<=1099511627000
+  ensures 0<=result && result<=4294967295
+{
+  return le16(b,i)+65536*le16(b,i+2);
+}
+
+// Lowest set bit of a 32-bit channel mask (32 when the mask is empty).
+fn shift_of(m:i64) -> i64
+  requires 0<=m && m<=4294967295
+  ensures 0<=result && result<=32
+{
+  let mut s:i64=0;
+  while s<32 && ((m>>s)&1)==0
+    invariant 0<=s && s<=32
+    decreases 32-s
+  {
+    s=s+1;
+  }
+  return s;
+}
+
+// The masked channel of px scaled to 0..255, so 5-bit and 10-bit channels reach full white.
+fn channel(px:i64, m:i64, s:i64) -> i64
+  requires 0<=px && px<=4294967295 && 0<=m && m<=4294967295 && 0<=s && s<=32
+  ensures 0<=result && result<=255
+{
+  if m==0 || s>=32 { return 0; }
+  let mut top:i64=m>>s;
+  let mut v:i64=(px&m)>>s;
+  if top<1 || top>4294967295 { return 0; }
+  if v<0 { v=0; }
+  if v>top { v=top; }
+  let mut c:i64=(v*255+top/2)/top;
+  if c<0 { c=0; }
+  if c>255 { c=255; }
+  return c;
+}
+
+fn put(inout out:[u8], i:i64, r:i64, g:i64, bl:i64) -> ()
+  requires 0<=r && r<=255 && 0<=g && g<=255 && 0<=bl && bl<=255
+  ensures len(out)==len(old(out))
+{
+  if i<0 || i>len(out)-3 { return; }
+  out[i]=r;
+  out[i+1]=g;
+  out[i+2]=bl;
+}
+
+// Palette entry idx (B, G, R, reserved) at pal; an index past the palette is white, as in bmp-js.
+fn color(inout out:[u8], i:i64, b:[u8], pal:i64, count:i64, idx:i64) -> ()
+  requires 0<=pal && pal<=4294967295 && 0<=count && count<=256
+  ensures len(out)==len(old(out))
+{
+  if idx<0 || idx>=count {
+    put(inout out,i,255,255,255);
+    return;
+  }
+  let at:i64=pal+4*idx;
+  put(inout out,i,byte(b,at+2),byte(b,at+1),byte(b,at));
+}
+
+// RLE8 (four false) or RLE4 (four true) from off into out; pixels the runs skip stay white.
+fn rle(b:[u8], flag:Cancel, off:i64, width:i64, height:i64, down:bool, four:bool, pal:i64, count:i64, inout out:[u8]) -> bool ! fs
+  requires 0<=off && off<=4294967295 && 1<=width && width<=32767 && 1<=height && height<=32767
+  requires 0<=pal && pal<=4294967295 && 0<=count && count<=256 && len(b)<=419430400
+  ensures len(out)==len(old(out))
+{
+  let mut i:i64=off;
+  let mut x:i64=0;
+  let mut y:i64=0;
+  let mut steps:i64=0;
+  while i+1<len(b) && y<height
+    invariant off<=i && i<=len(b)+4294967296 && 0<=x && x<=width && 0<=y && y<=height && len(out)==len(old(out)) && 0<=steps && steps<=65536
+    decreases len(b)-i
+  {
+    // Rows without end-of-line markers still check the flag every 65536 runs.
+    steps=steps+1;
+    if steps>=65536 {
+      steps=0;
+      if cancelled(flag) { return false; }
+    }
+    let mut line:i64=height-1-y;
+    if down { line=y; }
+    let c:i64=byte(b,i);
+    let v:i64=byte(b,i+1);
+    i=i+2;
+    if c>0 {
+      for k in 0..c {
+        let mut idx:i64=v;
+        if four {
+          idx=v&15;
+          if k%2==0 { idx=v>>4; }
+        }
+        if x>=0 && x<width {
+          color(inout out,(line*width+x)*3,b,pal,count,idx);
+          x=x+1;
+        } else {
+          break;
+        }
+      }
+      if x<0 || x>width { x=width; }
+    } else if v==0 {
+      x=0;
+      y=y+1;
+      if cancelled(flag) { return false; }
+    } else if v==1 {
+      return true;
+    } else if v==2 {
+      x=x+byte(b,i);
+      y=y+byte(b,i+1);
+      i=i+2;
+      if x>width { x=width; }
+      if y>height { y=height; }
+    } else {
+      for k in 0..v {
+        let mut idx:i64=byte(b,i+k);
+        if four {
+          idx=byte(b,i+k/2)&15;
+          if k%2==0 { idx=byte(b,i+k/2)>>4; }
+        }
+        if x>=0 && x<width {
+          color(inout out,(line*width+x)*3,b,pal,count,idx);
+          x=x+1;
+        } else {
+          break;
+        }
+      }
+      if x<0 || x>width { x=width; }
+      let mut n:i64=v;
+      if four { n=(v+1)/2; }
+      i=i+n+n%2;
+    }
+  }
+  return true;
+}
+
+// BMP with a BITMAPINFOHEADER or later header as top-down RGB, the way tesseract.js hands BMP to
+// Leptonica (bmp-js decode, 24-bit re-encode, alpha dropped). Unlike bmp-js it takes the palette
+// after the full header and the pixels at bfOffBits, and scales mask channels to full range.
+// err 0 with w, h set; 7 for an unreadable BMP, 8 past the size limits, 5 when cancelled.
+fn bmp(b:[u8], flag:Cancel, inout w:i64, inout h:i64, inout err:i64) -> [u8] ! fs, alloc
+  requires len(b)<=419430400
+{
+  err=7;
+  if len(b)<54 || byte(b,0)!=66 || byte(b,1)!=77 { return alloc(0,0); }
+  let off:i64=le32(b,10);
+  let head:i64=le32(b,14);
+  let width:i64=le32(b,18);
+  let mut height:i64=le32(b,22);
+  let bpp:i64=le16(b,28);
+  let mode:i64=le32(b,30);
+  let colors:i64=le32(b,46);
+  if head<40 || head>65536 || width>2147483647 { return alloc(0,0); }
+  let mut down:bool=false;
+  if height>2147483647 {
+    height=4294967296-height;
+    down=true;
+  }
+  if width<1 || height<1 { return alloc(0,0); }
+  if width>32767 || height>32767 || width*height>100000000 {
+    err=8;
+    return alloc(0,0);
+  }
+  let pal:i64=14+head;
+  let mut count:i64=0;
+  let mut top:i64=0;
+  let mut rm:i64=0;
+  let mut gm:i64=0;
+  let mut bm:i64=0;
+  if bpp==1 || bpp==4 || bpp==8 {
+    let ok:bool=mode==0 || (bpp==8 && mode==1) || (bpp==4 && mode==2);
+    if !ok { return alloc(0,0); }
+    top=1;
+    if bpp==4 { top=15; }
+    if bpp==8 { top=255; }
+    count=top+1;
+    if colors>0 && colors<count { count=colors; }
+    if pal+4*count>len(b) { return alloc(0,0); }
+  } else if bpp==16 || bpp==32 {
+    if mode==3 || mode==6 {
+      if len(b)<66 { return alloc(0,0); }
+      rm=le32(b,54);
+      gm=le32(b,58);
+      bm=le32(b,62);
+    } else if mode==0 && bpp==16 {
+      rm=31744;
+      gm=992;
+      bm=31;
+    } else if mode==0 {
+      rm=16711680;
+      gm=65280;
+      bm=255;
+    } else {
+      return alloc(0,0);
+    }
+  } else if bpp!=24 || mode!=0 {
+    return alloc(0,0);
+  }
+  let row:i64=((width*bpp+31)/32)*4;
+  if row<1 || row>131072 { return alloc(0,0); }
+  let mut out:[u8]=alloc(width*height*3,255);
+  if mode==1 || mode==2 {
+    if !rle(b,flag,off,width,height,down,mode==2,pal,count,inout out) {
+      err=5;
+      return alloc(0,0);
+    }
+  } else {
+    if off+row*(height-1)+(width*bpp+7)/8>len(b) { return alloc(0,0); }
+    let rs:i64=shift_of(rm);
+    let gs:i64=shift_of(gm);
+    let bs:i64=shift_of(bm);
+    for y in 0..height {
+      if cancelled(flag) {
+        err=5;
+        return alloc(0,0);
+      }
+      let mut src:i64=off+(height-1-y)*row;
+      if down { src=off+y*row; }
+      let dst:i64=y*width*3;
+      for x in 0..width {
+        let at:i64=dst+3*x;
+        if bpp==24 {
+          let p:i64=src+3*x;
+          put(inout out,at,byte(b,p+2),byte(b,p+1),byte(b,p));
+        } else if bpp==16 {
+          let px:i64=le16(b,src+2*x);
+          put(inout out,at,channel(px,rm,rs),channel(px,gm,gs),channel(px,bm,bs));
+        } else if bpp==32 {
+          let px:i64=le32(b,src+4*x);
+          put(inout out,at,channel(px,rm,rs),channel(px,gm,gs),channel(px,bm,bs));
+        } else {
+          let bit:i64=x*bpp;
+          let mut sh:i64=8-bpp-bit%8;
+          if sh<0 { sh=0; }
+          color(inout out,at,b,pal,count,(byte(b,src+bit/8)>>sh)&top);
+        }
+      }
+    }
+  }
+  w=width;
+  h=height;
+  err=0;
+  return move out;
+}
+
+// Index after the sub-block chain at i (its zero-length end included), or -1 when the data ends
+// first. count gains one per data sub-block; steps checks the flag every 65536 sub-blocks (-2).
+fn gif_blocks(b:[u8], flag:Cancel, i:i64, inout count:i64, inout steps:i64) -> i64 ! fs
+  requires 0<=i && i<=len(b) && len(b)<=419430400 && 0<=count && count<=100000 && 0<=steps && steps<=65536
+  ensures (result==-1 || result==-2 || (i<result && result<=len(b))) && 0<=count && count<=419430400 && 0<=steps && steps<=65536
+{
+  let mut at:i64=i;
+  while at<len(b)
+    invariant i<=at && at<=len(b)+256 && 0<=count && count<=419430400 && 0<=steps && steps<=65536
+    decreases len(b)-at
+  {
+    let n:i64=b[at];
+    at=at+1;
+    if n==0 { return at; }
+    at=at+n;
+    if count<419430400 { count=count+1; }
+    steps=steps+1;
+    if steps>=65536 {
+      steps=0;
+      if cancelled(flag) { return -2; }
+    }
+  }
+  return -1;
+}
+
+// giflib's DGifSlurp, which Leptonica runs before it looks at any frame, decodes every frame into a
+// raster sized by that frame's own descriptor (up to 65535 by 65535, whatever the logical screen
+// says) and keeps every extension sub-block. Walks the same records first so all of that stays
+// inside the limits the other formats use: 0 within them, 8 past them, 7 where giflib would fail
+// too (data ends before the trailer, an unknown record, no frame), 5 when cancelled.
+fn gif_frames(b:[u8], flag:Cancel) -> i64 ! fs
+  requires len(b)<=419430400
+{
+  if len(b)<13 { return 7; }
+  let sw:i64=le16(b,6);
+  let sh:i64=le16(b,8);
+  if sw<1 || sw>32767 || sh<1 || sh>32767 || sw*sh>100000000 { return 8; }
+  let mut i:i64=13;
+  let packed:i64=byte(b,10);
+  if packed>=128 { i=i+3*(2<<(packed&7)); }
+  let mut frames:i64=0;
+  let mut pixels:i64=0;
+  let mut extra:i64=0;
+  let mut data:i64=0;
+  let mut steps:i64=0;
+  while i<len(b)
+    invariant 13<=i && i<=len(b)+800 && 0<=frames && frames<=4096 && 0<=pixels && pixels<=100000000 && 0<=extra && extra<=100000 && 0<=data && 0<=steps && steps<=65536
+    decreases len(b)-i
+  {
+    let rec:i64=b[i];
+    i=i+1;
+    steps=steps+1;
+    if steps>=65536 {
+      steps=0;
+      if cancelled(flag) { return 5; }
+    }
+    if rec==59 {
+      if frames==0 { return 7; }
+      return 0;
+    }
+    if rec==44 {
+      let fw:i64=le16(b,i+4);
+      let fh:i64=le16(b,i+6);
+      let fp:i64=byte(b,i+8);
+      if frames>=4096 || fw>32767 || fh>32767 || fw*fh>100000000-pixels { return 8; }
+      frames=frames+1;
+      pixels=pixels+fw*fh;
+      i=i+9;
+      if fp>=128 { i=i+3*(2<<(fp&7)); }
+      // The LZW minimum code size, then the image data, which giflib decodes rather than keeps.
+      if i+1>len(b) { return 7; }
+      data=0;
+      let next:i64=gif_blocks(b,flag,i+1,inout data,inout steps);
+      if next==-2 { return 5; }
+      if next<0 { return 7; }
+      i=next;
+    } else if rec==33 {
+      // The extension label, then sub-blocks giflib keeps one allocation each.
+      if i+1>len(b) { return 7; }
+      let next:i64=gif_blocks(b,flag,i+1,inout extra,inout steps);
+      if next==-2 { return 5; }
+      if next<0 { return 7; }
+      if extra>100000 { return 8; }
+      i=next;
+    } else {
+      return 7;
+    }
+  }
+  return 7;
+}
+
+pub fn ocr_image(inout s:OcrState, flag:Cancel, page:i64, b:[u8], dpi:i64, ms:i64) -> Page ! fs, alloc {
+  if cancelled(flag) { return failure(page,5); }
+  if s.err!=0 { return failure(page,s.err); }
+  if dpi<0 || dpi>2400 || ms<0 || ms>2147483647 || len(b)>419430400 { return failure(page,8); }
+  if len(b)>=2 && b[0]==66 && b[1]==77 {
+    let mut bw:i64=0;
+    let mut bh:i64=0;
+    let mut berr:i64=0;
+    let rgb:[u8]=bmp(b,flag,inout bw,inout bh,inout berr);
+    if berr!=0 { return failure(page,berr); }
+    if bw<1 || bw>32767 || bh<1 || bh>32767 || (bh-1)*(bw*3)+bw*3>len(rgb) { return failure(page,7); }
+    let painted:i64=set_pixels(inout s.engine,rgb,0,bw,bh,3,bw*3);
+    return finish(inout s,flag,page,painted,dpi,ms);
+  }
+  let mut orientation:i64=crate::jpeg_orientation(b);
+  if orientation==0 {
+    if !encoded(b) { return failure(page,7); }
+    orientation=1;
+  }
+  let mut w:i64=0;
+  let mut h:i64=0;
+  if byte(b,0)==71 && byte(b,1)==73 && byte(b,2)==70 {
+    // Leptonica reads a GIF header by decoding the whole file, so bound every frame first.
+    let gerr:i64=gif_frames(b,flag);
+    if gerr!=0 { return failure(page,gerr); }
+  }
+  if !dimensions(b,inout w,inout h) { return failure(page,7); }
+  if w<1 || w>32767 || h<1 || h>32767 || w*h>100000000 { return failure(page,8); }
+  if orientation<1 || orientation>8 || len(b)==0 { return failure(page,8); }
+  let status:i64=set_encoded(inout s.engine,b,orientation);
+  return finish(inout s,flag,page,status,dpi,ms);
+}
+
+pub fn ocr_pixels(inout s:OcrState, flag:Cancel, page:i64, b:[u8], offset:i64, w:i64, h:i64, channels:i64, stride:i64, dpi:i64, ms:i64) -> Page ! fs, alloc {
+  if cancelled(flag) { return failure(page,5); }
+  if s.err!=0 { return failure(page,s.err); }
+  if dpi<0 || dpi>2400 || ms<0 || ms>2147483647 || offset<0 || offset>len(b) || w<1 || w>32767 || h<1 || h>32767 { return failure(page,8); }
+  if channels!=1 && channels!=3 && channels!=4 { return failure(page,8); }
+  if stride<w*channels || stride>2147483647 || offset+(h-1)*stride+w*channels>len(b) || w*h>100000000 { return failure(page,8); }
+  let status:i64=set_pixels(inout s.engine,b,offset,w,h,channels,stride);
+  return finish(inout s,flag,page,status,dpi,ms);
+}
+
+// Pixels after a 16-byte head ('LRAW', width, height, channels as LE u32) laid out by png_raw: each
+// row is a filter byte then width*channels bytes, so the first pixel is at 1 and rows are 1+w*c apart.
+pub fn ocr_raw(inout s:OcrState, flag:Cancel, page:i64, head:[u8], b:[u8], dpi:i64, ms:i64) -> Page ! fs, alloc {
+  if len(head)!=16 || head[0]!=76 || head[1]!=82 || head[2]!=65 || head[3]!=87 { return failure(page,8); }
+  let w:i64=le32(head,4);
+  let h:i64=le32(head,8);
+  let channels:i64=le32(head,12);
+  if channels!=1 && channels!=3 { return failure(page,8); }
+  return ocr_pixels(inout s,flag,page,b,1,w,h,channels,1+w*channels,dpi,ms);
+}

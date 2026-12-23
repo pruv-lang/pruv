@@ -1,0 +1,7 @@
+// spec: R-6q-6a reject
+// a malformed tuple index in a zip partner is parse/tuple_index like anywhere else
+fn f(p: ([i64], i64)) -> i64 {
+  let mut n: i64 = 0;
+  for x in p.0.iter().zip(p.00.iter()) { n = 1; }
+  return n;
+}

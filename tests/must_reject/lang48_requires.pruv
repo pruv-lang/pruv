@@ -1,0 +1,5 @@
+fn g<const N: i64>(a: [i64; N]) -> i64
+  requires N == 0
+{ return N; }
+
+pub fn f() -> i64 { return g::<2>([1, 2]); }

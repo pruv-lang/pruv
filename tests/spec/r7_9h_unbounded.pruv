@@ -1,0 +1,14 @@
+// spec: R-7-9h reject
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+trusted rust fn cancelled(flag: Stop) -> bool ! fs ensures true = "::pruv_fs::cancelled";
+
+pub struct Progress { count: i64 }
+pub fn start_progress() -> Progress { return Progress { count: 0 }; }
+
+// Without the bound on the delivered prefix the worker cannot borrow an output buffer.
+pub fn fill_unbounded(inout p: Progress, flag: Stop, inout out: [u8]) -> i64 ! fs {
+  if cancelled(flag) { return 0; }
+  if len(out) > 0 { out[0] = 97; }
+  p.count = 1;
+  return 1;
+}

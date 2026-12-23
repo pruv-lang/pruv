@@ -1,0 +1,17 @@
+[package]
+name = "pruv-core"
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Pruv frontend (AST, lexer, parser, check) and shared output code."
+
+# Exact versions only (M3_C4_SPEC §2).
+[dependencies]
+# Match napi-derive 3.8.0's spelling of generated object interfaces.
+convert_case = "=0.12.0"
+# Module proof record digests (the same pinned version pruv-proof uses for G4b-3)
+sha2 = "=0.10.9"
+
+[build-dependencies]
+unicode-normalization = "=0.1.25"

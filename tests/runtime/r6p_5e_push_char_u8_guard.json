@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [["--no-verify"]], "exit": 101, "stdout_lines": ["1"], "stderr_contains": "pruv: foreign requires violated: string_push_char: a u8 pushed as a char must be ASCII (< 128)"}

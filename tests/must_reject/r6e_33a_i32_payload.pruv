@@ -1,0 +1,2 @@
+enum DRef { Source(at: i32), Keep }
+pub fn main() -> () ! io { print(0); }

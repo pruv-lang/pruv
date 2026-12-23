@@ -1,0 +1,45 @@
+pub fn noop() -> i64 { return 0; }
+pub fn add(a: i64, b: i64) -> i64
+  requires -9007199254740991 <= a && a <= 9007199254740991
+  requires -9007199254740991 <= b && b <= 9007199254740991
+{ return a + b; }
+
+pub struct One { id: i64 }
+pub struct Four { id: i64, score: f64, active: bool, label: String }
+pub struct Eight {
+  id: i64, score: f64, active: bool, label: String,
+  rank: i64, weight: f64, ready: bool, name: String
+}
+pub struct Sixteen {
+  id: i64, score: f64, active: bool, label: String,
+  rank: i64, weight: f64, ready: bool, name: String,
+  age: i64, rate: f64, valid: bool, city: String,
+  size: i64, width: f64, open: bool, tag: String
+}
+pub fn read_one(row: One) -> i64 { return row.id; }
+pub fn read_four(row: Four) -> i64 { return row.id; }
+pub fn read_sixteen(row: Sixteen) -> i64 { return row.id; }
+
+pub fn pick(rows: [Eight]) -> i64 {
+  for i in 0..len(rows) {
+    if rows[i].active { return i; }
+  }
+  return -1;
+}
+pub fn sum_column(xs: [f64]) -> f64 {
+  let mut total: f64 = 0.0;
+  for i in 0..len(xs) { total = total + xs[i]; }
+  return total;
+}
+
+pub struct Cache { values: Vec<i64> }
+pub fn make_cache(take xs: Vec<i64>) -> Cache ! alloc {
+  return Cache { values: move xs };
+}
+pub fn by_value(s: Cache) -> i64 { return len(s.values); }
+pub fn by_ref(s: ref Cache) -> i64 { return len(s.values); }
+
+pub fn scalar(id: i64) -> i64 { return id; }
+pub fn record(id: i64) -> Four ! alloc {
+  return Four { id: id, score: 1.5, active: true, label: string_from("abc") };
+}

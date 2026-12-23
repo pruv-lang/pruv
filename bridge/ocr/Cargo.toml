@@ -1,0 +1,18 @@
+[package]
+name = "pruv_ocr"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+pruv_fs = { path = "../fs" }
+
+[build-dependencies]
+cmake = "0.1"
+
+[profile.fast-release]
+inherits = "release"
+incremental = true
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }

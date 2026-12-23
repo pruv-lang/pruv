@@ -1,0 +1,6 @@
+// spec: R-6d-8e reject
+trusted rust fn rmdir_if_empty(path: str, inout err: i64) -> bool ! fs ensures true = "::pruv_fs::rmdir_if_empty";
+pub fn check_rmdir_if_empty(path: str) -> bool {
+  let mut err: i64 = 0;
+  return rmdir_if_empty(path, inout err);
+}

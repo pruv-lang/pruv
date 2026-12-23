@@ -1,0 +1,7 @@
+// syntax: two decreases clauses (the error is at the second decreases token)
+fn f(n: i64) -> () {
+  let mut i: i64 = 0;
+  while i < n decreases n - i decreases n {
+    i = i + 1;
+  }
+}

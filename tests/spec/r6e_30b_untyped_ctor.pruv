@@ -1,0 +1,17 @@
+// spec: R-6e-30b accept
+// untyped Ok / Err / Some / None take the expected type arguments (hand Rust Result<(), Reject>, Err(InvalidPacket))
+enum Reject { InvalidPacket, InputTooLarge }
+struct P { a: i64 }
+fn env_check(n: i64) -> Result<(), Reject> {
+  if n < 0 { return Err(Reject::InvalidPacket); }
+  if n > 10 { return Err(Reject::InputTooLarge); }
+  return Ok(());
+}
+fn first(n: i64) -> Option<P> { if n < 0 { return None; } return Some(P { a: n }); }
+pub fn run(n: i64) -> i64 {
+  let o: Option<P> = first(n);
+  match env_check(n) {
+    Ok(_) => { return 0; }
+    Err(e) => { if e == Reject::InputTooLarge { return 2; } return 1; }
+  }
+}

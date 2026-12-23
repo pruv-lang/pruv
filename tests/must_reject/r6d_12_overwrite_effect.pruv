@@ -1,0 +1,6 @@
+// spec: R-6d-12 reject
+trusted rust type ReadFile = "::std::fs::File" drop ! fs;
+struct Store { file: Option<ReadFile> }
+fn clear(inout s: Store) -> () {
+  s.file = None::<ReadFile>;
+}

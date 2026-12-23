@@ -1,0 +1,19 @@
+// Regression test: `alloc(n, v)` must evaluate n before v in every mode,
+// proof mode (rust and llvm, where `vec![v; n]` would evaluate v first) and safe mode.
+
+fn n() -> i64 ! io
+  ensures result == 2
+{
+  print(1);
+  return 2;
+}
+
+fn v() -> i64 ! io {
+  print(2);
+  return 7;
+}
+
+fn f() -> i64 ! io, alloc {
+  let a: [i64] = alloc(n(), v());
+  return a[1];
+}

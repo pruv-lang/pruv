@@ -1,0 +1,7 @@
+pub fn twice(n: i64) -> i64
+  requires 0 <= n && n <= 1000
+{ return n + n; }
+
+pub fn tagged(n: i64) -> Option<i64> { return Some(n); }
+pub fn narrow(n: u16) -> u16 { return n; }
+pub fn wide(n: u64) -> u64 { return n; }

@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "ensures"}, "kept": ["invariant c <= i - n"], "dropped": ["i <= len(a)", "j <= len(a) + 1"], "dropped_round": {"j <= len(a) + 1": 2}, "note": "A candidate that relied on two others (c <= i - n, i <= len(a)) is dropped in round 2 after one of them is dropped; stale candidates must not prove it"}

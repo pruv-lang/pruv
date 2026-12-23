@@ -1,0 +1,164 @@
+pub enum Kind { A, B }
+pub fn pos(k: Kind) -> usize {
+  match k { Kind::A => { return 1; } Kind::B => { return 2; } }
+}
+pub fn narrow(k: Kind, v: u8) -> u8
+  requires v < 250
+{
+  if is_a(k) { return v + 1; }
+  return v;
+}
+pub fn is_a(k: Kind) -> bool {
+  match k { Kind::A => { return true; } Kind::B => { return false; } }
+}
+pub fn first(k: Kind) -> bool
+  ensures result == (pos(k) == 1)
+  ensures result == (narrow(k, 2) == 3)
+{ return is_a(k); }
+pub struct Row { name: String }
+pub enum Msg { Text(value: String), Empty }
+pub opaque pred fn named(s: str) -> bool { return len(s) > 0; }
+pub pred fn empty(s: str) -> bool { return len(s) == 0; }
+pub fn read(o: Option<String>, m: Msg, v: Vec<Row>) -> bool
+  ensures is_some(o) ==> empty(some_val(o)) == (len(some_val(o)) == 0)
+  ensures is_variant(m, Msg::Text) ==> empty(variant_field(m, Msg::Text, value)) == (len(variant_field(m, Msg::Text, value)) == 0)
+  ensures forall j in 0..len(v): empty(v[j].name) == (len(v[j].name) == 0)
+{ return true; }
+
+pub fn checked(k: Kind, o: Option<String>, m: Msg, rows: Vec<Row>) -> bool
+  requires is_variant(m, Msg::Text) ==> matches_kind(variant_field(m, Msg::Text, value), Kind::A)
+  requires forall i in 0..len(rows): matches_kind(rows[i].name, Kind::A)
+  requires pos(k) <= 2 && narrow(k, 2) <= 3
+  requires is_some(o) ==> !empty(some_val(o)) && named(some_val(o))
+  requires is_variant(m, Msg::Text) ==> !empty(variant_field(m, Msg::Text, value))
+  requires forall j in 0..len(rows): !empty(rows[j].name)
+  ensures is_some(o) ==> (forall j in 0..len(some_val(o)): u8(some_val(o)[j]) <= 255)
+  ensures is_variant(m, Msg::Text) ==> (forall j in 0..len(variant_field(m, Msg::Text, value)): u8(variant_field(m, Msg::Text, value)[j]) <= 255)
+{ return true; }
+
+pub fn words(s: str) -> Vec<String> ! alloc
+  ensures len(result) == 1 && string_eq(result[0], s)
+  ensures forall j in 0..len(result): empty(result[j]) == empty(s)
+{
+  return vec_push::<String>(vec_new::<String>(), string_from(s));
+}
+
+pub fn valid(s: str) -> bool
+  ensures len(s) > 0 ==> s[0] < 128 || s[0] >= 194
+  ensures forall i in 0..len(s): s[i] >= 240 ==> i + 3 < len(s) && s[i+1] >= 128 && s[i+1] < 192
+{ return true; }
+struct Span { lo: usize, hi: usize }
+struct Table { spans: Vec<Span> }
+fn span_end(t: Table, i: usize, n: usize) -> usize
+  requires i < len(t.spans)
+  requires forall j in 0..len(t.spans): t.spans[j].lo <= t.spans[j].hi && t.spans[j].hi <= n
+  ensures result <= n
+{
+  let s: ref Span = vec_get::<Span>(t.spans, i);
+  return s.hi;
+}
+pub struct Entry { keep: bool }
+pub pred fn listed(ids: Vec<usize>, index: i64) -> bool {
+    return exists k in 0..len(ids): ids[k] == index;
+}
+pub pred fn exact(items: Vec<Entry>, n: i64, ids: Vec<usize>) -> bool {
+    return len(ids) == count(k in 0..n: items[k].keep)
+        && (forall j in 0..len(ids): ids[j] < n)
+        && (forall j in 1..len(ids): ids[j-1] < ids[j])
+        && (forall j in 0..n: listed(ids, j) == items[j].keep);
+}
+fn filter(items: Vec<Entry>) -> Vec<usize> ! alloc
+    requires len(items) < 100000
+    ensures exact(items, len(items), result)
+{
+    let mut ids: Vec<usize> = vec_new::<usize>();
+    let mut i: usize = 0;
+    while i < len(items)
+        invariant i <= len(items) && len(ids) <= i
+        invariant exact(items, i64(i), ids)
+        decreases len(items) - i
+    {
+        let entry: ref Entry = vec_get::<Entry>(items, i);
+        if entry.keep { ids = vec_push::<usize>(move ids, i); }
+        i = i + 1;
+    }
+    return move ids;
+}
+pub pred fn ordered(v: Vec<i64>) -> bool {
+    return forall j in 1..len(v): v[j-1] <= v[j];
+}
+pred fn includes(v: Vec<i64>, value: i64) -> bool {
+    return exists k in 0..len(v): v[k] == value;
+}
+fn key(n: i64) -> i64 ensures result == n { return n; }
+fn sort(take v: Vec<i64>) -> Vec<i64> ! alloc
+    ensures len(result) == len(v)
+    ensures ordered(result)
+    ensures forall j in 0..len(v): includes(result, v[j])
+    ensures forall j in 0..len(result): includes(v, result[j])
+{
+    let mut out: Vec<i64> = move v;
+    vec_sort_by_key::<i64>(inout out, key);
+    return move out;
+}
+
+// A loop contract call keeps the enum and the borrowed payload.
+pub fn matches_kind(s: str, k: Kind) -> bool
+    ensures result == (k == Kind::B || len(s) > 0)
+{
+    let mut n: usize = 0;
+    while n < len(s)
+        invariant n <= len(s)
+        decreases len(s) - n
+    { n = n + 1; }
+    return k == Kind::B || n > 0;
+}
+pub fn require_kind(o: Option<String>, k: Kind) -> bool
+    requires is_some(o) && matches_kind(some_val(o), k)
+    requires matches_kind("", Kind::B) && !matches_kind("", Kind::A)
+    ensures k == Kind::A ==> len(some_val(o)) > 0
+{ return true; }
+pub fn head(s: str, i: usize) -> u8
+  requires i < len(s)
+  ensures result == u8(s[i])
+{ return s[i]; }
+pub fn example(s: str) -> bool
+  requires len(s) > 0
+  ensures result == (head(s, 0) == 34)
+{ return head(s, 0) == 34; }
+
+pub fn inspect(items: Vec<Entry>, ids: Vec<usize>, values: Vec<i64>) -> bool
+    requires exact(items, len(items), ids) && ordered(values)
+{ return true; }
+
+fn masked(s: str, i: usize) -> u8
+  requires i < len(s)
+{ return s[i] & 127; }
+fn wrap(s: str, i: usize) -> u8
+  requires i < len(s)
+  ensures result == masked(s, i)
+{ return masked(s, i); }
+
+fn same8(x: u8) -> u8
+  ensures result == x
+{ return x; }
+fn ok(b: bool, x: u8) -> bool
+  ensures (if b { same8(x) } else { x }) == x
+  ensures same8(same8(same8(same8(same8(same8(same8(1))))))) == 1
+{ return true; }
+
+pred fn valid_fields(v: Vec<Row>) -> bool {
+  return forall i in 0..len(v):
+    len(v[i].name) > 0 ==> u8(v[i].name[0]) >= 0;
+}
+fn field_bounds(v: Vec<Row>) -> bool
+  ensures valid_fields(v)
+{ return true; }
+
+pub fn twice(s: str, i: usize) -> u16
+  requires i < len(s)
+{ return u16(s[i] << 1); }
+pub fn shifted() -> u16
+  ensures result == 134
+  ensures twice("é", 0) == 134
+{ return twice("é", 0); }

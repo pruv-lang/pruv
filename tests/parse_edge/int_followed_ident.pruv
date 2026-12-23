@@ -1,0 +1,5 @@
+// syntax: an identifier right after an integer (12abc) is two tokens, so ';' is expected, found 'abc'
+fn f() -> i64 {
+  let a: i64 = 12abc;
+  return a;
+}

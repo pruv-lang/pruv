@@ -1,0 +1,113 @@
+"""Link the same filesystem module into a Rust executable and a Node addon."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+BRIDGE = HERE.parents[1] / "bridge"
+SOURCE = HERE.parent / "spec/fsmeta/root.pruv"
+
+
+def check_contracts(paths):
+    source = (paths / "path.pruv").read_text(encoding="utf-8")
+    for name, entry in [("join", "join"), ("resolve", "resolved")]:
+        # The resolve ABI splits the tuple into a string and an inout error code.
+        header = source.split(f"pub fn {entry}(", 1)[1].split("{", 1)[0]
+        expected = header.split("! ", 1)[1].replace("result.1", "err").replace("result.0", "result")
+        for file in [BRIDGE.parent / "SPEC.md", SOURCE.with_name("ops.pruv")]:
+            text = file.read_text(encoding="utf-8")
+            decl = text.split(f"trusted rust fn {name}(", 1)[1].split(";", 1)[0]
+            contract, link = decl.split("! ", 1)[1].rsplit(" = ", 1)
+            if contract.split() != expected.split() or link != f'"::pruv_fs::{name}"':
+                raise SystemExit(f"{file}: {name} contract differs from path.pruv")
+
+
+def check(work):
+    compiler = Path(sys.argv[1]).resolve()
+    # Both filesystem crates compile this same checked-in module, even in offline builds.
+    paths = BRIDGE.parent / "pkgs/engineimport/native/fs"
+    check_contracts(paths)
+    generated = work / "path_generated.rs"
+    subprocess.run([compiler, paths / "path.pruv", "--emit", "rs", "--rust-extern",
+                    "path_host=adapter", "-o", generated], check=True)
+    if generated.read_text(encoding="utf-8") != (paths / "src/path_generated.rs").read_text(encoding="utf-8"):
+        raise SystemExit("Stale path_generated.rs. Regenerate it as described in SPEC.md.")
+    watch = BRIDGE / "watch"
+    generated = work / "watch_generated.rs"
+    subprocess.run([compiler, watch / "watch.pruv", "--emit", "rs", "--rust-extern",
+                    "watch_host=adapter", "-o", generated], check=True)
+    if generated.read_text(encoding="utf-8") != (watch / "src/watch_generated.rs").read_text(encoding="utf-8"):
+        raise SystemExit("Stale watch_generated.rs. Regenerate it as described in SPEC.md.")
+    generated = work / "kind_generated.rs"
+    subprocess.run([compiler, BRIDGE / "fs/kind.pruv", "--emit", "rs", "-o", generated], check=True)
+    if generated.read_text(encoding="utf-8") != (BRIDGE / "fs/src/kind_generated.rs").read_text(encoding="utf-8"):
+        raise SystemExit("Stale kind_generated.rs. Regenerate it as described in SPEC.md.")
+    flags = ["--napi-sync", "plain_dir"]
+    for name in "install_candidate path_kind modified_ms has_chats child_kind canonical read_in absolute joined resolved parent base sep within copy_session_folder remove_session_copy".split():
+        entry = "crate::ops::" + name
+        flags.extend(["--napi-entry", entry])
+        if name in ("install_candidate", "path_kind", "modified_ms", "has_chats", "child_kind", "canonical", "read_in", "resolved",
+                    "copy_session_folder", "remove_session_copy"):
+            flags.extend(["--napi-sync", entry])
+    for kind, dest, extra in [("rs", "generated.rs", []), ("napi", "lib.rs", flags)]:
+        subprocess.run([compiler, SOURCE, "--emit", kind, "--rust-extern", "pruv_fs=adapter",
+                        "-o", work / dest, *extra], check=True)
+    subprocess.run([compiler, HERE.parent / "spec/r6d_12_fields.pruv", "--emit", "rs",
+                    "--rust-extern", "pruv_fs=adapter", "-o", work / "handles.rs", "--trust-report", work / "trust.json"], check=True)
+    trusted = json.loads((work / "trust.json").read_text(encoding="utf-8"))["packages"][0]["trusted"]
+    assert [(t["path"], t["drop_effects"]) for t in trusted if t["kind"] == "trusted_rust_type"] == [
+        ("::std::fs::File", ["fs"])]
+    (work / "main.rs").write_text('''mod generated;
+mod handles;
+#[cfg(unix)]
+fn descriptors() -> usize {
+    std::fs::read_dir(if cfg!(target_os = "linux") { "/proc/self/fd" } else { "/dev/fd" }).unwrap().count()
+}
+fn main() {
+    #[cfg(unix)]
+    let before = descriptors();
+    for _ in 0..32 { assert_eq!(handles::probe("main.rs"), 1); }
+    #[cfg(unix)]
+    assert_eq!(descriptors(), before);
+    assert!(generated::plain_dir("."));
+    assert!(!generated::plain_dir("main.rs"));
+}
+''', encoding="utf-8")
+    shutil.copy(BRIDGE / "node/build.rs", work)
+    (work / "Cargo.toml").write_text(f'''[package]
+name = "fsmeta"
+version = "0.1.0"
+edition = "2021"
+[lib]
+path = "lib.rs"
+crate-type = ["cdylib"]
+[[bin]]
+name = "probe"
+path = "main.rs"
+[dependencies]
+pruv_fs = {{ path = "{(BRIDGE / 'fs').as_posix()}" }}
+napi = {{ version = "=3.17.0", default-features = false, features = ["napi4"] }}
+napi-derive = "=3.8.0"
+[build-dependencies]
+napi-build = "=2.7.0"
+[profile.fast-release]
+inherits = "release"
+incremental = true
+''', encoding="utf-8")
+    profile = "fast-release" if "--fast" in sys.argv else "release"
+    target = Path(os.environ.get("CARGO_TARGET_DIR", work / "target")).resolve()
+    subprocess.run(["cargo", "build", "--profile", profile, "--target-dir", target], cwd=work, check=True)
+    dest = target / profile
+    subprocess.run([dest / ("probe.exe" if os.name == "nt" else "probe")], cwd=work, check=True)
+    lib = {"win32": "fsmeta.dll", "darwin": "libfsmeta.dylib", "linux": "libfsmeta.so"}[sys.platform]
+    shutil.copy(dest / lib, work / "fsmeta.node")
+    subprocess.run(["node", HERE / "fs.cjs", work / "fsmeta.node"], cwd=work, check=True, timeout=60)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="pruv_fs_") as tmp:
+        check(Path(tmp))

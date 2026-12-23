@@ -1,0 +1,21 @@
+{
+  "gen_contains": [
+    "pub fn valid_effort(effort: &::std::option::Option<::std::vec::Vec<u16>>) -> bool",
+    "if let Some(pruv_part) = effort.as_ref() { if (pruv_part.len() as u64) > (1u64 << 40)"
+  ],
+  "run": {
+    "backends": [
+      "rust"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "true false false true false"
+    ]
+  }
+}

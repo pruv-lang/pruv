@@ -1,0 +1,8 @@
+// A str local is dead after `move`
+fn run() -> i64 ! alloc
+{
+  let mut text: str = "none";
+  let t: str = copy("one");
+  text = move t;
+  return len(t) + len(text);
+}

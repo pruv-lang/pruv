@@ -1,0 +1,7 @@
+// spec: R-6d-8c reject
+trusted rust fn symlink(target: str, path: str, directory: bool, inout err: i64) -> () ! fs ensures true = "::pruv_fs::symlink";
+pub fn check_symlink(path: str, other: str) -> i64 {
+  let mut err: i64 = 0;
+  symlink(other, path, false, inout err);
+  return err;
+}

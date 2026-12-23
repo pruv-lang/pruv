@@ -1,0 +1,10 @@
+{
+  "gen_contains": ["pruv_unicode_normalizer::normalize(pruv_text)", ".is_alphabetic()", ".is_numeric()", ".is_alphanumeric()", ".is_whitespace()", ".is_lowercase()", ".is_uppercase()", "for d in (c).to_lowercase()", "pruv_unicode_is_hangul", "if v < 0x80 { matches!(v, 0x1100..=0x11FF", "fn pruv_unicode_is_hangul_wide(v: u32)"],
+  "gen_absent": ["unicode_normalization::"],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "bindings_rlib": true,
+    "ll_contains": ["call i32 @pruv_unicode_is_letter(", "call i32 @pruv_unicode_lower_at(", "call void @pruv_unicode_string(", "call void @pruv_unicode_nfc("]
+  }
+}

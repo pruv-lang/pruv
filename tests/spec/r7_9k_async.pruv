@@ -1,0 +1,7 @@
+// spec: R-7-9k accept
+// Asynchronous and consuming [u16] inputs keep the number array and Uint16Array forms only.
+pub fn first_unit(units: [u16]) -> i64 {
+  if len(units) == 0 { return -1; }
+  return i64(units[0]);
+}
+pub fn keep_units(take units: [u16]) -> i64 { return len(units); }

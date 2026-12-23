@@ -1,0 +1,11 @@
+// spec: R-6f-15 reject
+// The LLVM backend reads an Option<String> host parameter only next to parameters that are all read;
+// beside an inout parameter it stays rejected.
+pub fn f(o: Option<String>, inout n: [i64]) -> bool
+  requires len(n) > 0
+{
+  match o {
+    Some(s) => { n[0] = len(s); return true; }
+    None => { return false; }
+  }
+}

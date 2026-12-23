@@ -1,0 +1,8 @@
+// spec: R-6-2c reject
+// string_eq's byte index must not capture a user quantifier variable that happens to be spelled `string_eq`:
+// v = ["aa", "ab"] meets the requires, the forall is true, so the ensures (result == false) is wrong
+fn f(v: [str; 2]) -> bool
+  requires len(v[0]) == 2 && len(v[1]) == 2
+  requires v[1][1] != v[0][1]
+  ensures result == !(forall string_eq in 0..1: string_eq(v[string_eq], v[0]))
+{ return true; }

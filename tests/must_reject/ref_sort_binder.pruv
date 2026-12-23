@@ -1,0 +1,14 @@
+fn width(s: str) -> i64 { return len(s); }
+fn collide(flag: bool, input: Option<Vec<i64>>) -> bool ! alloc {
+  if flag {
+    let mut xs: Vec<ref str> = vec_new::<ref str>();
+    vec_sort_by_key::<ref str>(inout xs, width);
+  }
+  match input {
+    Some(xs) => {
+      if len(xs) > 0 { return vec_get::<i64>(xs, 0) > 0; }
+      return false;
+    }
+    None => { return false; }
+  }
+}

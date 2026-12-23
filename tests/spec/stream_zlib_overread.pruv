@@ -1,0 +1,16 @@
+// spec: R-6d-10 reject
+// Expected diagnostic: verify/index_oob. The produced count bounds only the output buffer, not one byte past it.
+trusted rust type ZInflate = "::pruv_host::ZInflate";
+trusted rust fn zlib_inflate(inout z: ZInflate, input: [u8], inout out: [u8], inout consumed: i64, inout produced: i64) -> i64
+  ensures 0 <= consumed && consumed <= len(input) && 0 <= produced && produced <= len(out)
+    && -5 <= result && result <= 1
+  = "::pruv_host::zlib_inflate";
+
+fn last_plus_one(inout z: ZInflate, input: [u8], inout out: [u8]) -> ()
+  requires len(out) >= 1
+{
+  let mut used: i64 = 0;
+  let mut made: i64 = 0;
+  let code: i64 = zlib_inflate(inout z, input, inout out, inout used, inout made);
+  out[made] = 0;
+}

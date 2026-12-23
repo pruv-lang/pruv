@@ -1,0 +1,15 @@
+// flags: default | --no-verify
+// expect: run
+fn main() -> () ! io, alloc {
+  let mut b: [u8] = alloc(10, 128);
+  b[0] = 65;
+  b[1] = 240;
+  b[2] = 144;
+  b[4] = 66;
+  b[5] = 237;
+  b[6] = 160;
+  b[8] = 226;
+  b[9] = 130;
+  let text: String = string_from_utf8_lossy(b);
+  if string_eq(text, "A�B����") { print(1); } else { print(0); }
+}

@@ -1,0 +1,29 @@
+[package]
+name = "pruv-node-bridge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sha2 = "=0.10.9"
+napi = { version = "=3.17.0", default-features = false, features = ["napi4"] }
+napi-derive = "=3.8.0"
+# Trusted encoding_rs adapters that decode_bytes.pruv calls (crate name pruv_decode).
+pruv_decode = { package = "pruv-decode-adapter", path = "../../bench/l0/decode_adapter" }
+
+[target.'cfg(all(target_arch = "aarch64", not(windows)))'.dependencies]
+sha2 = { version = "=0.10.9", features = ["asm"] }
+
+[build-dependencies]
+napi-build = "=2.7.0"
+
+# Keep this crate out of any parent workspace.
+[workspace]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"

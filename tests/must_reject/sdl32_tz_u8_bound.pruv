@@ -1,0 +1,5 @@
+fn count(x: u8) -> i64
+  ensures result < 8
+{
+  return trailing_zeros(x);
+}

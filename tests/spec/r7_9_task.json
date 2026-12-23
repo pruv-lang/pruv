@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi"],"gen_contains":["PromiseRaw<'static, Option<String>>","static QUEUE: Queue","fn export_sync() -> napi::Result<f64>"]}

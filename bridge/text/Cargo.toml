@@ -1,0 +1,9 @@
+[package]
+name = "pruv_text"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+unicode-normalization = "=0.1.25"
+url = "=2.5.9"

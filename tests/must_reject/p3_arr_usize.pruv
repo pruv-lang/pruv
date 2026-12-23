@@ -1,0 +1,2 @@
+// [usize] arrays stay rejected
+fn f(n: i64) -> i64 ! alloc requires 0 <= n && n <= 10 { let a: [usize] = alloc(n, 0); return len(a); }

@@ -1,0 +1,5 @@
+// An error on the line after an emoji comment (4 UTF-8 bytes, 2 UTF-16 units) 😀😀😀: columns count code points
+fn f() -> i64 {
+  let a: i64 = 1; // 😀 줄 끝 이모지 😀
+  return a $;
+}

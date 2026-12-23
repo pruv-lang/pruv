@@ -1,0 +1,1 @@
+{"backend": "llvm", "gen_contains": ["@pruv_overlap(ptr %buf.a, i64 %cap.a, i64 1, ptr %a.s, i64 24, i64 1)", "@pruv_overlap(ptr %buf.a, i64 %cap.a, i64 1, ptr %buf.s, i64 %cap.s, i64 1)", "@pruv_overlap(ptr %field.r.0.od, i64 %field.r.0.oc, i64 1, ptr %buf.a, i64 %cap.a, i64 1)"]}

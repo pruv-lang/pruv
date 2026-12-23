@@ -1,0 +1,17 @@
+{
+  "backend": "llvm",
+  "run": {
+    "backends": [
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [],
+    "llvm_exports": ["pruv_abi_make"]
+  }
+}

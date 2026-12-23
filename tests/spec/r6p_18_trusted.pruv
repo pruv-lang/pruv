@@ -1,0 +1,4 @@
+// spec: R-6p-18 accept
+trusted rust fn add(a: u8, b: u8) -> (u8, bool)
+  ensures true = "::std::primitive::u8::overflowing_add";
+pub fn pair(a: u8, b: u8) -> (u8, bool) { return add(a, b); }

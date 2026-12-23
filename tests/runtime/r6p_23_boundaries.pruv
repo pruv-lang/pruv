@@ -1,0 +1,41 @@
+fn check_u64() -> u64 ! alloc, io {
+    let mut v: Vec<u64> = vec_new::<u64>();
+    v = vec_push::<u64>(move v, 0);
+    v = vec_push::<u64>(move v, 9223372036854775808);
+    v = vec_push::<u64>(move v, 18446744073709551615);
+    print(vec_get::<u64>(v, 0));
+    print(vec_get::<u64>(v, 1));
+    let x: Option<u64> = Some(vec_get::<u64>(v, 2));
+    match x { Some(n) => { return n; } None => { return 0; } }
+}
+fn check_u32() -> u32 ! alloc {
+    let mut v: Vec<u32> = vec_new::<u32>();
+    v = vec_push::<u32>(move v, 0);
+    v = vec_push::<u32>(move v, 1);
+    match vec_at_mut::<u32>(inout v, 1) {
+        Some(n) => { *n = 4294967295; }
+        None => {}
+    }
+    let x: Option<u32> = Some(vec_get::<u32>(v, 1));
+    match x { Some(n) => { return n; } None => { return 0; } }
+}
+fn check_usize() -> usize ! alloc {
+    let mut v: Vec<usize> = vec_new::<usize>();
+    v = vec_push::<usize>(move v, 0);
+    v = vec_push::<usize>(move v, 18446744073709551615);
+    let x: Option<usize> = Some(vec_get::<usize>(v, 1));
+    match x { Some(n) => { return n; } None => { return 0; } }
+}
+fn check_i32() -> i32 ! alloc {
+    let mut v: Vec<i32> = vec_new::<i32>();
+    v = vec_push::<i32>(move v, 0);
+    v = vec_push::<i32>(move v, -2147483648);
+    let x: Option<i32> = Some(vec_get::<i32>(v, 1));
+    match x { Some(n) => { return n; } None => { return 0; } }
+}
+pub fn run() -> () ! alloc, io {
+    print(check_u64());
+    print(check_u32());
+    print(check_usize());
+    print(check_i32());
+}

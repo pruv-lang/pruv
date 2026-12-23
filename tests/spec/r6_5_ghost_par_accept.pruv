@@ -1,0 +1,15 @@
+// spec: R-6-5b accept
+// A ghost initializer call is not a par branch callee: probe's only call never runs.
+fn inner_a() -> () { }
+fn inner_b() -> () { }
+fn measure() -> i64 {
+  par { inner_a(); inner_b(); }
+  return 0;
+}
+fn probe() -> () {
+  ghost let g: i64 = measure();
+}
+fn noop() -> () { }
+fn f() -> () {
+  par { probe(); noop(); }
+}

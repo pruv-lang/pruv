@@ -1,0 +1,6 @@
+// spec: R-6f-16 reject
+// R-6f-16 widens struct fields only; a tuple result with an Option<String> component stays type/entry_signature.
+pub fn f(n: i64) -> (i64, Option<String>) ! alloc
+{
+  return (n, None);
+}

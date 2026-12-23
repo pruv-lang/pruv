@@ -1,0 +1,3 @@
+pub struct S { children: Vec<N> }
+pub struct N { parent: Option<S> }
+pub fn read(v: Vec<S>) -> i64 { return len(v); }

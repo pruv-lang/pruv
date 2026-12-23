@@ -1,0 +1,17 @@
+// spec: R-6g9-22 accept
+fn score(p: Vec<String>) -> i64 ! alloc
+  requires len(p) > 0
+{
+  let mut s: HashSet<ref str> = set_new::<ref str>();
+  let fresh: bool = set_insert::<ref str>(inout s, vec_get::<String>(p, 0));
+  let same: ref str = vec_get::<String>(p, 0);
+  let duplicate: bool = set_insert::<ref str>(inout s, same);
+  assert set_contains::<ref str>(s, same);
+  if fresh && !duplicate && len(s) == 1 && set_contains::<ref str>(s, "ab") { return 7; }
+  return 0;
+}
+fn checksum() -> i64 ! alloc {
+  let mut ids: Vec<String> = vec_new::<String>();
+  ids = vec_push::<String>(move ids, string_from("ab"));
+  return score(ids);
+}

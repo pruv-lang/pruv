@@ -1,0 +1,3 @@
+pub struct A { labels: Vec<String> }
+pub struct B { a: A, n: Option<usize> }
+pub fn f() -> Option<B> { return None::<B>; }

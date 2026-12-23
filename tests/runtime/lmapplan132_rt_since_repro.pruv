@@ -1,0 +1,44 @@
+// A function that returns Option<Since> with usize payloads
+pub enum TurnStatus { Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown }
+pub enum CompStatus { Running, Completed, Failed, Interrupted, Unknown }
+pub enum JobStatus { Running, Completed, Failed, Timeout, Stopped, Interrupted, Unknown }
+pub enum JobMode { Research, Generate, Command, Write, Check }
+pub enum NoteKind { Approval, Question, Failed, Unknown, Held, Result, Work, Plan, Checks, Schedule, Sync, Budget, PageWait }
+pub struct Comp { status: CompStatus, summary: bool, created_at: String }
+pub struct Job { status: JobStatus, mode: JobMode, created_at: String }
+pub struct Note { kind: NoteKind, conflict: bool }
+pub struct RowCounts { queued: usize, held: usize, compacting: bool, summarizing: bool, working_jobs: usize, working_jobs_commands: usize }
+pub struct RowFlags { unread: bool, asking: bool, own_folder: bool, parent: bool, open_question: bool }
+pub enum Since { LastStep, Checkpoint(j: usize), Work(j: usize) }
+
+pub fn row_counts(queue_held: [bool], comps: Vec<Comp>, jobs: Vec<Job>) -> RowCounts {
+  let mut held: usize = 0;
+  let mut i: usize = 0;
+  while i < len(queue_held) decreases len(queue_held) - i { if queue_held[i] { held = held + 1; } i = i + 1; }
+  let mut compacting: bool = false;
+  let mut j: usize = 0;
+  while j < len(comps) decreases len(comps) - j {
+    match vec_get::<Comp>(comps, j).status { CompStatus::Running => { compacting = true; } _ => {} }
+    j = j + 1;
+  }
+  return RowCounts { queued: len(queue_held) - held, held: held, compacting: compacting, summarizing: false, working_jobs: len(jobs), working_jobs_commands: 0 };
+}
+
+pub fn working_since(last_status: Option<TurnStatus>, last_created_at: str, comps: Vec<Comp>, jobs: Vec<Job>) -> Option<Since> {
+  match last_status { Some(s) => { match s { TurnStatus::Running => { return Some(Since::LastStep); } _ => {} } } None => {} }
+  if len(comps) > 0 { return Some(Since::Checkpoint(0)); }
+  if len(jobs) > 0 { return Some(Since::Work(0)); }
+  return None;
+}
+
+pub fn row_flags(notes: Vec<Note>, own_folder_made: bool, own_folder_path: str, project_path: str, has_parent: bool,
+                 parent_live: bool, has_turn: bool, async_questions: usize, running: bool) -> RowFlags {
+  let mut asking: bool = false;
+  let mut k: usize = 0;
+  while k < len(notes) decreases len(notes) - k {
+    match vec_get::<Note>(notes, k).kind { NoteKind::Question => { asking = true; } _ => {} }
+    k = k + 1;
+  }
+  return RowFlags { unread: false, asking: asking, own_folder: own_folder_made && len(own_folder_path) > 0 && !string_eq(own_folder_path, project_path),
+                    parent: has_parent && parent_live, open_question: has_turn && async_questions > 0 && !running };
+}

@@ -1,0 +1,61 @@
+name: regex-bridge
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - bridge/regex/**
+      - bridge/fs/**
+      - pruvc/runtime.c
+      - pruvc-rs/**
+      - bench/l3/pkgs/regex/**
+      - .github/workflows/regex-bridge.yml
+permissions:
+  contents: read
+jobs:
+  parity:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.4.0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            pruvc-rs
+            bridge/regex
+      - name: Verify vendored sources
+        working-directory: bridge/regex/vendor
+        run: |
+          python - <<'PY'
+          import hashlib, pathlib
+          for line in pathlib.Path('SHA256SUMS').read_text().splitlines():
+              digest, name = line.split('  ', 1)
+              if hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() != digest:
+                  raise SystemExit(name)
+          PY
+      - run: cargo test --manifest-path bridge/regex/Cargo.toml --release --locked
+      - run: cargo build --manifest-path pruvc-rs/Cargo.toml -p pruvc --bin pruvc --release --no-default-features --locked
+      - name: Prove and link both backends
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python bridge/regex/parity/build.py "$compiler"
+      - run: node bridge/regex/parity/check.cjs
+      - name: Electron oracle
+        run: |
+          npm install --prefix bridge/regex/target/oracle --no-save electron@44.12.1
+          electron=$(node -p "require('./bridge/regex/target/oracle/node_modules/electron')" | tail -n 1)
+          ELECTRON_RUN_AS_NODE=1 "$electron" bridge/regex/parity/check.cjs

@@ -1,0 +1,9 @@
+// Boundary: [u8] argument and return (out pointer, no sret)
+fn bytes(a: [u8]) -> [u8] ! alloc
+  requires len(a) <= 1_000_000
+  ensures len(result) == len(a)
+{
+  let t: [u8] = copy(a);
+  let c: [u8] = copy(t);
+  return c;
+}

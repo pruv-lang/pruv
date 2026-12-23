@@ -1,0 +1,9 @@
+// spec: R-6r-4a reject
+// A deadline loop still needs the measured form (ev_now_ms / ev_wait_until with decreases); a bare loop is rejected.
+fn wait_until(d: i64) -> i64 {
+  let mut now: i64 = 0;
+  loop {
+    if now >= d { return now; }
+    now = now + 1;
+  }
+}

@@ -1,0 +1,12 @@
+pub enum Bytes { Data(b: [u8]), Empty }
+pub fn grow_bytes(take p: Bytes, k: i64) -> i64 ! alloc {
+    let local: Bytes = move p;
+    match local {
+        Bytes::Data(b) => {
+            let mut a: [u8] = move b;
+            arr_push(inout a, 1);
+            return a[k];
+        }
+        Bytes::Empty => { return 0; }
+    }
+}

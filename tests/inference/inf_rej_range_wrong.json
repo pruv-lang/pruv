@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant x <= 100"], "dropped": ["x >= 0"], "note": "A false kind 12 candidate: the value starts at x = a and becomes -3 in the loop, so the lower bound candidate x >= 0 is dropped at preservation; the true upper bound x <= 100 stays and proves ensures result <= 100"}

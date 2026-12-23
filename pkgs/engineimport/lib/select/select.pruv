@@ -1,0 +1,143 @@
+mod lex;
+pub fn space(a:[u8],inout p:i64) -> ()
+  requires 0<=p && p<=len(a)
+  ensures old(p)<=p && p<=len(a)
+{
+  crate::lex::skip_whitespace(a,inout p,len(a));
+}
+fn atom(a:[u8],inout p:i64) -> i64
+  requires 0<=p && p<=len(a)
+  ensures old(p)<=p && p<=len(a)
+  ensures result>=0 ==> old(p)<p
+  ensures result==4 ==> old(p)+2<=p
+{
+  if p==len(a) { return -1; }
+  let c:i64=a[p];
+  let mut k:i64=3;
+  let mut r:Result<(),crate::lex::Fault> = Ok::<(),crate::lex::Fault>(());
+  if c==34 { k=4; r=crate::lex::scan_string(a,inout p,len(a)); }
+  else if c==110 { k=0; r=crate::lex::scan_literal(a,inout p,len(a),"null"); }
+  else if c==116 { k=1; r=crate::lex::scan_literal(a,inout p,len(a),"true"); }
+  else if c==102 { k=2; r=crate::lex::scan_literal(a,inout p,len(a),"false"); }
+  else { r=crate::lex::scan_number(a,inout p,len(a)); }
+  match r { Ok(()) => { return k; } Err(e) => { return -1; } }
+}
+fn key(a:[u8],inout p:i64) -> i64
+  requires 0<=p && p<=len(a)
+  ensures old(p)<=p && p<=len(a)
+  ensures result>=0 ==> old(p)<result && result<p
+{
+  if p==len(a) || a[p]!=34 { return -1; }
+  let r:Result<(),crate::lex::Fault> =crate::lex::scan_string(a,inout p,len(a));
+  match r { Ok(()) => {} Err(e) => { return -1; } }
+  let hi:i64=p;
+  space(a,inout p);
+  if p==len(a) || a[p]!=58 { return -1; }
+  p=p+1;
+  space(a,inout p);
+  return hi;
+}
+
+// Grow only for nonempty containers.
+pub fn skip(a:[u8],inout p:i64,outer:i64) -> i64 ! alloc
+  requires 0<=outer && outer<=128
+  requires 0<=p && p<=len(a)
+  ensures old(p)<=p && p<=len(a)
+  ensures result>=0 ==> old(p)<p
+  ensures result==4 ==> old(p)+2<=p
+{
+  if p==len(a) { return -1; }
+  if a[p]!=123 && a[p]!=91 { let k:i64=atom(a,inout p); return k; }
+  let mut kind:i64=5;
+  if a[p]==123 { kind=6; }
+  let mut d:i64=0;
+  let mut stack:[u8]=alloc(0,0);
+  let mut done:bool=false;
+  while p<len(a)
+    invariant old(p)<=p && p<=len(a)
+    invariant d==len(stack)
+    decreases len(a)-p
+  {
+    let c:i64=a[p];
+    let mut obj:bool=false;
+    if done {
+      if d==0 { return -1; }
+      obj=stack[d-1]==1;
+      p=p+1;
+      if (obj && c==125) || (!obj && c==93) {
+        arr_truncate(inout stack,d-1);
+        d=d-1;
+        if d==0 { return kind; }
+        space(a,inout p);
+        continue;
+      }
+      if c!=44 { return -1; }
+      space(a,inout p);
+    } else if c==123 || c==91 {
+      if d>=1099511627776 { return -1; }
+      obj=c==123;
+      p=p+1;
+      space(a,inout p);
+      if p==len(a) { return -1; }
+      if (obj && a[p]==125) || (!obj && a[p]==93) {
+        p=p+1;
+        if d==0 { return kind; }
+        done=true;
+        space(a,inout p);
+        continue;
+      }
+      let mut b:i64=0;
+      if obj { b=1; }
+      arr_push(inout stack,b);
+      d=d+1;
+    } else {
+      let k:i64=atom(a,inout p);
+      if k<0 { return -1; }
+      done=true;
+      space(a,inout p);
+      continue;
+    }
+    if obj {
+      let h:i64=key(a,inout p);
+      if h<0 { return -1; }
+    }
+    done=false;
+  }
+  return -1;
+}
+
+pub struct Member { start:i64, stop:i64, lo:i64, hi:i64, escaped:bool, kind:i64 }
+// Cursor starts on '{'. -2 ends the object, -1 indicates failure.
+// descend leaves objects open at lo; the nested closing cursor supplies hi.
+pub fn next(a:[u8],inout p:i64,first:bool,depth:i64,descend:bool) -> Member ! alloc
+  requires 1<=depth && depth<=128
+  requires 0<=p && p<=len(a)
+  ensures old(p)<=p && p<=len(a)
+  ensures result.kind== -2 ==> old(p)<p
+  ensures result.kind==4 ==> result.lo+2<=p && utf8_valid_span(a,result.lo+1,p-1)
+  ensures result.kind==4 && !result.escaped ==> (forall k in result.lo+1..p-1: a[k]!=92)
+  ensures result.kind>=0 ==> old(p)<p && old(p)<=result.start && result.start<result.stop && result.stop<result.lo && result.lo<=p && result.hi==p
+{
+  let mut m:Member=Member{start:0,stop:0,lo:0,hi:0,escaped:false,kind:-1};
+  space(a,inout p);
+  if p==len(a) { return m; }
+  if !first && a[p]==125 { p=p+1; m.kind= -2; return m; }
+  if (first && a[p]!=123) || (!first && a[p]!=44) { return m; }
+  p=p+1;
+  space(a,inout p);
+  if first && p<len(a) && a[p]==125 { p=p+1; m.kind= -2; return m; }
+  m.start=p;
+  let h:i64=key(a,inout p);
+  if h<0 || p==len(a) { return m; }
+  m.stop=h;
+  m.lo=p;
+  if descend && a[p]==123 { m.kind=6; }
+  else if a[p]==34 {
+    let mut escaped:bool=false;
+    let scan:Result<(),crate::lex::Fault> =crate::lex::scan_marked(a,inout p,len(a),inout escaped);
+    match scan { Ok(()) => { m.kind=4; m.escaped=escaped; } Err(e) => { return m; } }
+  }
+  else { let k:i64=skip(a,inout p,depth); if k!=4 { m.kind=k; } }
+  m.hi=p;
+  return m;
+}

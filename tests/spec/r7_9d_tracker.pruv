@@ -1,0 +1,37 @@
+// spec: R-7-9d accept
+pub struct Tracker { root: i64, owner: i64, seen: HashMap<i64, String>, groups: HashMap<i64, bool> }
+pub struct Member { pid: i64, name: String }
+pub struct Registry { members: Vec<Member> }
+pub struct Sightings { count: i64 }
+
+pub fn tracker_start(root: i64) -> Tracker ! alloc {
+  return Tracker { root: root, owner: root, seen: map_new::<i64, String>(), groups: map_new::<i64, bool>() };
+}
+pub fn registry_start(pid: i64) -> Registry ! alloc {
+  let item: Member = Member { pid: pid, name: string_from("leader") };
+  return Registry { members: vec_push::<Member>(vec_new::<Member>(), move item) };
+}
+pub fn registry_count(r: Registry) -> i64 { return len(r.members); }
+pub fn tracker_count(t: Tracker) -> i64 { return len(t.seen); }
+
+pub fn tracking_table(inout tracker: Tracker, args: Vec<String>, timeout_ms: i64, cap: i64) -> Option<Sightings> ! proc, alloc
+  requires len(tracker.seen) < 1000 && len(tracker.groups) < 1000
+{
+  let result_text: Result<String, i64> = proc_run("ps", args, "", proc_args_new(), proc_args_new(), timeout_ms, cap, true, false);
+  match result_text {
+    Ok(text) => {
+      let key: i64 = tracker.root;
+      tracker.seen = map_insert::<i64, String>(move tracker.seen, key, move text);
+      tracker.groups = map_insert::<i64, bool>(move tracker.groups, key, true);
+      return Some::<Sightings>(Sightings { count: len(tracker.groups) });
+    }
+    Err(code) => { return None::<Sightings>; }
+  }
+}
+
+pub fn tracker_read(t: Tracker) -> i64 ! proc { return len(t.groups); }
+pub fn registry_end(take t: Registry) -> i64 ! proc { return len(t.members); }
+pub fn tracker_fail(inout t: Tracker) -> i64 ! proc {
+  t.owner = 1;
+  return 9007199254740992;
+}

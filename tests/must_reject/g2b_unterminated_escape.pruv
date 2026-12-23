@@ -1,0 +1,3 @@
+// string_unterminated: the literal ends with "ab\ and the file ends right there (end of input after the backslash, no newline at the end of the file)
+fn f() -> i64 ! alloc {
+  let s: str = "ab\

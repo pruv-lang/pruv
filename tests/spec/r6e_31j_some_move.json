@@ -1,0 +1,7 @@
+{
+  "gen_contains": [
+    "_wrap(p: P) -> ::std::option::Option<P> {",
+    "return Some::<P>(p);",
+    "Some::<P>(q);"
+  ]
+}

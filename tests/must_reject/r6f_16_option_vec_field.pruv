@@ -1,0 +1,9 @@
+// spec: R-6f-16 reject
+// An optional floating-point vector in a record has no native field layout and
+// stays rejected (R-6e-31a).
+pub struct Out { name: String, ids: Option<Vec<f64>> }
+
+pub fn f(n: i64) -> Out ! alloc
+{
+  return Out { name: string_new(), ids: None };
+}

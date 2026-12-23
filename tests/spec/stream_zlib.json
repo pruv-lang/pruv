@@ -1,0 +1,1 @@
+{"flags":["--rust-extern","pruv_host=adapter","--rust-extern","pruv_crypto=adapter"],"gen_contains":["::pruv_host::zlib_inflate(","::pruv_host::crc32_update("]}

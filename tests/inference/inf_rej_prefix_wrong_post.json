@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "ensures"}, "noinfer": "reject", "kept": ["invariant forall k in 0..i: out[k] == a[n - 1 - k]"], "note": "The kind 13 candidate (reversal prefix) is true and stays, but the ensures promises the unreversed relation (result[j] == a[j]), so it must be rejected"}

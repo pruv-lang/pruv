@@ -1,0 +1,2 @@
+// spec: R-7-9a reject
+pub fn shout(n: i64) -> () ! io { print(n); }

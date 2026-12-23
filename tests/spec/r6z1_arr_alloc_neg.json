@@ -1,0 +1,1 @@
+{"flags": ["--no-verify"], "run": {"backends": ["rust"], "exit": 101, "flags_matrix": [["--no-verify"]], "stderr_contains": "alloc length"}}

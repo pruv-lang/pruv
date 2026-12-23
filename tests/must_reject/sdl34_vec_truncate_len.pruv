@@ -1,0 +1,6 @@
+fn bad(inout x: Vec<i64>, size: i64) -> ()
+  requires len(x) > 0 && len(x) == size
+  ensures len(x) == size
+{
+  x.truncate(0);
+}

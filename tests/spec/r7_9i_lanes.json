@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--rust-extern","pruv_fs=adapter","--napi-parallel","parallel_job","--napi-key","keyed_job=store@git","--napi-key","next_job=store@git","--napi-key","numeric_job=n"],"gen_contains":["pruv_exec::submit","napi_create_threadsafe_function"],"gen_absent":["static QUEUE:"]}

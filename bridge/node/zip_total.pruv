@@ -1,0 +1,8 @@
+// Appended to bench/l0/zip_total.pruv. Preserve the ZIP64 marker for index.mjs.
+pub fn zip_size(data: [u8]) -> Option<i64>
+  requires len(data) <= 1_000_000_000_000
+{
+  let n: i64 = zip_uncompressed_total(data);
+  if n == -1 { return None; }
+  return Some(n);
+}

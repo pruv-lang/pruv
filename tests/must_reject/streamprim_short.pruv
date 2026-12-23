@@ -1,0 +1,10 @@
+// spec: R-6d-5 reject
+trusted rust type Sha = "::pruv_crypto::Sha256";
+trusted rust fn begin() -> Sha ensures true = "::pruv_crypto::sha256_begin";
+trusted rust fn finish(take h: Sha, inout out: [u8]) -> ()
+  requires len(out) >= 32 ensures true = "::pruv_crypto::sha256_finish_into";
+pub fn short() -> () ! alloc {
+  let h: Sha = begin();
+  let mut out: [u8] = alloc(31, 0);
+  finish(move h, inout out);
+}

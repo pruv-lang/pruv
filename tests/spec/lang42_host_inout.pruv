@@ -1,0 +1,24 @@
+// spec: R-6p-18 accept
+struct Cell { value: i64 }
+
+trusted rust fn swap_vectors(inout left: Vec<i64>, inout right: Vec<i64>) -> ()
+  ensures len(left) == len(old(right)) && len(right) == len(old(left))
+  = "::std::mem::swap";
+trusted rust fn swap_cells(inout left: Cell, inout right: Cell) -> ()
+  ensures true
+  = "::std::mem::swap";
+
+pub fn swap_lengths() -> i64 ! alloc {
+  let mut left: Vec<i64> = vec_new::<i64>();
+  let mut right: Vec<i64> = vec_new::<i64>();
+  right = vec_push::<i64>(move right, 13);
+  swap_vectors(inout left, inout right);
+  return len(left) - len(right);
+}
+
+pub fn swap_record(a: i64, b: i64) -> i64 {
+  let mut left: Cell = Cell { value: a };
+  let mut right: Cell = Cell { value: b };
+  swap_cells(inout left, inout right);
+  return left.value;
+}

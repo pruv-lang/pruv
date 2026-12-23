@@ -1,0 +1,4 @@
+// spec: R-7-9e reject
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+trusted rust fn new_cancel(after: i64) -> Stop ! fs ensures true = "::pruv_fs::new_cancel";
+pub fn make() -> Stop ! fs { return new_cancel(-1); }

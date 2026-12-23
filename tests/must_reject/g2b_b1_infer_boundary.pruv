@@ -1,0 +1,11 @@
+// utf8_boundary(verify, --infer): after the loop 0 <= i <= len(s) holds, but i can stop at 2, so substr(s, 0, i) with an unknown boundary is rejected under --infer too
+fn f(s: str) -> str ! alloc {
+  let mut i: i64 = 0;
+  while i < 2 && i < len(s)
+    invariant 0 <= i && i <= len(s)
+    decreases 2 - i
+  {
+    i = i + 1;
+  }
+  return substr(s, 0, i);
+}

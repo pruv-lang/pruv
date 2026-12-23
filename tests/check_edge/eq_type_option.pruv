@@ -1,0 +1,2 @@
+// eq_type (closed by R-6e-30c): Option<i64> == None in code is now accepted
+fn f(o: Option<i64>) -> bool { return o == None; }

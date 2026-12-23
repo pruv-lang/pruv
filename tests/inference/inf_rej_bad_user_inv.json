@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "invariant_entry"}, "noinfer": "reject", "note": "A user invariant that is false at entry (i == 1, i starts at 0) is still reported under --infer (inferred candidates do not hide errors of user invariants)"}

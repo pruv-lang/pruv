@@ -1,0 +1,3 @@
+// R-6q-6c: the loop has its own measure
+fn f(s: str) -> i64 { let mut n: i64 = 0; for u in s.encode_utf16() decreases 1 { n = i64(u); } return n; }
+pub fn main() -> () { return; }

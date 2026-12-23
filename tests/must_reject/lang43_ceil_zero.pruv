@@ -1,0 +1,1 @@
+fn bad(n: usize, d: usize) -> usize { return n.div_ceil(d); }

@@ -1,0 +1,4 @@
+// A read [u16] has an LLVM host layout; an inout [u16] does not
+pub fn f(inout a: [u16]) -> i64 {
+  return len(a);
+}

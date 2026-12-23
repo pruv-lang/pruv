@@ -1,0 +1,17 @@
+// spec: R-6f-9a accept
+pub fn find(ids: Vec<String>, id: str) -> i64
+  ensures result == -1 || (0 <= result && result < len(ids))
+  ensures result == -1 ==> (forall k in 0..len(ids): str_cmp(ids[k], id) != 0)
+  ensures forall k in 0..len(ids): k == result ==> str_cmp(ids[k], id) == 0
+{
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids)
+    invariant forall k in 0..i: str_cmp(ids[k], id) != 0
+    decreases len(ids) - i
+  {
+    if str_cmp(vec_get::<String>(ids, i), id) == 0 { return i; }
+    i = i + 1;
+  }
+  return -1;
+}

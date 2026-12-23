@@ -1,0 +1,8 @@
+pub struct Item { id: String }
+pub fn select_items(a: Vec<Item>) -> Vec<ref Item> from(a) ! alloc {
+    let mut out: Vec<ref Item> = vec_new::<ref Item>();
+    return move out;
+}
+pub fn count(a: Vec<Item>) -> i64 ! alloc {
+    return len(select_items(a));
+}

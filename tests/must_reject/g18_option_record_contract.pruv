@@ -1,0 +1,5 @@
+// An unguarded payload read still needs a domain proof.
+pub struct Icons { file: String }
+pub fn f(n: i64, icons: Option<Icons>) -> i64
+    ensures (len(some_val(icons).file) < 100) == (len(some_val(icons).file) < 100)
+{ return n; }

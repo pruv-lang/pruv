@@ -1,0 +1,17 @@
+trusted rust fn decompress(data: [u8], cap: i64) -> Option<[u8]> ! alloc
+  ensures is_some(result) ==> len(some_val(result)) <= cap
+  = "::pruv_host::inflate_raw";
+trusted rust fn offset_at(epoch_ms: i64) -> i64 ! fs, alloc
+  ensures -1440 <= result && result <= 1440
+  = "::pruv_host::local_offset_minutes";
+
+pub fn inflate_raw(data: [u8], cap: i64) -> Option<[u8]> ! alloc
+  requires cap >= 0
+  ensures is_some(result) ==> len(some_val(result)) <= cap
+{
+  return decompress(data, cap);
+}
+
+pub fn local_offset_minutes(ms: i64) -> i64 ! fs, alloc {
+  return offset_at(ms);
+}

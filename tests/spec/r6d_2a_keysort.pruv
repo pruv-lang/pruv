@@ -1,0 +1,12 @@
+// spec: R-6d-2a accept
+// Sorting with a key that reaches a trusted function is accepted and runs on both backends.
+trusted rust fn neg(x: i64) -> i64 ensures true = "::std::ops::Neg::neg";
+fn key(x: i64) -> i64 { return neg(x); }
+pub fn first() -> i64 ! alloc {
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, 1);
+  v = vec_push::<i64>(move v, 3);
+  v = vec_push::<i64>(move v, 2);
+  v.sort_by_key(key);
+  return vec_get::<i64>(v, 0);
+}

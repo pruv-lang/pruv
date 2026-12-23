@@ -1,0 +1,1 @@
+{"flags_matrix": [["--foreign-checks", "all"]], "exit": 0, "stdout_lines": ["2010", "2"], "gen_contains": ["out = pruv_g6_string_push_char(out, ((c) as i64));"]}

@@ -1,0 +1,6 @@
+// string_escape: a real line break right after the backslash (there is no line continuation)
+fn f() -> i64 ! alloc {
+  let s: str = "ab\
+cd";
+  return len(s);
+}

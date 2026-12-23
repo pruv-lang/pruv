@@ -1,0 +1,13 @@
+// spec: R-6d-5a reject
+// Expected diagnostic: verify/call_requires. A SHA-1 digest needs 20 bytes of room.
+trusted rust type Sha1 = "::pruv_crypto::Sha1";
+trusted rust fn sha1_begin() -> Sha1 ensures true = "::pruv_crypto::sha1_begin";
+trusted rust fn sha1_finish_into(take h: Sha1, inout out: [u8]) -> ()
+  requires len(out) >= 20 ensures true = "::pruv_crypto::sha1_finish_into";
+
+pub fn short_id(inout id: [u8]) -> ()
+  requires len(id) == 19
+{
+  let h: Sha1 = sha1_begin();
+  sha1_finish_into(move h, inout id);
+}

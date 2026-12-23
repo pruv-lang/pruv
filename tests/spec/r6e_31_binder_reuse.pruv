@@ -1,0 +1,6 @@
+// spec: R-6e-31b reject
+// an array Some binder moved on cannot be used again (use after move)
+fn keep(take a: [i64]) -> i64 { return len(a); }
+fn f(take o: Option<[i64]>) -> i64 {
+  match o { Some(t) => { let n: i64 = keep(move t); return n + len(t); } None => { return 0; } }
+}

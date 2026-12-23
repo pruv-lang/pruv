@@ -1,0 +1,4 @@
+{
+  "gen_contains": ["::core::str::from_utf8(b).ok()", ".chars().count()", "String::from_utf8_lossy("],
+  "run": {"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["ok"], "alloc_balance": true}
+}

@@ -1,0 +1,2 @@
+// spec: R-6p-17 accept
+pub fn keep(take p: (String, bool)) -> (String, bool) { return move p; }

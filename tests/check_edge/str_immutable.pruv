@@ -1,0 +1,6 @@
+// immutable_string: writes s[i] = ... to a byte of a local str (the index is a variable)
+fn f(i: i64) -> i64 ! alloc {
+  let mut s: str = "ab";
+  s[i] = 1;
+  return len(s);
+}

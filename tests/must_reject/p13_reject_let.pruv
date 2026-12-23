@@ -1,0 +1,5 @@
+// A closure stored in a local escapes the call (local closures are not supported).
+fn run() -> i64 {
+  let g: i64 = |x: i64| -> i64 { return x; };
+  return 0;
+}

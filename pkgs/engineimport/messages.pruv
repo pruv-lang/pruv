@@ -1,0 +1,401 @@
+pub struct Title { rank: i64, text: String }
+
+fn js_space(c: char) -> bool
+{
+  let v: i64 = i64(c);
+  return (9 <= v && v <= 13) || v == 32 || v == 160 || v == 5760
+    || (8192 <= v && v <= 8202) || v == 8232 || v == 8233
+    || v == 8239 || v == 8287 || v == 12288 || v == 65279;
+}
+
+fn trimmed(s: str) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  let mut lo: i64 = len(s);
+  let mut hi: i64 = len(s);
+  let mut p: i64 = 0;
+  for c in s.chars()
+    invariant 0 <= p && p <= len(s) && p == index(c)
+    invariant 0 <= lo && lo <= hi && hi <= len(s)
+    invariant is_char_boundary(s, lo) && is_char_boundary(s, hi)
+    invariant lo == len(s) || hi <= p
+  {
+    let start: i64 = p;
+    let v: i64 = i64(c);
+    if v < 128 {
+      p = p + 1;
+    } else if v < 2048 {
+      p = p + 2;
+    } else if v < 65536 {
+      p = p + 3;
+    } else {
+      p = p + 4;
+    }
+    if !js_space(c) {
+      if lo == len(s) { lo = start; }
+      hi = p;
+    }
+  }
+  return subview(s, lo, hi);
+}
+
+fn literal_at(s: str, pos: i64, lit: str) -> bool
+  ensures result ==> 0 <= pos && pos <= len(s) && len(lit) <= len(s) - pos
+  ensures result ==> (forall j in 0..len(lit): s[pos + j] == lit[j])
+{
+  if pos < 0 || pos > len(s) || len(lit) > len(s) - pos {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(lit)
+    invariant 0 <= i && i <= len(lit)
+    invariant 0 <= pos && pos <= len(s) && len(lit) <= len(s) - pos
+    invariant forall j in 0..i: s[pos + j] == lit[j]
+    decreases len(lit) - i
+  {
+    if s[pos + i] != lit[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// Empty string pieces still contribute separators in Claude and Qwen.
+fn human_parts(d: crate::json::JsonDocument, parts: i64, qwen: bool) -> String ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  ensures len(result) <= 5 * len(d.source)
+{
+  let mut out: String = string_new();
+  let mut seen: bool = false;
+  let mut i: i64 = crate::data::first(d, parts);
+  while i >= 0
+    invariant -1 <= i && i < len(d.tape)
+    invariant !seen ==> len(out) == 0
+    invariant len(out) <= 5 * len(d.source)
+    invariant i >= 0 ==> (i < len(d.tape)/6 && len(out) <= 5 * d.tape[6*i+1])
+    decreases if i < 0 { 0 } else { len(d.tape) - i }
+  {
+    if crate::data::kind(d, i) == 6 {
+      if !qwen && crate::data::is(d, i, "type", "tool_result") {
+        return string_new();
+      }
+      let mut eligible: bool = false;
+      if qwen {
+        eligible = !crate::data::flag(d, i, "thought");
+      } else {
+        eligible = crate::data::is(d, i, "type", "text");
+      }
+      if eligible {
+        let id: i64 = crate::data::field(d, i, "text");
+        if crate::data::kind(d, id) == 4 {
+          let piece: String = crate::data::text(d, id);
+          if seen {
+            out = string_push_str(move out, "\n\n");
+          }
+          out = string_push_str(move out, piece);
+          seen = true;
+        }
+      }
+    }
+    i = crate::data::next(d, i);
+  }
+  return move out;
+}
+
+pub fn human(d: crate::json::JsonDocument, qwen: bool) -> String ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  ensures len(result) <= 5 * len(d.source)
+{
+  if !crate::data::is(d, 0, "type", "user") {
+    return string_new();
+  }
+  let message: i64 = crate::data::field(d, 0, "message");
+  if crate::data::kind(d, message) != 6 {
+    return string_new();
+  }
+  if qwen {
+    let provenance: i64 = crate::data::field(d, 0, "provenance");
+    if provenance >= 0 && !crate::data::is(d, 0, "provenance", "real_user") {
+      return string_new();
+    }
+    let parts: i64 = crate::data::field(d, message, "parts");
+    if crate::data::kind(d, parts) != 5 {
+      return string_new();
+    }
+    let joined: String = human_parts(d, parts, true);
+    if len(trimmed(joined)) == 0 {
+      return string_new();
+    }
+    return move joined;
+  }
+
+  let meta: bool = crate::data::flag(d, 0, "isMeta");
+  let side: bool = crate::data::flag(d, 0, "isSidechain");
+  if meta || side {
+    return string_new();
+  }
+  let origin: i64 = crate::data::field(d, 0, "origin");
+  let task: bool = crate::data::kind(d, origin) == 6
+    && crate::data::is(d, origin, "kind", "task-notification");
+  let content: i64 = crate::data::field(d, message, "content");
+  let k: i64 = crate::data::kind(d, content);
+  let mut joined: String = string_new();
+  if k == 4 {
+    joined = crate::data::text(d, content);
+  } else if k == 5 {
+    joined = human_parts(d, content, false);
+  } else {
+    return string_new();
+  }
+  if !crate::claudehead::human_string(true, meta, side, task, joined) {
+    return string_new();
+  }
+  return move joined;
+}
+
+fn no_title() -> Title ! alloc
+  ensures result.rank == 0 && len(result.text) == 0
+{
+  return Title { rank: 0, text: string_new() };
+}
+
+pub fn title(d: crate::json::JsonDocument, qwen: bool) -> Title ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  ensures 0 <= result.rank && result.rank <= 3
+  ensures qwen ==> result.rank <= 1
+  ensures result.rank == 0 ==> len(result.text) == 0
+{
+  if qwen {
+    if !crate::data::is(d, 0, "type", "system")
+      || !crate::data::is(d, 0, "subtype", "custom_title") {
+      return no_title();
+    }
+    let payload: i64 = crate::data::field(d, 0, "systemPayload");
+    if crate::data::kind(d, payload) != 6 {
+      return no_title();
+    }
+    let raw: String = crate::data::get(d, payload, "customTitle");
+    if len(trimmed(raw)) == 0 {
+      return no_title();
+    }
+    return Title { rank: 1, text: crate::data::line(raw) };
+  }
+
+  let mut rank: i64 = 0;
+  let mut raw: String = string_new();
+  if crate::data::is(d, 0, "type", "custom-title") {
+    rank = 3;
+    raw = crate::data::get(d, 0, "customTitle");
+  } else if crate::data::is(d, 0, "type", "ai-title") {
+    rank = 2;
+    raw = crate::data::get(d, 0, "aiTitle");
+  } else if crate::data::is(d, 0, "type", "summary") {
+    rank = 1;
+    raw = crate::data::get(d, 0, "summary");
+  } else {
+    return no_title();
+  }
+  if len(trimmed(raw)) == 0 {
+    raw = crate::data::get(d, 0, "title");
+  }
+  if len(trimmed(raw)) == 0 {
+    return no_title();
+  }
+  return Title { rank: rank, text: crate::data::line(raw) };
+}
+
+// Grok filters empty strings before joining, regardless of block type.
+fn content_text(d: crate::json::JsonDocument, content: i64) -> String ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  ensures len(result) <= 5 * len(d.source)
+{
+  let k: i64 = crate::data::kind(d, content);
+  if k == 4 {
+    return crate::data::text(d, content);
+  }
+  if k != 5 {
+    return string_new();
+  }
+  let mut out: String = string_new();
+  let mut i: i64 = crate::data::first(d, content);
+  while i >= 0
+    invariant -1 <= i && i < len(d.tape)
+    invariant len(out) <= 5 * len(d.source)
+    invariant i >= 0 ==> (i < len(d.tape)/6 && len(out) <= 5 * d.tape[6*i+1])
+    decreases if i < 0 { 0 } else { len(d.tape) - i }
+  {
+    if crate::data::kind(d, i) == 6 {
+      let piece: String = crate::data::get(d, i, "text");
+      if len(piece) > 0 {
+        crate::data::join(inout out, piece);
+      }
+    }
+    i = crate::data::next(d, i);
+  }
+  return move out;
+}
+
+// Remove at most one LF or CRLF from each edge of the query body.
+fn grok_prompt(s: str, indexed: bool) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  let t: ref str = trimmed(s);
+  let n: i64 = len(t);
+  if n >= 25 && literal_at(t, 0, "<user_query>")
+    && literal_at(t, n - 13, "</user_query>") {
+    let mut lo: i64 = 12;
+    let mut hi: i64 = n - 13;
+    if hi - lo >= 2 && literal_at(t, lo, "\r\n") {
+      lo = lo + 2;
+    } else if hi > lo && literal_at(t, lo, "\n") {
+      lo = lo + 1;
+    }
+    if hi - lo >= 2 && literal_at(t, hi - 2, "\r\n") {
+      hi = hi - 2;
+    } else if hi > lo && literal_at(t, hi - 1, "\n") {
+      hi = hi - 1;
+    }
+    return subview(t, lo, hi);
+  }
+  if !indexed && literal_at(t, 0, "<user_info>") {
+    return subview(s, 0, 0);
+  }
+  return s;
+}
+
+fn consume_grok(d: crate::json::JsonDocument, inout c: crate::turns::Collector, at: str) -> () ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::turns::ok(c) && c.begun < 1000000000000
+  requires crate::turns::tools_within(c, 1000000000000000 - len(d.tape)/6)
+  requires len(at) == 0 || len(at) == 24
+  ensures crate::turns::ok(c)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  ensures c.begun <= old(c).begun + 1
+  ensures c.active && !old(c).active ==> crate::turns::tools_within(c, len(d.tape)/6)
+  ensures c.active && old(c).active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + len(d.tape)/6)
+{
+  if crate::data::is(d, 0, "type", "user") {
+    let reason: i64 = crate::data::field(d, 0, "synthetic_reason");
+    if crate::data::kind(d, reason) > 0 {
+      return;
+    }
+    let content: String = content_text(d, crate::data::field(d, 0, "content"));
+    let indexed: bool = crate::data::kind(d, crate::data::field(d, 0, "prompt_index")) > 0;
+    let prompt: ref str = grok_prompt(content, indexed);
+    if len(trimmed(prompt)) > 0 {
+      crate::turns::begin(inout c, prompt, crate::data::stamp(at));
+    }
+  } else if crate::data::is(d, 0, "type", "assistant") {
+    let content: String = content_text(d, crate::data::field(d, 0, "content"));
+    crate::turns::answer(inout c, content, crate::data::stamp(at));
+    let calls: i64 = crate::data::field(d, 0, "tool_calls");
+    if crate::data::kind(d, calls) == 5 {
+      let mut count: i64 = 0;
+      let mut i: i64 = crate::data::first(d, calls);
+      while i >= 0
+        invariant -1 <= i && i < len(d.tape)/6
+        invariant 0 <= count && count <= len(d.tape)/6
+        invariant i >= 0 ==> count <= i
+        decreases if i < 0 { 0 } else { len(d.tape) - i }
+      {
+        count = count + 1;
+        i = crate::data::next(d, i);
+      }
+      crate::turns::tool(inout c, count);
+    }
+  }
+}
+
+fn consume_parts(d: crate::json::JsonDocument, parts: i64,
+                 inout c: crate::turns::Collector, at: str) -> () ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::turns::ok(c)
+  requires crate::turns::tools_within(c, 1000000000000000 - len(d.tape)/6)
+  requires len(at) == 0 || len(at) == 24
+  ensures crate::turns::ok(c)
+  ensures c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
+  ensures c.begun <= old(c).begun + 1
+  ensures c.active && !old(c).active ==> crate::turns::tools_within(c, len(d.tape)/6)
+  ensures c.active && old(c).active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + len(d.tape)/6)
+{
+  let mut i: i64 = crate::data::first(d, parts);
+  while i >= 0
+    invariant -1 <= i && i < len(d.tape)/6
+    invariant crate::turns::ok(c)
+    invariant c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
+    invariant c.active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + (if i < 0 { len(d.tape)/6 } else { i }))
+    invariant i >= 0 ==> crate::turns::tools_within(c, 1000000000000000 - len(d.tape)/6 + i)
+    decreases if i < 0 { 0 } else { len(d.tape) - i }
+  {
+    if crate::data::kind(d, i) == 6 {
+      if crate::data::is(d, i, "type", "text") {
+        let id: i64 = crate::data::field(d, i, "text");
+        if crate::data::kind(d, id) == 4 {
+          let piece: String = crate::data::text(d, id);
+          crate::turns::answer(inout c, piece, crate::data::stamp(at));
+        }
+      } else if crate::data::is(d, i, "type", "tool_use") {
+        crate::turns::tool(inout c, 1);
+      }
+    }
+    i = crate::data::next(d, i);
+  }
+}
+
+pub fn consume(d: crate::json::JsonDocument, engine: str,
+               inout c: crate::turns::Collector, inout model: String) -> () ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::turns::ok(c) && c.begun < 1000000000000
+  requires crate::turns::tools_within(c, 1000000000000000 - len(d.tape)/6)
+  ensures crate::turns::ok(c)
+  requires crate::json::doc_parents(d) && crate::json::doc_ordered(d) && d.tape[4] == -1
+  ensures c.begun <= old(c).begun + 1
+  ensures c.active && !old(c).active ==> crate::turns::tools_within(c, len(d.tape)/6)
+  ensures c.active && old(c).active ==> crate::turns::tools_within(c, old(c).drafts[len(old(c).drafts)-1].tools + len(d.tape)/6)
+{
+  let grok: bool = len(engine) == 4 && literal_at(engine, 0, "grok");
+  let claude: bool = len(engine) == 6 && literal_at(engine, 0, "claude");
+  if !grok && !claude {
+    return;
+  }
+  let mut time: i64 = crate::data::field(d, 0, "timestamp");
+  if grok && crate::data::kind(d, time) <= 0 {
+    time = crate::data::field(d, 0, "created_at");
+  }
+  let at: String = crate::data::iso(d, time);
+  if grok {
+    consume_grok(d, inout c, at);
+    return;
+  }
+
+  let prompt: String = human(d, false);
+  if len(prompt) > 0 {
+    crate::turns::begin(inout c, prompt, crate::data::stamp(at));
+    return;
+  }
+  if !crate::data::is(d, 0, "type", "assistant") {
+    return;
+  }
+  let message: i64 = crate::data::field(d, 0, "message");
+  if crate::data::flag(d, 0, "isSidechain") || crate::data::kind(d, message) != 6 {
+    return;
+  }
+  let model_id: String = crate::data::get(d, message, "model");
+  let synthetic: bool = len(model_id) == 11 && literal_at(model_id, 0, "<synthetic>");
+  if synthetic && !crate::data::flag(d, 0, "isApiErrorMessage") {
+    return;
+  }
+  if len(model_id) > 0 && !synthetic {
+    model = move model_id;
+  }
+  let content: i64 = crate::data::field(d, message, "content");
+  let k: i64 = crate::data::kind(d, content);
+  if k == 4 {
+    let piece: String = crate::data::text(d, content);
+    crate::turns::answer(inout c, piece, crate::data::stamp(at));
+  } else if k == 5 {
+    consume_parts(d, content, inout c, at);
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "backend": "llvm",
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "alloc_balance": true,
+    "stdout_lines": ["1 -1 -1"],
+    "ll_absent": ["%field.ids.0.np = getelementptr"],
+    "llvm_fn_absent": {"find": ["1099511627776"]}
+  }
+}

@@ -1,0 +1,16 @@
+// spec: R-6e-5 accept
+// map_contains in a private fn's requires on the LLVM backend; --no-verify checks it at run time.
+fn pick(m: HashMap<i64, bool>, t: HashMap<String, i64>, k: i64) -> i64
+  requires map_contains::<i64, bool>(m, k) && map_contains::<String, i64>(t, "x")
+{
+  return k;
+}
+
+pub fn run() -> i64 ! alloc
+{
+  let mut m: HashMap<i64, bool> = map_new::<i64, bool>();
+  m = map_insert::<i64, bool>(move m, 4, true);
+  let mut t: HashMap<String, i64> = map_new::<String, i64>();
+  t = map_insert::<String, i64>(move t, string_from("x"), 3);
+  return pick(m, t, 4);
+}

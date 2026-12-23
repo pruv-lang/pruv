@@ -1,0 +1,10 @@
+// spec: R-6f-18 accept
+pub fn numbers(yes: bool) -> Result<Vec<i64>, i64> ! alloc
+  ensures is_ok(result) == yes
+{
+  if yes {
+    let v: Vec<i64> = vec_push::<i64>(vec_new::<i64>(), 42);
+    return Ok(move v);
+  }
+  return Err(3);
+}

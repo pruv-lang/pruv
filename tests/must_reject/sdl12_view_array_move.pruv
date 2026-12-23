@@ -1,0 +1,6 @@
+// R-6e-31h: the [T] binder of a borrowed Option<[T]> match is a view and cannot be moved
+fn keep(take a: [i64]) -> i64 { return len(a); }
+fn f(o: Option<[i64]>) -> i64 {
+  if let Some(a) = o { return keep(move a); }
+  return 0;
+}

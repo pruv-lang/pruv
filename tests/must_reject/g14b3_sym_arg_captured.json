@@ -1,0 +1,1 @@
+{"stage": "type", "code": "call_in_contract", "line": 11, "col": 12, "message": "function crate::f cannot be applied in a contract: an argument uses the name i that its requires binds in forall"}

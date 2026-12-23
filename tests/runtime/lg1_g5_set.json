@@ -1,0 +1,1 @@
+{"backends": ["rust"], "flags_matrix": [[], ["--foreign-checks", "all"], ["--no-verify"]], "exit": 0, "stdout_lines": ["1010101112", "1010101112"]}

@@ -1,0 +1,486 @@
+pub struct Task {
+  id: String,
+  text: String,
+  status: String,
+}
+
+fn space_len(s: str, i: usize) -> usize
+  requires i <= len(s)
+  ensures result <= 3 && i + result <= len(s)
+  ensures result > 0 ==> is_char_boundary(s, i64(i)) && is_char_boundary(s, i64(i + result))
+{
+  let b: ref [u8] = str_bytes(s);
+  if i >= len(b) { return 0; }
+  let c: u8 = b[i];
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && i + 1 < len(b) && b[i + 1] == 160 {
+    return 2;
+  }
+  if len(b) - i < 3 { return 0; }
+  let x: u8 = b[i + 1];
+  let y: u8 = b[i + 2];
+  if c == 226 {
+    if x == 128 && ((y >= 128 && y <= 138) || y == 168 || y == 169 || y == 175) {
+      return 3;
+    }
+    if x == 129 && y == 159 { return 3; }
+  }
+  if (c == 225 && x == 154 && y == 128)
+    || (c == 227 && x == 128 && y == 128)
+    || (c == 239 && x == 187 && y == 191) {
+    return 3;
+  }
+  return 0;
+}
+
+fn skip_space(s: str, start: usize) -> usize
+  requires start <= len(s)
+  ensures start <= result && result <= len(s)
+  ensures is_char_boundary(s, i64(start)) ==> is_char_boundary(s, i64(result))
+{
+  let mut i: usize = start;
+  while i < len(s)
+    invariant start <= i && i <= len(s)
+    invariant is_char_boundary(s, i64(start)) ==> is_char_boundary(s, i64(i))
+    decreases len(s) - i
+  {
+    let w: usize = space_len(s, i);
+    if w == 0 { return i; }
+    i = i + w;
+  }
+  return i;
+}
+
+fn trim(s: str) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  let lo: usize = skip_space(s, 0);
+  let mut hi: usize = len(s);
+  while hi > lo
+    invariant lo <= hi && hi <= len(s)
+    invariant is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi))
+    decreases hi - lo
+  {
+    let mut w: usize = 1;
+    while w <= 3 && w <= hi - lo
+      invariant 1 <= w && w <= 4
+      decreases 4 - w
+    {
+      if space_len(s, hi - w) == w { break; }
+      w = w + 1;
+    }
+    if w > 3 || w > hi - lo { break; }
+    hi = hi - w;
+  }
+  return subview(s, lo, hi);
+}
+
+fn same(a: str, b: str) -> bool
+  ensures result ==> len(a) == len(b)
+{
+  if len(a) != len(b) { return false; }
+  let mut i: i64 = 0;
+  while i < len(a)
+    invariant 0 <= i && i <= len(a) && len(a) == len(b)
+    decreases len(a) - i
+  {
+    if a[i] != b[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn status_of(d: crate::json::JsonDocument, id: i64) -> String ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  if crate::data::is(d, id, "status", "pending")
+    || crate::data::is(d, id, "status", "in_progress")
+    || crate::data::is(d, id, "status", "completed") {
+    return crate::data::get(d, id, "status");
+  }
+  return string_new();
+}
+
+fn add_item(inout plan: crate::data::Plan, raw: str, status: str, lim: crate::Limits) -> () ! alloc
+  requires crate::limits::ok(lim)
+  requires 0 <= plan.more && plan.more < 9223372036854775807
+  ensures 0 <= plan.more && plan.more <= old(plan).more + 1
+{
+  let value: ref str = trim(raw);
+  if len(value) == 0 { return; }
+  if len(plan.items) >= lim.items {
+    plan.more = plan.more + 1;
+    return;
+  }
+  let item: crate::data::Item = crate::data::Item {
+    text: crate::data::short(value, lim.text),
+    status: crate::data::owned(status),
+  };
+  plan.items = vec_push::<crate::data::Item>(move plan.items, move item);
+}
+
+fn fit(tasks: Vec<Task>, at: str, lim: crate::Limits) -> crate::data::Plan ! alloc
+  requires crate::limits::ok(lim)
+{
+  let mut plan: crate::data::Plan = crate::data::empty_plan();
+  let mut i: i64 = 0;
+  while i < len(tasks)
+    invariant 0 <= i && i <= len(tasks)
+    invariant 0 <= plan.more && plan.more <= i
+    decreases len(tasks) - i
+  {
+    add_item(inout plan, vec_get::<Task>(tasks, i).text, vec_get::<Task>(tasks, i).status, lim);
+    i = i + 1;
+  }
+  if len(plan.items) > 0 {
+    plan.at = crate::data::owned(at);
+  }
+  return move plan;
+}
+
+fn read_todos(d: crate::json::JsonDocument, todos: i64) -> Vec<Task> ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  let mut tasks: Vec<Task> = vec_new::<Task>();
+  if crate::data::kind(d, todos) != 5 { return move tasks; }
+  let mut i: i64 = crate::data::first(d, todos);
+  while i >= 0
+    invariant i < len(d.tape)
+    invariant i >= 0 ==> len(tasks) <= i
+    decreases if i < 0 { 0 } else { len(d.tape) - i }
+  {
+    if crate::data::kind(d, i) == 6 {
+      let content: i64 = crate::data::field(d, i, "content");
+      if crate::data::kind(d, content) == 4 {
+        let task: Task = Task {
+          id: string_new(),
+          text: crate::data::text(d, content),
+          status: status_of(d, i),
+        };
+        tasks = vec_push::<Task>(move tasks, move task);
+      }
+    }
+    i = crate::data::next(d, i);
+  }
+  return move tasks;
+}
+
+fn codex_line(s: str) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  let value: ref str = trim(s);
+  let b: ref [u8] = str_bytes(value);
+  if len(b) == 0 { return value; }
+  let mut i: usize = 0;
+  if b[0] == 45 || b[0] == 42 {
+    i = 1;
+  } else {
+    while i < len(b) && b[i] >= 48 && b[i] <= 57
+      invariant i <= len(b)
+      invariant is_char_boundary(value, i64(i))
+      decreases len(b) - i
+    {
+      i = i + 1;
+    }
+    if i == 0 || i == len(b) || b[i] != 46 { return value; }
+    i = i + 1;
+  }
+  if space_len(value, i) == 0 { return value; }
+  let start: usize = skip_space(value, i);
+  return subview(value, start, len(value));
+}
+
+pub fn codex_plan(text: str, at: str, lim: crate::Limits) -> crate::data::Plan ! alloc
+  requires crate::limits::ok(lim)
+{
+  let mut plan: crate::data::Plan = crate::data::empty_plan();
+  let b: ref [u8] = str_bytes(text);
+  let mut start: usize = 0;
+  let mut i: usize = 0;
+  while i < len(b)
+    invariant start <= i && i <= len(b)
+    invariant 0 <= plan.more && plan.more <= i64(i)
+    invariant is_char_boundary(text, i64(start))
+    decreases len(b) - i
+  {
+    if b[i] == 10 {
+      add_item(inout plan, codex_line(subview(text, start, i)), "", lim);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  add_item(inout plan, codex_line(subview(text, start, len(text))), "", lim);
+  if len(plan.items) > 0 {
+    plan.at = crate::data::owned(at);
+  }
+  return move plan;
+}
+
+fn part_todos(d: crate::json::JsonDocument, part: i64, qwen: bool) -> i64 ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  if crate::data::kind(d, part) != 6 { return -1; }
+  if qwen {
+    let call: i64 = crate::data::field(d, part, "functionCall");
+    if crate::data::kind(d, call) != 6 || !crate::data::is(d, call, "name", "todo_write") {
+      return -1;
+    }
+    let args: i64 = crate::data::field(d, call, "args");
+    if crate::data::kind(d, args) != 6 { return -1; }
+    return crate::data::field(d, args, "todos");
+  }
+  if !crate::data::is(d, part, "type", "tool") || !crate::data::is(d, part, "tool", "todowrite") {
+    return -1;
+  }
+  let state: i64 = crate::data::field(d, part, "state");
+  if crate::data::kind(d, state) != 6 || crate::data::is(d, state, "status", "error") {
+    return -1;
+  }
+  let input: i64 = crate::data::field(d, state, "input");
+  if crate::data::kind(d, input) != 6 { return -1; }
+  return crate::data::field(d, input, "todos");
+}
+
+pub fn parts_plan(inout plan: crate::data::Plan, d: crate::json::JsonDocument,
+                  parts: i64, at: str, qwen: bool, lim: crate::Limits) -> () ! alloc
+  requires crate::limits::ok(lim)
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  if crate::data::kind(d, parts) != 5 { return; }
+  let mut selected: i64 = -1;
+  let mut i: i64 = crate::data::first(d, parts);
+  while i >= 0
+    invariant i < len(d.tape)
+    decreases if i < 0 { 0 } else { len(d.tape) - i }
+  {
+    let todos: i64 = part_todos(d, i, qwen);
+    if crate::data::kind(d, todos) == 5 {
+      selected = todos;
+    }
+    i = crate::data::next(d, i);
+  }
+  if selected >= 0 {
+    let tasks: Vec<Task> = read_todos(d, selected);
+    plan = fit(tasks, at, lim);
+  }
+}
+
+pub struct Change {
+  id: String,
+  subject: String,
+  has_subject: bool,
+  status: String,
+  has_status: bool,
+  deleted: bool,
+}
+
+pub enum Action {
+  Write(tasks: Vec<Task>),
+  Create(subject: String),
+  Update(change: Change),
+}
+
+pub struct Waiting {
+  action: Action,
+}
+
+pub struct Tracker {
+  waiting: HashMap<String, Waiting>,
+  tasks: Vec<Task>,
+  broken: bool,
+  at: String,
+}
+
+pub fn tracker() -> Tracker ! alloc
+  ensures len(result.waiting) == 0 && len(result.tasks) == 0
+  ensures !result.broken && len(result.at) == 0
+{
+  return Tracker {
+    waiting: map_new::<String, Waiting>(),
+    tasks: vec_new::<Task>(),
+    broken: false,
+    at: string_new(),
+  };
+}
+
+fn task_index(t: Tracker, id: str) -> i64
+  ensures -1 <= result && result < len(t.tasks)
+  ensures len(id) == 0 ==> result == -1
+{
+  // Empty IDs denote TodoWrite entries, which have no task ID.
+  if len(id) == 0 { return -1; }
+  let mut i: i64 = 0;
+  while i < len(t.tasks)
+    invariant 0 <= i && i <= len(t.tasks)
+    decreases len(t.tasks) - i
+  {
+    if same(vec_get::<Task>(t.tasks, i).id, id) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+fn remember(inout t: Tracker, take id: String, take call: Waiting) -> () ! alloc
+{
+  // At the collection limit only overwrites can still succeed.
+  if len(t.waiting) >= 1099511627776 && !map_contains::<String, Waiting>(t.waiting, id) {
+    t.broken = true;
+    return;
+  }
+  t.waiting = map_insert::<String, Waiting>(move t.waiting, move id, move call);
+}
+
+fn tool_use(inout t: Tracker, d: crate::json::JsonDocument, block: i64) -> () ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  if crate::data::kind(d, block) != 6 || !crate::data::is(d, block, "type", "tool_use") {
+    return;
+  }
+  let id: i64 = crate::data::field(d, block, "id");
+  if crate::data::kind(d, id) != 4 { return; }
+  let mut input: i64 = crate::data::field(d, block, "input");
+  if crate::data::kind(d, input) != 6 { input = -1; }
+  if crate::data::is(d, block, "name", "TodoWrite") {
+    let todos: i64 = crate::data::field(d, input, "todos");
+    let tasks: Vec<Task> = read_todos(d, todos);
+    let call: Waiting = Waiting {
+      action: Action::Write(move tasks),
+    };
+    remember(inout t, crate::data::text(d,id), move call);
+  } else if crate::data::is(d, block, "name", "TaskCreate") {
+    let mut subject: String = crate::data::get(d, input, "subject");
+    if len(trim(subject)) == 0 {
+      subject = crate::data::get(d, input, "description");
+    }
+    let call: Waiting = Waiting {
+      action: Action::Create(move subject),
+    };
+    remember(inout t, crate::data::text(d,id), move call);
+  } else if crate::data::is(d, block, "name", "TaskUpdate") {
+    let subject: i64 = crate::data::field(d, input, "subject");
+    let change: Change = Change {
+      id: crate::data::get(d, input, "taskId"),
+      subject: crate::data::text(d, subject),
+      has_subject: crate::data::kind(d, subject) == 4,
+      status: status_of(d, input),
+      has_status: crate::data::field(d, input, "status") >= 0,
+      deleted: crate::data::is(d, input, "status", "deleted"),
+    };
+    let call: Waiting = Waiting {
+      action: Action::Update(move change),
+    };
+    remember(inout t, crate::data::text(d,id), move call);
+  }
+}
+
+fn apply_change(inout t: Tracker, take change: Change) -> () ! alloc
+{
+  let index: i64 = task_index(t, change.id);
+  if index < 0 {
+    t.broken = true;
+    return;
+  }
+  if change.deleted {
+    vec_drain::<Task>(inout t.tasks, index, index + 1);
+    return;
+  }
+  let status: String = move change.status;
+  let subject: String = move change.subject;
+  match vec_at_mut::<Task>(inout t.tasks, index) {
+    Some(task) => {
+      if change.has_status {
+        task.status = move status;
+      }
+      if change.has_subject {
+        task.text = move subject;
+      }
+    }
+    None => {}
+  }
+}
+
+fn apply(inout t: Tracker, take call: Waiting, d: crate::json::JsonDocument) -> () ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  let action: Action = move call.action;
+  match action {
+    Action::Write(tasks) => {
+      t.tasks = move tasks; t.broken = false;
+    }
+    Action::Create(subject) => {
+      let output: i64 = crate::data::field(d, 0, "toolUseResult");
+      let task: i64 = crate::data::field(d, output, "task");
+      let id: String = crate::data::get(d, task, "id");
+      if crate::data::kind(d, output) != 6 || crate::data::kind(d, task) != 6 || len(id) == 0 || len(t.tasks) >= 1099511627776 {
+        t.broken = true;
+        return;
+      }
+      let created: Task = Task {
+        id: move id,
+        text: move subject,
+        status: crate::data::owned("pending"),
+      };
+      t.tasks = vec_push::<Task>(move t.tasks, move created);
+    }
+    Action::Update(change) => {
+      apply_change(inout t, move change);
+    }
+  }
+}
+
+fn tool_result(inout t: Tracker, d: crate::json::JsonDocument, block: i64) -> () ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  if crate::data::kind(d, block) != 6 || !crate::data::is(d, block, "type", "tool_result") {
+    return;
+  }
+  let id: i64 = crate::data::field(d, block, "tool_use_id");
+  if crate::data::kind(d, id) != 4 { return; }
+  let key: String = crate::data::text(d, id);
+  match map_take::<String, Waiting>(inout t.waiting,key) {
+    Some(call) => {
+      if crate::data::flag(d, block, "is_error") { return; }
+      apply(inout t, move call, d);
+      let at: String = crate::data::iso(d, crate::data::field(d, 0, "timestamp"));
+      if len(at) > 0 {
+        t.at = move at;
+      }
+    }
+    None => {}
+  }
+}
+
+pub fn track(inout t: Tracker, d: crate::json::JsonDocument) -> () ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  if crate::data::flag(d, 0, "isSidechain") { return; }
+  let message: i64 = crate::data::field(d, 0, "message");
+  if crate::data::kind(d, message) != 6 { return; }
+  let content: i64 = crate::data::field(d, message, "content");
+  if crate::data::kind(d, content) != 5 { return; }
+  let assistant: bool = crate::data::is(d, 0, "type", "assistant");
+  if !assistant && !crate::data::is(d, 0, "type", "user") { return; }
+  let mut i: i64 = crate::data::first(d, content);
+  while i >= 0
+    invariant i < len(d.tape)
+    decreases if i < 0 { 0 } else { len(d.tape) - i }
+  {
+    if assistant {
+      tool_use(inout t, d, i);
+    } else {
+      tool_result(inout t, d, i);
+    }
+    i = crate::data::next(d, i);
+  }
+}
+
+pub fn last(take t: Tracker, lim: crate::Limits) -> crate::data::Plan ! alloc
+  requires crate::limits::ok(lim)
+{
+  if t.broken || len(t.tasks) == 0 {
+    return crate::data::empty_plan();
+  }
+  return fit(t.tasks, t.at, lim);
+}

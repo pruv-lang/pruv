@@ -1,0 +1,31 @@
+{
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "alloc_balance": true,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "exit": 0,
+    "stdout_lines": [
+      "710605",
+      "605"
+    ],
+    "gen_contains": [
+      "fn note_text<'a>(a: &'a Act) -> &'a str {",
+      "fn note_value<'a>(a: &'a Act) -> &'a str {",
+      "None => { &a.title } })",
+      "return &a.title;"
+    ],
+    "gen_absent": [
+      ".clone()",
+      "to_owned",
+      "String::from(&a."
+    ]
+  }
+}

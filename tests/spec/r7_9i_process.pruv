@@ -1,0 +1,6 @@
+// spec: R-7-9i R-7-9j reject
+pub fn spawn_detached(file: str, script: str) -> Process ! proc, alloc {
+  let flags: ProcessArgs = proc_args_push(proc_args_new(), "-e");
+  let args: ProcessArgs = proc_args_push(move flags, script);
+  return proc_spawn_detached(file, args, "");
+}

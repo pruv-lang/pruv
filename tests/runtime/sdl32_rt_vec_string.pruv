@@ -1,0 +1,30 @@
+fn words() -> Vec<String> ! alloc ensures len(result) == 3 {
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("alpha"));
+  let second: String = string_from("bravo");
+  v = vec_push::<String>(move v, move second);
+  v = vec_push::<String>(move v, string_from("charlie"));
+  return move v;
+}
+
+fn first_byte(s: str) -> i64 {
+  if len(s) == 0 { return -1; }
+  return s[0];
+}
+
+pub fn probe() -> i64 ! alloc {
+  let mut v: Vec<String> = words();
+  v = words();
+  vec_drain::<String>(inout v, 1, 2);
+  if first_byte(vec_get::<String>(v, 1)) != 99 { return -1; }
+  vec_drain::<String>(inout v, 1, 2);
+  if len(vec_get::<String>(v, 0)) != 5 { return -2; }
+  vec_clear::<String>(inout v);
+  if len(v) != 0 { return -3; }
+  v = vec_push::<String>(move v, string_from("end"));
+  let previous: Vec<String> = replace(inout v, words());
+  if len(v) != 3 || len(previous) != 1 { return -4; }
+  return len(vec_get::<String>(previous, 0));
+}
+
+pub fn main() -> () { return; }

@@ -1,0 +1,2 @@
+// A pub function (explicit host boundary) cannot take a fixed-length array
+pub fn f(a: [char; 4]) -> i64 { return 0; }

@@ -1,0 +1,4 @@
+// spec: R-7-9e reject
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+pub struct Progress { count: i64 }
+pub fn read_progress(inout p: Progress, flag: Stop) -> i64 ! net { return p.count; }

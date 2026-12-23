@@ -1,0 +1,19 @@
+{
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "stdout_lines": [
+      "Ok [42]",
+      "Err 3"
+    ],
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ]
+  }
+}

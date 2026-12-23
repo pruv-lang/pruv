@@ -1,0 +1,2 @@
+pred fn f(k: i64,n: i64) -> bool { return forall i in 0..k: i < n; }
+fn entry(a: [i64]) -> i64 requires f(0,a[0]) { return 0; }

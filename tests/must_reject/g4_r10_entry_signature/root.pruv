@@ -1,0 +1,4 @@
+// G4 reject type/entry_signature: a root public nongeneric function is a host entry and cannot take an inout Vec<bool>
+pub fn count(inout v: Vec<bool>) -> i64 {
+  return len(v);
+}

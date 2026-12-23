@@ -1,0 +1,6 @@
+// A fixed-array literal in ensures is proved like any other term
+fn f(k: i64) -> i64
+  ensures result == [1, 2][0]
+{
+  return 2;
+}

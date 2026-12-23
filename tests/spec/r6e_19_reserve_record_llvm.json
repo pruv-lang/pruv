@@ -1,0 +1,10 @@
+{
+  "gen_contains": ["v.reserve("],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["402"],
+    "alloc_balance": true
+  }
+}

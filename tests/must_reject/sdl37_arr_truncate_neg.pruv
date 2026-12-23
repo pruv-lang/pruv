@@ -1,0 +1,3 @@
+fn bad(inout p: [i64], n: i64) -> () {
+  arr_truncate(inout p, n);
+}

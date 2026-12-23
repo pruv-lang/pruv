@@ -1,0 +1,39 @@
+// spec: R-6g9-23 accept
+fn direct(v: Vec<String>, i: i64) -> ref str from(v)
+  requires 0 <= i && i < len(v)
+{
+  return vec_get::<String>(v, i);
+}
+fn binding(v: Vec<String>) -> ref str from(v)
+  requires len(v) > 0
+{
+  let e: ref str = vec_get::<String>(v, 0);
+  return e;
+}
+fn slice_direct(v: Vec<String>) -> ref str from(v)
+  requires len(v) > 0
+{
+  return subview(vec_get::<String>(v, 0), 0, 0);
+}
+fn slice_binding(v: Vec<String>) -> ref str from(v)
+  requires len(v) > 0
+{
+  let e: ref str = vec_get::<String>(v, 0);
+  return subview(e, 0, 0);
+}
+fn checksum() -> i64 ! alloc {
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("ab"));
+  let a: ref str = direct(v, 0);
+  let b: ref str = binding(v);
+  let c: ref str = slice_direct(v);
+  let d: ref str = slice_binding(v);
+  if string_eq(a, "ab") && string_eq(a, b) && len(c) == 0 && len(d) == 0 {
+    v = vec_push::<String>(move v, string_from("cd"));
+    return len(v);
+  }
+  return 0;
+}
+fn main() -> () ! alloc, io {
+  print(checksum());
+}

@@ -1,0 +1,5 @@
+fn count(x: i64) -> i64
+  ensures result == trailing_zeros(x)
+{
+  return 0;
+}

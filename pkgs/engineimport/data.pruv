@@ -1,0 +1,191 @@
+pub struct Item { text: String, status: String }
+pub struct Plan { items: Vec<Item>, at: String, more: i64 }
+pub struct Record { turns: Vec<crate::turns::Draft>, omitted: bool, title: String, model: String, plan: Plan, error: String }
+pub fn empty_plan() -> Plan ! alloc ensures result.more == 0 {
+  return Plan { items: vec_new::<Item>(), at: string_new(), more: 0 };
+}
+pub fn fail(code: str) -> Record ! alloc {
+  return Record { turns: vec_new::<crate::turns::Draft>(), omitted: false, title: string_new(), model: string_new(), plan: empty_plan(), error: string_from(code) };
+}
+pub fn finish(take c: crate::turns::Collector, omitted: bool, take title: String, take model: String, take plan: Plan) -> Record ! alloc
+  requires crate::turns::ok(c)
+{
+  let done: crate::turns::Finished = crate::turns::finish(move c);
+  let turns: Vec<crate::turns::Draft> = move done.turns;
+  return Record { turns: move turns, omitted: omitted || done.trimmed, title: move title, model: move model, plan: move plan, error: string_new() };
+}
+pub fn field(d: crate::json::JsonDocument, id: i64, key: str) -> i64
+  requires crate::json::doc_members(d)
+  ensures result >= 0 ==> (result < len(d.tape)/6 && d.tape[6*result+4] == id)
+{ return crate::access::field(d,id,key); }
+pub fn kind(d: crate::json::JsonDocument, id: i64) -> i64 { return crate::access::kind(d,id); }
+pub fn first(d: crate::json::JsonDocument, id: i64) -> i64
+  requires crate::json::doc_members(d)
+  ensures result >= 0 ==> (result < len(d.tape)/6 && 0 <= id && id < len(d.tape)/6 && d.tape[6*result+4] == id)
+  ensures result >= 0 ==> (result > 0 && 0 <= id && id < len(d.tape)/6 && result == id+1 && result < d.tape[6*id+3])
+  ensures result == -1 || (0 <= result && result < len(d.tape)/6)
+{
+  reveal crate::json::doc_members;
+  if id >= 0 && id < len(d.tape)/6 && kind(d,id) == 5 && d.tape[6*id+3] > id+1 { return id+1; }
+  return -1;
+}
+pub fn next(d: crate::json::JsonDocument, id: i64) -> i64
+  requires crate::json::doc_members(d)
+  ensures result >= 0 && id > 0 ==> (result < len(d.tape)/6 && id < len(d.tape)/6 && d.tape[6*result+4] == d.tape[6*id+4])
+  ensures result >= 0 ==> (0 <= id && id < len(d.tape)/6 && result == d.tape[6*id+3])
+  ensures result == -1 || (0 <= id && id < result && result < len(d.tape)/6)
+{
+  reveal crate::json::doc_members;
+  if id >= 0 && id < len(d.tape)/6 {
+    let p: i64 = d.tape[6*id+4];
+    let n: i64 = d.tape[6*id+3];
+    if p >= 0 && p < len(d.tape)/6 && n < d.tape[6*p+3] { return n; }
+  }
+  return -1;
+}
+pub fn text(d: crate::json::JsonDocument, id: i64) -> String ! alloc
+  ensures len(result) <= 3 * len(d.source)
+  ensures len(result) > 0 ==> (0 <= id && id < len(d.tape)/6 && len(result) <= 3 * (d.tape[6*id+2] - d.tape[6*id+1]))
+{
+  let decoded_text: crate::jstr::Text = crate::access::string_text_owned(d,id);
+  match decoded_text {
+    crate::jstr::Text::Decoded(v) => { return str_into_string(move v); }
+    crate::jstr::Text::InternalInvariant(e) => { return string_new(); }
+  }
+}
+pub fn get(d: crate::json::JsonDocument, id: i64, key: str) -> String ! alloc
+  requires crate::json::doc_members(d)
+  ensures len(result) <= 3 * len(d.source)
+  ensures crate::json::doc_parents(d) && d.tape[4] == -1 && 0 <= id && id < len(d.tape)/6 ==>
+    len(result) <= 3 * (d.tape[6*id+2] - d.tape[6*id+1])
+{ return text(d,field(d,id,key)); }
+pub fn is(d: crate::json::JsonDocument, id: i64, key: str, value: str) -> bool ! alloc
+  requires crate::json::doc_members(d)
+{ return crate::access::string_is(d,field(d,id,key),value) == 1; }
+pub fn flag(d: crate::json::JsonDocument, id: i64, key: str) -> bool
+  requires crate::json::doc_members(d)
+{ return kind(d,field(d,id,key)) == 2; }
+pub fn num(d: crate::json::JsonDocument, id: i64, fallback: i64) -> i64 {
+  let n: crate::access::Number = crate::access::number(d,id);
+  if n.has_integer { return n.integer; }
+  return fallback;
+}
+fn number_time(s: str) -> String ! alloc
+  ensures len(result) == 0 || len(result) == 24
+{
+  match str_parse_f64(s) {
+    Some(v) => {
+      let mut ms: f64 = v;
+      if v < 100000000000.0 { ms = v * 1000.0; }
+      if ms >= -62167219200000.0 && ms <= 253402300799999.0 { return millis(i64(ms)); }
+    }
+    None => {}
+  }
+  return string_new();
+}
+fn decimal(s: str) -> bool {
+  let mut dot: bool = false;
+  for i in 0..len(s) {
+    if s[i] == 46 && i > 0 && i+1 < len(s) && !dot { dot = true; }
+    else if s[i]<48 || s[i]>57 { return false; }
+  }
+  return len(s)>0;
+}
+pub fn time_string(s: str) -> String ! alloc
+  ensures len(result) == 0 || len(result) == 24
+{
+  let t: ref str = crate::text::trim(s);
+  if decimal(t) { return number_time(t); }
+  if len(s)==20 && s[19]==90 {
+    let mut candidate: String = string_from(subview(s,0,19));
+    candidate = string_push_str(move candidate,".000Z");
+    if crate::time::canonical_iso(candidate) { return move candidate; }
+  }
+  if crate::time::canonical_iso(s) { return string_from(s); }
+  return string_new();
+}
+pub fn iso(d: crate::json::JsonDocument, id: i64) -> String ! alloc
+  requires crate::json::doc_strings(d)
+  ensures len(result) == 0 || len(result) == 24
+{
+  if kind(d,id)==3 {
+    let sp: crate::access::Span = crate::access::raw_span(d,id);
+    if sp.status == 0 {
+      let b: ref [u8] = subview(d.source,sp.start,sp.end);
+      if utf8_valid(b) {
+        let t: ref str = subview(d.source,sp.start,sp.end);
+        return number_time(t);
+      }
+    }
+  }
+  if kind(d,id)==4 {
+    let raw: String = text(d,id);
+    return time_string(raw);
+  }
+  return string_new();
+}
+fn decoded(b: [u8]) -> String ! alloc
+  ensures len(result) == 0 || len(result) == len(b)
+{
+  if !utf8_valid(b) { return string_new(); }
+  let value: ref str = subview(b,0,len(b));
+  return string_from(value);
+}
+pub fn millis(ms: i64) -> String ! alloc
+  ensures len(result) == 0 || len(result) == 24
+{
+  if ms < -62167219200000 || ms > 253402300799999 { return string_new(); }
+  let b: [u8;24] = crate::time::format_iso(ms);
+  return decoded(b);
+}
+pub fn owned(s: str) -> String ! alloc ensures len(result) == len(s) { return string_from(s); }
+pub fn stamp(s: str) -> Option<String> ! alloc
+  ensures is_some(result) ==> len(s) > 0 && len(some_val(result)) == len(s)
+{
+  if len(s) == 0 { return None::<String>; }
+  return Some::<String>(string_from(s));
+}
+pub fn line(s: str) -> String ! alloc requires len(s) <= 1099511627772 { return crate::claudehead::one_line(s,120); }
+pub fn units(s: str) -> i64 {
+  let mut n: i64 = 0;
+  for i in 0..len(s)
+    invariant 0 <= n && n <= 2*i
+  {
+    if s[i] < 128 || s[i] >= 192 { n = n + 1; }
+    if s[i] >= 240 { n = n + 1; }
+  }
+  return n;
+}
+pub fn short(s: str, n: i64) -> String ! alloc {
+  let mut left: i64 = n;
+  for i in 0..len(s) {
+    if s[i] < 128 || s[i] >= 192 {
+      if left < 1 || (s[i] >= 240 && left < 2) { return string_from(subview(s,0,i)); }
+      left = left - 1;
+      if s[i] >= 240 { left = left - 1; }
+    }
+  }
+  return string_from(s);
+}
+fn folder(s: str) -> ref str from(s) {
+  let mut end: i64 = len(s);
+  while end > 0 && s[end-1] == 47
+    invariant 0 <= end && end <= len(s) && is_char_boundary(s,end)
+    decreases end
+  { end = end - 1; }
+  if end == 0 { return subview(s,0,len(s)); }
+  return subview(s,0,end);
+}
+pub fn same_folder(a: str, b: str) -> bool {
+  let x: ref str = folder(a);
+  let y: ref str = folder(b);
+  return str_cmp(x,y) == 0;
+}
+pub fn valid(s: str) -> bool { return crate::tailtext::valid_thread(s); }
+pub fn join(inout out: String, s: str) -> () ! alloc
+  requires len(out) + len(s) + 2 <= 1099511627776
+  ensures len(out) <= len(old(out)) + len(s) + 2
+{
+  if len(out) > 0 { out = string_push_str(move out,"\n\n"); }
+  out = string_push_str(move out,s);
+}

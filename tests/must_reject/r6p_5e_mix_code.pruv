@@ -1,0 +1,4 @@
+fn f(i: usize) -> usize {
+  let k: i64 = 0;
+  return i + k;
+}

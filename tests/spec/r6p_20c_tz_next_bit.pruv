@@ -1,0 +1,7 @@
+// spec: R-6p-20c reject
+fn low(x: i64) -> i64
+  requires x > 0 && x < 4611686018427387904
+  ensures band(x, wrapping_shl(1, result + 1)) != 0
+{
+  return trailing_zeros(x);
+}

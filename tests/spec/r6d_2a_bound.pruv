@@ -1,0 +1,13 @@
+// spec: R-6d-2a reject
+trusted rust fn plain(s: str, t: str) -> bool ensures true = "::std::cmp::PartialEq::eq";
+trusted rust fn probe(a: i64, b: i64) -> i64
+  requires a >= 0
+  ensures result >= 0
+  = "::std::cmp::max";
+
+fn first() -> i64 ! alloc {
+  let value: i64 = probe(5, 2);
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, value);
+  return vec_get::<i64>(v, 0);
+}

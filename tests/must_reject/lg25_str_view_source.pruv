@@ -1,0 +1,9 @@
+// The source of a str view is a place; a non-place source is type/view_context,
+// not a type_mismatch at the literal
+fn width(t: str) -> i64 {
+  return len(t);
+}
+
+pub fn run() -> i64 {
+  return width(subview(7, 0, 0));
+}

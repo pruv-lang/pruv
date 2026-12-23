@@ -1,0 +1,74 @@
+pub struct Column { width: i64, hidden: bool }
+pub struct Peer { name: String, n: i64 }
+pub enum State { A, B }
+pub struct Row { state: State }
+pub fn width(xs: [Column]) -> i64 {
+  if len(xs) == 0 { return -1; }
+  if xs[0].hidden { return 0; }
+  return xs[0].width;
+}
+pub fn peers(xs: [Peer]) -> i64 { return len(xs); }
+pub fn first(states: [State]) -> bool { return states[0] == State::A; }
+pub fn marked(rows: [Row]) -> bool {
+  if len(rows) == 0 { return false; }
+  return rows[0].state == State::B;
+}
+pub fn number(xs: [Peer]) -> i64 requires len(xs) > 0 ensures result == xs[0].n { return xs[0].n; }
+pub fn borrowed_number(xs: [Peer]) -> i64 requires len(xs) > 0 {
+  let p: ref Peer = xs[0];
+  return p.n;
+}
+pub fn empty_name_view(xs: [Peer]) -> i64 requires len(xs) > 0 {
+  let s: ref str = subview(xs[0].name, 0, 0);
+  return len(s);
+}
+pub fn copied_len(xs: [Peer]) -> i64 ! alloc requires len(xs) > 0 {
+  let s: String = string_from(xs[0].name);
+  return len(s);
+}
+
+pub struct Event { name: String, n: i64, note: Option<String>, used: Option<f64> }
+fn event_number(xs: [Event]) -> i64 requires len(xs) > 0 ensures result == xs[0].n {
+  let row: ref Event = xs[0];
+  return row.n;
+}
+pub fn second_event(v: Vec<Event>) -> i64 requires len(v) > 1 ensures result == v[1].n {
+  return event_number(subview(v, 1, len(v)));
+}
+pub fn event_count(xs: [Event]) -> i64 ensures result == len(xs) { return len(xs); }
+pub fn empty_tail(xs: [Event]) -> i64 ensures result == 0 {
+  return event_count(subview(xs, len(xs), len(xs)));
+}
+fn first_len(xs: [String]) -> i64 requires len(xs) > 0 ensures result == len(xs[0]) {
+  return len(xs[0]);
+}
+pub fn second_len(v: [String]) -> i64 requires len(v) > 1 ensures result == len(v[1]) {
+  return first_len(subview(v, 1, len(v)));
+}
+pub fn first_text(v: Vec<String>) -> i64 requires len(v) > 0 {
+  return first_len(v);
+}
+pub fn mixed(take p: Peer, words: [String]) -> i64 requires len(words) > 0 {
+  return first_len(words);
+}
+pub struct Session { turns: Vec<String> }
+pub fn turn_count(entries: [Session]) -> i64 requires len(entries) > 0 {
+  let e: ref Session = entries[0];
+  return len(e.turns);
+}
+pub fn matches_first(xs: [String]) -> bool requires len(xs) > 0 {
+  let prefix: ref str = subview(xs[0], 0, 0);
+  return xs[0] == "a" && len(prefix) == 0;
+}
+
+pub fn known_count(known: [String]) -> usize {
+  return usize(len(known));
+}
+pub struct Run { start: usize, end: usize }
+pub fn run_count(runs: [Run]) -> usize {
+  return usize(len(runs));
+}
+pub struct Activity { title: String, suggestions: Vec<String> }
+pub fn count(activity: [Activity]) -> usize {
+  return usize(len(activity));
+}

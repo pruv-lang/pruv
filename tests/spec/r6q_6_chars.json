@@ -1,0 +1,1 @@
+{"gen_regex": ["for c in s\\.chars\\(\\) \\{", "for c in t\\.chars\\(\\) \\{"], "gen_absent": ["pruv_str_char"]}

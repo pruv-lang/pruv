@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant x >= -4", "invariant x <= 99"], "absent": ["x >= -5", "x <= 100"], "note": "srng: strict inequalities (a > -5 gives lower bound -4, a < 100 gives upper bound 99), a negative literal, and _conj_terms unfolding a parenthesized nested && recursively. The kind 12 candidate x >= -4 stays and proves result > -5"}

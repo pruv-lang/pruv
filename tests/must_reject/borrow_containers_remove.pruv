@@ -1,0 +1,3 @@
+fn bad(ids: HashSet<ref str>, key: str) -> bool {
+  return set_remove::<ref str>(inout ids, key);
+}

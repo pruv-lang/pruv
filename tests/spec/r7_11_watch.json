@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--rust-extern","pruv_watch=adapter"],"gen_contains":["js_name = \"watchOpen\"","pub struct PruvWatch","napi_unref_threadsafe_function"]}

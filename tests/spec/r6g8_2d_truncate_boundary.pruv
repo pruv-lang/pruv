@@ -1,0 +1,8 @@
+// spec: R-6g8-2d reject
+fn cut(s: str, end: i64) -> String ! alloc
+  requires 0 <= end && end <= len(s)
+{
+  let mut u: String = string_from(s);
+  u = string_truncate(move u, end);
+  return move u;
+}

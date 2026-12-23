@@ -1,0 +1,1 @@
+{"flags": ["--no-verify"], "gen_regex": ["\\.as_ref\\(\\)\\.map\\(\\|pruv_sv\\| pruv_sv\\.as_str\\(\\)\\)", "\\.as_ref\\(\\)\\.ok\\(\\)\\.map\\(\\|pruv_sv\\| pruv_sv\\.as_str\\(\\)\\)"]}

@@ -1,0 +1,6 @@
+{
+  "backend": "llvm",
+  "gen_regex": ["define internal void @pruv_vdrop__u8\\(ptr %v\\) alwaysinline \\{", "pushascii\\.[0-9]+:"],
+  "run": {"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0,
+          "stdout_lines": ["8000236879", "0", "1000000120", "556000321144"], "alloc_balance": true}
+}

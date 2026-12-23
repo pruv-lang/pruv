@@ -1,0 +1,4 @@
+{
+  "gen_contains": [".fill("],
+  "run": {"backends": ["rust", "llvm"], "exit": 0, "ll_contains": ["call void @llvm.memset"]}
+}

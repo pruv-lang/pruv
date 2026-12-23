@@ -1,0 +1,7 @@
+// spec: R-6d-11 reject
+// Expected diagnostic: effect/missing_effect. Reading the clock is a system read.
+trusted rust fn now_ns() -> i64 ! fs ensures true = "::pruv_host::now_ns";
+
+pub fn stamp() -> i64 {
+  return now_ns();
+}

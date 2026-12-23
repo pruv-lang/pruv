@@ -1,0 +1,3 @@
+pub fn idx(n: i64) -> Option<Option<Vec<usize>>> ! alloc {
+  return None;
+}

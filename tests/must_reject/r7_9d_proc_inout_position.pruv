@@ -1,0 +1,6 @@
+// A second mutable state fails host signature validation before Node glue.
+pub struct Tally { count: i64 }
+pub fn misplaced(inout first: Tally, inout second: Tally) -> i64 ! proc {
+  second.count = first.count;
+  return second.count;
+}

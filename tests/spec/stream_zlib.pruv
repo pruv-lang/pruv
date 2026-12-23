@@ -1,0 +1,54 @@
+// spec: R-6d-10 accept
+trusted rust type ZInflate = "::pruv_host::ZInflate";
+trusted rust fn zlib_inflate_begin(max_out: i64, inout err: i64) -> Option<ZInflate>
+  ensures true = "::pruv_host::zlib_inflate_begin";
+trusted rust fn zlib_inflate(inout z: ZInflate, input: [u8], inout out: [u8], inout consumed: i64, inout produced: i64) -> i64
+  ensures 0 <= consumed && consumed <= len(input) && 0 <= produced && produced <= len(out)
+    && -5 <= result && result <= 1
+  = "::pruv_host::zlib_inflate";
+trusted rust fn zlib_inflate_end(take z: ZInflate) -> () ensures true = "::pruv_host::zlib_inflate_end";
+trusted rust fn crc32_update(crc: i64, bytes: [u8]) -> i64
+  ensures 0 <= result && result <= 4294967295 = "::pruv_host::crc32_update";
+
+trusted rust type Sha1 = "::pruv_crypto::Sha1";
+trusted rust fn sha1_begin() -> Sha1 ensures true = "::pruv_crypto::sha1_begin";
+trusted rust fn sha1_update(inout h: Sha1, chunk: [u8]) -> () ensures true = "::pruv_crypto::sha1_update";
+trusted rust fn sha1_finish(take h: Sha1) -> [u8] ! alloc
+  ensures len(result) == 20 = "::pruv_crypto::sha1_finish";
+
+// Inflate a whole loose object through a fixed buffer and hash what comes out.
+// None for corrupt input, more than max_out bytes, a truncated stream or bytes after it.
+pub fn inflate_digest(data: [u8], max_out: i64) -> Option<[u8]> ! alloc
+  requires 0 <= max_out
+{
+  let mut err: i64 = 0;
+  let Some(z) = zlib_inflate_begin(max_out, inout err) else { return None; };
+  let mut buf: [u8] = alloc(65536, 0);
+  let mut h: Sha1 = sha1_begin();
+  let mut pos: i64 = 0;
+  let mut code: i64 = 0;
+  let mut idle: i64 = 0;
+  while idle < 2
+    invariant 0 <= pos && pos <= len(data) && len(buf) == 65536 && 0 <= idle
+    decreases (len(data) - pos) * 3 + 2 - idle {
+    let rest: ref [u8] = subview(data, pos, len(data));
+    let mut used: i64 = 0;
+    let mut made: i64 = 0;
+    code = zlib_inflate(inout z, rest, inout buf, inout used, inout made);
+    pos = pos + used;
+    let chunk: ref [u8] = subview(buf, 0, made);
+    sha1_update(inout h, chunk);
+    if code != 0 { break; }
+    if used == 0 { idle = idle + 1; } else { idle = 0; }
+  }
+  zlib_inflate_end(move z);
+  let d: [u8] = sha1_finish(move h);
+  if code != 1 || pos != len(data) { return None; }
+  return Some(move d);
+}
+
+pub fn crc_of(a: [u8], b: [u8]) -> i64
+  ensures 0 <= result && result <= 4294967295
+{
+  return crc32_update(crc32_update(0, a), b);
+}

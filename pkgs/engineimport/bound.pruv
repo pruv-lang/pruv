@@ -1,0 +1,102 @@
+// The thread set and first session for each key share one insertion order.
+pub struct Binding { key: String, session: String }
+struct Index { seen: HashSet<String>, entries: Vec<Binding> }
+fn add(inout out: Index, engine: str, thread: str, session: str) -> () ! alloc
+  requires len(engine) + 4 + len(thread) <= 1099511627776
+  requires len(out.seen) < 1099511627776 && len(out.entries) < 1099511627776
+  ensures len(out.seen) <= len(old(out).seen) + 1 && len(out.entries) <= len(old(out).entries) + 1
+{
+  let mut key: String = string_with_capacity(len(engine)+1+len(thread));
+  key = string_push_str(move key,engine);
+  key = string_push_char(move key,58);
+  key = string_push_str(move key,thread);
+  let added: bool = set_insert::<String>(inout out.seen,key);
+  if added {
+    out.entries = vec_push::<Binding>(move out.entries,Binding { key: move key, session: string_from(session) });
+  }
+}
+fn threads(d: crate::json::JsonDocument, s: i64, id: str, inout out: Index) -> () ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_parents(d)
+  requires d.tape[4] == -1
+  requires 0 <= s && s < len(d.tape)/6
+  requires len(out.seen) <= 4*s && len(out.entries) <= 4*s
+  ensures len(out.seen) <= 4*d.tape[6*s+3] && len(out.entries) <= 4*d.tape[6*s+3]
+{
+  let origin: i64 = crate::data::field(d,s,"externalThread");
+  if origin >= 0 && crate::data::kind(d,origin) == 6 {
+    let engine: String = crate::data::get(d,origin,"engine");
+    let thread: String = crate::data::get(d,origin,"thread");
+    add(inout out,engine,thread,id);
+    let forks: i64 = crate::data::field(d,origin,"forks");
+    let mut f: i64 = crate::data::first(d,forks);
+    while f >= 0
+      invariant -1 <= f && f < len(d.tape)/6
+      invariant f >= 0 ==> (s < f && f < d.tape[6*s+3] && d.tape[6*f+4] == forks)
+      invariant f >= 0 ==> (len(out.seen) <= 3*s+f && len(out.entries) <= 3*s+f)
+      invariant len(out.seen) <= 3*s+d.tape[6*s+3] && len(out.entries) <= 3*s+d.tape[6*s+3]
+      decreases if f < 0 { 0 } else { len(d.tape) - f }
+    {
+      let fork: String = crate::data::text(d,f);
+      add(inout out,engine,fork,id);
+      f = crate::data::next(d,f);
+    }
+  }
+  let cli: String = crate::data::get(d,crate::data::field(d,s,"terminal"),"cliSession");
+  if len(cli) > 0 {
+    let e: i64 = crate::data::field(d,s,"engine");
+    if crate::data::kind(d,e) == 4 {
+      let name: String = crate::data::text(d,e);
+      add(inout out,name,cli,id);
+    } else { add(inout out,"codex",cli,id); }
+  }
+  let slots: i64 = crate::data::field(d,s,"engineThreads");
+  let end: i64 = crate::access::members_end(d,slots);
+  if end < 0 { return; }
+  let mut k: i64 = slots+1;
+  while k < end
+    invariant 0 <= slots && slots < k && k <= end && end <= len(d.tape)/6
+    invariant end == d.tape[6*slots+3] && d.tape[6*slots] == 6 && crate::access::member_at(d,slots,k,end)
+    invariant s < k && end <= d.tape[6*s+3]
+    invariant len(out.seen) <= 2*s+d.tape[6*s+3]+k && len(out.entries) <= 2*s+d.tape[6*s+3]+k
+    decreases end-k
+  {
+    let after: i64 = crate::access::member_next(d,slots,k,end);
+    let t: String = crate::data::get(d,k+1,"threadId");
+    if len(t) > 0 {
+      let key: crate::jstr::Text = crate::jstr::string_text_owned(d.source,d.tape[6*k+1],d.tape[6*k+2]);
+      match key {
+        crate::jstr::Text::Decoded(slot) => {
+          let mut p: i64 = 0;
+          while p < len(slot) && slot[p] != 58
+            invariant 0 <= p && p <= len(slot)
+            decreases len(slot)-p
+          { p = p+1; }
+          add(inout out,subview(slot,0,p),t,id);
+        }
+        crate::jstr::Text::InternalInvariant(e) => {}
+      }
+    }
+    k = after;
+  }
+}
+pub fn index(input: [u8], temporary_prefix: str) -> Vec<Binding> ! alloc {
+  let mut out: Index = Index { seen: set_new::<String>(), entries: vec_new::<Binding>() };
+  match crate::parse::parse_json(input) {
+    crate::json::JsonParse::Parsed(d) => {
+      let mut s: i64 = crate::data::first(d,0);
+      while s >= 0
+        invariant -1 <= s && s < len(d.tape)/6
+        invariant s >= 0 ==> (len(out.seen) <= 4*s && len(out.entries) <= 4*s)
+        decreases if s < 0 { 0 } else { len(d.tape) - s }
+      {
+        let id: String = crate::data::get(d,s,"id");
+        if !crate::data::flag(d,s,"temporary") && !id.starts_with(temporary_prefix) {
+          threads(d,s,id,inout out);
+        }
+        s = crate::data::next(d,s);
+      }
+    }
+    crate::json::JsonParse::Failed(e) => {}
+  }
+  return move out.entries;
+}

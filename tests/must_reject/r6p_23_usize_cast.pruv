@@ -1,0 +1,2 @@
+fn bad(x: i64) -> Vec<usize> ! alloc { let mut v: Vec<usize> = vec_new::<usize>(); v = vec_push::<usize>(move v, usize(x)); return move v; }
+pub fn main() -> () ! io { print(0); }

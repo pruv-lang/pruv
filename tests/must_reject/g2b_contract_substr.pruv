@@ -1,0 +1,6 @@
+// effect_in_contract: calls substr(s, 0, 0) inside requires (substr is not allowed in contracts)
+fn f(s: str) -> i64
+  requires len(substr(s, 0, 0)) == 0
+{
+  return 0;
+}

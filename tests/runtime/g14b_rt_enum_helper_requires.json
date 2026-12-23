@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "exit": 101, "stdout_lines": ["12"], "stderr_contains": "requires violated"}

@@ -1,0 +1,2 @@
+pub struct Row { id: i64 }
+pub fn steal(rows: [Row]) -> Vec<Row> { return move rows; }

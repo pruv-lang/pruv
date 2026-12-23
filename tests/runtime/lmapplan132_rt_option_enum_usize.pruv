@@ -1,0 +1,21 @@
+// R-6e-33a: an Option<E> of a value enum with usize / u64 payloads crosses host entries as a read
+// param and a result on both back ends (Option tag word around the enum words, full 64-bit payloads)
+pub enum RunStatus { Running, Completed, Failed }
+pub enum Mark { LastStep, Reset(j: usize), Job(j: usize) }
+pub enum Span { Range(from: u64, to: u64), Empty }
+pub fn running_mark(last: Option<RunStatus>, n: usize) -> Option<Mark> {
+  match last { Some(s) => { match s { RunStatus::Running => { return Some(Mark::LastStep); } _ => {} } } None => {} }
+  if n == 0 { return None; }
+  if n > 100 { return Some(Mark::Job(n)); }
+  return Some(Mark::Reset(n));
+}
+pub fn mark_index(s: Option<Mark>) -> usize {
+  match s {
+    Some(x) => { match x { Mark::LastStep => { return 1; } Mark::Reset(j) => { return j; } Mark::Job(j) => { return j; } } }
+    None => { return 0; }
+  }
+}
+pub fn span(a: u64, b: u64) -> Option<Span> { if a == 0 { return None; } if a > b { return Some(Span::Empty); } return Some(Span::Range(a, b)); }
+pub fn span_to(s: Option<Span>) -> u64 {
+  match s { Some(x) => { match x { Span::Range(f, t) => { return t; } Span::Empty => { return 1; } } } None => { return 0; } }
+}

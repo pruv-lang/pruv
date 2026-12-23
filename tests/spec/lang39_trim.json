@@ -1,0 +1,8 @@
+{
+  "gen_contains": [".trim_matches("],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "stdout_lines": ["ok"]
+  }
+}

@@ -1,0 +1,7 @@
+// spec: R-6e-29 reject
+fn bad(inout v: Vec<Option<String>>) -> () ! alloc {
+  match vec_get::<Option<String>>(v, 0) {
+    Some(s) => { replace(inout v[0], None::<String>); let size: i64 = len(s); }
+    None => {}
+  }
+}

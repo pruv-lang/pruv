@@ -1,0 +1,2 @@
+pub sealed struct S { n: i64 }
+pub fn bad(item: (S, i64)) -> i64 { return 0; }

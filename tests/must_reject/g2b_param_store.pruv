@@ -1,0 +1,5 @@
+// immutable_string: writes s[0] = 1 to a byte of a str parameter
+fn f(s: str) -> i64 {
+  s[0] = 1;
+  return len(s);
+}

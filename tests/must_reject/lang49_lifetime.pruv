@@ -1,0 +1,4 @@
+pub struct Row { name: String }
+pub fn escape(rows: [Row]) -> ref str from(rows)
+  requires len(rows) > 0
+{ return rows[0].name; }

@@ -1,0 +1,270 @@
+// Classic PDF cross-reference tables, one-level page trees, unfiltered text streams.
+// Do not guess at glyph mappings, drawing order, incremental updates or image layers.
+// A document outside this grammar is decoded by the full PDF codec.
+struct Cursor { pos:i64, ok:bool }
+
+fn space(inout c:Cursor,s:str) -> () {
+  let mut p:i64=c.pos;
+  if p<0 || p>len(s) { c.ok=false; return; }
+  while p<len(s)
+    invariant 0<=p && p<=len(s)
+    decreases len(s)-p
+  {
+    if s[p]!=32 && s[p]!=10 && s[p]!=13 && s[p]!=9 { break; }
+    p=p+1;
+  }
+  c.pos=p;
+}
+
+fn token(inout c:Cursor,s:str,lit:str) -> () {
+  if !c.ok { return; }
+  space(inout c,s);
+  let p:i64=c.pos;
+  if p<0 || p>len(s) || p+len(lit)>len(s) || !is_char_boundary(s,p) || !is_char_boundary(s,p+len(lit)) ||
+    !string_eq(subview(s,p,p+len(lit)),lit) { c.ok=false; return; }
+  c.pos=p+len(lit);
+}
+
+fn number(inout c:Cursor,s:str) -> i64
+  ensures 0<=result && result<=999999999
+{
+  if !c.ok { return 0; }
+  space(inout c,s);
+  let start:i64=c.pos;
+  if start<0 || start>=len(s) { c.ok=false; return 0; }
+  let mut n:i64=0;
+  let mut p:i64=start;
+  while p<len(s)
+    invariant start<=p && p<=len(s) && 0<=n && n<=999999999
+    decreases len(s)-p
+  {
+    let b:i64=s[p];
+    if b<48 || b>57 { break; }
+    if n>99999999 || p-start>=10 { c.ok=false; return 0; }
+    n=n*10+b-48;
+    p=p+1;
+  }
+  if p==start { c.ok=false; }
+  c.pos=p;
+  return n;
+}
+
+fn expect(inout c:Cursor,s:str,want:i64) -> () {
+  if number(inout c,s)!=want { c.ok=false; }
+}
+
+fn object(inout c:Cursor,s:str,id:i64,inout offsets:Vec<i64>) -> () ! alloc {
+  space(inout c,s);
+  if len(offsets)>=1099511627776 { c.ok=false; return; }
+  offsets=vec_push::<i64>(move offsets,c.pos);
+  expect(inout c,s,id);
+  token(inout c,s,"0 obj");
+  token(inout c,s,"<<");
+}
+
+fn page(inout c:Cursor,s:str,id:i64,inout offsets:Vec<i64>) -> Option<String> ! alloc
+  requires 0<=id && id<=10000000 && len(s)<=104857600
+{
+  object(inout c,s,id,inout offsets);
+  token(inout c,s,"/Type /Page");
+  token(inout c,s,"/Parent 2 0 R");
+  token(inout c,s,"/MediaBox");
+  token(inout c,s,"[");
+  expect(inout c,s,0);
+  expect(inout c,s,0);
+  let width:i64=number(inout c,s);
+  let height:i64=number(inout c,s);
+  token(inout c,s,"]");
+  token(inout c,s,"/Resources");
+  token(inout c,s,"<<");
+  token(inout c,s,"/Font");
+  token(inout c,s,"<<");
+  token(inout c,s,"/F");
+  let font:i64=number(inout c,s);
+  token(inout c,s,"3 0 R");
+  token(inout c,s,">>");
+  token(inout c,s,">>");
+  token(inout c,s,"/Contents");
+  expect(inout c,s,id+1);
+  token(inout c,s,"0 R");
+  token(inout c,s,">>");
+  token(inout c,s,"endobj");
+  object(inout c,s,id+1,inout offsets);
+  token(inout c,s,"/Length");
+  let size:i64=number(inout c,s);
+  token(inout c,s,">>");
+  token(inout c,s,"stream");
+  let at:i64=c.pos;
+  if !c.ok || at<0 || at>=len(s) || s[at]!=10 { return None; }
+  let end:i64=at+1+size;
+  if end>len(s) { return None; }
+  token(inout c,s,"BT");
+  token(inout c,s,"/F");
+  expect(inout c,s,font);
+  let points:i64=number(inout c,s);
+  token(inout c,s,"Tf");
+  let x:i64=number(inout c,s);
+  let mut y:i64=number(inout c,s);
+  token(inout c,s,"Td");
+  let leading:i64=number(inout c,s);
+  token(inout c,s,"TL");
+  if !c.ok || points<1 || leading<points || x>=width || y>height || y<points { return None; }
+  let mut text:String=string_new();
+  let mut p:i64=c.pos;
+  if p<0 || p>=end { return None; }
+  while p<end
+    invariant 0<=p && p<=end && 0<=y && y<=999999999 && len(text)<=p
+    decreases end-p
+  {
+    if crate::stopped() { return None; }
+    space(inout c,s);
+    let open:i64=c.pos;
+    if open<p || open>=end { return None; }
+    if s[open]!=40 { break; }
+    if y<points { return None; }
+    let first:i64=open+1;
+    let mut last:i64=first;
+    while last<end
+      invariant first<=last && last<=end
+      decreases end-last
+    {
+      let ch:i64=s[last];
+      if ch==41 { break; }
+      if ch<32 || ch>126 || ch==40 || ch==92 || last-first>4096 { return None; }
+      if ch==32 && (last==first || s[last-1]==32) { return None; }
+      last=last+1;
+    }
+    if last<=first || last>=end || s[last-1]==32 || !is_char_boundary(s,first) || !is_char_boundary(s,last) { return None; }
+    if len(text)>0 { text=string_push_char(move text,10); }
+    text=string_push_str(move text,subview(s,first,last));
+    c.pos=last+1;
+    token(inout c,s,"Tj");
+    token(inout c,s,"T*");
+    if !c.ok || c.pos<=p || c.pos<last || c.pos>end { return None; }
+    p=c.pos;
+    if y>=leading { y=y-leading; } else { y=0; }
+  }
+  token(inout c,s,"ET");
+  if !c.ok || c.pos!=end || len(text)==0 { return None; }
+  token(inout c,s,"endstream");
+  token(inout c,s,"endobj");
+  return Some::<String>(move text);
+}
+
+pub fn parse(s:str,limit:i64) -> Option<Vec<crate::Page>> ! alloc
+  requires len(s)<=104857600
+{
+  if len(s)<9 || !s.starts_with("%PDF-1.") || s[7]<48 || s[7]>55 || s[8]!=10 { return None; }
+  let mut c:Cursor=Cursor {pos:9,ok:true};
+  let mut offsets:Vec<i64> = vec_new::<i64>();
+  object(inout c,s,1,inout offsets);
+  token(inout c,s,"/Type /Catalog");
+  token(inout c,s,"/Pages 2 0 R");
+  token(inout c,s,">>");
+  token(inout c,s,"endobj");
+  object(inout c,s,2,inout offsets);
+  token(inout c,s,"/Type /Pages");
+  token(inout c,s,"/Count");
+  let count:i64=number(inout c,s);
+  if count<1 || count>limit || count>1000000 { return None; }
+  token(inout c,s,"/Kids");
+  token(inout c,s,"[");
+  for i in 0..count {
+    expect(inout c,s,4+2*i);
+    token(inout c,s,"0 R");
+    if !c.ok || crate::stopped() { return None; }
+  }
+  token(inout c,s,"]");
+  token(inout c,s,">>");
+  token(inout c,s,"endobj");
+  object(inout c,s,3,inout offsets);
+  token(inout c,s,"/Type /Font");
+  token(inout c,s,"/Subtype /Type1");
+  token(inout c,s,"/BaseFont /Helvetica");
+  token(inout c,s,">>");
+  token(inout c,s,"endobj");
+  if !c.ok { return None; }
+  let mut pages:Vec<crate::Page> = vec_new::<crate::Page>();
+  for i in 0..count invariant len(pages)==i {
+    match page(inout c,s,4+2*i,inout offsets) {
+      Some(t) => { pages=vec_push::<crate::Page>(move pages,crate::Page {n:usize(i+1),text:move t,ocr:None}); }
+      None => { return None; }
+    }
+  }
+  space(inout c,s);
+  let xref:i64=c.pos;
+  token(inout c,s,"xref");
+  expect(inout c,s,0);
+  expect(inout c,s,4+count*2);
+  token(inout c,s,"0000000000 65535 f");
+  for offset in offsets.iter() {
+    expect(inout c,s,offset);
+    token(inout c,s,"00000 n");
+    if !c.ok || crate::stopped() { return None; }
+  }
+  token(inout c,s,"trailer");
+  token(inout c,s,"<<");
+  token(inout c,s,"/Size");
+  expect(inout c,s,4+count*2);
+  token(inout c,s,"/Root 1 0 R");
+  token(inout c,s,">>");
+  token(inout c,s,"startxref");
+  expect(inout c,s,xref);
+  token(inout c,s,"%%EOF");
+  space(inout c,s);
+  if !c.ok || c.pos!=len(s) { return None; }
+  return Some::<Vec<crate::Page>>(move pages);
+}
+
+pub fn scanned(s:str,minimum:i64) -> bool {
+  let mut count:i64=0;
+  for (i,c) in s.char_indices()
+    invariant 0<=count && count<=index(c)
+  {
+    if !crate::chunker::space(c) {
+      count=count+i64(c.len_utf16());
+      if count>=minimum { return false; }
+    }
+  }
+  return count<minimum;
+}
+
+pub struct Plan { pick:Vec<i64>, tiny:i64, excess:i64, lost:i64, note:i64, skipped:bool, unreadable:bool, run:bool }
+pub fn plan(scan:bool,count:i64,pixels:Vec<f64>,used:i64,limit:i64,minimum:i64,cap:i64) -> Plan ! alloc {
+  let mut p:Plan=Plan { pick:vec_new::<i64>(),tiny:0,excess:0,lost:0,note:0,skipped:false,unreadable:false,run:false };
+  if count<1 { return move p; }
+  if !scan { p.note=count; return move p; }
+  if used>=limit { p.skipped=true; return move p; }
+  if len(pixels)==0 { p.unreadable=true; return move p; }
+  p.run=true;
+  if count>len(pixels) { p.lost=count-len(pixels); }
+  for i in 0..len(pixels)
+    invariant 0<=p.tiny && p.tiny<=i && 0<=p.excess && p.excess<=i && len(p.pick)<=i
+  {
+    if vec_get::<f64>(pixels,i)<f64(minimum) { p.tiny=p.tiny+1; }
+    else if len(p.pick)>=cap { p.excess=p.excess+1; }
+    else { p.pick=vec_push::<i64>(move p.pick,i); }
+  }
+  return move p;
+}
+
+pub struct Reading { text:String, confidence:f64, blurry:bool, blank:bool, failed:bool, used:bool }
+pub fn combine(s:str,text:Vec<String>,scores:Vec<f64>,failed:bool,below:f64) -> Reading ! alloc {
+  let mut body:String=string_from(s);
+  let mut weight:f64=0.0;
+  let mut total:f64=0.0;
+  for i in 0..len(text) {
+    let item:ref str=vec_get::<String>(text,i);
+    if i>=len(scores) || len(item)==0 || len(body)+len(item)>=1099511627776 { continue; }
+    if len(body)>0 { body=string_push_str(move body,"\n"); }
+    body=string_push_str(move body,item);
+    let length:f64=f64(crate::archive::units(item));
+    weight=weight+vec_get::<f64>(scores,i)*length;
+    total=total+length;
+  }
+  let mut score:f64=0.0;
+  if total>0.0 { score=f64_floor(weight/total*10.0+0.5)/10.0; }
+  let blank:bool=!failed && len(body)==0;
+  return Reading { text:move body, confidence:score, blurry:total>0.0 && score<below,
+    blank:blank, failed:failed, used:total>0.0 };
+}

@@ -1,0 +1,7 @@
+trusted rust fn identity(x: i64) -> i64 ensures result == x = "::std::convert::identity";
+fn apply(cb: Fn(i64) -> i64) -> i64 { return cb(1); }
+fn measured() -> i64 {
+  let mut value: i64 = apply(|x: i64| -> i64 { return identity(x); });
+  return value;
+}
+fn check() -> i64 ensures result == measured() { return measured(); }

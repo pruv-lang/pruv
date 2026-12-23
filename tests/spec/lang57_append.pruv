@@ -1,0 +1,75 @@
+// spec: R-6g9-23 R-6e-28 R-6g8-2b accept
+pub struct Miss { item: String, reason: String }
+
+// One render, including both loops. No bound on the builder in source.
+// The unguarded builtins between and after the loops need both inferred
+// bounds to discharge their ordinary length preconditions.
+pub fn render(missing: Vec<Miss>, evidence: Vec<String>) -> String ! alloc
+  requires len(missing) <= 10000 && len(evidence) <= 10000
+  ensures len(result) <= 4 + len(missing) * 200031 + len(evidence) * 100003
+{
+  let mut out: String = string_from("M");
+  for i in 0..len(missing) {
+    if len(vec_get::<Miss>(missing, i).item) > 100000 || len(vec_get::<Miss>(missing, i).reason) > 100000 {
+      continue;
+    }
+    out.push('\n');
+    out.push_int(i + 1);
+    out.push_str(") ");
+    out.push_str(vec_get::<Miss>(missing, i).item);
+    if len(vec_get::<Miss>(missing, i).reason) > 0 {
+      out.push_str(" — ");
+      out.push_str(vec_get::<Miss>(missing, i).reason);
+    }
+  }
+  out = string_push_str(move out, "\nE");
+  let mut k: usize = 0;
+  while k < len(evidence)
+    invariant k <= len(evidence)
+    decreases len(evidence) - k
+  {
+    if len(vec_get::<String>(evidence, k)) <= 100000 {
+      out.push_str("\n- ");
+      out.push_str(vec_get::<String>(evidence, k));
+    }
+    k = k + 1;
+  }
+  return string_push_str(move out, ".");
+}
+
+// The inferred invariant also applies with only explicit builtins.
+pub fn numbered(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 1000
+  ensures result <= 1 + n * 23
+{
+  let mut out: String = string_from(">");
+  for i in 0..n {
+    out = string_push_str(move out, "한");
+    out = string_push_int(move out, i);
+  }
+  return len(out);
+}
+
+fn suffix(inout calls: i64) -> String ! alloc {
+  if calls == 0 { calls = 1; } else { calls = 2; }
+  return string_from("!");
+}
+
+pub fn token(inout out: String, text: str, x: i64, y: usize) -> i64 ! alloc {
+  let mut calls: i64 = 0;
+  if len(text) > 0 && text[0] == 32 {
+    out.push_str(subview(text, 1, len(text)));
+  }
+  out.push('🦀');
+  out.push_int(x);
+  out.push_str("/");
+  out.push_uint(y);
+  out.push_str("/");
+  out.push_int_pad(42, 4);
+  out.push_str(suffix(inout calls));
+  return calls;
+}
+
+pub fn lower(inout out: String, text: str) -> () ! alloc {
+  out.push_str(text.to_lowercase());
+}

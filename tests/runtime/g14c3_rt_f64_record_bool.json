@@ -1,0 +1,1 @@
+{"backends":["llvm"],"flags_matrix":[[],["--no-verify"]],"exit":101,"stdout_lines":["9 1"],"llvm":{"ll_contains":["call void @pruv_check_bool_field(ptr %bf0.0)"]},"stderr_contains":"pruv: invalid representation: 2 (bool 0..=1)"}

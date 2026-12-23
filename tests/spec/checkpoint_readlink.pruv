@@ -1,0 +1,6 @@
+// spec: R-6d-8b reject
+trusted rust fn readlink(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::readlink";
+pub fn check_readlink(path: str) -> String ! alloc {
+  let mut err: i64 = 0;
+  return readlink(path, inout err);
+}

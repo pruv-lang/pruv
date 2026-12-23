@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "index_oob"}, "status": {"many": "budget_exhausted"}, "note": "The budget of 512 search queries is used up: every automatic candidate is dropped (budget_exhausted), then the final verification runs; without a bound candidate a[i] is not proved"}

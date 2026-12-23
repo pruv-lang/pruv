@@ -1,0 +1,6 @@
+pub fn bad(a: str, b: str, choose: bool) -> Option<ref str> from(b) {
+    let mut o: Option<ref str> = None;
+    o = Some(b);
+    if choose { o = Some(a); }
+    return o;
+}

@@ -1,0 +1,7 @@
+// spec: R-6z1-9 reject
+fn ratio(n: i64, d: i64) -> f64
+  requires n == 0 && d == 0
+  ensures result >= 1.0
+{
+    return f64(n) / f64(d);
+}

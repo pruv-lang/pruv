@@ -1,0 +1,3 @@
+pub fn second_length(take a: [i64], take b: [i64]) -> i64 {
+  return len(b);
+}

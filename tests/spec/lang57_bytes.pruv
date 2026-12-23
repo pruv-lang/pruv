@@ -1,0 +1,129 @@
+// spec: R-6b-6 R-6g4-1 R-6g4-2 R-6g4-6 R-6p-11 accept
+// Keep the original EOL detection and return the complete bytes.
+enum Eol { Lf, Crlf, Mixed, NoEol }
+struct Breaks { crlf: i64, lf: i64, cr: i64 }
+
+// \r\n pairs, lone \n and lone \r in bytes[from..]
+fn breaks(bytes: [u8], from: usize) -> Breaks
+  requires from <= len(bytes)
+  ensures result.crlf >= 0 && result.lf >= 0 && result.cr >= 0
+  ensures result.crlf + result.lf + result.cr <= len(bytes) - i64(from)
+{
+  let mut crlf: i64 = 0;
+  let mut lf: i64 = 0;
+  let mut cr: i64 = 0;
+  let mut i: usize = from;
+  while i < len(bytes)
+    invariant from <= i && i <= len(bytes) && crlf >= 0 && lf >= 0 && cr >= 0
+    invariant crlf + lf + cr <= i64(i) - i64(from)
+    decreases len(bytes) - i64(i)
+  {
+    if bytes[i] == 13 {
+      if i + 1 < len(bytes) && bytes[i + 1] == 10 {
+        crlf = crlf + 1;
+        i = i + 1;
+      } else {
+        cr = cr + 1;
+      }
+    } else if bytes[i] == 10 {
+      lf = lf + 1;
+    }
+    i = i + 1;
+  }
+  return Breaks { crlf: crlf, lf: lf, cr: cr };
+}
+
+// no NUL in the first 8000 bytes and valid UTF-8 (TextDecoder fatal)
+fn is_text(bytes: [u8]) -> bool
+  ensures result ==> utf8_valid(bytes)
+{
+  let mut i: usize = 0;
+  while i < len(bytes) && i < 8000
+    invariant i <= len(bytes)
+    decreases len(bytes) - i64(i)
+  {
+    if bytes[i] == 0 {
+      return false;
+    }
+    i = i + 1;
+  }
+  return utf8_valid(bytes);
+}
+
+fn decode_eol(bytes: [u8]) -> Option<Eol>
+  ensures is_some(result) ==> utf8_valid(bytes)
+{
+  if !is_text(bytes) {
+    return None;
+  }
+  let b: Breaks = breaks(bytes, 0);
+  if b.cr > 0 || (b.crlf > 0 && b.lf > 0) {
+    return Some(Eol::Mixed);
+  }
+  if b.crlf > 0 {
+    return Some(Eol::Crlf);
+  }
+  if b.lf > 0 {
+    return Some(Eol::Lf);
+  }
+  return Some(Eol::NoEol);
+}
+
+fn has_bom(bytes: [u8]) -> bool
+  ensures result == (len(bytes) >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191)
+{
+  return len(bytes) >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191;
+}
+
+pub fn encode_like(before: [u8], text: str) -> [u8] ! alloc
+  requires 2 * len(text) + 3 <= 1099511627776
+  ensures len(result) >= len(text) && len(result) <= 2 * len(text) + 3
+  ensures len(before) >= 3 && before[0] == 239 && before[1] == 187 && before[2] == 191
+      ==> len(result) >= len(text) + 3 && eq_range(result, 0, before, 0, 3)
+{
+  let mut crlf: bool = false;
+  match decode_eol(before) {
+    Some(e) => { crlf = e == Eol::Crlf; },
+    None => { },
+  }
+  let t: ref [u8] = str_bytes(text);
+  let bom: ref [u8] = if has_bom(before) { subview(before, 0, 3) } else { subview(before, 0, 0) };
+  if !crlf {
+    let mut out: [u8] = alloc(0, 0);
+    arr_reserve(inout out, len(bom) + len(t));
+    arr_append(inout out, bom, 0, len(bom));
+    arr_append(inout out, t, 0, len(t));
+    return move out;
+  }
+  let mut lone: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(t)
+    invariant 0 <= k && k <= len(t) && 0 <= lone && lone <= k
+    decreases len(t) - k
+  {
+    if t[k] == 10 && (k == 0 || t[k - 1] != 13) {
+      lone = lone + 1;
+    }
+    k = k + 1;
+  }
+  let mut out: [u8] = alloc(0, 0);
+  arr_reserve(inout out, len(bom) + len(t) + lone);
+  arr_append(inout out, bom, 0, len(bom));
+  let mut run: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= run && run <= i && i <= len(t)
+    invariant len(bom) + run <= len(out) && len(out) <= len(bom) + run + i
+    invariant has_bom(before) ==> has_bom(out)
+    decreases len(t) - i
+  {
+    if t[i] == 10 && (i == 0 || t[i - 1] != 13) {
+      arr_append(inout out, t, run, i - run);
+      arr_push(inout out, 13);
+      run = i;
+    }
+    i = i + 1;
+  }
+  arr_append(inout out, t, run, len(t) - run);
+  return move out;
+}

@@ -1,0 +1,4 @@
+// contract expansion reject: callee parameters must be i64, bool, [i64]/[u8]/[bool] or non-generic structs
+struct P<T> { x: T }
+fn p(v: P<i64>) -> bool { return v.x > 0; }
+fn f(v: P<i64>) -> i64 requires p(v) { return v.x; }

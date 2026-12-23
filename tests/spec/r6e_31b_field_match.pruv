@@ -1,0 +1,6 @@
+// spec: R-6e-31b reject
+// the Vec payload of an option field of a read parameter is a view (R-6e-31h): it cannot be taken out
+struct S { n: i64, o: Option<Vec<i64>> }
+fn f(s: S) -> Vec<i64> ! alloc {
+  match s.o { Some(t) => { let w: Vec<i64> = move t; return w; } None => { return vec_new::<i64>(); } }
+}

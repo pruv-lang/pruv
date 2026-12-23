@@ -1,0 +1,3 @@
+pub fn wrong_root(allowed: str, other: str) -> ref str from(allowed) {
+  return other.trim_matches('x');
+}

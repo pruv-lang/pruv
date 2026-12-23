@@ -1,0 +1,43 @@
+pub fn parsed(t: str, expected: str) -> bool ! alloc {
+  let o: Option<f64> = str_parse_f64(t);
+  let mut s: String = string_new();
+  match o {
+    Some(x) => { s = string_push_f64(move s, x); }
+    None => { s = string_push_str(move s, "E"); }
+  }
+  return string_eq(s, expected);
+}
+pub fn displays(expected: str) -> bool ! alloc {
+  let mut s: String = string_new();
+  s = string_push_f64(move s, 0.1);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, 1e21);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, 1e-7);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, -0.0);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, 0.0 / 0.0);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, -1.0 / 0.0);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, 0.1 + 0.2);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, 5e-324);
+  s = string_push_str(move s, " ");
+  s = string_push_f64(move s, 1.7976931348623157e308);
+  return string_eq(s, expected);
+}
+pub fn shows(bits: u64, expected: str) -> bool ! alloc {
+  let x: f64 = f64_from_bits(bits);
+  let mut s: String = string_new();
+  s = string_push_f64(move s, x);
+  return string_eq(s, expected);
+}
+pub fn reads(t: str, bits: u64) -> bool ! alloc {
+  let o: Option<f64> = str_parse_f64(t);
+  match o {
+    Some(x) => { return f64_to_bits(x) == bits; }
+    None => { return false; }
+  }
+}

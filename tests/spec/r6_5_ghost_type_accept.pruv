@@ -1,0 +1,6 @@
+// spec: R-6-5a accept
+fn f() -> () {
+  ghost let byte: u8 = 4;
+  ghost let holds: bool = byte == 4;
+  assert holds;
+}

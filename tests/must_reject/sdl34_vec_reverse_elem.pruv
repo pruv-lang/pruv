@@ -1,0 +1,6 @@
+fn bad(inout x: Vec<i64>, first: i64) -> ()
+  requires len(x) == 2 && x[0] == first
+  ensures x[0] == first
+{
+  x.reverse();
+}

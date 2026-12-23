@@ -1,0 +1,5 @@
+// Not supported: `Vec<Option<W>>` of an owning record W is no Vec element (no native element
+// layout, drop or element access), also as a record field.
+pub struct W { key: String }
+pub struct R { id: String, xs: Vec<Option<W>> }
+pub fn f(r: R) -> i64 { return 1; }

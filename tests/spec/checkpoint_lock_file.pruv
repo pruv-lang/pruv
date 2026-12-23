@@ -1,0 +1,9 @@
+// spec: R-6d-8j reject
+trusted rust type ReadFile = "::std::fs::File";
+trusted rust fn lock_file(f: ReadFile, inout err: i64) -> bool ! fs ensures true = "::pruv_fs::lock_file";
+fn check_lock_file(f: ReadFile) -> bool {
+  let mut err: i64 = 0;
+  return lock_file(f, inout err);
+}
+
+pub fn other() -> i64 { return 0; }

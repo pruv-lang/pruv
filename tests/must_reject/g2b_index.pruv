@@ -1,0 +1,5 @@
+// index_oob(verify): reading s[len(s)] of the literal "ab" (length 2) is out of range
+fn f() -> i64 ! alloc {
+  let s: str = "ab";
+  return s[len(s)];
+}

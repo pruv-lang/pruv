@@ -1,0 +1,3 @@
+// string_unterminated: the file ends without a closing quote (no newline at the end of the file; with one, string_character comes first)
+fn f() -> i64 ! alloc {
+  let s: str = "abc

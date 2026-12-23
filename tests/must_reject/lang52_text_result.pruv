@@ -1,0 +1,6 @@
+// spec: R-6f-12 reject
+pub fn words() -> Vec<String> ! alloc
+  ensures len(result) == 1 && string_eq(result[0], "b")
+{
+  return vec_push::<String>(vec_new::<String>(), string_from("a"));
+}

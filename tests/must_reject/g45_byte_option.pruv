@@ -1,0 +1,3 @@
+fn bad(o: Option<String>) -> bool
+  ensures forall j in 0..1: len(some_val(o)) > j ==> u8(some_val(o)[j]) <= 255
+{ return true; }

@@ -1,0 +1,13 @@
+{
+  "flags_matrix": [
+    [
+      "--no-verify"
+    ]
+  ],
+  "rust_externs": {
+    "p12h_adapter": "tests/runtime/p12h_adapter.rs",
+    "p12h_count": "tests/runtime/p12h_alloc_counter.rs"
+  },
+  "exit": 0,
+  "stdout_lines": []
+}

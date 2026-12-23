@@ -1,0 +1,2 @@
+// field_type: an enum payload field has type str
+enum E { A(s: str), B }

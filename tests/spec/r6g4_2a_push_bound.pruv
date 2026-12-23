@@ -1,0 +1,7 @@
+// spec: R-6g4-2a reject
+// the run-time stop gives only len(a) <= 2^40 after a push, never a strict bound
+fn f(inout a: [i64]) -> () ! alloc
+  ensures len(a) < 1099511627776
+{
+  arr_push(inout a, 1);
+}

@@ -1,0 +1,4 @@
+// R-6p-5c: under --no-verify the div_euclid domain guard stops i64::MIN / -1 (no wrapped quotient)
+pub fn q(a: i64, b: i64) -> i64 {
+  return div_euclid(a, b);
+}

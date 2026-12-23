@@ -1,0 +1,10 @@
+// G3 (6.2 contracts): a generic user function is never expanded in a contract (generic calls stay forbidden)
+fn id<T>(x: T) -> T {
+  return x;
+}
+
+fn g(x: i64) -> i64
+  ensures result == id::<i64>(x)
+{
+  return x;
+}

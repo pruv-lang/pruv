@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi"],"gen_contains":["PromiseRaw<'static, ProcessHandle>","self.child.take()","fn close("]}

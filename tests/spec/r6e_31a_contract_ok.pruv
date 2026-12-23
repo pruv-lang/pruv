@@ -1,0 +1,7 @@
+// spec: R-6e-31a accept
+fn second(take o: Option<[i64]>) -> i64 requires is_some(o) && len(some_val(o)) > 1 {
+  match o { Some(t) => { return t[1]; } None => { return 0; } }
+}
+fn vlen(take o: Option<Vec<i64>>) -> i64 requires is_some(o) && len(some_val(o)) < 100 {
+  match o { Some(v) => { return len(v); } None => { return 0; } }
+}

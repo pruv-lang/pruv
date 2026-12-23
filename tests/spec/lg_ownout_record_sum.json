@@ -1,0 +1,21 @@
+{
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "stdout_lines": [
+      "Some one None [] []",
+      "Ok two Some(\"tag\") [7] [\"three\"]",
+      "None",
+      "Err 17"
+    ],
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ]
+  }
+}

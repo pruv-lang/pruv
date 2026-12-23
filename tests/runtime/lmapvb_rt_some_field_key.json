@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "alloc_balance": true, "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["70003", "-10000"], "gen_contains": [".item.item_id.as_deref() {", "HashMap<&str, usize>"], "gen_absent": [".clone()", "to_owned", "String::from(id"]}

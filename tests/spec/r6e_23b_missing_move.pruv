@@ -1,0 +1,8 @@
+// spec: R-6e-23b reject
+// handing an owned str over needs `move`, as for a collection
+fn f() -> i64 ! alloc {
+  let s: str = string_into_str(string_from("ab"));
+  let u: String = str_into_string(s);
+  return len(u);
+}
+pub fn main() -> () { return; }

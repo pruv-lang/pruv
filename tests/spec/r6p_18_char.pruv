@@ -1,0 +1,2 @@
+// spec: R-6p-18 reject
+trusted rust fn probe(x: (char, bool)) -> i64 ensures true = "::std::convert::identity";

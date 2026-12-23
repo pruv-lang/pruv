@@ -1,0 +1,4 @@
+// spec: R-6b-7 reject
+fn replace_without_alloc(text: str) -> String {
+  return text.replace("\r\n", "\n");
+}

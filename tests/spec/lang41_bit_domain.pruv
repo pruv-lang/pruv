@@ -1,0 +1,3 @@
+// spec: R-6p-20 accept
+pub fn shift_bad() -> u8 { return u8(1) << 8; }
+pub fn domain(x: u8) -> bool requires ((x + 1) & 1) == 0 { return true; }

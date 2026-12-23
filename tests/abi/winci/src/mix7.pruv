@@ -1,0 +1,12 @@
+// Boundary: 4 user arguments + 1 Option (two words) = 6 words + sret -> passed on the stack, returns Result
+fn mix(a: i64, o: Option<i64>, b: i64, c: i64, d: i64) -> Result<i64>
+  requires a >= -1_000_000 && a <= 1_000_000
+  requires b >= -1_000_000 && b <= 1_000_000
+  requires c >= -1_000_000 && c <= 1_000_000
+  requires d >= -1_000_000 && d <= 1_000_000
+{
+  match o {
+    Some(x) => { return Ok(x); }
+    None => { return Err(a + b + c + d); }
+  }
+}

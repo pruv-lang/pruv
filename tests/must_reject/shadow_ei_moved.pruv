@@ -1,0 +1,6 @@
+enum Action { Create(subject: String), Delete }
+struct Waiting { action: Action }
+fn twice(take call: Waiting) -> Action {
+  let first: Action = move call.action;
+  return move call.action;
+}

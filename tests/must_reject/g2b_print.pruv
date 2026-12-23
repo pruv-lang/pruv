@@ -1,0 +1,4 @@
+// print_type: passes a str (literal) to print (print takes only i64 and bool). The effects are declared as alloc, io
+fn f() -> () ! alloc, io {
+  print("hi");
+}

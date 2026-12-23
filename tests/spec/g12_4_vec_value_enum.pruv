@@ -1,0 +1,17 @@
+// spec: R-6p-21 accept
+pub enum Item { Empty, Pair(on: bool, bits: u64), Count(n: usize), Signed(n: i64) }
+pub struct Items { values: Vec<Item> }
+pub struct Plain { item: Item, k: i64 }
+pub fn echo(r: Plain) -> Plain { return r; }
+pub fn first(items: Items) -> bool {
+  if len(items.values) == 0 { return false; }
+  match vec_get::<Item>(items.values, 0) {
+    Item::Pair(on, bits) => { return on && bits == 18446744073709551615; },
+    Item::Count(n) => { return n == 18446744073709551615; },
+    Item::Signed(n) => { return n < 0; },
+    Item::Empty => { return false; }
+  }
+}
+pub fn pass(take items: Vec<Item>) -> Vec<Item> {
+  return move items;
+}

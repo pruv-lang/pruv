@@ -1,0 +1,4 @@
+pub fn encode(valid: bool) -> Option<[u8]> ! alloc {
+  if valid { return Some(alloc(1, 0)); }
+  return None;
+}

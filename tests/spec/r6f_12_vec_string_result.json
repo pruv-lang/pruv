@@ -1,0 +1,30 @@
+{
+  "gen_contains": [
+    "pub fn words(s: &str) -> ::std::vec::Vec<::std::string::String>",
+    "pub fn again(words: ::std::vec::Vec<::std::string::String>) -> ::std::vec::Vec<::std::string::String>"
+  ],
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ],
+      [
+        "--trust-callers"
+      ]
+    ],
+    "stdout_lines": [
+      "[\"abc\", \"end\"]",
+      "[\"abc\", \"end\", \"z\"] 0"
+    ],
+    "alloc_balance": true,
+    "alloc_taken": 3,
+    "alloc_adopted": 7
+  },
+  "backend": "llvm"
+}

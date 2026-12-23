@@ -1,0 +1,11 @@
+{
+  "gen_contains": [
+    "p.reserve_exact((pruv_n as usize).saturating_sub(p.len())); p.resize(pruv_n as usize, pruv_v); }"
+  ],
+  "run": {
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["2828"],
+    "alloc_balance": true
+  }
+}

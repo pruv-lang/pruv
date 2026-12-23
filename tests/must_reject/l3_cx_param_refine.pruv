@@ -1,0 +1,4 @@
+// contract expansion reject: a refined parameter is a requires, and it is unproved at the use
+// R-6-2e: a callee with requires now expands; its requires is a domain obligation at the use
+fn p(x: i64 | 0..=9) -> bool { return x > 3; }
+fn f(x: i64) -> i64 requires p(x) { return x; }

@@ -1,0 +1,29 @@
+// spec: R-6g9-23 accept
+fn update(inout v: Vec<i64>) -> i64
+  requires len(v) == 1
+  ensures len(v) == len(old(v))
+  ensures result == old(v)[0] && v[0] == 9
+{
+  let mut i: i64 = 0;
+  let mut before: i64 = 0;
+  while i < 1
+    invariant 0 <= i && i <= 1
+    invariant len(v) == len(old(v))
+    invariant i == 0 ==> v[0] == old(v)[0]
+    invariant i == 1 ==> before == old(v)[0] && v[0] == 9
+    decreases 1 - i
+  {
+    before = replace(inout v[0], 9);
+    assert before == old(v)[0];
+    i = i + 1;
+  }
+  return before;
+}
+fn checksum() -> i64 ! alloc
+  ensures result == 79
+{
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, 7);
+  let before: i64 = update(inout v);
+  return before * 10 + vec_get::<i64>(v, 0);
+}

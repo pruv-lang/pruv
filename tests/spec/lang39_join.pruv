@@ -1,0 +1,29 @@
+// spec: R-6g9-16 accept
+fn vec_join(parts: Vec<String>) -> i64 { return len(parts); }
+
+pub fn join_owned(a: str, b: str, sep: str) -> String ! alloc
+  requires len(a) <= 64 && len(b) <= 64 && len(sep) <= 64
+  ensures len(result) == len(a) + len(b) + len(sep)
+{
+  let mut parts: Vec<String> = vec_new::<String>();
+  parts = vec_push::<String>(move parts, string_from(a));
+  parts = vec_push::<String>(move parts, string_from(b));
+  return parts.join(sep);
+}
+
+pub fn join_views(a: str, b: str, sep: str) -> String ! alloc
+  requires len(a) <= 64 && len(b) <= 64 && len(sep) <= 64
+  ensures len(result) == len(a) + len(b) + len(sep)
+{
+  let mut parts: Vec<ref str> = vec_new::<ref str>();
+  vec_push::<ref str>(inout parts, a);
+  vec_push::<ref str>(inout parts, b);
+  return parts.join(sep);
+}
+
+pub fn join_empty(sep: str) -> String ! alloc
+  ensures len(result) == 0
+{
+  let parts: Vec<String> = vec_new::<String>();
+  return parts.join(sep);
+}

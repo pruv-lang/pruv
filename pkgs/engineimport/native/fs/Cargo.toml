@@ -1,0 +1,18 @@
+[package]
+name = "pruv_fs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+getrandom = "=0.4.4"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", features = ["fs", "try_close"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[profile.fast-release]
+inherits = "release"
+incremental = true

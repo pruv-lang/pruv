@@ -1,0 +1,1 @@
+{"expect": {"stage": "verify", "code": "ensures"}, "note": "The accumulated term calls a user function (requires false ensures false); a candidate with that call would accept a false ensures, so candidates that contain calls are not generated"}

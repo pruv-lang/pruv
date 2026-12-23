@@ -1,0 +1,4 @@
+// spec: R-6p-19 reject
+struct R { x: ref str }
+trusted rust fn view(i: i64) -> ref str from(host) ! io ensures true = "::std::view";
+fn bad() -> i64 ! io { let r: R = R { x: view(0) }; return len(r.x); }

@@ -1,0 +1,6 @@
+// spec: R-6z1-11 reject
+pub fn one() -> f64
+    ensures result == 2.0
+{
+    return f64_from_bits(4607182418800017408);
+}

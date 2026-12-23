@@ -1,0 +1,2 @@
+// spec: R-6f-23 R-6e-31m reject
+pub fn count(inout xs: Option<Vec<String>>) -> i64 { return 0; }

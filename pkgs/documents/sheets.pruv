@@ -1,0 +1,606 @@
+// Rows arrive either as borrowed CSV fields or normalized values from a workbook codec.
+pub struct Row { values: Vec<String> }
+pub struct Sheet { name: String, rows: i64, cols: i64 }
+pub struct Size { rows: i64, cols: i64 }
+pub struct Book {
+  name:String, window:Vec<Cell>, grid:Grid,
+  chunks: Vec<crate::chunker::Draft>, sizes: Vec<Size>,
+  stopped: i64, row: i64, cells: i64, chars: i64, by_cells: bool
+}
+pub struct Group {
+  header: String, base: i64, body: String, used: i64,
+  first: i64, last: i64, left: i64, right: i64
+}
+struct Line { head: String, base: i64, body: String, used: i64, left: i64, right: i64 }
+pub fn book() -> Book ! alloc {
+  return Book { name:string_new(), window:vec_new::<Cell>(), grid:Grid { body:string_new(), refs:vec_new::<Offset>(), sep:0 }, chunks: vec_new::<crate::chunker::Draft>(), sizes: vec_new::<Size>(),
+    stopped: 0, row: 0, cells: 0, chars: 0, by_cells: false };
+}
+
+pub fn group(name: str) -> Group ! alloc
+  requires len(name) <= 1000000
+{
+  let mut head: String = string_from("[시트: ");
+  head = string_push_str(move head,name);
+  head = string_push_str(move head,"]\n");
+  let base: i64 = crate::archive::units(head);
+  return Group { header: move head, base: base, body: string_new(), used: 0, first: 0, last: 0, left: 0, right: 0 };
+}
+
+fn line(row: i64) -> Line ! alloc {
+  let mut head: String = string_push_int(string_from("행 "),row);
+  head = string_push_str(move head,": ");
+  let base: i64 = crate::archive::units(head);
+  return Line { head: move head, base: base, body: string_new(), used: 0, left: 0, right: 0 };
+}
+
+// Reuse one row buffer across rows instead of allocating a Line per row.
+fn reline(inout l: Line, row: i64) -> () ! alloc
+  requires 1 <= row && row <= 1048576
+{
+  l.head=string_truncate(move l.head,0);
+  l.head=string_push_str(move l.head,"행 ");
+  let mut d:i64=1;
+  while d*10<=row invariant 1<=d && d<=row decreases row-d { d=d*10; }
+  while d>0 invariant 0<=d && d<=1048576 decreases d {
+    if len(l.head)<64 { l.head=string_push_char(move l.head,48+(row/d)%10); }
+    d=d/10;
+  }
+  if len(l.head)<64 { l.head=string_push_str(move l.head,": "); }
+  l.base=crate::archive::units(l.head);
+  l.body=string_truncate(move l.body,0);
+  l.used=0;
+  l.left=0;
+  l.right=0;
+}
+
+fn col(n: i64) -> String ! alloc
+  requires 0 <= n && n <= 1099511627776
+  ensures len(result) <= 32
+  decreases n
+{
+  if n == 0 { return string_new(); }
+  let mut out: String = col((n-1)/26);
+  if len(out) < 32 { out = string_push_char(move out,65+(n-1)%26); }
+  return move out;
+}
+
+pub fn flush(inout b: Book, inout g: Group, name: str) -> () ! alloc {
+  if len(g.body)==0 { return; }
+  if g.left < 1 || g.right < 1 || g.left > 1099511627776 || g.right > 1099511627776 || len(b.chunks)>=1099511627776 { return; }
+  let mut range: String = string_push_int(col(g.left),g.first);
+  if g.first!=g.last || g.left!=g.right {
+    range = string_push_str(move range,":");
+    let suffix: String = col(g.right);
+    range = string_push_str(move range,suffix);
+    range = string_push_int(move range,g.last);
+  }
+  let loc: crate::chunker::Loc = crate::chunker::Loc::Cells(string_from(name),move range,g.first,g.last,g.left,g.right);
+  let text: String = replace(inout g.body,string_new());
+  b.chunks = vec_push::<crate::chunker::Draft>(move b.chunks,crate::chunker::Draft { loc: move loc, text: move text, ocr: None });
+  g.used = 0;
+}
+
+fn piece(inout b: Book, inout g: Group, inout l: Line, name: str, row: i64, max: i64) -> () ! alloc {
+  if len(l.body)==0 { return; }
+  if l.base<0 || l.base>100 || l.used<0 || l.used>1099511627776 || g.used<0 || g.used>1099511627776 || g.last>1099511627776 { return; }
+  let size: i64 = l.base+l.used;
+  if len(g.body)>0 && (g.used+size+1>max || row>g.last+50) { flush(inout b,inout g,name); }
+  if len(g.body)==0 {
+    g.first = row;
+    g.left = l.left;
+    g.right = l.right;
+    g.used = g.base;
+    if max>0 && max<=8192 && len(g.header)<=1000008 {
+      g.body=string_push_str(string_with_capacity(max+max/4),g.header);
+    } else { g.body=string_from(g.header); }
+  } else {
+    if len(g.body)<1099511627776 { g.body = string_push_str(move g.body,"\n"); }
+    if l.left<g.left { g.left = l.left; }
+    if l.right>g.right { g.right = l.right; }
+  }
+  g.last = row;
+  if g.used<=1099511627776 { g.used = g.used+size+1; }
+  if len(g.body)+len(l.head)+len(l.body)<=1099511627776 {
+    g.body = string_push_str(move g.body,l.head);
+    g.body = string_push_str(move g.body,l.body);
+  }
+  if b.chars<=1099511627776 { b.chars = b.chars+size; }
+  l.body = string_truncate(move l.body,0);
+  l.used = 0;
+}
+
+fn segment(inout b: Book, inout g: Group, inout l: Line, name: str, row: i64, c: i64, s: str, max: i64) -> () ! alloc
+  requires 1 <= c && c <= 1099511627776
+{
+  let units: i64 = crate::archive::units(s);
+  if l.used<0 || l.used>1099511627776 || l.base<0 || l.base>100 || l.right>1099511627776 { return; }
+  let mut label: bool = c!=1;
+  if len(l.body)>0 { label = l.right!=c && c!=l.right+1; }
+  let mut more: i64 = units;
+  if label { let prefix: String = col(c); more = more+len(prefix)+1; }
+  if len(l.body)>0 && l.used+more+3+l.base>max {
+    piece(inout b,inout g,inout l,name,row,max);
+    label = c!=1;
+  }
+  if len(l.body)+len(s)+36>1099511627776 || l.used>1099511627776 { return; }
+  if len(l.body)==0 { l.left = c; }
+  else { l.body = string_push_str(move l.body," | "); l.used = l.used+3; }
+  if label {
+    let prefix: String = col(c);
+    l.body = string_push_str(move l.body,prefix);
+    l.body = string_push_str(move l.body,"=");
+    l.used = l.used+len(prefix)+1;
+  }
+  l.body = string_push_str(move l.body,s);
+  l.used = l.used+units;
+  l.right = c;
+}
+
+fn field(inout b: Book, inout g: Group, inout l: Line, name: str, row: i64, c: i64, s: str, max: i64) -> () ! alloc
+  requires 1 <= c && c <= 1099511627776 && 2 <= max && max <= 10000000
+{
+  if len(s)==0 || l.base<0 || l.base>100 { return; }
+  let mut bound: i64 = max-l.base-12;
+  if bound<100 { bound=100; }
+  if len(s)<=bound || crate::archive::units(s)<=bound {
+    segment(inout b,inout g,inout l,name,row,c,s,max);
+  } else {
+    let parts: Vec<String> = crate::chunker::split_text(s,bound);
+    for part in parts.iter() { segment(inout b,inout g,inout l,name,row,c,part,max); }
+  }
+}
+
+pub fn feed(inout b:Book,inout g:Group,name:str,n:i64,values:Vec<String>,max:i64,cells:i64,chars:i64) -> () ! alloc
+  requires 2<=max && max<=10000000
+{
+  let mut filled:i64=0;
+  for v in values.iter() invariant 0<=filled && filled<=index(v) {
+    if len(v)>0 { filled=filled+1; }
+  }
+  if filled==0 || b.stopped!=0 || b.cells>1099511627776 { return; }
+  if b.cells+filled>cells || b.chars>chars {
+    b.stopped=len(b.sizes);
+    b.row=n;
+    b.by_cells=b.cells+filled>cells;
+    return;
+  }
+  b.cells=b.cells+filled;
+  let mut l:Line=line(n);
+  for i in 0..len(values) {
+    field(inout b,inout g,inout l,name,n,i+1,vec_get::<String>(values,i),max);
+  }
+  piece(inout b,inout g,inout l,name,n,max);
+}
+
+pub struct View { sheet:i64, rows:i64, cols:i64 }
+fn clip(first:i64,count:i64,total:i64) -> i64 {
+  if first<1 || count<1 || total<first || total>1099511627776 { return 0; }
+  if total-first+1<count { return total-first+1; }
+  return count;
+}
+
+pub fn viewport(sheets:Vec<Sheet>,wanted:str,row:i64,col:i64,rows:i64,cols:i64) -> View {
+  let mut index:i64=0;
+  for i in 0..len(sheets) {
+    let s:ref Sheet=vec_get::<Sheet>(sheets,i);
+    if s.name==wanted { index=i; break; }
+  }
+  if index<0 || index>=len(sheets) { return View { sheet:-1,rows:0,cols:0 }; }
+  let item:ref Sheet=vec_get::<Sheet>(sheets,index);
+  return View { sheet:index,rows:clip(row,rows,item.rows),cols:clip(col,cols,item.cols) };
+}
+
+// A row is indivisible. Only count ahead when the remaining input could
+// exceed the cell budget, before field() can emit a piece of this row.
+fn exceeds(s:str,start:i64,sep:i64,left:i64) -> bool
+  requires 0<=start && start<=len(s) && len(s)<=104857600
+{
+  if left>=(len(s)-start+1)/2 { return false; }
+  let mut mark:i64=start;
+  let mut used:i64=0;
+  for i in start..len(s)+1
+    invariant start<=mark && mark<=i && 0<=used && used<=i
+  {
+    if i%32768==0 && crate::stopped() { return true; }
+    if i<len(s) && s[i]!=sep && s[i]!=10 { continue; }
+    if mark<i && i<=len(s) && is_char_boundary(s,mark) && is_char_boundary(s,i) {
+      let trimmed:(usize,usize)=crate::chunker::trim_bounds(subview(s,mark,i));
+      if trimmed.1>trimmed.0 {
+        used=used+1;
+        if used>left { return true; }
+      }
+    }
+    if i>=len(s) || s[i]==10 { break; }
+    mark=i+1;
+  }
+  return false;
+}
+
+// Unquoted UTF-8 tables need no per-cell JS allocation. Ambiguous dialects
+// and quoted records are decoded by the same host codec as workbook imports.
+pub fn csv(s: str, name: str, tab: bool, max: i64, cells: i64, chars: i64, area:Area) -> Option<Book> ! alloc
+  requires len(s)<=104857600 && len(name)<=1000000 && 2<=max && max<=10000000
+{
+  // Reject ambiguous dialects before allocating chunks or a preview index.
+  let mut comma:bool=false;
+  let mut block:i64=0;
+  while block<len(s)
+    invariant 0<=block && block<=len(s)
+    decreases len(s)-block
+  {
+    if crate::stopped() { return None; }
+    let mut end:i64=block+32768;
+    if end>len(s) { end=len(s); }
+    if find_byte(s,34,block,end)<end { return None; }
+    if !tab {
+      if find_byte(s,9,block,end)<end || find_byte(s,59,block,end)<end || find_byte(s,124,block,end)<end { return None; }
+      if !comma && find_byte(s,44,block,end)<end { comma=true; }
+    }
+    block=end;
+  }
+  if !tab && !comma { return None; }
+  let mut b: Book = book();
+  let mut g: Group = group(name);
+  b.name=string_from(name);
+  let mut row: i64 = 1;
+  let mut l: Line = line(1);
+  let mut column: i64 = 1;
+  let mut width: i64 = 0;
+  let mut cols: i64 = 0;
+  let mut rows: i64 = 0;
+  let mut start: i64 = 0;
+  let mut sep: i64 = 44;
+  if tab { sep = 9; }
+  if area.row>0 {
+    b.grid.sep=sep;
+    b.grid.body=string_from(s);
+  }
+  let mut filled: i64 = 0;
+  let mut nonempty: bool = false;
+  let mut ending: i64 = 0;
+  if area.row==0 && len(s)>0 && cells>=0 && exceeds(s,0,sep,cells) {
+    b.stopped=1;
+    b.row=row;
+    b.by_cells=true;
+  }
+  for i in 0..len(s)+1
+    invariant 0 <= start && start <= i && 1 <= row && row <= i+1
+    invariant 1 <= column && column <= i+1 && 0 <= filled && filled <= i
+  {
+    if i%4096==0 && crate::stopped() { return None; }
+    let mut c: i64 = 10;
+    if i<len(s) { c = s[i]; }
+
+    if c==13 {
+      if i+1>=len(s) || s[i+1]!=10 { return None; }
+      continue;
+    }
+    if c!=10 && c!=sep { continue; }
+    let mut end: i64 = i;
+    if c==10 && i<len(s) {
+      let mut e: i64 = 1;
+      if i>start && s[i-1]==13 { end=i-1; e=2; }
+      if ending!=0 && ending!=e { return None; }
+      ending=e;
+    }
+    if end>start {
+      if end>len(s) || !is_char_boundary(s,start) || !is_char_boundary(s,end) { return None; }
+      let raw: ref str = subview(s,start,end);
+      let bounds: (usize,usize) = crate::chunker::trim_bounds(raw);
+      nonempty=true;
+      if bounds.1>bounds.0 {
+        filled=filled+1;
+        if area.row==0 && b.stopped==0 && filled==1 && b.chars>chars {
+          b.stopped=1;
+          b.row=row;
+        }
+        if area.row>0 { show(inout b.window,area,row,column,subview(raw,bounds.0,bounds.1)); }
+        else if b.stopped==0 { field(inout b,inout g,inout l,name,row,column,subview(raw,bounds.0,bounds.1),max); }
+      }
+    }
+    start=i+1;
+    if c!=10 { column=column+1; continue; }
+    if column>width { width=column; }
+    if nonempty { rows=row; cols=width; }
+    if filled>0 && b.stopped==0 && area.row==0 {
+      if b.cells>1099511627776 { return None; }
+      b.cells=b.cells+filled;
+      piece(inout b,inout g,inout l,name,row,max);
+    }
+    if area.row>0 && row%64==0 && len(b.grid.refs)<1099511627776 {
+      let off:Offset=Offset { row:u32(row),col:0,end:u32(i+1) };
+      b.grid.refs=vec_push::<Offset>(move b.grid.refs,move off);
+    }
+    row=row+1;
+    column=1;
+    nonempty=false;
+    filled=0;
+    if area.row==0 && b.stopped==0 && start<len(s) {
+      if b.cells>=0 && b.cells<=1099511627776 && cells>=0 && exceeds(s,start,sep,cells-b.cells) {
+        b.stopped=1;
+        b.row=row;
+        b.by_cells=true;
+      }
+      l.head=string_truncate(move l.head,0);
+      l.head=string_push_str(move l.head,"행 ");
+      l.head=string_push_int(move l.head,row);
+      l.head=string_push_str(move l.head,": ");
+      l.base=len(l.head)-2;
+    }
+  }
+  flush(inout b,inout g,name);
+  b.sizes=vec_push::<Size>(vec_new::<Size>(),Size { rows:rows, cols:cols });
+  return Some::<Book>(move b);
+}
+
+pub struct Area { row:i64, col:i64, rows:i64, cols:i64, cut:i64 }
+pub struct Cell { r:i64, c:i64, text:String, cut:bool }
+pub struct Offset { row:u32, col:u32, end:u32 }
+pub struct Grid { body:String, refs:Vec<Offset>, sep:i64 }
+
+// Store only nonempty values. The host retains this grid in the existing two-file cache.
+fn capture(inout b:Book, area:Area, r:i64, c:i64, s:str) -> () ! alloc
+  requires 0<=r && r<=1099511627776 && 0<=c && c<=1099511627776
+{
+  remember(inout b.grid,r,c,s);
+  show(inout b.window,area,r,c,s);
+}
+
+fn remember(inout grid:Grid,r:i64,c:i64,s:str) -> () ! alloc
+  requires 0<=r && r<=1099511627776 && 0<=c && c<=1099511627776
+{
+  // The XML input is bounded at 300 MiB. Each value comes from a distinct XML span.
+  if len(grid.body)+len(s)>4294967295 || len(grid.refs)>=1099511627776 || r>4294967295 || c>4294967295 { return; }
+  grid.body=string_push_str(move grid.body,s);
+  if len(grid.body)<=4294967295 {
+    let item:Offset=Offset { row:u32(r), col:u32(c), end:u32(len(grid.body)) };
+    grid.refs=vec_push::<Offset>(move grid.refs,move item);
+  }
+}
+
+fn csv_window(grid:Grid, area:Area) -> Vec<Cell> ! alloc {
+  let mut out:Vec<Cell> = vec_new::<Cell>();
+  if area.row<1 || area.row>104857601 || area.col<1 { return move out; }
+  let block:i64=(area.row-1)/64;
+  if block>len(grid.refs) { return move out; }
+  let mut start:i64=0;
+  if block>0 { start=i64(vec_get::<Offset>(grid.refs,block-1).end); }
+  let s:ref str=grid.body;
+  if start<0 || start>len(s) || len(s)>104857600 { return move out; }
+  let mut row:i64=block*64+1;
+  let mut column:i64=1;
+  for i in start..len(s)+1
+    invariant 0<=start && start<=i && 1<=row && row<=104857601+i && 1<=column && column<=i+1
+  {
+    if row-area.row>=area.rows || (i%32768==0 && crate::stopped()) { break; }
+    let mut c:i64=10;
+    if i<len(s) { c=s[i]; }
+    if c!=10 && c!=grid.sep { continue; }
+    if row>=area.row && column>=area.col && column-area.col<area.cols && start<i && is_char_boundary(s,start) && is_char_boundary(s,i) {
+      let raw:ref str=subview(s,start,i);
+      let bounds:(usize,usize)=crate::chunker::trim_bounds(raw);
+      if bounds.1>bounds.0 { show(inout out,area,row,column,subview(raw,bounds.0,bounds.1)); }
+    }
+    start=i+1;
+    if c==10 { row=row+1; column=1; }
+    else { column=column+1; }
+  }
+  return move out;
+}
+
+pub fn window(grid:Grid, area:Area) -> Vec<Cell> ! alloc {
+  if grid.sep!=0 { return csv_window(grid,area); }
+  let mut out:Vec<Cell> = vec_new::<Cell>();
+  let body:ref str=grid.body;
+  let mut lo:i64=0;
+  let mut hi:i64=len(grid.refs);
+  while lo<hi
+    invariant 0<=lo && lo<=hi && hi<=len(grid.refs)
+    decreases hi-lo
+  {
+    let mid:i64=(lo+hi)/2;
+    if i64(vec_get::<Offset>(grid.refs,mid).row)<area.row { lo=mid+1; }
+    else { hi=mid; }
+  }
+  let mut start:i64=0;
+  if lo>0 { start=i64(vec_get::<Offset>(grid.refs,lo-1).end); }
+  for i in lo..len(grid.refs) {
+    let cell:Offset=vec_get::<Offset>(grid.refs,i);
+    let end:i64=i64(cell.end);
+    if area.row<1 || i64(cell.row)-area.row>=area.rows || (i%1024==0 && crate::stopped()) { break; }
+    if start<0 || start>end || end>len(body) || !is_char_boundary(body,start) || !is_char_boundary(body,end) { break; }
+    show(inout out,area,i64(cell.row),i64(cell.col),subview(body,start,end));
+    start=end;
+  }
+  return move out;
+}
+
+// The workbook codec supplies only the requested rectangle of normalized values.
+pub fn rectangle(rows:Vec<Row>, cut:i64) -> Vec<Cell> ! alloc {
+  let area:Area=Area {row:1,col:1,rows:len(rows),cols:1099511627776,cut:cut};
+  let mut output:Vec<Cell> = vec_new::<Cell>();
+  for i in 0..len(rows) {
+    if crate::stopped() { break; }
+    let row:ref Row=vec_get::<Row>(rows,i);
+    for j in 0..len(row.values) {
+      let s:ref str=vec_get::<String>(row.values,j);
+      if len(s)>0 { show(inout output,area,i+1,j+1,s); }
+    }
+  }
+  return move output;
+}
+
+fn show(inout output:Vec<Cell>, area:Area, r:i64, c:i64, s:str) -> () ! alloc
+  requires 0<=r && r<=1099511627776 && 0<=c && c<=1099511627776
+{
+  if area.row<1 || area.row>r || area.col<1 || area.col>c { return; }
+  if r-area.row>=area.rows || c-area.col>=area.cols || len(output)>=1099511627776 || area.cut<1 || area.cut>1099511627776 { return; }
+  let mut n:i64=0;
+  let mut end:i64=len(s);
+  for (i,ch) in s.char_indices()
+    invariant 0<=n && n<=area.cut && 0<=end && end<=len(s) && is_char_boundary(s,end)
+  {
+    n=n+i64(ch.len_utf16());
+    if n>area.cut { end=i; break; }
+  }
+  let mut t:String=string_from(subview(s,0,end));
+  if end<len(s) && len(t)<1099511627773 { t=string_push_str(move t,"…"); }
+  output=vec_push::<Cell>(move output,Cell { r:r-area.row,c:c-area.col,text:move t,cut:end<len(s) });
+}
+
+fn skip(s:str,pos:i64,tag:str) -> i64
+  ensures result==-1 || (0<=result && result<=len(s) && is_char_boundary(s,result))
+{
+  if pos<0 || pos>len(s) || !is_char_boundary(s,pos) { return -1; }
+  return crate::zip::skip(s,pos,tag);
+}
+
+fn digits(s:str,at:i64,want:i64) -> i64
+  ensures result==-1 || (at<result && result<=len(s))
+{
+  if at<0 || at>=len(s) || s[at]<49 || s[at]>57 { return -1; }
+  let mut n:i64=0;
+  let mut pos:i64=at;
+  while pos<len(s) && s[pos]>=48 && s[pos]<=57
+    invariant at<=pos && pos<=len(s) && 0<=n && n<1000000000000000
+    decreases len(s)-pos
+  {
+    if n>=100000000000000 { return -1; }
+    n=n*10+s[pos]-48;
+    pos=pos+1;
+  }
+  if n!=want { return -1; }
+  return pos;
+}
+
+fn column(s:str,at:i64,want:i64) -> i64 {
+  if at<0 || at>=len(s) { return -1; }
+  let mut n:i64=0;
+  let mut pos:i64=at;
+  while pos<len(s) && s[pos]>=65 && s[pos]<=90
+    invariant at<=pos && pos<=len(s) && 0<=n && n<=425984
+    decreases len(s)-pos
+  {
+    if n>16383 { return -1; }
+    n=n*26+s[pos]-64;
+    pos=pos+1;
+  }
+  if n!=want { return -1; }
+  return pos;
+}
+
+fn until(s:str,at:i64,mark:i64) -> i64
+  ensures result==-1 || (0<=at && at<=result && result<=len(s) && is_char_boundary(s,at) && is_char_boundary(s,result))
+{
+  if at<0 || at>=len(s) || !is_char_boundary(s,at) { return -1; }
+  let mut i:i64=at;
+  while i<len(s)
+    invariant at<=i && i<=len(s)
+    decreases len(s)-i
+  {
+    if s[i]==mark && is_char_boundary(s,i) { return i; }
+    if s[i]<32 || s[i]==38 || s[i]==60 || (i%32768==0 && crate::stopped()) { return -1; }
+    i=i+1;
+  }
+  return -1;
+}
+
+// Dense inline-string/integer SpreadsheetML. Reject any XML that needs style,
+// formula, entity, shared string or relationship interpretation by the codec.
+pub fn xlsx(meta:str,s:str,max:i64,cells:i64,chars:i64,area:Area) -> Option<Book> ! alloc
+  requires 2<=max && max<=10000000 && len(s)<=314572800
+{
+  let start:i64=skip(meta,crate::zip::start(meta),"<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"");
+  let end:i64=until(meta,start,34);
+  if end<0 || end<=start || end-start>1000000 || skip(meta,end,"\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>")!=len(meta) { return None; }
+  let name:ref str=subview(meta,start,end);
+  let mut pos:i64=skip(s,crate::zip::start(s),"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">");
+  let dim:i64=skip(s,pos,"<dimension ref=\"A1:");
+  let mut dimend:i64=-1;
+  if dim>=0 { dimend=until(s,dim,34); pos=skip(s,dimend,"\"/>"); }
+  pos=skip(s,pos,"<sheetData>");
+  if pos<0 { return None; }
+  let mut b:Book=book();
+  b.name=string_from(name);
+  let mut g:Group=group(name);
+  let mut row:i64=0;
+  let mut width:i64=0;
+  let mut l:Line=line(1);
+  while pos<len(s)
+    invariant 0<=pos && pos<=len(s) && 0<=row && row<=1048576 && 0<=width && width<=16384
+    decreases len(s)-pos
+  {
+    let open:i64=skip(s,pos,"<row r=\"");
+    if open<0 {
+      if row==0 || skip(s,pos,"</sheetData></worksheet>")!=len(s) { return None; }
+      if dim>=0 && (dimend<0 || digits(s,column(s,dim,width),row)!=dimend) { return None; }
+      flush(inout b,inout g,name);
+      b.sizes=vec_push::<Size>(vec_new::<Size>(),Size { rows:row,cols:width });
+      return Some::<Book>(move b);
+    }
+    if row>=1048576 || (row%64==0 && crate::stopped()) { return None; }
+    row=row+1;
+    let mut cur:i64=skip(s,digits(s,open,row),"\">");
+    if cur<=pos { return None; }
+    if area.row==0 && b.stopped==0 && b.cells>=0 && b.cells<=1099511627776 {
+      // The dense format requires identical widths. The first row has
+      // no preceding width, so count its cells for small custom limits.
+      let mut need:i64=width;
+      if row==1 && cells<16384 {
+        for k in cur..len(s)
+          invariant 0<=need && need<=16384
+        {
+          if k%32768==0 && crate::stopped() { return None; }
+          if s[k]!=60 { continue; }
+          if skip(s,k,"</row>")>=0 { break; }
+          if skip(s,k,"<c r=")>=0 && need<16384 { need=need+1; }
+        }
+      }
+      if b.cells+need>cells || b.chars>chars {
+        b.stopped=1;
+        b.row=row;
+        b.by_cells=b.cells+need>cells;
+      }
+    }
+    reline(inout l,row);
+    let mut c:i64=0;
+    while cur<len(s)
+      invariant pos<cur && cur<=len(s) && 0<=c && c<=16384
+      decreases len(s)-cur
+    {
+      let refat:i64=skip(s,cur,"<c r=\"");
+      if refat<0 { break; }
+      if c>=16384 { return None; }
+      c=c+1;
+      let a:i64=digits(s,column(s,refat,c),row);
+      let mut val:i64=skip(s,a,"\"><v>");
+      let number:bool=val>=0;
+      if !number { val=skip(s,a,"\" t=\"inlineStr\"><is><t>"); }
+      let stop:i64=until(s,val,60);
+      if stop<0 || stop<=val { return None; }
+      let raw:ref str=subview(s,val,stop);
+      let bounds:(usize,usize)=crate::chunker::trim_bounds(raw);
+      if bounds.0>=bounds.1 { return None; }
+      let mut next:i64=-1;
+      if number {
+        if len(raw)>15 || (len(raw)>1 && raw[0]==48) { return None; }
+        for k in 0..len(raw) { if raw[k]<48 || raw[k]>57 { return None; } }
+        next=skip(s,stop,"</v></c>");
+      } else { next=skip(s,stop,"</t></is></c>"); }
+      if next<=cur { return None; }
+      if area.row>0 { capture(inout b,area,row,c,subview(raw,bounds.0,bounds.1)); }
+      else if b.stopped==0 && b.cells<1099511627776 {
+        b.cells=b.cells+1;
+        field(inout b,inout g,inout l,name,row,c,subview(raw,bounds.0,bounds.1),max);
+      }
+      cur=next;
+    }
+    let after:i64=skip(s,cur,"</row>");
+    if after<=pos || c==0 || (width!=0 && width!=c) { return None; }
+    if area.row==0 && b.stopped==0 { piece(inout b,inout g,inout l,name,row,max); }
+    width=c;
+    pos=after;
+  }
+  return None;
+}

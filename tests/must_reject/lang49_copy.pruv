@@ -1,0 +1,4 @@
+pub enum Entry { Empty, Text(s: String) }
+pub fn copy_first(v: Vec<Entry>) -> Entry requires len(v) > 0 {
+  return vec_get::<Entry>(v, 0);
+}

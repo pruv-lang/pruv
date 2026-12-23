@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant 0 < i ==> m == max(k_1 in 0..i: a[k_1])"], "dropped": ["1 < i ==> m == max(k_1 in 1..i: a[k_1])"], "status": {"max_of": "verified"}, "note": "Maximum loop with m = a[0], i = 1: the start candidate b=0 (init(m)==a[0]) stays and the b=1 candidate is dropped at preservation"}

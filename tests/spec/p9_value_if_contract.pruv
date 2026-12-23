@@ -1,0 +1,8 @@
+// spec: R-6w-10 accept
+// A value `if` of an integer type in a contract is an ite.
+fn f(c: bool) -> i64
+  ensures result == (if c { 1 } else { 2 })
+{
+  if c { return 1; }
+  return 2;
+}

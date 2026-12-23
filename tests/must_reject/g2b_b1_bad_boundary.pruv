@@ -1,0 +1,5 @@
+// assert(verify): offset 1 of "é" is inside the character, so is_char_boundary is false, but the assert claims true
+fn f() -> i64 ! alloc {
+  assert is_char_boundary("é", 1);
+  return 0;
+}

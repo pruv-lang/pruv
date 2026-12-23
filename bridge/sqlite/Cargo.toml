@@ -1,0 +1,10 @@
+[package]
+name = "pruv_sqlite"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rusqlite = { version = "=0.40.0", features = ["bundled", "backup"] }
+# SIMD for the UTF-8 check of TEXT columns (core from_utf8 takes a large part of the read time on big JSON records).
+simdutf8 = "=0.1.5"

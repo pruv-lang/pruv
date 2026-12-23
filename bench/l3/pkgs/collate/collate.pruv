@@ -1,0 +1,59 @@
+trusted rust fn icu_root(a: str, b: str) -> i64 ensures true = "::pruv_collate::root";
+trusted rust fn icu_root_numeric(a: str, b: str) -> i64 ensures true = "::pruv_collate::root_numeric";
+trusted rust fn icu_root_base(a: str, b: str) -> i64 ensures true = "::pruv_collate::root_base";
+trusted rust fn icu_root_numeric_base(a: str, b: str) -> i64 ensures true = "::pruv_collate::root_numeric_base";
+trusted rust fn icu_locale(locale: str, a: str, b: str, numeric: bool, base: bool) -> i64 ensures true = "::pruv_collate::locale_compare";
+
+/// Sign of English root collation with base or variant sensitivity.
+pub fn compare(a: str, b: str, numeric: bool, base: bool) -> i64
+  ensures -1 <= result && result <= 1
+{
+  let c: i64 = if base {
+    if numeric { icu_root_numeric_base(a, b) } else { icu_root_base(a, b) }
+  } else {
+    if numeric { icu_root_numeric(a, b) } else { icu_root(a, b) }
+  };
+  if c < 0 { return -1; }
+  if c > 0 { return 1; }
+  return 0;
+}
+
+/// Sign of the collation of `locale` (a BCP 47 tag; empty or invalid means root) with base or variant sensitivity.
+pub fn compare_in(locale: str, a: str, b: str, numeric: bool, base: bool) -> i64
+  ensures -1 <= result && result <= 1
+{
+  let c: i64 = icu_locale(locale, a, b, numeric, base);
+  if c < 0 { return -1; }
+  if c > 0 { return 1; }
+  return 0;
+}
+
+// JS `a < b` on strings (UTF-16 units) over UTF-8 bytes: byte order, except a character >= U+10000 (lead F0..F4, a
+// surrogate D800..) sorts before U+E000..U+FFFF (lead EE / EF).
+pub fn code_units_cmp(a: str, b: str) -> i64
+  ensures -1 <= result && result <= 1
+  ensures len(a) == 0 ==> (result < 0) == (len(b) > 0)
+  ensures len(b) == 0 ==> result >= 0
+{
+  let mut i: i64 = 0;
+  while i < len(a) && i < len(b) && a[i] == b[i]
+    invariant 0 <= i && i <= len(a) && i <= len(b)
+    decreases len(a) - i
+  {
+    i = i + 1;
+  }
+  if i == len(a) || i == len(b) {
+    if len(a) < len(b) { return -1; }
+    if len(a) > len(b) { return 1; }
+    return 0;
+  }
+  // As in xferskills::utf16_less, swap the two lead-byte groups.
+  // A mismatch inside a scalar has matching leads, so only a lead
+  // mismatch can change the order relative to the first unequal byte.
+  let p: i64 = a[i];
+  let q: i64 = b[i];
+  if p >= 240 && q >= 238 && q < 240 { return -1; }
+  if q >= 240 && p >= 238 && p < 240 { return 1; }
+  if p < q { return -1; }
+  return 1;
+}

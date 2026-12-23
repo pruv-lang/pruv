@@ -1,0 +1,1 @@
+{"flags":["--no-verify"],"gen_contains":[".as_deref().unwrap_or_else","vector index out of range"],"gen_absent":["for pruv_elem in xs.iter()"]}

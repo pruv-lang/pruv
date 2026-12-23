@@ -1,0 +1,1 @@
+{"backend": "llvm", "gen_contains": ["pub fn m(e: ::std::vec::Vec<::std::string::String>, folder: &::std::option::Option<::std::string::String>)"], "run": {"backends": ["rust", "llvm"], "exit": 0, "alloc_balance": true, "flags_matrix": [[], ["--no-verify"]], "stdout_lines": ["x,yy,dir -"], "ll_contains": ["@pruv_abi_m__typed("], "ll_absent": ["@pruv_abi_m("], "alloc_adopted": 2}}

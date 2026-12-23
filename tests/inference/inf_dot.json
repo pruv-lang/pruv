@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant s == sum(k_1 in 0..i: a[k_1] * b[k_1])", "invariant s >= -1000000000000 * i", "invariant s <= 1000000000000 * i"], "status": {"dot": "verified"}, "note": "The dot product of p09 without its invariants: the term range rng(a[i]*b[i]) = +-1e12 gives the sum range candidates"}

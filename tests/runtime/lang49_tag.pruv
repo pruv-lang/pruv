@@ -1,0 +1,2 @@
+pub enum State { A, B }
+pub fn state_count(xs: [State]) -> i64 { return len(xs); }

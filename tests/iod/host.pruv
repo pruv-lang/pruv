@@ -1,0 +1,30 @@
+trusted rust fn inflate_raw(data: [u8], cap: i64) -> Option<[u8]> ! alloc
+  ensures is_some(result) ==> len(some_val(result)) <= cap
+  = "::pruv_host::inflate_raw";
+trusted rust fn local_offset_minutes(epoch_ms: i64) -> i64 ! fs, alloc
+  ensures -1440 <= result && result <= 1440
+  = "::pruv_host::local_offset_minutes";
+trusted rust type LocalZone = "::pruv_host::LocalZone";
+trusted rust fn local_zone() -> LocalZone ! fs, alloc ensures true = "::pruv_host::local_zone";
+trusted rust fn release_zone(take zone: LocalZone) -> () ensures true = "::pruv_host::release_zone";
+trusted rust fn offset_minutes(zone: LocalZone, epoch_ms: i64) -> i64
+  ensures -1440 <= result && result <= 1440
+  = "::pruv_host::offset_minutes";
+
+fn inflate(data: [u8], cap: i64) -> Option<[u8]> ! alloc
+  ensures is_some(result) ==> len(some_val(result)) <= cap
+{
+  return inflate_raw(data, cap);
+}
+
+fn offset(ms: i64) -> i64 ! fs, alloc {
+  return local_offset_minutes(ms);
+}
+
+fn offset_change(first: i64, last: i64) -> i64 ! fs, alloc {
+  let zone: LocalZone = local_zone();
+  let a: i64 = offset_minutes(zone, first);
+  let b: i64 = offset_minutes(zone, last);
+  release_zone(move zone);
+  return b - a;
+}

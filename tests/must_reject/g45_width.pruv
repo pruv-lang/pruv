@@ -1,0 +1,5 @@
+enum Engine { A, B }
+fn pos(e: Engine) -> usize {
+  match e { Engine::A => { return 1; } Engine::B => { return 2; } }
+}
+fn bad(e: Engine) -> bool ensures pos(e) == 1 { return true; }

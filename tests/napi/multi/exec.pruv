@@ -1,0 +1,9 @@
+pub fn exec_file(file: str, args: Vec<String>) -> Option<String> ! proc, alloc
+  requires len(file) > 0
+{
+  let run: Result<String, i64> = proc_run(file, args, "", proc_args_new(), proc_args_new(), 10000, 2097152, true, false);
+  match run {
+    Ok(text) => { return Some::<String>(move text); }
+    Err(code) => { return None::<String>; }
+  }
+}

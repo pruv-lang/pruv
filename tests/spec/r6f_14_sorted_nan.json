@@ -1,0 +1,9 @@
+{
+  "gen_absent": ["pruv_sk"],
+  "run": {
+    "backends": ["rust"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["1", "pruv: requires violated: crate::f: forall i in 0..len(a): forall j in i..len(a): (a[i] <= a[j])", "pruv: requires violated: crate::f: forall i in 0..len(a): forall j in i..len(a): (a[i] <= a[j])", "pruv: requires violated: crate::f: forall i in 0..len(a): forall j in i..len(a): (a[i] <= a[j])"]
+  }
+}

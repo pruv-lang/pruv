@@ -1,0 +1,1 @@
+{"flags":["--rust-extern","pruv_fs=adapter"],"gen_contains":["::pruv_fs::stat(","::pruv_fs::readlink(","::pruv_fs::symlink(","::pruv_fs::unlink(","::pruv_fs::rmdir_if_empty(","::pruv_fs::chmod(","::pruv_fs::umask(","::pruv_fs::statfs_free(","::pruv_fs::clone_file(","::pruv_fs::lock_file(","::pruv_fs::create_new("]}

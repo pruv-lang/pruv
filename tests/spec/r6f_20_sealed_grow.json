@@ -1,0 +1,12 @@
+{
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "stdout_lines": [
+      "0 21"
+    ]
+  }
+}

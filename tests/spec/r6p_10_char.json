@@ -1,0 +1,5 @@
+{
+  "backend": "llvm",
+  "stage": "codegen",
+  "code": "tuple_host_unsupported"
+}

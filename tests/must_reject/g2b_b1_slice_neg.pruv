@@ -1,0 +1,5 @@
+// string_slice_range(verify): substr("ab", -1, 1) has a negative lo, so the range obligation fails (the current order is range, then boundary; run_all only checks that the diagnostic is included)
+fn f() -> i64 ! alloc {
+  let t: str = substr("ab", -1, 1);
+  return len(t);
+}

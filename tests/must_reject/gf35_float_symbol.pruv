@@ -1,0 +1,15 @@
+fn first_bits(a: [f64]) -> u64 {
+  let mut bits: u64 = 0;
+  if len(a) > 0 { bits = f64_to_bits(a[0]); }
+  return bits;
+}
+
+fn witness(a: [f64]) -> u64
+  ensures result == first_bits(a)
+{ return first_bits(a); }
+
+pub fn demo() -> bool {
+  let x: u64 = witness([f64_from_bits(9221120237041090561)]);
+  let y: u64 = witness([f64_from_bits(9221120237041090562)]);
+  return x == y;
+}

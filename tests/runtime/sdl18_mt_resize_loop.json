@@ -1,0 +1,5 @@
+{
+  "gen_contains": ["p.reserve_exact((pruv_n as usize).saturating_sub(p.len())); p.resize(pruv_n as usize, pruv_v);"],
+  "exit": 0,
+  "stdout_lines": ["35", "35"]
+}

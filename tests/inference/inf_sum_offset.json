@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant s == 5 + sum(k_1 in 0..i: a[k_1])", "invariant s == sum(k_1 in 1..i: a[k_1])", "invariant 1 <= i"], "status": {"sum_plus5": "verified", "sum_from1": "verified"}, "note": "A sum with initial value s = 5 (c0 != 0) and one with start index 1 (lo = 1, N(v) = i - 1): the c0 + sum shape of candidate 6 and the range lo..v"}

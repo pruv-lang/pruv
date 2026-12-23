@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["[0, 0, -1, 0]", "[6, 8, -1, 4]", "[45, 20, -1, 10]"], "gen_absent": ["let before", "let seen", "let code", "nonnegative(before)"], "llvm_fn_absent": {"sum_to": [".before.a = alloca", "@nonnegative"], "pick": [".seen.a = alloca", ".code.a = alloca"]}}

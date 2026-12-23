@@ -1,0 +1,96 @@
+// spec: R-6g9-10a accept
+// A local list of record references sorted stably by key and comparator (same program as tests/runtime/ref_sort.pruv).
+struct Row { rank: i64, id: String }
+fn key(e: Row) -> i64 { return e.rank; }
+fn cmp(a: str, b: str) -> i64 { return str_cmp(a, b); }
+fn width(a: str) -> i64 { return len(a); }
+fn byte_size(a: [u8]) -> i64 { return len(a); }
+pub fn words() -> bool ! alloc {
+  let mut v: Vec<ref str> = vec_new::<ref str>();
+  vec_push::<ref str>(inout v, "é");
+  vec_push::<ref str>(inout v, "aa");
+  vec_push::<ref str>(inout v, "é");
+  vec_push::<ref str>(inout v, "a");
+  vec_sort_by::<ref str>(inout v, cmp);
+  assert vec_views_len::<ref str>(v, len(v)) == 7;
+  vec_sort_by_key::<ref str>(inout v, width);
+  assert vec_views_len::<ref str>(v, len(v)) == 7;
+  return string_eq(vec_get::<ref str>(v, 0), "a")
+      && string_eq(vec_get::<ref str>(v, 1), "aa")
+      && string_eq(vec_get::<ref str>(v, 2), "é")
+      && string_eq(vec_get::<ref str>(v, 3), "é");
+}
+pub fn bytes(a: [u8], b: [u8]) -> i64 ! alloc {
+  let mut v: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  vec_push::<ref [u8]>(inout v, a);
+  vec_push::<ref [u8]>(inout v, b);
+  vec_sort_by_key::<ref [u8]>(inout v, byte_size);
+  assert vec_views_len::<ref [u8]>(v, len(v)) == len(a) + len(b);
+  return len(vec_get::<ref [u8]>(v, 0));
+}
+fn order(a: Vec<Row>, b: Vec<Row>) -> bool ! alloc
+  requires len(a) == 2 && len(b) == 1
+{
+  let mut v: Vec<ref Row> = vec_new::<ref Row>();
+  vec_sort_by_key::<ref Row>(inout v, key);
+  vec_reserve::<ref Row>(inout v, 3);
+  vec_push::<ref Row>(inout v, vec_get::<Row>(a, 0));
+  vec_push::<ref Row>(inout v, vec_get::<Row>(a, 1));
+  vec_push::<ref Row>(inout v, vec_get::<Row>(b, 0));
+  vec_sort_by_key::<ref Row>(inout v, key);
+  let first: ref Row = vec_get::<ref Row>(v, 0);
+  let second: ref Row = vec_get::<ref Row>(v, 1);
+  let last: ref Row = vec_get::<ref Row>(v, 2);
+  return string_eq(first.id, "b") && string_eq(second.id, "a") && string_eq(last.id, "c");
+}
+pub fn records() -> bool ! alloc {
+  let mut a: Vec<Row> = vec_new::<Row>();
+  a = vec_push::<Row>(move a, Row { rank: 1, id: string_from("a") });
+  a = vec_push::<Row>(move a, Row { rank: 0, id: string_from("b") });
+  let mut b: Vec<Row> = vec_new::<Row>();
+  b = vec_push::<Row>(move b, Row { rank: 1, id: string_from("c") });
+  return order(a, b);
+}
+pub fn paths(entry: str, link: str) -> bool ! alloc
+  requires len(entry) >= 2 && is_char_boundary(entry, 2)
+{
+  let mut v: Vec<ref str> = vec_new::<ref str>();
+  vec_push::<ref str>(inout v, link);
+  let part: ref str = subview(entry, 0, 2);
+  vec_push::<ref str>(inout v, part);
+  vec_push::<ref str>(inout v, "/");
+  vec_sort_by::<ref str>(inout v, cmp);
+  vec_pop::<ref str>(inout v);
+  return string_eq(vec_get::<ref str>(v, 0), "/") && string_eq(vec_get::<ref str>(v, 1), "aa");
+}
+struct Plain { id: i64 }
+fn compare(a: Plain, b: Plain) -> i64 {
+  if a.id < b.id { return -1; }
+  if a.id > b.id { return 1; }
+  return 0;
+}
+fn first_id(source: Vec<Plain>) -> i64 ! alloc requires len(source) == 2 {
+  let mut rows: Vec<ref Plain> = vec_new::<ref Plain>();
+  vec_push::<ref Plain>(inout rows, vec_get::<Plain>(source, 0));
+  vec_push::<ref Plain>(inout rows, vec_get::<Plain>(source, 1));
+  vec_sort_by::<ref Plain>(inout rows, compare);
+  let row: ref Plain = vec_get::<ref Plain>(rows, 0);
+  return row.id;
+}
+pub fn plain() -> i64 ! alloc {
+  let mut input: Vec<Plain> = vec_new::<Plain>();
+  input = vec_push::<Plain>(move input, Plain { id: 2 });
+  input = vec_push::<Plain>(move input, Plain { id: 1 });
+  return first_id(input);
+}
+fn deque_first(q: VecDeque<Plain>) -> i64 ! alloc requires len(q) > 0 {
+  let mut rows: Vec<ref Plain> = vec_new::<ref Plain>();
+  vec_push::<ref Plain>(inout rows, vec_get::<Plain>(q, 0));
+  let row: ref Plain = vec_get::<ref Plain>(rows, 0);
+  return row.id;
+}
+pub fn deque() -> i64 ! alloc {
+  let mut q: VecDeque<Plain> = vec_new::<Plain>();
+  q = vec_push::<Plain>(move q, Plain { id: 9 });
+  return deque_first(q);
+}

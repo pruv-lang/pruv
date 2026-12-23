@@ -1,0 +1,1 @@
+{"stage": "type", "code": "type_argument", "line": 4, "message": "P holds an owned value: it is a type argument only as the payload of an Option<P> local, field, parameter or return type (R-6e-31g), not inside another type argument or payload"}

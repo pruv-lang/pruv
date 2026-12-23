@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "ok", "dropped": ["forall k in 0..i: !(10 / a[k] > 3)"], "note": "A kind 14 candidate is dropped for its domain: in 10 / a[k], a[k] > 0 is known from the loop condition only for the current i, not for earlier k, so the domain obligation of preservation fails. The function itself passes without the candidate"}

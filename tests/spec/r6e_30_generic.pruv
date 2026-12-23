@@ -1,0 +1,4 @@
+// spec: R-6e-30 reject
+// a generic enum instance has no == in code
+enum Ch<T> { L(x: T), R }
+fn f(a: Ch<i64>, b: Ch<i64>) -> bool { return a == b; }

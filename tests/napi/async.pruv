@@ -1,0 +1,97 @@
+// R-7-9a-d: entries for --napi-async, PruvBytes and --napi-state.
+pub fn digest(b: [u8]) -> [u8] ! alloc
+  ensures len(result) == 32
+  cost 33
+{ return sha256(b); }
+
+pub fn pair_len(a: [u8], s: str, b: [u8]) -> i64
+  requires len(a) < 1099511627776 && len(b) < 1099511627776
+{ return len(a) + len(s) + len(b); }
+
+pub fn need(n: i64) -> Option<i64> requires n >= 0 {
+  if n == 0 { return None::<i64>; }
+  return Some::<i64>(n);
+}
+
+pub fn fails(n: i64) -> Result<i64, i64> {
+  if n < 0 { return Err(n); }
+  return Ok(n);
+}
+
+pub fn scan(texts: Vec<String>) -> i64 ! alloc {
+  for i in 0..len(texts) {
+    let n: i64 = len(vec_get::<String>(texts, i));
+  }
+  return len(texts);
+}
+
+pub fn noisy(n: i64) -> i64 ! io { print(n); return n; }
+
+// A state kept in a native object between calls.
+pub struct Acc { pages: i64, limit: i64, bytes: i64, names: Vec<String> }
+pub struct Step { more: bool }
+
+pub fn acc_start(limit: i64) -> Acc ! alloc requires limit >= 0 {
+  return Acc { pages: 0, limit: limit, bytes: 0, names: vec_new::<String>() };
+}
+
+pub fn acc_page(inout s: Acc, page: [u8]) -> Step ! alloc
+  requires 0 <= s.pages && s.pages < 1000000 && len(s.names) < 1000000
+  requires 0 <= s.bytes && s.bytes < 1099511627776 && len(page) < 1099511627776
+{
+  s.pages = s.pages + 1;
+  s.bytes = s.bytes + len(page);
+  s.names = vec_push::<String>(move s.names, string_from("page"));
+  return Step { more: s.pages < s.limit };
+}
+
+pub fn acc_count(s: Acc) -> i64 { return s.pages; }
+
+// napi-rs sets present optional fields separately, invoking inherited setters.
+pub struct SyncStep { step_count: Option<i64> }
+
+pub fn acc_step(inout s: Acc) -> SyncStep requires s.pages < 1000000 {
+  s.pages = s.pages + 1;
+  return SyncStep { step_count: Some::<i64>(s.pages) };
+}
+
+pub fn acc_view(s: Acc) -> SyncStep {
+  return SyncStep { step_count: Some::<i64>(s.pages) };
+}
+
+pub fn acc_end(take s: Acc) -> SyncStep {
+  return SyncStep { step_count: Some::<i64>(s.pages) };
+}
+
+pub fn acc_reset(inout s: Acc) -> () { s.pages = 0; }
+
+pub fn acc_increment(inout s: Acc) -> i64 requires s.pages < 1000000 {
+  s.pages = s.pages + 1;
+  return s.pages;
+}
+
+pub fn acc_set(inout s: Acc, n: i64) -> Result<i64, i64> {
+  s.pages = n;
+  if n < 0 { return Err(n); }
+  return Ok(s.pages);
+}
+
+pub fn acc_finish(take s: Acc) -> i64 requires s.bytes >= 0 { return s.bytes; }
+
+// A small state passes by value in Rust. A borrow must not consume it.
+pub struct Mark { n: i64 }
+
+pub fn mark_new(n: i64) -> Mark { return Mark { n: n }; }
+
+pub fn mark_get(m: Mark) -> i64 { return m.n; }
+
+pub fn mark_end(take m: Mark) -> i64 { return m.n; }
+
+// Async take: a cancelled call that never started gives the state back.
+pub fn mark_take(take m: Mark) -> i64 { return m.n; }
+
+// The result does not fit a JS safe integer, so conversion fails after the update.
+pub fn acc_big(inout s: Acc) -> i64 requires s.pages < 1000000 {
+  s.pages = s.pages + 1;
+  return 9007199254740992;
+}

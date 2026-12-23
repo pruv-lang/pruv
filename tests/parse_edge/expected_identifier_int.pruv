@@ -1,0 +1,4 @@
+// syntax: an integer where an identifier is expected; the message says found 5 (no quotes)
+fn 5() -> i64 {
+  return 1;
+}

@@ -1,0 +1,4 @@
+// unsupported_type: Result<str> is not supported (same line as Option<str>)
+fn f() -> Result<str> {
+  return None;
+}

@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "exit": 0, "alloc_balance": true, "sig_equal": true, "stdout_lines": ["3", "\"\" [\"p\", \"\"]", "solo 0", "a:[\"x\", \"\", \"yz\"] :[\"q\"] c:[] "]}

@@ -1,0 +1,7 @@
+{
+  "flags": ["--no-verify", "--trust-callers"],
+  "trust_driver": "lgaps13_take_then_fail.rs",
+  "exit": 101,
+  "stderr_contains": "index out of bounds",
+  "alloc_balance": true
+}

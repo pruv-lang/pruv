@@ -1,0 +1,7 @@
+struct P { name: String, n: i64 }
+fn wrap(take p: P) -> i64 ! alloc {
+  let mut q: P = move p;
+  let o: Option<P> = Some::<P>(q);
+  q.n = 5;
+  return match o { Some(r) => r.n, None => 0 };
+}

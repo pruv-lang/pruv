@@ -1,0 +1,3 @@
+// spec: R-6g-14a accept
+pub struct Row { id: i64, name: String }
+pub fn count(rows: Vec<Row>, inout out: String) -> i64 { return len(rows); }

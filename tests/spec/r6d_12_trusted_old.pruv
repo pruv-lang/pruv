@@ -1,0 +1,5 @@
+// spec: R-6d-12 reject
+trusted rust type H = "::std::fs::File" drop ! fs;
+struct Pack { file: H, n: i64 }
+trusted rust fn read(inout p: Pack) -> i64 ! fs ensures result == old(p.n) = "::host::read";
+fn probe(inout p: Pack) -> i64 ! fs { return read(inout p); }

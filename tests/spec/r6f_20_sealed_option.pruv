@@ -1,0 +1,7 @@
+// spec: R-6f-20 accept
+pub sealed struct Positive { n: i64, invariant n > 0 }
+pub fn mk(n: i64) -> Option<Positive> {
+  if n <= 0 { return None; }
+  return Some(Positive { n: n });
+}
+pub fn get(take s: Positive) -> i64 requires s.n <= 10 { return s.n; }

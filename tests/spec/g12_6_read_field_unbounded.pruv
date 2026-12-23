@@ -1,0 +1,14 @@
+// spec: R-6f-9b reject
+// The verifier keeps the 2^40 bound only as an assumption it can use; an unread-path walk removal must not let a body overflow on a field it reads.
+pub struct Move { from_dir: String, on_disk: bool }
+pub fn total(moves: Vec<Move>) -> i64
+  ensures result >= 0
+{
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(moves) invariant 0 <= i && i <= len(moves) && t >= 0 decreases len(moves) - i {
+    t = t + len(vec_get::<Move>(moves, i).from_dir) * 8388608;
+    i = i + 1;
+  }
+  return t;
+}

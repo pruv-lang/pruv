@@ -1,0 +1,16 @@
+// spec: R-7-9g accept
+pub trusted rust type StateFile = "::std::fs::File" drop ! fs;
+trusted rust fn state_open(path: str, inout err: i64) -> Option<StateFile> ! fs ensures true = "::pruv_fs::open_read";
+trusted rust fn state_read(inout f: StateFile, inout buf: [u8], inout err: i64) -> i64 ! fs ensures true = "::pruv_fs::read_next";
+pub struct ReaderState { file: Option<StateFile> }
+pub fn reader_open(path: str) -> ReaderState ! fs {
+  let mut err: i64 = 0;
+  return ReaderState { file: state_open(path, inout err) };
+}
+pub fn reader_read(inout s: ReaderState) -> i64 ! fs, alloc {
+  let Some(f) = inout s.file else { return 0; };
+  let mut err: i64 = 0;
+  let mut buf: [u8] = alloc(1, 0);
+  return state_read(inout f, inout buf, inout err);
+}
+pub fn reader_finish(take s: ReaderState) -> i64 ! fs { return 1; }

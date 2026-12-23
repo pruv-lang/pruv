@@ -1,0 +1,6 @@
+// spec: R-6e-29b reject
+// without an expected Option<String> type the untyped Some keeps the legacy i64 meaning
+fn g() -> i64 ! alloc {
+  let s: String = string_from("a");
+  match Some(s) { Some(t) => { return 0; } None => { return 1; } }
+}

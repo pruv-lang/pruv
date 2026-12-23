@@ -1,0 +1,17 @@
+// spec: R-6e-29 accept
+// Option<String> and Result<Option<String>, E>: built with Some::<String>, read through a take parameter
+fn mk(x: i64) -> Option<String> ! alloc {
+  if x > 0 { return Some::<String>(string_from("hello")); }
+  return None::<String>;
+}
+fn feed(x: i64) -> Result<Option<String>, i64> ! alloc {
+  if x >= 0 { return Ok::<Option<String>, i64>(mk(x)); }
+  return Err::<Option<String>, i64>(x);
+}
+fn olen(take o: Option<String>) -> i64 {
+  match o { Some(s) => { return len(s); } None => { return 0; } }
+}
+pub fn run(x: i64) -> i64 ! alloc {
+  let r: Result<Option<String>, i64> = feed(x);
+  match r { Ok(o) => { return olen(move o); } Err(e) => { return e; } }
+}

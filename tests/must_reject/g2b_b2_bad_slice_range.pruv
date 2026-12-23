@@ -1,0 +1,5 @@
+// string_slice_range(verify): substr("abc", 2, 1) has lo > hi, so the range obligation fails (same body as runtime g2b_rt_bad_slice_range, which runs only in safe mode)
+fn f() -> i64 ! alloc {
+  let s: str = substr("abc", 2, 1);
+  return len(s);
+}

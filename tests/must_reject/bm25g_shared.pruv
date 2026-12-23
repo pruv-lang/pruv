@@ -1,0 +1,15 @@
+// spec: R-6e-3 reject
+enum Entry { Empty, Many(rank: i64, items: Vec<i64>) }
+fn update(m: HashMap<String, Entry>) -> () {
+  match map_get::<String, Entry>(m, "doc") {
+    Some(slot) => {
+      match slot {
+        Entry::Empty => {}
+        Entry::Many(rank, items) => {
+          if len(items) > 0 { items[0] = rank; }
+        }
+      }
+    }
+    None => {}
+  }
+}

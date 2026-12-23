@@ -1,0 +1,4 @@
+// G9: an [i64] struct field is accepted
+struct Boxed {
+  items: [i64],
+}

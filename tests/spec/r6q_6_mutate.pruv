@@ -1,0 +1,8 @@
+// spec: R-6q-6 reject
+// the loop holds the String it iterates
+fn f(t: str) -> i64 ! alloc {
+  let mut s: String = string_from(t);
+  for c in s.chars() { s = string_new(); }
+  return 0;
+}
+pub fn main() -> () { return; }

@@ -1,0 +1,6 @@
+// spec: R-6g9-23 reject
+fn leak(v: Vec<String>) -> ref str from(v) ! alloc {
+  let mut local: Vec<String> = vec_new::<String>();
+  local = vec_push::<String>(move local, string_from("ab"));
+  return vec_get::<String>(local, 0);
+}

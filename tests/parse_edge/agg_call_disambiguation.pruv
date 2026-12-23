@@ -1,0 +1,11 @@
+// Aggregates versus calls: sum(i in ..) is a Quant; sum(a), max(n, 1) and sum(i + 1) are Calls; nested aggregates
+fn f(a: [i64], n: i64) -> i64 {
+  let s: i64 = sum(a);
+  let m: i64 = max(n, 1);
+  let c: i64 = count(n);
+  let q: i64 = min(i in 0..n : a[i]);
+  let z: i64 = sum(i in 0..n : max(j in 0..i : a[j]));
+  let v: i64 = sum(i + 1);
+  let u: i64 = count(i in 1_0..n * 2 : a[i] > 0) + 1;
+  return s;
+}

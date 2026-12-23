@@ -1,0 +1,8 @@
+{
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "gen_contains": [".powf(", ".sqrt()"],
+    "ll_contains": ["call double @llvm.pow.f64(", "call double @llvm.sqrt.f64("]
+  }
+}

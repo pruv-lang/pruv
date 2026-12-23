@@ -1,0 +1,21 @@
+// spec: R-6d-7 accept
+trusted rust type Ed = "::pruv_crypto::Ed25519";
+trusted rust fn ed25519_begin(spki: [u8], signature: [u8], inout err: i64) -> Option<Ed>
+  ensures true = "::pruv_crypto::ed25519_begin";
+trusted rust fn ed25519_update(inout v: Ed, chunk: [u8]) -> () ensures true = "::pruv_crypto::ed25519_update";
+trusted rust fn ed25519_finish(take v: Ed) -> bool ensures true = "::pruv_crypto::ed25519_finish";
+
+pub fn verify_stream(key: [u8], signature: [u8], a: [u8], b: [u8]) -> bool {
+  let mut err: i64 = 0;
+  let Some(v) = ed25519_begin(key, signature, inout err) else { return false; };
+  ed25519_update(inout v, a);
+  ed25519_update(inout v, b);
+  return ed25519_finish(move v);
+}
+
+pub fn ed_begin_error(key: [u8], signature: [u8]) -> i64 {
+  let mut err: i64 = 0;
+  let Some(v) = ed25519_begin(key, signature, inout err) else { return err; };
+  let valid: bool = ed25519_finish(move v);
+  return err;
+}

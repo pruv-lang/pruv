@@ -1,0 +1,24 @@
+{
+  "gen_contains": [
+    "pub fn rows(n: i64) -> ::std::vec::Vec<::std::vec::Vec<i64>>"
+  ],
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "[[0], [], [1], [], [2], []]"
+    ],
+    "alloc_balance": true,
+    "alloc_adopted": 4
+  },
+  "backend": "llvm"
+}

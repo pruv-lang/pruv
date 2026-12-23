@@ -1,0 +1,4 @@
+// spec: R-6e-3 reject
+// R-6p-21 admits Vec and String fields in a Vec element; a [bool] buffer field still does not make an owned aggregate
+pub struct Item { flags: [bool], n: i64 }
+pub fn total(v: Vec<Item>) -> i64 { return len(v); }

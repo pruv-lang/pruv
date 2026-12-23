@@ -1,0 +1,4 @@
+// spec: R-6f-2 R-6p-15 reject
+pub struct Item { n: i64 }
+pub struct State { items: Vec<Item> }
+pub fn count_items(inout st: State) -> i64 { return len(st.items); }

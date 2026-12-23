@@ -1,0 +1,4 @@
+// syntax: array elements are only i64, u8 and bool; [i32] gives "only [i64], [u8] and [bool] arrays exist"
+fn f(a: [i32]) -> i64 {
+  return 1;
+}

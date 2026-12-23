@@ -1,0 +1,5 @@
+struct Turn { x: f64 }
+struct Wrapped { turn: Turn, n: i64 }
+fn same(m: HashMap<i64, Wrapped>, a: Wrapped) -> bool ! alloc {
+  match map_get::<i64, Wrapped>(m, 1) { Some(w) => { return w == a; } None => { return false; } }
+}

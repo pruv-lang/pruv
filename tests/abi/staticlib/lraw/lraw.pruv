@@ -1,0 +1,35 @@
+pub struct LrawHeader { width: i64, height: i64, channels: i64, stride: i64 }
+
+fn le32(data: [u8], i: i64) -> i64
+  requires len(data) >= 16 && 0 <= i && i <= 12
+  ensures 0 <= result && result <= 4294967295
+{
+  return i64(data[i]) + 256 * i64(data[i+1]) + 65536 * i64(data[i+2]) + 16777216 * i64(data[i+3]);
+}
+
+pub fn lraw_status(data: [u8]) -> i64 {
+  if len(data) < 16 { return 1; }
+  if data[0] != 76 || data[1] != 82 || data[2] != 65 || data[3] != 87 { return 2; }
+  let w: i64 = le32(data, 4);
+  let h: i64 = le32(data, 8);
+  let c: i64 = le32(data, 12);
+  if w == 0 || h == 0 { return 3; }
+  if c != 1 && c != 3 { return 4; }
+  let stride: i64 = w * c;
+  let n: i64 = len(data) - 16;
+  if n % stride != 0 || n / stride != h { return 5; }
+  return 0;
+}
+
+pub fn lraw_header(data: [u8]) -> Option<LrawHeader> {
+  if len(data) < 16 || lraw_status(data) != 0 { return None; }
+  let w: i64 = le32(data, 4);
+  let h: i64 = le32(data, 8);
+  let c: i64 = le32(data, 12);
+  if c != 1 && c != 3 { return None; }
+  return Some(LrawHeader { width: w, height: h, channels: c, stride: w * c });
+}
+
+pub fn vision_revision() -> i64 { return 3; }
+pub fn vision_languages() -> str { return "ko-KR,en-US"; }
+pub fn checked_rows(h: i64) -> i64 requires h > 0 { return h; }

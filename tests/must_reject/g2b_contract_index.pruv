@@ -1,0 +1,6 @@
+// contract_domain(verify): reading s[len(s)] in a contract is outside the domain (range)
+fn f(s: str) -> i64
+  requires s[len(s)] >= 0
+{
+  return 0;
+}

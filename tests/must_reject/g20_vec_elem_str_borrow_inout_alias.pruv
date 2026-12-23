@@ -1,0 +1,5 @@
+pub struct Slot { kind: i64, text: Option<String> }
+fn f(inout v: Vec<Slot>) -> i64 requires len(v) > 0 {
+  if let Some(w) = vec_get::<Slot>(v, 0).text { let a = inout v; vec_clear::<Slot>(inout a); return len(w); }
+  return 0;
+}

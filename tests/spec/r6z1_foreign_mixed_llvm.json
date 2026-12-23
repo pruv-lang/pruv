@@ -1,0 +1,1 @@
+{"backend": "llvm", "flags": ["--rust-extern", "host=libhost.rlib"]}

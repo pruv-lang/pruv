@@ -1,0 +1,5 @@
+// At most one adapter; `.enumerate().rev()` is not supported
+fn f(a: [i64]) -> ()
+{
+  for (i, x) in a.iter().enumerate().rev() { }
+}

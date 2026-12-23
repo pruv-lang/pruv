@@ -1,0 +1,1 @@
+{"gen_contains": ["v.drain((a) as usize..(b) as usize);", "w.drain(..(k) as usize);", "w.turns.drain(..(remove) as usize);"]}

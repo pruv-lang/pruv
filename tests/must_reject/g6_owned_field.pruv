@@ -1,0 +1,8 @@
+// foreign_owned_type: a collection cannot be a map payload
+struct Bag {
+  items: HashMap<i64, Vec<i64>>
+}
+
+fn f(x: i64) -> i64 {
+  return x;
+}

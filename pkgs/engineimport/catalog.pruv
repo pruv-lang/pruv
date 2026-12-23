@@ -1,0 +1,401 @@
+// A host supplies file bytes, a resolved path, stat time and the current clock.
+// For database and RPC engines the inputs are synthetic rows and responses.
+pub struct Listing {
+  thread: String, title: String, updated: String, path: String,
+  entry: String, origin: String, size: i64, messages: i64, open: bool
+}
+pub struct Import { list_error: String, list: Vec<Listing>, read: crate::data::Record }
+fn listing(thread: str, take title: String, take updated: String) -> Listing ! alloc {
+  return Listing { thread: string_from(thread), title: move title, updated: move updated,
+                   path: string_new(), entry: string_new(), origin: string_new(),
+                   size: -1, messages: -1, open: false };
+}
+fn reject(code: str) -> Import ! alloc
+  ensures len(result.list) <= 1
+{
+  return Import { list_error: string_new(), list: vec_new::<Listing>(), read: crate::data::fail(code) };
+}
+fn codex_list(d: crate::json::JsonDocument) -> Vec<Listing> ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  ensures len(result) <= 50
+{
+  let mut list: Vec<Listing> = vec_new::<Listing>();
+  let root: i64 = crate::data::field(d,0,"list");
+  let mut rows: i64 = crate::data::field(d,root,"data");
+  if crate::data::kind(d,rows) != 5 { rows = crate::data::field(d,root,"threads"); }
+  let mut at: i64 = crate::data::first(d,rows);
+  for i in 0..50
+    invariant len(list) <= i
+  {
+    if at < 0 { break; }
+    let id: String = crate::data::get(d,at,"id");
+    if crate::data::valid(id) {
+      let mut name: String = crate::data::get(d,at,"name");
+      if crate::text::is_blank(name) { name = crate::data::get(d,at,"preview"); }
+      let mut item: Listing = listing(id,crate::data::line(name),crate::data::iso(d,crate::data::field(d,at,"updatedAt")));
+      item.path = crate::data::get(d,at,"path");
+      let o: i64 = crate::data::field(d,at,"originator");
+      if crate::data::kind(d,o) == 4 {
+        let origin: String = crate::data::text(d,o);
+        if origin.starts_with("lair") { item.origin = string_from("lair"); }
+        else { item.origin = string_from("other"); }
+      }
+      list = vec_push::<Listing>(move list,move item);
+    }
+    at = crate::data::next(d,at);
+  }
+  return move list;
+}
+fn open_export(b: [u8], fallback: str, lim: crate::Limits) -> crate::data::Record ! alloc
+  requires crate::limits::ok(lim)
+{
+  if len(b)>33554432 {
+    let mut r: crate::data::Record = crate::data::fail("");
+    r.omitted = true;
+    r.title = string_from(fallback);
+    return move r;
+  }
+  let mut end: i64 = len(b);
+  while end>0 && (b[end-1]==9 || b[end-1]==10 || b[end-1]==13 || b[end-1]==32)
+    invariant 0 <= end && end <= len(b)
+    decreases end
+  { end = end-1; }
+  let bytes: ref [u8] = subview(b,0,end);
+  match crate::parse::parse_json(bytes) {
+    crate::json::JsonParse::Parsed(d) => { return crate::exports::opencode(d,fallback,lim); }
+    crate::json::JsonParse::Failed(e) => { return crate::data::fail("read-failed"); }
+  }
+}
+fn open_row(d: crate::json::JsonDocument, b: [u8], folder: str, thread: str, now: i64, lim: crate::Limits) -> Import ! alloc
+  requires crate::limits::ok(lim)
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires now >= 0
+  ensures len(result.list) <= 1
+{
+  let dir: String = crate::data::get(d,0,"directory");
+  let messages: i64 = crate::data::num(d,crate::data::field(d,0,"messages"),0);
+  if !crate::data::is(d,0,"id",thread) || crate::data::kind(d,crate::data::field(d,0,"parent_id"))>0
+    || crate::data::kind(d,crate::data::field(d,0,"time_archived"))>0 || messages<1 || len(dir)==0
+    || !crate::data::same_folder(dir,folder) { return reject("not-found"); }
+  let time: i64 = crate::data::field(d,0,"time_updated");
+  let mut ms: i64 = crate::data::num(d,time,0);
+  if crate::data::kind(d,time)==4 {
+    let raw: String = crate::data::text(d,time);
+    match str_parse_i64(crate::text::trim(raw)) {
+      Some(n) => { ms = n; }
+      None => {}
+    }
+  }
+  let title: String = crate::data::get(d,0,"title");
+  let mut updated: String = string_new();
+  if ms>0 { updated = crate::data::iso(d,time); }
+  let mut item: Listing = listing(thread,crate::exports::clean(title),move updated);
+  item.messages = messages;
+  item.open = ms>0 && ms>now-120000;
+  let read: crate::data::Record = open_export(b,item.title,lim);
+  let mut end: i64 = len(folder);
+  while end>0 && folder[end-1] == 47
+    invariant 0 <= end && end <= len(folder)
+    decreases end
+  { end = end-1; }
+  let mut list: Vec<Listing> = vec_new::<Listing>();
+  if len(dir)==end || len(dir)==end+1 { list = vec_push::<Listing>(move list,move item); }
+  return Import { list_error: string_new(), list: move list, read: move read };
+}
+fn grok_item(d: crate::json::JsonDocument, folder: str, thread: str, path: str, active: bool) -> Option<Listing> ! alloc
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+{
+  let info: i64 = crate::data::field(d,0,"info");
+  let cwd: String = crate::data::get(d,info,"cwd");
+  if !crate::data::is(d,info,"id",thread) || !crate::data::same_folder(cwd,folder) { return None::<Listing>; }
+  let mut name: String = crate::data::get(d,0,"generated_title");
+  if crate::text::is_blank(name) { name = crate::data::get(d,0,"session_summary"); }
+  let mut item: Listing = listing(thread,crate::data::line(name),crate::data::iso(d,crate::data::field(d,0,"updated_at")));
+  item.path = string_from(path);
+  item.open = active;
+  item.messages = crate::data::num(d,crate::data::field(d,0,"num_chat_messages"),-1);
+  return Some(move item);
+}
+fn grok(d: crate::json::JsonDocument, b: [u8], folder: str, thread: str, path: str, active: bool, lim: crate::Limits) -> Import ! alloc
+  requires crate::limits::ok(lim)
+  requires crate::json::doc_members(d) && crate::json::doc_strings(d)
+  ensures len(result.list) <= 1
+{
+  let Some(item) = grok_item(d,folder,thread,path,active) else { return reject("not-found"); };
+  let model: String = crate::data::get(d,0,"current_model_id");
+  let read: crate::data::Record = crate::window::read(b,"grok",string_from(item.title),crate::data::owned(crate::text::trim(model)),lim);
+  let list: Vec<Listing> = vec_push::<Listing>(vec_new::<Listing>(),move item);
+  return Import { list_error: string_new(), list: move list, read: move read };
+}
+fn file_item(qwen: bool, head: crate::window::Edge, b: [u8], thread: str, path: str,
+             mtime: i64, now: i64, active: bool, size: i64, head_cap: i64) -> Option<Listing> ! alloc
+  requires now >= 0 && 1 <= head_cap
+{
+  if !qwen || len(head.title)>0 || len(b)>head_cap {
+    let tail: crate::window::Edge = crate::window::edge(b,qwen,true,head_cap);
+    let mut name: String = move tail.title;
+    if len(name)==0 { name = string_from(head.title); }
+    let mut updated: String = move tail.at;
+    if len(updated)==0 { updated = crate::data::millis(mtime); }
+    let mut item: Listing = listing(thread,move name,move updated);
+    item.path = string_from(path);
+    item.size = size;
+    item.entry = string_from(head.entry);
+    item.open = active || qwen && mtime>now-120000;
+    return Some(move item);
+  }
+  return None::<Listing>;
+}
+fn file(engine: str, b: [u8], folder: str, thread: str, path: str, mtime: i64, now: i64, active: bool, size: i64, lim: crate::Limits) -> Import ! alloc
+  requires now >= 0
+  requires crate::limits::ok(lim)
+  ensures len(result.list) <= 1
+{
+  let qwen: bool = engine == "qwen";
+  let head: crate::window::Edge = crate::window::edge(b,qwen,false,lim.head);
+  if head.has_cwd && !crate::data::same_folder(head.cwd,folder) { return reject("not-found"); }
+  let mut list: Vec<Listing> = vec_new::<Listing>();
+  match file_item(qwen,head,b,thread,path,mtime,now,active,size,lim.head) {
+    Some(item) => { list = vec_push::<Listing>(move list,move item); }
+    None => {}
+  }
+  let mut title: String = move head.title;
+  if !qwen { title = string_new(); }
+  let read: crate::data::Record = crate::window::read(b,engine,move title,string_new(),lim);
+  return Import { list_error: string_new(), list: move list, read: move read };
+}
+pub fn inspect(engine: str, b: [u8], meta: [u8], activity: [u8], live_pid: i64, folder: str, thread: str, path: str, mtime: i64, now: i64, size: i64, lim: crate::Limits) -> Import ! alloc
+  requires now >= 0
+  requires crate::limits::ok(lim)
+  ensures len(result.list) <= 50
+{
+  if !crate::data::valid(thread) { return reject("not-found"); }
+  let active: bool = active_thread(engine,activity,live_pid,thread);
+  if engine == "claude" || engine == "qwen" { return file(engine,b,folder,thread,path,mtime,now,active,size,lim); }
+  if engine == "codex" {
+    match crate::parse::parse_json(b) {
+      crate::json::JsonParse::Parsed(d) => {
+        let root: i64 = crate::data::field(d,0,"list");
+        let read: crate::data::Record = crate::exports::codex(d,folder,lim);
+        if crate::data::kind(d,crate::data::field(d,root,"rpcError")) == 6 {
+          return Import { list_error: string_from("codex-unsupported"), list: vec_new::<Listing>(), read: move read };
+        }
+        return Import { list_error: string_new(), list: codex_list(d), read: move read };
+      }
+      crate::json::JsonParse::Failed(e) => { return reject("read-failed"); }
+    }
+  }
+  if engine == "grok" && len(meta)>65536 { return reject("not-found"); }
+  match crate::parse::parse_json(meta) {
+    crate::json::JsonParse::Parsed(d) => {
+      if engine == "grok" { return grok(d,b,folder,thread,path,active,lim); }
+      if engine == "opencode" { return open_row(d,b,folder,thread,now,lim); }
+    }
+    crate::json::JsonParse::Failed(e) => {}
+  }
+  return reject("not-found");
+}
+// Codex read one page at a time. Only a JSON head can include a listing.
+// Pages follow newest first while codex_page reports more. The result equals inspect.
+pub struct CodexState {
+  head: crate::exports::CodexHead,
+  acc: crate::exports::CodexAcc,
+  list: Vec<Listing>,
+  list_error: String,
+  early: String,
+}
+pub pred fn codex_ok(s: CodexState) -> bool {
+  return crate::exports::acc_ok(s.acc) && len(s.list) <= 50;
+}
+fn codex_early(code: str, lim: crate::Limits) -> CodexState ! alloc
+  requires crate::limits::ok(lim)
+  ensures codex_ok(result) && result.acc.stopped
+{
+  let mut acc: crate::exports::CodexAcc = crate::exports::codex_acc(lim);
+  acc.stopped = true;
+  return CodexState { head: crate::exports::codex_missing(""), acc: move acc, list: vec_new::<Listing>(),
+                      list_error: string_new(), early: string_from(code) };
+}
+fn codex_state(take first: crate::exports::CodexHead, lim: crate::Limits) -> CodexState ! alloc
+  requires crate::limits::ok(lim)
+  ensures codex_ok(result)
+{
+  let mut acc: crate::exports::CodexAcc = crate::exports::codex_acc(lim);
+  acc.stopped = len(first.failure) > 0;
+  return CodexState { head: move first, acc: move acc, list: vec_new::<Listing>(),
+                      list_error: string_new(), early: string_new() };
+}
+pub fn codex_start_fields(cwd: str, name: str, model: str, folder: str, thread: str, lim: crate::Limits) -> CodexState ! alloc
+  requires crate::limits::ok(lim)
+  ensures codex_ok(result)
+{
+  if !crate::data::valid(thread) { return codex_early("not-found",lim); }
+  if !crate::data::same_folder(cwd,folder) {
+    return codex_state(crate::exports::codex_missing("not-found"),lim);
+  }
+  return codex_state(crate::exports::codex_fields(name,model),lim);
+}
+pub fn codex_start(head: [u8], folder: str, thread: str, lim: crate::Limits) -> CodexState ! alloc
+  requires crate::limits::ok(lim)
+  ensures codex_ok(result)
+{
+  if !crate::data::valid(thread) { return codex_early("not-found",lim); }
+  match crate::parse::parse_json(head) {
+    crate::json::JsonParse::Parsed(d) => {
+      let root: i64 = crate::data::field(d,0,"list");
+      let first: crate::exports::CodexHead = crate::exports::codex_head(d,folder);
+      let mut state: CodexState = codex_state(move first,lim);
+      if crate::data::kind(d,crate::data::field(d,root,"rpcError")) == 6 {
+        state.list_error = string_from("codex-unsupported");
+      } else {
+        state.list = codex_list(d);
+      }
+      return move state;
+    }
+    crate::json::JsonParse::Failed(e) => { return codex_early("read-failed",lim); }
+  }
+}
+// Whether the reader needs a page. False before any page when the head already failed.
+pub fn codex_more(s: CodexState) -> bool { return !s.acc.stopped; }
+// Consumes the state and returns it after one page; `codex_more` tells whether another page is needed.
+pub fn codex_page(take s: CodexState, page: [u8]) -> CodexState ! alloc
+  requires codex_ok(s)
+  ensures codex_ok(result)
+{
+  let mut st: CodexState = move s;
+  if st.acc.stopped { return move st; }
+  match crate::parse::parse_json(page) {
+    crate::json::JsonParse::Parsed(d) => {
+      let more: bool = crate::exports::codex_step(inout st.acc, d, 0);
+      return move st;
+    }
+    crate::json::JsonParse::Failed(e) => {
+      crate::exports::codex_halt(inout st.acc, "read-failed");
+      return move st;
+    }
+  }
+}
+pub fn codex_finish(take s: CodexState) -> Import ! alloc
+  requires codex_ok(s)
+  ensures len(result.list) <= 50
+{
+  if len(s.early) > 0 { return reject(s.early); }
+  let mut st: CodexState = move s;
+  let acc: crate::exports::CodexAcc = replace(inout st.acc, crate::exports::codex_acc(crate::limits::least()));
+  let head: crate::exports::CodexHead = replace(inout st.head, crate::exports::codex_missing(""));
+  let list: Vec<Listing> = replace(inout st.list, vec_new::<Listing>());
+  let list_error: String = replace(inout st.list_error, string_new());
+  let read: crate::data::Record = crate::exports::codex_close(move acc, move head);
+  return Import { list_error: move list_error, list: move list, read: move read };
+}
+fn active_thread(engine: str, activity: [u8], live_pid: i64, thread: str) -> bool ! alloc {
+  if len(activity)==0 || len(activity)>65536 || (engine=="claude" && len(activity)>16384) { return false; }
+  match crate::parse::parse_json(activity) {
+    crate::json::JsonParse::Failed(e) => { return false; }
+    crate::json::JsonParse::Parsed(d) => {
+      if engine=="claude" {
+        return live_pid>0 && crate::data::num(d,crate::data::field(d,0,"pid"),0)==live_pid && crate::data::is(d,0,"sessionId",thread);
+      }
+      if engine!="grok" { return false; }
+      let mut i: i64 = crate::data::first(d,0);
+      while i>=0
+        invariant -1 <= i && i < len(d.tape)/6
+        decreases if i < 0 { 0 } else { len(d.tape) - i }
+      {
+        let mut id: i64 = i;
+        if crate::data::kind(d,id)!=4 { id = crate::data::field(d,i,"id"); }
+        if crate::data::kind(d,id)!=4 { id = crate::data::field(d,i,"sessionId"); }
+        if crate::data::kind(d,id)!=4 { id = crate::data::field(d,i,"session_id"); }
+        let name: String = crate::data::text(d,id);
+        if string_eq(name,thread) { return true; }
+        i = crate::data::next(d,i);
+      }
+      return false;
+    }
+  }
+}
+
+// Each row describes a directory entry, its stat time and either a JSONL file
+// or a Grok summary. The payload is decoded only for selected file candidates.
+struct Candidate { row: i64, mtime: i64, thread: String, path: String }
+fn newest(a: Candidate, b: Candidate) -> i64 {
+  if a.mtime > b.mtime { return -1; }
+  if a.mtime < b.mtime { return 1; }
+  return 0;
+}
+fn updated_first(a: Listing, b: Listing) -> i64 {
+  if len(a.updated)==0 || len(b.updated)==0 { return 0; }
+  return str_cmp(b.updated,a.updated);
+}
+pub fn directory(input: [u8], folder: str, now: i64, lim: crate::Limits) -> Vec<Listing> ! alloc
+  requires now >= 0
+  requires crate::limits::ok(lim)
+{
+  let mut list: Vec<Listing> = vec_new::<Listing>();
+  match crate::parse::parse_json(input) {
+    crate::json::JsonParse::Parsed(d) => { return rows(d,folder,now,lim); }
+    crate::json::JsonParse::Failed(e) => { return move list; }
+  }
+}
+fn rows(d: crate::json::JsonDocument, folder: str, now: i64, lim: crate::Limits) -> Vec<Listing> ! alloc
+  requires now>=0 && crate::json::doc_members(d) && crate::json::doc_strings(d)
+  requires crate::limits::ok(lim)
+{
+  let mut list: Vec<Listing> = vec_new::<Listing>();
+  let engine: String = crate::data::get(d,0,"engine");
+  let base: String = crate::data::get(d,0,"base");
+  let is_grok: bool = string_eq(engine,"grok");
+  let qwen: bool = string_eq(engine,"qwen");
+  let mut files: Vec<Candidate> = vec_new::<Candidate>();
+  let mut row: i64 = crate::data::first(d,crate::data::field(d,0,"entries"));
+  while row>=0
+    invariant -1<=row && row<len(d.tape)/6
+    invariant row >= 0 ==> len(files) <= row
+    invariant len(files) <= len(d.tape)
+    decreases if row < 0 { 0 } else { len(d.tape) - row }
+  {
+    let name: str = string_into_str(crate::data::get(d,row,"name"));
+    if is_grok || name.ends_with(".jsonl") {
+      let mut end: i64 = len(name);
+      if !is_grok { end = end-6; }
+      let thread: String = string_from(subview(name,0,end));
+      if crate::data::valid(thread) {
+        let path: String = string_push_str(string_push_char(string_from(base),47),name);
+        let mtime: i64 = crate::data::num(d,crate::data::field(d,row,"mtime"),0);
+        files = vec_push::<Candidate>(move files,Candidate {row:row, mtime:mtime, thread:move thread, path:move path});
+      }
+    }
+    row = crate::data::next(d,row);
+  }
+  if !is_grok { vec_sort_by::<Candidate>(inout files,newest); }
+  for i in 0..len(files)
+    invariant len(list) <= i
+  {
+    if !is_grok && (len(list)==50 || (!qwen && i==50)) { break; }
+    let f: ref Candidate = vec_get::<Candidate>(files,i);
+    let raw: str = string_into_str(crate::data::get(d,f.row,"content"));
+    let b: ref [u8] = str_bytes(raw);
+    if is_grok {
+      if len(b)>65536 { continue; }
+      match crate::parse::parse_json(b) {
+        crate::json::JsonParse::Parsed(summary) => {
+          match grok_item(summary,folder,f.thread,f.path,false) {
+            Some(item) => { list = vec_push::<Listing>(move list,move item); }
+            None => {}
+          }
+        }
+        crate::json::JsonParse::Failed(e) => {}
+      }
+    } else {
+      let head: crate::window::Edge = crate::window::edge(b,qwen,false,lim.head);
+      if head.has_cwd && !crate::data::same_folder(head.cwd,folder) { continue; }
+      match file_item(qwen,head,b,f.thread,f.path,f.mtime,now,false,len(b),lim.head) {
+        Some(item) => { list = vec_push::<Listing>(move list,move item); }
+        None => {}
+      }
+    }
+  }
+  if is_grok { vec_sort_by::<Listing>(inout list,updated_first); }
+  if len(list)>50 { vec_truncate::<Listing>(inout list,50); }
+  return move list;
+}

@@ -1,0 +1,10 @@
+// Passes generation and execution: a branch that returns the prefix on a boundary and a copy otherwise
+fn cut(s: str, i: i64) -> str ! alloc
+  requires 0 <= i && i <= len(s)
+{
+  if is_char_boundary(s, i) {
+    return substr(s, 0, i);
+  } else {
+    return copy(s);
+  }
+}

@@ -1,0 +1,4 @@
+// syntax: unit, the lower-case alias of a builtin type name, is an unknown type (unknown type 'unit')
+fn f(a: unit) -> i64 {
+  return 1;
+}

@@ -1,0 +1,7 @@
+fn cut(s: str) -> String ! alloc
+  requires len(s) == 4 && is_char_boundary(s, 2)
+{
+  let mut u: String = string_from(s);
+  let v: String = string_truncate(u, 2);
+  return move v;
+}

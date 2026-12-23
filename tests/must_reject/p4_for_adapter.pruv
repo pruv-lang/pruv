@@ -1,0 +1,5 @@
+// One adapter per iterator loop; map and filter chains are not supported
+fn f(a: [i64]) -> ()
+{
+  for x in a.iter().map(|v| v + 1) { }
+}

@@ -1,0 +1,10 @@
+{
+  "backend": "llvm",
+  "stage": "type",
+  "code": "borrow_conflict",
+  "line": 4,
+  "flags": [
+    "--rust-extern",
+    "snap=libsnap.rlib"
+  ]
+}

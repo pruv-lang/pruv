@@ -1,0 +1,7 @@
+// spec: R-6d-8i reject
+trusted rust fn clone_file(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::clone_file";
+pub fn check_clone_file(path: str, other: str) -> i64 {
+  let mut err: i64 = 0;
+  clone_file(path, other, inout err);
+  return err;
+}

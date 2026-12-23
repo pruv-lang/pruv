@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant forall k in 1..i: !(a[k - 1] > a[k])"], "note": "Kind 14: the prefix property of a check loop that returns as soon as its condition holds; the ensures needs this candidate (the ensures binds j, so the candidate's name is k)"}

@@ -1,0 +1,11 @@
+enum E { Text(value: String) }
+fn f() -> i64 ! alloc {
+  let e: E = E::Text(string_new());
+  match e {
+    E::Text(s) => {
+      let t: String = move s;
+      assert len(s) == len(t);
+      return len(t);
+    }
+  }
+}

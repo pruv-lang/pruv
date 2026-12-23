@@ -1,0 +1,67 @@
+// The eight read limits (crate::Limits). The caller owns the values and passes them on every entry.
+// The package applies them as given and never clamps. A value outside the package range (the MIN/MAX
+// constants below, which keep the proofs bounded) is rejected: `effective` names the first such limit,
+// and every entry that takes limits fails its precondition check at the boundary (an error, not a read).
+//   window  bytes read from the end of a history file
+//   line    longest line that is parsed; longer lines are skipped
+//   turns   requests kept
+//   reply   bytes kept per prompt and per reply
+//   total   prompt and reply bytes kept over all requests
+//   head    bytes read from the start and end of a listed file
+//   items   plan items kept
+//   text    UTF-16 units kept per plan item
+
+// window * json::MAX_RECORDS must stay below the 10^15 tool-count bound.
+pub const WINDOW_MAX: i64 = 16777216;
+// A skipped line is classified by its first 8 KiB, so a line limit holds at least that.
+pub const LINE_MIN: i64 = 8192;
+pub const LINE_MAX: i64 = 16777216;
+pub const TURNS_MAX: i64 = 100000;
+pub const REPLY_MAX: i64 = 16777216;
+pub const TOTAL_MAX: i64 = 268435456;
+pub const HEAD_MAX: i64 = 16777216;
+pub const ITEMS_MAX: i64 = 100000;
+pub const TEXT_MAX: i64 = 100000;
+
+pub pred fn ok(l: crate::Limits) -> bool {
+  return 1 <= l.window && l.window <= WINDOW_MAX && LINE_MIN <= l.line && l.line <= LINE_MAX &&
+    1 <= l.turns && l.turns <= TURNS_MAX && 1 <= l.reply && l.reply <= REPLY_MAX &&
+    1 <= l.total && l.total <= TOTAL_MAX && 1 <= l.head && l.head <= HEAD_MAX &&
+    1 <= l.items && l.items <= ITEMS_MAX && 1 <= l.text && l.text <= TEXT_MAX;
+}
+
+// The smallest accepted limits (placeholder state after a Codex read is finished).
+pub fn least() -> crate::Limits
+  ensures ok(result)
+{
+  return crate::Limits { window: 1, line: LINE_MIN, turns: 1, reply: 1, total: 1, head: 1, items: 1, text: 1 };
+}
+
+pub fn valid(l: crate::Limits) -> bool
+  ensures result == ok(l)
+{
+  return 1 <= l.window && l.window <= WINDOW_MAX && LINE_MIN <= l.line && l.line <= LINE_MAX &&
+    1 <= l.turns && l.turns <= TURNS_MAX && 1 <= l.reply && l.reply <= REPLY_MAX &&
+    1 <= l.total && l.total <= TOTAL_MAX && 1 <= l.head && l.head <= HEAD_MAX &&
+    1 <= l.items && l.items <= ITEMS_MAX && 1 <= l.text && l.text <= TEXT_MAX;
+}
+
+fn rejected(l: crate::Limits) -> str
+  ensures (len(result) == 0) == ok(l)
+{
+  if l.window < 1 || l.window > WINDOW_MAX { return "window"; }
+  if l.line < LINE_MIN || l.line > LINE_MAX { return "line"; }
+  if l.turns < 1 || l.turns > TURNS_MAX { return "turns"; }
+  if l.reply < 1 || l.reply > REPLY_MAX { return "reply"; }
+  if l.total < 1 || l.total > TOTAL_MAX { return "total"; }
+  if l.head < 1 || l.head > HEAD_MAX { return "head"; }
+  if l.items < 1 || l.items > ITEMS_MAX { return "items"; }
+  if l.text < 1 || l.text > TEXT_MAX { return "text"; }
+  return "";
+}
+
+// The limits the parser applies for the caller's request, or the first rejected one.
+pub fn effective(asked: crate::Limits) -> crate::Effective ! alloc {
+  let name: str = rejected(asked);
+  return crate::Effective { applied: asked, rejected: string_from(name) };
+}

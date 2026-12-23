@@ -1,0 +1,4 @@
+// Integer limits: in -9223372036854775808 the unary - and 9223372036854775808 fold into one IntLit
+fn f() -> i64 {
+  return -9223372036854775808;
+}

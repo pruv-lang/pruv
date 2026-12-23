@@ -1,0 +1,6 @@
+// `f(a: E) -> Option<E>` with an Option<u32> payload is refused
+// on llvm with the structured small-int diagnostic
+pub enum E { N, W(c: Option<u32>) }
+pub fn f(a: E) -> Option<E> {
+  match a { E::N => { return None; }, E::W(c) => { return Some(E::W(c)); } }
+}

@@ -1,0 +1,6 @@
+// U8(x) == u8(x) is trivially equal but both casts still need 0 <= x <= 255
+fn f(x: i64) -> bool
+  ensures u8(x) == u8(x)
+{
+  return true;
+}

@@ -1,0 +1,11 @@
+// spec: R-6q-7 accept
+// the binder equals the element at index(e)
+struct Ev { tag: i64, at: i64 }
+fn f(v: Vec<Ev>) -> i64
+  requires forall k in 0..len(v): v[k].tag == 1 && 0 <= v[k].at && v[k].at <= 9
+  ensures 0 <= result && result <= 9
+{
+  let mut r: i64 = 0;
+  for e in v invariant 0 <= r && r <= 9 { if e.tag != 1 { r = 1 / 0; } r = e.at; }
+  return r;
+}

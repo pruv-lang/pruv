@@ -1,0 +1,43 @@
+name: windows-abi
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "tests/abi/winci/**"
+      - "pruvc/runtime.c"
+      - "pruvc/pruv_owned.h"
+      - "tests/abi/owned_caller.c"
+      - "tests/abi/check_owned_abi.py"
+      # LLVM IR and binding generation (llvmgen.rs uses most of pruv-core) and the driver. The committed out/*.win.ll
+      # must match the compiler: ci.yml runs `tests/abi/winci/prepare.py --check --skip-run` on every push.
+      - "pruvc-rs/crates/pruv-core/src/**"
+      - "pruvc-rs/crates/pruvc/src/**"
+      - ".github/workflows/windows-abi.yml"
+
+env:
+  PRUV_JOBS: "1"
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-abi:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Tool versions
+        shell: bash
+        run: |
+          clang --version
+          rustc -vV
+          python --version
+
+      - name: Verify Windows x64 ABI execution
+        shell: bash
+        run: python tests/abi/winci/run_windows.py

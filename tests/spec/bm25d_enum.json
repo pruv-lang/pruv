@@ -1,0 +1,27 @@
+{
+  "gen_contains": [
+    "for (k, v) in m.iter()",
+    "for (key, value) in m {"
+  ],
+  "gen_absent": [
+    ".clone()",
+    "Clone::clone("
+  ],
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "exit": 0,
+    "alloc_balance": true,
+    "stdout_lines": [
+      "1"
+    ]
+  }
+}

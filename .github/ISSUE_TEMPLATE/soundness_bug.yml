@@ -1,0 +1,37 @@
+name: Soundness bug
+description: A wrong program verifies, or verified code behaves differently from its requires/ensures.
+labels: [soundness]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you: these are the most important reports. If the bug could be abused (for example to break memory safety
+        in a real program), do not file it here; use private vulnerability reporting (see SECURITY.md).
+        docs/TRUST_MODEL.md lists what Pruv trusts and does not guarantee.
+  - type: textarea
+    id: program
+    attributes:
+      label: Program that verifies but should not
+      description: The smallest .pruv file you have, and the command (it must not use --no-verify).
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: violation
+    attributes:
+      label: The violation
+      description: An input and the run that shows the contract, bounds or overflow guarantee failing, or why the proof is wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: trusted
+    attributes:
+      label: Trusted parts involved
+      description: Does the program use a `trusted rust fn`, a bridge, or builtin catalog operations? Which ones?
+  - type: input
+    id: version
+    attributes:
+      label: Commit
+      description: Output of `git rev-parse HEAD`.
+    validations:
+      required: true

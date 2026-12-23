@@ -1,0 +1,500 @@
+//! Filesystem boundary for Pruv. See SPEC.md for the wire values.
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+extern crate self as path_host;
+mod path;
+pub use path::*;
+
+pub const FILE: i64 = 1;
+pub const DIRECTORY: i64 = 2;
+pub const LINK: i64 = 3;
+pub const OTHER: i64 = 4;
+pub const NOT_FOUND: i64 = 1;
+pub const READ_FAILED: i64 = 2;
+pub const IS_LINK: i64 = 3;
+pub const EXISTS: i64 = 4;
+pub const CANCELLED: i64 = 5;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Info {
+    pub kind: i64,
+    pub size: i64,
+    pub mtime_ms: f64,
+    pub dev_hi: i64,
+    pub dev_lo: i64,
+    pub ino_hi: i64,
+    pub ino_lo: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub name: String,
+    pub kind: i64,
+}
+
+pub fn same_file(a: &Info, b: &Info) -> bool {
+    (a.dev_hi, a.dev_lo, a.ino_hi, a.ino_lo) == (b.dev_hi, b.dev_lo, b.ino_hi, b.ino_lo)
+}
+
+fn kind(t: fs::FileType) -> i64 {
+    if t.is_symlink() {
+        LINK
+    } else if t.is_dir() {
+        DIRECTORY
+    } else if t.is_file() {
+        FILE
+    } else {
+        OTHER
+    }
+}
+
+fn info(kind: i64, size: u64, time: SystemTime, dev: u64, ino: u64) -> io::Result<Info> {
+    // libuv uses floor seconds and a nonnegative nanosecond fraction.
+    // Negating a rounded positive sum can differ by one ULP before 1970.
+    let (sec, nsec) = match time.duration_since(UNIX_EPOCH) {
+        Ok(d) => (d.as_secs() as f64, d.subsec_nanos()),
+        Err(e) => {
+            let d = e.duration();
+            let sec = -i128::from(d.as_secs());
+            match d.subsec_nanos() {
+                0 => (sec as f64, 0),
+                ns => ((sec - 1) as f64, 1_000_000_000 - ns),
+            }
+        }
+    };
+    let size = if kind == LINK { 0 } else { size };
+    Ok(Info {
+        kind,
+        size: size.try_into().map_err(|_| io::ErrorKind::InvalidData)?,
+        mtime_ms: sec * 1e3 + f64::from(nsec) / 1e6,
+        dev_hi: (dev >> 32) as i64,
+        dev_lo: dev as u32 as i64,
+        ino_hi: (ino >> 32) as i64,
+        ino_lo: ino as u32 as i64,
+    })
+}
+
+fn output<T>(result: io::Result<T>, err: &mut i64) -> Option<T> {
+    *err = match &result {
+        Ok(_) => 0,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => NOT_FOUND,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => EXISTS,
+        Err(_) => READ_FAILED,
+    };
+    result.ok()
+}
+
+#[cfg(unix)]
+fn metadata(m: fs::Metadata) -> io::Result<Info> {
+    use std::os::unix::fs::MetadataExt;
+    info(
+        kind(m.file_type()),
+        m.len(),
+        m.modified()?,
+        m.dev(),
+        m.ino(),
+    )
+}
+
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use std::os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    };
+    use windows_sys::Win32::Storage::FileSystem::*;
+
+    pub fn open(path: &str, data: bool) -> io::Result<File> {
+        let mut opts = OpenOptions::new();
+        if data {
+            opts.read(true);
+        } else {
+            opts.access_mode(0);
+        }
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+    }
+
+    pub fn entry_kind(m: &fs::Metadata) -> i64 {
+        if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            LINK
+        } else {
+            kind(m.file_type())
+        }
+    }
+
+    pub fn metadata(file: &File) -> io::Result<Info> {
+        let m = file.metadata()?;
+        let mut data = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+        // SAFETY: file owns a live handle throughout the call. On success the
+        // API initializes every field of the caller-provided output structure.
+        let data = unsafe {
+            if GetFileInformationByHandle(file.as_raw_handle(), data.as_mut_ptr()) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            data.assume_init()
+        };
+        let index = (u64::from(data.nFileIndexHigh) << 32) | u64::from(data.nFileIndexLow);
+        info(
+            entry_kind(&m),
+            m.len(),
+            m.modified()?,
+            data.dwVolumeSerialNumber.into(),
+            index,
+        )
+    }
+}
+
+pub fn lstat(path: &str, err: &mut i64) -> Option<Info> {
+    let path = entry_path(path);
+    #[cfg(unix)]
+    let result = fs::symlink_metadata(path).and_then(metadata);
+    #[cfg(windows)]
+    let result = win::open(path, false).and_then(|f| win::metadata(&f));
+    output(result, err)
+}
+
+pub fn stat(file: &File, err: &mut i64) -> Option<Info> {
+    #[cfg(unix)]
+    let result = file.metadata().and_then(metadata);
+    #[cfg(windows)]
+    let result = win::metadata(file);
+    output(result, err)
+}
+
+pub fn open_read(path: &str, err: &mut i64) -> Option<File> {
+    let path = entry_path(path);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Raw ABI values in order: O_NOFOLLOW, O_NONBLOCK, ELOOP.
+        // O_NONBLOCK avoids waiting for a writer on a substituted FIFO.
+        const OPEN_ABI: (i32, i32, i32) = if cfg!(all(
+            target_os = "macos",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )) {
+            (0x100, 0x4, 62)
+        } else if cfg!(all(
+            target_os = "linux",
+            any(target_arch = "arm", target_arch = "aarch64")
+        )) {
+            (0x8000, 0x800, 40)
+        } else if cfg!(all(
+            target_os = "linux",
+            any(
+                target_arch = "x86",
+                target_arch = "x86_64",
+                target_arch = "riscv64"
+            )
+        )) {
+            (0x20000, 0x800, 40)
+        } else {
+            panic!("pruv_fs needs verified open flags for this Unix ABI")
+        };
+        let (no_follow, non_block, eloop) = OPEN_ABI;
+        let result = OpenOptions::new()
+            .read(true)
+            .custom_flags(no_follow | non_block)
+            .open(path);
+        if let Err(e) = &result {
+            // An intermediate loop also reports ELOOP. Only classify a
+            // confirmed final link as refused. Never reopen the path.
+            if e.raw_os_error() == Some(eloop)
+                && fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
+            {
+                *err = IS_LINK;
+                return None;
+            }
+        }
+        output(result, err)
+    }
+    #[cfg(windows)]
+    {
+        let file = output(win::open(path, true), err)?;
+        if win::entry_kind(&output(file.metadata(), err)?) == LINK {
+            *err = IS_LINK;
+            return None;
+        }
+        Some(file)
+    }
+}
+
+pub fn close(file: File) {
+    drop(file);
+}
+
+pub fn pread(file: &mut File, offset: i64, len: i64, err: &mut i64) -> Option<Vec<u8>> {
+    if offset < 0 || !(0..=1 << 40).contains(&len) {
+        *err = READ_FAILED;
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        // Windows seek_read moves the synchronous handle's cursor. Pruv
+        // lends the handle exclusively, including the restore on failure.
+        use std::io::{Seek, SeekFrom};
+        let saved = output(file.stream_position(), err)?;
+        let result = read_bytes(file, offset, len, err);
+        if file.seek(SeekFrom::Start(saved)).is_err() {
+            *err = READ_FAILED;
+            return None;
+        }
+        result
+    }
+    #[cfg(unix)]
+    read_bytes(file, offset, len, err)
+}
+
+fn read_bytes(file: &File, offset: i64, len: i64, err: &mut i64) -> Option<Vec<u8>> {
+    *err = 0;
+    let mut bytes = Vec::new();
+    // A large requested length need not imply a large file. Grow on demand
+    // and stop at the first short read, including EOF.
+    while bytes.len() < len as usize {
+        let start = bytes.len();
+        let count = (len as usize - start).min(8 * 1024 * 1024);
+        if bytes.try_reserve(count).is_err() {
+            *err = READ_FAILED;
+            return None;
+        }
+        bytes.resize(start + count, 0);
+        let position = offset as u64 + start as u64;
+        let n = loop {
+            #[cfg(unix)]
+            let read = std::os::unix::fs::FileExt::read_at(file, &mut bytes[start..], position);
+            #[cfg(windows)]
+            let read =
+                std::os::windows::fs::FileExt::seek_read(file, &mut bytes[start..], position);
+            match read {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                other => break output(other, err)?,
+            }
+        };
+        if n < count {
+            bytes.truncate(start + n);
+            break;
+        }
+    }
+    Some(bytes)
+}
+
+fn utf8(name: std::ffi::OsString) -> io::Result<String> {
+    name.into_string()
+        .map_err(|_| io::ErrorKind::InvalidData.into())
+}
+
+pub fn realpath(path: &str, err: &mut i64) -> String {
+    let result = fs::canonicalize(path).and_then(|p| utf8(p.into_os_string()));
+    let resolved = output(result, err).unwrap_or_default();
+    path::canonical(cfg!(windows), resolved)
+}
+
+pub fn readdir(path: &str, err: &mut i64) -> Vec<Entry> {
+    let result = fs::read_dir(path).and_then(|dir| {
+        dir.map(|item| {
+            let e = item?;
+            #[cfg(unix)]
+            let kind = kind(e.file_type()?);
+            #[cfg(windows)]
+            let kind = win::entry_kind(&e.metadata()?);
+            // Node replaces invalid sequences with U+FFFD, so callers that
+            // match exact names skip such entries instead of failing the scan.
+            Ok(Entry {
+                name: e.file_name().to_string_lossy().into_owned(),
+                kind,
+            })
+        })
+        .collect()
+    });
+    output(result, err).unwrap_or_default()
+}
+
+pub fn mkdir(path: &str, recursive: bool, err: &mut i64) {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    output(builder.recursive(recursive).create(path), err);
+}
+
+pub struct WriteFile(File);
+
+pub fn create_new(path: &str, err: &mut i64) -> Option<WriteFile> {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    output(options.write(true).create_new(true).open(path), err).map(WriteFile)
+}
+
+pub fn write_all(file: &mut WriteFile, bytes: &[u8], err: &mut i64) {
+    use io::Write;
+    output(file.0.write_all(bytes), err);
+}
+
+pub fn close_write(file: WriteFile, err: &mut i64) {
+    #[cfg(unix)]
+    let result = {
+        use std::os::fd::IntoRawFd;
+        // SAFETY: We own the descriptor and close it exactly once, even on EINTR.
+        unsafe { rustix::io::try_close(file.0.into_raw_fd()) }.map_err(io::Error::from)
+    };
+    #[cfg(windows)]
+    let result = {
+        use std::os::windows::io::IntoRawHandle;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        // SAFETY: The file transfers sole ownership of its handle to this call.
+        if unsafe { CloseHandle(file.0.into_raw_handle()) } == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    };
+    #[cfg(not(any(unix, windows)))]
+    let result = {
+        drop(file);
+        Ok(())
+    };
+    output(result, err);
+}
+
+/// Cancellation shared with the host. Any thread may call `cancel`. A positive
+/// count from `new_cancel` lets that many checks pass before the flag sets
+/// itself, so fixtures can stop at a fixed point. Only the copying thread checks.
+pub struct Cancel {
+    set: AtomicBool,
+    remaining: AtomicI64,
+}
+
+impl Cancel {
+    pub fn cancel(&self) {
+        self.set.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Negative never trips by itself, zero starts cancelled.
+pub fn new_cancel(after: i64) -> Cancel {
+    Cancel {
+        set: AtomicBool::new(after == 0),
+        remaining: AtomicI64::new(after),
+    }
+}
+
+pub fn cancelled(flag: &Cancel) -> bool {
+    if flag.set.load(Ordering::Relaxed) {
+        return true;
+    }
+    match flag.remaining.load(Ordering::Relaxed) {
+        n if n < 0 => false,
+        0 => {
+            flag.cancel();
+            true
+        }
+        n => {
+            flag.remaining.store(n - 1, Ordering::Relaxed);
+            false
+        }
+    }
+}
+
+pub fn copy_stream(input: &mut File, dest: &mut WriteFile, cancel: &Cancel, err: &mut i64) {
+    copy_with_cancel(input, dest, || cancelled(cancel), err);
+}
+
+pub fn copy_with_cancel(
+    input: &mut File,
+    dest: &mut WriteFile,
+    mut cancelled: impl FnMut() -> bool,
+    err: &mut i64,
+) {
+    use io::Read;
+    let mut buf = [0; 64 * 1024];
+    loop {
+        if cancelled() {
+            *err = CANCELLED;
+            return;
+        }
+        let n = match input.read(&mut buf) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            result => match output(result, err) {
+                None | Some(0) => return,
+                Some(n) => n,
+            },
+        };
+        write_all(dest, &buf[..n], err);
+        if *err != 0 {
+            return;
+        }
+    }
+}
+
+#[cfg(windows)]
+fn move_new(from: &str, to: &str) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    fn wide(path: &str) -> io::Result<Vec<u16>> {
+        use std::os::windows::ffi::OsStrExt;
+        if path.contains('\0') {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(std::ffi::OsStr::new(path)
+            .encode_wide()
+            .chain([0])
+            .collect())
+    }
+    let from = wide(from)?;
+    let to = wide(to)?;
+    // SAFETY: both buffers are NUL-terminated and live through the call.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub fn rename_exclusive(from: &str, to: &str, err: &mut i64) {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{renameat_with, RenameFlags, CWD};
+        output(
+            renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into),
+            err,
+        );
+    }
+    #[cfg(windows)]
+    output(move_new(from, to), err);
+}
+
+pub fn remove_tree(path: &str, force: bool, err: &mut i64) {
+    let path = entry_path(path);
+    let result = fs::symlink_metadata(path).and_then(|m| {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+            if win::entry_kind(&m) == LINK && m.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                return fs::remove_dir(path);
+            }
+        }
+        if m.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        }
+    });
+    output(result, err);
+    if force && *err == NOT_FOUND {
+        *err = 0;
+    }
+}
+
+pub fn temp_suffix(err: &mut i64) -> String {
+    let mut bytes = [0; 6];
+    if getrandom::fill(&mut bytes).is_err() {
+        *err = READ_FAILED;
+        return String::new();
+    }
+    *err = 0;
+    let [a, b, c, d, e, f] = bytes;
+    format!("{a:02x}{b:02x}{c:02x}{d:02x}{e:02x}{f:02x}")
+}

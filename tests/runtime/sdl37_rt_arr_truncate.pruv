@@ -1,0 +1,38 @@
+struct Buf { data: [u8] }
+fn cut(inout p: [u8], n: i64) -> ()
+  requires 0 <= n && n <= len(p)
+  ensures len(p) == n && (n < 4 || p[3] == old(p)[3])
+{
+  p.truncate(n);
+}
+pub fn probe() -> i64 ! alloc {
+  let mut a: [i64] = alloc(5, 3);
+  a[0] = 9;
+  a.truncate(5);
+  let s0: i64 = len(a);
+  a.truncate(9);
+  let s1: i64 = len(a);
+  a.truncate(2);
+  let s2: i64 = len(a) * 10 + a[0];
+  let mut p: [u8] = alloc(6, 200);
+  cut(inout p, 4);
+  let s3: i64 = len(p) + p[3];
+  cut(inout p, 0);
+  let s4: i64 = len(p);
+  arr_push(inout p, 7);
+  let s5: i64 = len(p) * 100 + p[0];
+  let data: [u8] = alloc(8, 11);
+  let mut b: Buf = Buf { data: move data };
+  b.data.truncate(3);
+  let s6: i64 = len(b.data) + b.data[2];
+  let mut f: [bool] = alloc(4, true);
+  f.truncate(1);
+  let s7: i64 = if f[0] { len(f) } else { 0 };
+  return s0 + 10 * s1 + 100 * s2 + 1000 * s3 + 10000 * s4 + 100000 * s5 + 10000000 * s6 + 1000000000 * s7;
+}
+pub fn wide() -> i64 ! alloc {
+  let mut w: [u16] = alloc(4, 65535);
+  w[1] = 7;
+  w.truncate(2);
+  return len(w) * 1000000 + w[0] * 10 + w[1];
+}

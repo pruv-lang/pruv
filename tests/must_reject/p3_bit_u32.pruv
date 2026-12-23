@@ -1,0 +1,2 @@
+// A typed i64 mask does not narrow to u32.
+fn f(x: u32, mask: i64) -> u32 { return x & mask; }

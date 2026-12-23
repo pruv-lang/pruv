@@ -1,0 +1,1 @@
+{"backend": "llvm", "gen_contains": ["@floatrawcrate__pruv_abi_identity"], "flags": ["--manifest", "tests/spec/r6z1_host_raw_crate_llvm.manifest"]}

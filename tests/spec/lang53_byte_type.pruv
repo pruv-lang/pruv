@@ -1,0 +1,5 @@
+// spec: R-6g9-22 reject
+fn invalid() -> bool ! alloc {
+  let keys: HashSet<ref [u8]> = set_new::<ref [u8]>();
+  return set_contains::<ref str>(keys, "a");
+}

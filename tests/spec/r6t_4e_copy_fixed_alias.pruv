@@ -1,0 +1,9 @@
+// spec: R-6t-4e reject
+pub fn f() -> u8 ! alloc
+    ensures result == 9
+{
+    let a: [u8; 3] = [1, 2, 3];
+    let mut v: [u8] = copy(a);
+    v[0] = 9;
+    return a[0];
+}

@@ -1,0 +1,4 @@
+// A nested record still has to be the first argument to a mutable entry.
+pub struct Item { label: Option<String> }
+pub struct State { items: Vec<Item> }
+pub fn misplaced(n: i64, inout s: State) -> i64 { return len(s.items); }

@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["[1, 2, 3]", "[-5, 9223372036854775807, -9223372036854775808, 0, 7]", "[]", "[10, 20, 30, 40, 50]", "[true, false, true, false, true]"], "ll_contains": ["@llvm.memcpy.p0.p0.i64(ptr"]}

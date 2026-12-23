@@ -1,0 +1,2 @@
+// spec: R-6e-27 reject
+fn f(inout s: HashSet<i64>, k: i64) -> bool { return set_insert::<i64>(inout s, k); }

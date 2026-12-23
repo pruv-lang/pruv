@@ -1,0 +1,3 @@
+// G5: a Result cannot be an inout parameter
+fn replace(inout b: Result<bool>) -> () {
+}

@@ -1,0 +1,270 @@
+{
+  "frontend": [
+    {
+      "name": "import_only",
+      "root": "tests/g8/frontend/import_only/root.pruv"
+    },
+    {
+      "name": "root_calls",
+      "root": "tests/g8/frontend/root_calls/root.pruv"
+    },
+    {
+      "name": "child_calls",
+      "root": "tests/g8/frontend/child_calls/root.pruv"
+    },
+    {
+      "name": "local_name",
+      "root": "tests/g8/frontend/local_name/root.pruv"
+    },
+    {
+      "name": "catalog",
+      "root": "tests/g8/frontend/catalog/root.pruv"
+    },
+    {
+      "name": "wrappers",
+      "root": "tests/g8/frontend/wrappers/root.pruv"
+    }
+  ],
+  "reject": [
+    {
+      "name": "child_import",
+      "root": "tests/must_reject/g8_child_import/root.pruv",
+      "stage": "parse",
+      "code": "std_import_location"
+    },
+    {
+      "name": "duplicate",
+      "root": "tests/must_reject/g8_duplicate/root.pruv",
+      "stage": "type",
+      "code": "duplicate_module"
+    },
+    {
+      "name": "conflict",
+      "root": "tests/must_reject/g8_conflict/root.pruv",
+      "stage": "parse",
+      "code": "std_module_conflict"
+    },
+    {
+      "name": "absent",
+      "root": "tests/must_reject/g8_absent/root.pruv",
+      "stage": "type",
+      "code": "unknown_module"
+    },
+    {
+      "name": "unknown",
+      "root": "tests/must_reject/g8_unknown/root.pruv",
+      "stage": "type",
+      "code": "unknown_fn"
+    },
+    {
+      "name": "contract",
+      "root": "tests/must_reject/g8_contract/root.pruv",
+      "stage": "type",
+      "code": "call_in_contract"
+    },
+    {
+      "name": "user_type",
+      "root": "tests/must_reject/g8_user_type/root.pruv",
+      "stage": "type",
+      "code": "type_mismatch"
+    },
+    {
+      "name": "collision",
+      "root": "tests/must_reject/g8_collision/root.pruv",
+      "stage": "type",
+      "code": "name_collision"
+    },
+    {
+      "name": "symlink_conflict",
+      "root": "tests/must_reject/g8_symlink_conflict/root.pruv",
+      "stage": "parse",
+      "code": "std_module_conflict"
+    }
+  ],
+  "proof": [
+    {
+      "name": "min_i64",
+      "root": "tests/g8/proof/min_i64/root.pruv"
+    },
+    {
+      "name": "max_i64",
+      "root": "tests/g8/proof/max_i64/root.pruv"
+    },
+    {
+      "name": "clamp_i64",
+      "root": "tests/g8/proof/clamp_i64/root.pruv"
+    },
+    {
+      "name": "abs_i64",
+      "root": "tests/g8/proof/abs_i64/root.pruv"
+    },
+    {
+      "name": "checked_add_i64",
+      "root": "tests/g8/proof/checked_add_i64/root.pruv"
+    },
+    {
+      "name": "checked_sub_i64",
+      "root": "tests/g8/proof/checked_sub_i64/root.pruv"
+    },
+    {
+      "name": "sum_i64",
+      "root": "tests/g8/proof/sum_i64/root.pruv",
+      "infer": true
+    },
+    {
+      "name": "contains_i64",
+      "root": "tests/g8/proof/contains_i64/root.pruv"
+    },
+    {
+      "name": "index_of_i64",
+      "root": "tests/g8/proof/index_of_i64/root.pruv",
+      "infer": true
+    },
+    {
+      "name": "is_sorted_i64",
+      "root": "tests/g8/proof/is_sorted_i64/root.pruv"
+    },
+    {
+      "name": "array_max_i64",
+      "root": "tests/g8/proof/array_max_i64/root.pruv"
+    },
+    {
+      "name": "reverse_i64",
+      "root": "tests/g8/proof/reverse_i64/root.pruv",
+      "infer": true
+    },
+    {
+      "name": "compose",
+      "root": "tests/g8/proof/compose/root.pruv"
+    },
+    {
+      "name": "cross_module",
+      "root": "tests/g8/proof/cross_module/root.pruv"
+    }
+  ],
+  "proof_reject": [
+    {
+      "name": "clamp_bounds",
+      "root": "tests/must_reject/g8_clamp_bounds/root.pruv",
+      "stage": "verify",
+      "code": "call_requires"
+    },
+    {
+      "name": "abs_min",
+      "root": "tests/must_reject/g8_abs_min/root.pruv",
+      "stage": "verify",
+      "code": "call_requires"
+    },
+    {
+      "name": "sum_length",
+      "root": "tests/must_reject/g8_sum_length/root.pruv",
+      "stage": "verify",
+      "code": "call_requires"
+    },
+    {
+      "name": "sum_element",
+      "root": "tests/must_reject/g8_sum_element/root.pruv",
+      "stage": "verify",
+      "code": "call_requires"
+    },
+    {
+      "name": "max_empty",
+      "root": "tests/must_reject/g8_max_empty/root.pruv",
+      "stage": "verify",
+      "code": "call_requires"
+    },
+    {
+      "name": "option_payload",
+      "root": "tests/must_reject/g8_option_payload/root.pruv",
+      "stage": "verify",
+      "code": "contract_domain"
+    },
+    {
+      "name": "first_index",
+      "root": "tests/must_reject/g8_first_index/root.pruv",
+      "stage": "verify",
+      "code": "assert"
+    },
+    {
+      "name": "membership",
+      "root": "tests/must_reject/g8_membership/root.pruv",
+      "stage": "verify",
+      "code": "assert"
+    },
+    {
+      "name": "sortedness",
+      "root": "tests/must_reject/g8_sortedness/root.pruv",
+      "stage": "verify",
+      "code": "assert"
+    },
+    {
+      "name": "reverse_element",
+      "root": "tests/must_reject/g8_reverse_element/root.pruv",
+      "stage": "verify",
+      "code": "assert"
+    },
+    {
+      "name": "contract_ensures",
+      "root": "tests/must_reject/g8_contract_ensures/root.pruv",
+      "stage": "type",
+      "code": "call_in_contract"
+    },
+    {
+      "name": "q_flipped_min",
+      "root": "tests/must_reject/g8_q_flipped_min/root.pruv",
+      "stage": "verify",
+      "code": "ensures"
+    },
+    {
+      "name": "q_add_boundary",
+      "root": "tests/must_reject/g8_q_add_boundary/root.pruv",
+      "stage": "verify",
+      "code": "ensures"
+    },
+    {
+      "name": "q_premature_sum",
+      "root": "tests/must_reject/g8_q_premature_sum/root.pruv",
+      "stage": "verify",
+      "code": "ensures"
+    },
+    {
+      "name": "q_zero_maximum",
+      "root": "tests/must_reject/g8_q_zero_maximum/root.pruv",
+      "stage": "verify",
+      "code": "invariant_entry"
+    }
+  ],
+  "proof_checks": [
+    "tests/g8/check_proof.py"
+  ],
+  "runtime": [
+    "tests/runtime/g8_r01_min_i64/root.pruv",
+    "tests/runtime/g8_r02_max_i64/root.pruv",
+    "tests/runtime/g8_r03_clamp_i64/root.pruv",
+    "tests/runtime/g8_r04_abs_i64/root.pruv",
+    "tests/runtime/g8_r05_checked_add_i64/root.pruv",
+    "tests/runtime/g8_r06_checked_sub_i64/root.pruv",
+    "tests/runtime/g8_r07_sum_i64/root.pruv",
+    "tests/runtime/g8_r08_contains_i64/root.pruv",
+    "tests/runtime/g8_r09_index_of_i64/root.pruv",
+    "tests/runtime/g8_r10_is_sorted_i64/root.pruv",
+    "tests/runtime/g8_r11_array_max_i64/root.pruv",
+    "tests/runtime/g8_r12_reverse_i64/root.pruv",
+    "tests/runtime/g8_r13_option_abi/root.pruv",
+    "tests/runtime/g8_r14_reverse_owned/root.pruv",
+    "tests/runtime/g8_r15_module_names/root.pruv",
+    "tests/runtime/g8_r16_trust_internal/root.pruv",
+    "tests/runtime/g8_r17_first_duplicate/root.pruv",
+    "tests/runtime/g8_r18_reverse_index/root.pruv"
+  ],
+  "examples": [
+    "examples/g8_std_clamp.pruv",
+    "examples/g8_std_index.pruv",
+    "examples/g8_std_modules/root.pruv",
+    "examples/g8_q_sum_add/root.pruv"
+  ],
+  "codegen_checks": [
+    "tests/g8/check_codegen.py",
+    "tests/g8/check_llvm.py"
+  ]
+}

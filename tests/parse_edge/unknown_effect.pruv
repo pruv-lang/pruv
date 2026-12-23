@@ -1,0 +1,4 @@
+// syntax: unknown effect ! net (the only effects are io and alloc)
+fn f() -> () ! net {
+  return;
+}

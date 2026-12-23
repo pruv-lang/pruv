@@ -1,0 +1,18 @@
+struct P { name: String, n: i64 }
+fn wrap(take p: P) -> Option<P> {
+  return Some::<P>(p);
+}
+fn wrap_local(x: i64) -> Option<P> ! alloc {
+  let q: P = P { name: string_from("wxyz"), n: x };
+  return Some::<P>(q);
+}
+pub fn run(x: i64) -> i64 ! alloc requires 0 <= x && x <= 1000 {
+  let p: P = P { name: string_from("abcd"), n: x };
+  let o: Option<P> = wrap(move p);
+  let junk: String = string_from("zzzzzzzz");
+  let a: i64 = match o { Some(q) => if string_eq(q.name, "abcd") { 1 } else { 0 }, None => 0 };
+  let o2: Option<P> = wrap_local(x);
+  let junk2: String = string_from("yyyyyyyy");
+  let b: i64 = match o2 { Some(q) => if string_eq(q.name, "wxyz") { 10 } else { 0 }, None => 0 };
+  return a + b + len(junk) * 0 + len(junk2) * 0;
+}

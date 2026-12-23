@@ -1,0 +1,2 @@
+pub struct Entry { name: String, used: Option<f64> }
+pub fn usage(events: [Entry]) -> Option<f64> { return events[0].used; }

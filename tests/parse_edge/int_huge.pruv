@@ -1,0 +1,7 @@
+// Integer limits: a number of size 2^200 (61 digits), its negative and a 21-digit number; arbitrary-precision integers must come out as decimal strings
+fn f() -> i64 {
+  let a: i64 = 1606938044258990275541962092341162602522202993782792835301376;
+  let b: i64 = -1606938044258990275541962092341162602522202993782792835301376;
+  let c: i64 = 123456789012345678901;
+  return a;
+}

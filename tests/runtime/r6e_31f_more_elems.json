@@ -1,0 +1,1 @@
+{"flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["104", "0"], "gen_contains": ["::std::option::Option<::std::vec::Vec<f64>>", "::std::option::Option<::std::vec::Vec<::std::string::String>>"]}

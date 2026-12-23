@@ -1,0 +1,11 @@
+{
+  "gen_contains": ["v.as_slice()", "flags.as_slice()"],
+  "gen_absent": [".clone()", "to_vec"],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["201"],
+    "alloc_balance": true
+  }
+}

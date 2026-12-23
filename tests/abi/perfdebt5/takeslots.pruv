@@ -1,0 +1,4 @@
+pub fn slots(take a: String, take b: [u8]) -> i64 {
+  return wrapping_add(len(a), len(b));
+}
+pub fn floats(take v: Vec<f64>, x: f64) -> f64 { return x; }

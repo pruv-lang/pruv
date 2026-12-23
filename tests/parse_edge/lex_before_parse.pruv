@@ -1,0 +1,4 @@
+// A later lexical error (a lone & ) is reported before an earlier syntax error; the lexer reads the whole file first
+fn f( {
+}
+fn g() -> i64 { return 1 & 2; }

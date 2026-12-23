@@ -1,0 +1,1 @@
+pub fn received(value: Option<[u8]>) -> bool { return is_some(value); }

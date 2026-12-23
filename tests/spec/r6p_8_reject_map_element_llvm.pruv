@@ -1,0 +1,4 @@
+// spec: R-6p-8 reject
+// R-6p-21 admits Vec fields in an LLVM entry record; a HashMap field still needs the Rust backend
+pub struct Item { m: HashMap<i64, i64> }
+pub fn total(v: Vec<Item>) -> i64 { return len(v); }

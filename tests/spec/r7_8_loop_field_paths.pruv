@@ -1,0 +1,19 @@
+// spec: R-7-8 reject
+// The loop writes the field `s.a` (through the whole `s`), so the entry fact about `s.a` describes the old value only:
+// s.a[0] >= 0 after the loop is not provable.
+pub struct S { a: [i64], b: [i64] }
+pub fn f(inout s: S) -> i64 ! alloc
+  requires len(s.a) >= 1 && len(s.a) <= 100 && len(s.b) <= 100
+  requires forall q in 0..len(s.a): s.a[q] >= 0 && s.a[q] <= 1000
+  ensures result >= 0
+{
+  let mut i: i64 = 0;
+  while i < len(s.b)
+    invariant 0 <= i && i <= len(s.b) && len(s.a) >= 1
+    decreases len(s.b) - i
+  {
+    if s.b[i] < 0 { s.a = alloc(1, 0 - 1); break; }
+    i = i + 1;
+  }
+  return s.a[0];
+}

@@ -1,0 +1,1 @@
+{"expect": "ok", "noinfer": "reject", "kept": ["invariant x >= 0", "invariant y >= 0"], "note": "Kind 12: the lower bounds of values that start at parameters (x = a; y = b) and swap with each other are preserved (requires 0 <= a, 0 <= b), which proves ensures result >= 0"}

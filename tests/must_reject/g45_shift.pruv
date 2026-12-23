@@ -1,0 +1,6 @@
+fn twice(s: str, i: usize) -> u16
+  requires i < len(s)
+{ return u16(s[i] << 1); }
+fn bad() -> u16
+  ensures result == 390
+{ return twice("é", 0); }

@@ -1,0 +1,13 @@
+mod engine;
+
+pub fn exec(pat: [u16], flags: [u16], text: [u16], start: i64, budget: i64) -> Vec<i64> ! alloc {
+  return crate::engine::exec(pat, flags, text, start, budget);
+}
+
+pub fn match_all(pat: [u16], flags: [u16], text: [u16], start: i64, budget: i64) -> Vec<i64> ! alloc {
+  return crate::engine::match_all(pat, flags, text, start, budget);
+}
+
+pub fn replace_text(pat: [u16], flags: [u16], text: [u16], start: i64, budget: i64, tpl: [u16]) -> Vec<i64> ! alloc {
+  return crate::engine::replace_text(pat, flags, text, start, budget, tpl);
+}

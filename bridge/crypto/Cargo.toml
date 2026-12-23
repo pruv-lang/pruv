@@ -1,0 +1,21 @@
+[package]
+name = "pruv_crypto"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+sha2 = "=0.10.9"
+sha1 = "=0.10.6"
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["hazmat", "fast"] }
+
+# x86_64 already dispatches to SHA-NI without the assembly fallback (sha2 and sha1).
+# macOS aarch64 uses CommonCrypto; the assembly there gave nondeterministic digests on
+# macOS 26.7, so the RustCrypto reference used by the tests stays portable Rust.
+[target.'cfg(all(target_arch = "aarch64", not(windows), not(target_os = "macos")))'.dependencies]
+sha2 = { version = "=0.10.9", features = ["asm"] }
+sha1 = { version = "=0.10.6", features = ["asm"] }
+
+[profile.fast-release]
+inherits = "release"
+incremental = true

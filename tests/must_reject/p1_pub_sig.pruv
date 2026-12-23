@@ -1,0 +1,5 @@
+// u8 has an LLVM host layout; a [u16] struct field at the host boundary does not
+pub struct S { a: [u16], b: u8 }
+pub fn f(s: S) -> i64 {
+  return i64(s.b);
+}

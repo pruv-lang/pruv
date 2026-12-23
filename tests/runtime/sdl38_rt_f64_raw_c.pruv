@@ -1,0 +1,5 @@
+pub fn pass(state: [i64], x: f64) -> f64 { return x; }
+pub fn count(inout state: [i64], x: f64) -> i64 {
+  if len(state) > 0 && x > 0.0 { state[0] = 1; return state[0]; }
+  return 0;
+}

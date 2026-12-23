@@ -1,0 +1,18 @@
+{
+  "backends": [
+    "rust",
+    "llvm"
+  ],
+  "flags_matrix": [
+    [
+      "--no-verify"
+    ],
+    [
+      "--no-verify",
+      "--foreign-checks",
+      "all"
+    ]
+  ],
+  "exit": 101,
+  "stderr_contains": "pruv: foreign requires violated: arr_truncate: n >= 0"
+}

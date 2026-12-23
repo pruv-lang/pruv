@@ -1,0 +1,6 @@
+// spec: R-6d-8g reject
+trusted rust fn umask(inout err: i64) -> i64 ! fs, proc ensures true = "::pruv_fs::umask";
+pub fn check_umask() -> i64 ! proc {
+  let mut err: i64 = 0;
+  return umask(inout err);
+}

@@ -1,0 +1,4 @@
+// A field read expands, but its base cannot be a struct-valued contract call.
+struct P { x: i64 }
+fn mk(x: i64) -> P { return P { x: x }; }
+fn f(x: i64) -> i64 requires mk(x).x > 0 { return x; }

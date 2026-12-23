@@ -1,0 +1,6 @@
+// contract expansion reject: mutual recursion is not expanded
+fn p(w: W) -> bool decreases w.x { if w.x <= 0 { return true; } return q(W { x: w.x - 1 }); }
+fn q(w: W) -> bool decreases w.x { if w.x <= 0 { return false; } return p(W { x: w.x - 1 }); }
+fn f(w: W) -> i64 requires q(w) { return w.x; }
+struct W { x: i64 }
+// (p takes a struct, so the R-6-2h ensures symbol does not apply and the body is expanded)

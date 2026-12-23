@@ -1,0 +1,2 @@
+{"gen_absent": ["if let JVal::Text(pruv_field_0) = &pruv_elem.v"],
+ "run": {"backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["[0, 2]"]}}

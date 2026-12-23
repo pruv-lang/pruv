@@ -1,0 +1,22 @@
+mod collate;
+
+pub fn pair(a: str, b: str, numeric: bool, base: bool) -> i64
+    ensures -1 <= result && result <= 1
+{
+    return crate::collate::compare(a, b, numeric, base);
+}
+
+pub fn ordered(take names: Vec<String>, numeric: bool, base: bool) -> Vec<String> ! alloc
+{
+    let mut items: Vec<String> = move names;
+    items.sort_by(|a: String, b: String| -> i64 {
+        return crate::collate::compare(a, b, numeric, base);
+    });
+    return move items;
+}
+
+pub fn units(a: str, b: str) -> i64
+    ensures -1 <= result && result <= 1
+{
+    return crate::collate::code_units_cmp(a, b);
+}

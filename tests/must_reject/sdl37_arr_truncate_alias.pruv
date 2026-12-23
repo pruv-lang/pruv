@@ -1,0 +1,3 @@
+fn bad(inout a: [i64]) -> () {
+  a.truncate(len(a));
+}

@@ -1,0 +1,7 @@
+// spec: R-6p-19 accept
+trusted rust fn view(i: i64) -> ref str from(host) ! io ensures true = "::snap::view";
+
+pub fn run() -> bool ! io {
+  let v: ref str = view(2);
+  return len(v) == 0 && string_eq(v, "");
+}

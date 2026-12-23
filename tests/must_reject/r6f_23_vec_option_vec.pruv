@@ -1,0 +1,3 @@
+pub fn idx(n: i64) -> Vec<Option<Vec<usize>>> ! alloc {
+  return vec_new::<Option<Vec<usize>>>();
+}

@@ -1,0 +1,7 @@
+// spec: R-6e-31k reject
+// a bare `return o` of an owned Option<P> local clones it, so it needs `! alloc` (the fix names `move o`)
+struct P { name: String, n: i64 }
+fn wrap(take p: P) -> Option<P> {
+  let o: Option<P> = Some::<P>(move p);
+  return o;
+}

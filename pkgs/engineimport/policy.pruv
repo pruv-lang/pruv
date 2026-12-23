@@ -1,0 +1,81 @@
+// Synthetic directory entries and load capabilities. No filesystem mutations.
+pub struct Policy {
+  claude: String, qwen: String, global: String, runtime: String, data: String, folder: String,
+  files: Vec<String>, skipped: i64, error: String, removed: bool
+}
+fn allowed(s: str) -> bool {
+  return s=="summary.json" || s=="chat_history.jsonl" || s=="events.jsonl" || s=="updates.jsonl"
+    || s=="prompt_context.json" || s=="resources_state.json" || s=="rewind_points.jsonl"
+    || s=="signals.json" || s=="usage.json" || s=="system_prompt.txt" || s=="tool_definitions.json"
+    || s=="announcement_state.json" || s=="title_refresh_idx";
+}
+fn folder_key(s: str) -> String ! alloc ensures len(result) <= len(s) {
+  let mut end: i64 = len(s);
+  while end>0 && s[end-1]==47
+    invariant 0<=end && end<=len(s) && is_char_boundary(s,end)
+    decreases end
+  { end = end-1; }
+  if end==0 { return string_from(s); }
+  return string_from(subview(s,0,end));
+}
+fn by_name(a: String,b: String) -> i64 { return str_cmp(a,b); }
+pub fn policy(input: [u8], home: str) -> Policy ! alloc requires len(home) <= 1099511627754 {
+  let mut out: Policy = Policy { claude: string_new(), qwen: string_new(), global: string_new(), runtime: string_new(),
+    data: string_new(), folder: string_new(), files: vec_new::<String>(), skipped: 0, error: string_new(), removed: false };
+  match crate::parse::parse_json(input) {
+    crate::json::JsonParse::Failed(e) => {}
+    crate::json::JsonParse::Parsed(d) => {
+      let env: i64 = crate::data::field(d,0,"env");
+      let folder: String = crate::data::get(d,0,"folder");
+      out.folder = folder_key(folder);
+      let fixed: String = crate::data::get(d,env,"CLAUDE_CODE_PROJECT_DIR_NAME");
+      out.claude = crate::claudehead::project_name(folder,fixed);
+      out.qwen = crate::claudehead::project_name(folder,"");
+      let base: String = crate::data::get(d,env,"QWEN_HOME");
+      out.global = crate::data::owned(crate::text::trim(base));
+      if len(out.global)==0 { out.global = string_push_str(string_from(home),"/.qwen"); }
+      let runtime: String = crate::data::get(d,env,"QWEN_RUNTIME_DIR");
+      out.runtime = crate::data::owned(crate::text::trim(runtime));
+      if len(out.runtime)==0 { out.runtime = string_from(out.global); }
+      let xdg: String = crate::data::get(d,env,"XDG_DATA_HOME");
+      let dir: ref str = crate::text::trim(xdg);
+      if dir.starts_with("/") { out.data = string_push_str(folder_key(dir),"/opencode"); }
+      else { out.data = string_push_str(string_from(home),"/.local/share/opencode"); }
+      let thread: String = crate::data::get(d,0,"thread");
+      if !crate::data::valid(thread) || len(folder)==0 || string_eq(folder,".") || string_eq(folder,"..") {
+        out.error = string_from("not-found");
+        return move out;
+      }
+      if crate::data::flag(d,0,"exists") {
+        out.error = string_from("grok-exists");
+        return move out;
+      }
+      let directory: String = crate::data::get(d,0,"directory");
+      let mut files: Vec<String> = vec_new::<String>();
+      let mut skipped: i64 = 0;
+      let mut i: i64 = crate::data::first(d,crate::data::field(d,0,"names"));
+      while i>=0
+        invariant -1 <= i && i<len(d.tape)/6
+        invariant i >= 0 ==> len(files) <= i && skipped <= i
+        decreases if i < 0 { 0 } else { len(d.tape) - i }
+      {
+        let name: String = crate::data::text(d,i);
+        if allowed(name) && !string_eq(name,directory) { files = vec_push::<String>(move files,move name); }
+        else { skipped = skipped+1; }
+        i = crate::data::next(d,i);
+      }
+      if !crate::data::flag(d,0,"canLoad") || crate::data::flag(d,0,"rejectLoad") {
+        out.error = string_from("grok-load-failed");
+        return move out;
+      }
+      vec_sort_by::<String>(inout files,by_name);
+      out.files = move files;
+      out.skipped = skipped;
+      let source: String = crate::data::get(d,0,"sourceRoot");
+    let target: String = crate::data::get(d,0,"targetRoot");
+    let prefix: String = string_push_char(string_from(source),47);
+    out.removed = !string_eq(target,source) && !target.starts_with(prefix);
+    }
+  }
+  return move out;
+}

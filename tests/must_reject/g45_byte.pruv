@@ -1,0 +1,4 @@
+enum Msg { Text(value: String), Empty }
+fn bad(m: Msg) -> bool
+  ensures is_variant(m, Msg::Text) ==> (forall j in 0..len(variant_field(m, Msg::Text, value)): u8(variant_field(m, Msg::Text, value)[j]) < 128)
+{ return true; }

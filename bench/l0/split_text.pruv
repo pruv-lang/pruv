@@ -1,0 +1,95 @@
+// splitText: cut a page's text into pieces of at most max UTF-16 code
+// units, preferring the last newline, then the last space, at or before max (but not before max / 2),
+// never splitting a surrogate pair, and trimming JS whitespace around every piece.
+// Pruv works on the UTF-16 code units of the JS string (the host passes them as they are, lone
+// surrogates included), so every step is on JS string units: the rest's length is b - a, the cut is found by
+// looking back from unit max. The result is the unit ranges of the pieces, [start0, end0, start1,
+// end1, ...]; the host slices the string with them.
+// Domain: integer 2 <= max <= 2^40, text at most 5 * 10^11 units. A plain JS loop never ends with max <= 1 (max <= 0 on
+// any nonblank text, max 1 when the rest starts with a surrogate pair: the cut becomes 0 and the same
+// empty piece repeats) and with max 2 when the trimmed rest is longer than 2, its first unit is a lone high
+// surrogate and the chosen cut is 1 (unit 1 is the last newline, or with no newline the last space, in
+// units 1..2): the cut steps back to 0. In that one case Pruv keeps the cut at 1; everywhere else
+// the pieces are those of the plain loop.
+
+// JS String.prototype.trim whitespace (WhiteSpace + LineTerminator), all single units:
+// U+0009..000D, 0020, 00A0, 1680, 2000..200A, 2028, 2029, 202F, 205F, 3000, FEFF.
+fn is_ws(c: i64) -> bool
+{
+  if (9 <= c && c <= 13) || c == 32 || c == 160 || c == 5760 { return true; }
+  if 8192 <= c && c <= 8202 { return true; }
+  return c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
+}
+
+// Last unit at or after lo and at or before hi equal to x, or -1.
+fn last_of(s: [u16], x: i64, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi < len(s)
+  ensures result == -1 || (lo <= result && result <= hi)
+{
+  let mut j: i64 = hi;
+  while j >= lo
+    invariant lo - 1 <= j && j <= hi
+    decreases j - lo + 1
+  {
+    if s[j] == x { return j; }
+    j = j - 1;
+  }
+  return -1;
+}
+
+// The whole split in one pass: the unit range of each piece is pushed as it is found.
+pub fn split_bounds(s: [u16], max: i64) -> [i64] ! alloc
+  requires 2 <= max && max <= 1099511627776
+  requires len(s) <= 500000000000
+{
+  let mut out: [i64] = alloc(0, 0);
+  let mut b: i64 = len(s);
+  while b > 0 && is_ws(s[b - 1])
+    invariant 0 <= b && b <= len(s)
+    decreases b
+  {
+    b = b - 1;
+  }
+  let mut a: i64 = 0;
+  while a < b && is_ws(s[a])
+    invariant 0 <= a && a <= b
+    decreases b - a
+  {
+    a = a + 1;
+  }
+  // A cut at unit j of the rest is kept when 2 * j >= max (not below max * 0.5).
+  let lo: i64 = (max + 1) / 2;
+  while b - a > max
+    invariant 0 <= a && a <= b && b <= len(s)
+    invariant len(out) <= 2 * a
+    decreases b - a
+  {
+    let mut c: i64 = max;
+    let nl: i64 = last_of(s, 10, a + lo, a + max);
+    if nl >= 0 {
+      c = nl - a;
+    } else {
+      let sp: i64 = last_of(s, 32, a + lo, a + max);
+      if sp >= 0 { c = sp - a; }
+    }
+    if c > 1 && 55296 <= s[a + c - 1] && s[a + c - 1] <= 56319 { c = c - 1; }
+    let mut e: i64 = a + c;
+    while e > a && is_ws(s[e - 1])
+      invariant a <= e && e <= a + c
+      decreases e
+    {
+      e = e - 1;
+    }
+    arr_push(inout out, a, e);
+    let mut n: i64 = a + c;
+    while n < b && is_ws(s[n])
+      invariant a + c <= n && n <= b
+      decreases b - n
+    {
+      n = n + 1;
+    }
+    a = n;
+  }
+  if a < b { arr_push(inout out, a, b); }
+  return out;
+}

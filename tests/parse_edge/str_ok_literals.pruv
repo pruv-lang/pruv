@@ -1,0 +1,17 @@
+// ok: string literals: ASCII, Hangul, 2/3/4-byte characters, empty string, \0, the 6 escapes, special characters in strings, literal index, several literals on a line, a comment after code
+fn g(a: str, b: str, c: str) -> i64 {
+  return 0;
+}
+fn f() -> i64 ! alloc {
+  let a: str = "hello";
+  let b: str = "안녕 세계";
+  let c: str = "é한😀";
+  let d: str = "";
+  let e: str = "a\0b";
+  let h: str = "\"\\\n\r\t\0";
+  let i: str = "// ( ] | ' not a comment";
+  let j: i64 = "ab"[1];
+  g("a", "bb", "ccc"); // trailing "comment" here
+  g("한", "", "😀"); // columns count characters
+  return j;
+}

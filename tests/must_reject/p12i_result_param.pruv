@@ -1,0 +1,1 @@
+trusted rust fn probe(x: (bool, Result<i64, bool>)) -> i64 ensures true = "::std::convert::identity";

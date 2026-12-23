@@ -1,0 +1,7 @@
+pub fn bad(t: str) -> Option<ref str> from(t) ! alloc {
+  let mut o: Option<ref str> = None;
+  let owner: String = string_from("a");
+  let v: ref str = owner;
+  o = Some(v);
+  return o;
+}

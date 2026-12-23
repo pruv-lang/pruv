@@ -1,0 +1,24 @@
+// spec: R-6d-12 accept
+trusted rust type H = "::std::fs::File" drop ! fs;
+struct Record { file: H, n: i64 }
+fn test(take a: H, take b: H) -> i64 ! alloc, fs {
+  let mut m: HashMap<i64, Record> = map_new::<i64, Record>();
+  m = map_insert::<i64, Record>(move m, 1, Record { file: move a, n: 1 });
+  m = map_insert::<i64, Record>(move m, 1, Record { file: move b, n: 2 });
+  match map_take::<i64, Record>(inout m, 1) {
+    Some(r) => { return r.n; }
+    None => { return 0; }
+  }
+}
+
+struct Table { data: HashMap<i64, H> }
+fn update(inout t: Table, take a: H) -> () ! fs, alloc
+  requires len(t.data) < 1099511627776
+{
+  t.data = map_insert::<i64, H>(move t.data, 1, move a);
+}
+fn insert(inout m: HashMap<i64, H>, take a: H) -> () ! fs, alloc
+  requires len(m) < 1099511627776
+{
+  m = map_insert::<i64, H>(move m, 1, move a);
+}

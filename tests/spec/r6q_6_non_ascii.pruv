@@ -1,0 +1,8 @@
+// spec: R-6q-6 reject
+// a non-ASCII lead byte gives a non-ASCII character
+fn f(s: str, z: i64) -> i64 requires len(s) >= 2 && s[0] == 195 && z == 0 {
+  let mut n: i64 = 0;
+  for c in s.chars() { if i64(c) >= 128 { n = 1 / z; } }
+  return n;
+}
+pub fn main() -> () { return; }

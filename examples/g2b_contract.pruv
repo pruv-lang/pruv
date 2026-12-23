@@ -1,0 +1,13 @@
+// Passes generation and execution: is_char_boundary, len, s[i] and literals in a contract pass the domain check
+fn g(s: str, i: i64) -> bool
+  ensures result == is_char_boundary(s, i)
+{
+  return is_char_boundary(s, i);
+}
+
+fn h(s: str) -> i64
+  requires len(s) >= len("ab")
+  requires len(s) > 0 ==> (s[0] >= 0)
+{
+  return 0;
+}

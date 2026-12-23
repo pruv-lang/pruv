@@ -1,0 +1,3 @@
+// string_unterminated: the file ends without a closing quote (no newline at the end of the file)
+fn f() -> i64 {
+  let s: str = "abc // not a comment

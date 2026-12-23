@@ -1,0 +1,4 @@
+{
+  "gen_contains": ["HashSet<&[u8]>", ".split(|&b|", ".len_utf16()", ".len_utf8()"],
+  "run": {"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["ok"], "alloc_balance": true}
+}

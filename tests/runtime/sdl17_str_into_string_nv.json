@@ -1,0 +1,1 @@
+{"flags_matrix": [["--no-verify"], ["--foreign-checks", "all"]], "exit": 0, "alloc_balance": true, "stdout_lines": ["4", "-1", "4"], "gen_contains": ["if !((s.len() as u64) <= (1u64 << 40))"]}

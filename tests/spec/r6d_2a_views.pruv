@@ -1,0 +1,13 @@
+// spec: R-6d-2a accept
+trusted rust fn same(a: str, b: str) -> bool ensures true = "::std::cmp::PartialEq::eq";
+trusted rust fn bytes(a: [u8], b: [u8]) -> bool ensures true = "::std::cmp::PartialEq::eq";
+pub fn first(a: str, b: [u8]) -> i64 ! alloc
+  requires len(a) < 100
+{
+  let mut s: String = string_from(a);
+  s = string_push_char(move s, 'x');
+  let value: i64 = if same(a, s) || !bytes(b, b) { 0 } else { 5 };
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, value);
+  return vec_get::<i64>(v, 0);
+}

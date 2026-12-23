@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--napi-async","total"],"gen_contains":["a0: &pruv_async::PruvBytes","let a0 = a0.bytes.clone();","a0.as_slice()","\"emptyPruvBytes\"","\"copyPruvBytes\""],"gen_absent":[".to_vec()","\"readPruvBytes\""]}

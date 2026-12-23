@@ -1,0 +1,3 @@
+pub enum S { N, T(key: String), B }
+pub struct R { id: String, xs: Vec<S> }
+pub fn f(r: R) -> i64 { return len(r.xs); }

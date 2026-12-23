@@ -1,0 +1,4 @@
+pub struct Count { n: u32 }
+pub fn small(x: Option<Count>) -> u8 {
+    match x { Some(c) => { return u8(c.n); } None => { return 0; } }
+}

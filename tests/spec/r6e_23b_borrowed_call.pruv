@@ -1,0 +1,4 @@
+// spec: R-6e-23b reject
+// a call whose result borrows its argument (`ref str from(s)`) is a view, not an owned str (Rust `&str`)
+fn view(s: str) -> ref str from(s) { return s; }
+fn f(s: str) -> String { return str_into_string(view(s)); }

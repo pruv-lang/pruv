@@ -1,0 +1,12 @@
+// spec: R-6q-6c reject
+// the pending low surrogate is its own step at the same byte offset, so units are not bounded by index(u)
+fn f(s: str) -> i64
+  ensures result <= len(s)
+{
+  let mut n: i64 = 0;
+  for u in s.encode_utf16() invariant 0 <= n && n <= index(u) {
+    n = n + 1;
+  }
+  return n;
+}
+pub fn main() -> () { return; }

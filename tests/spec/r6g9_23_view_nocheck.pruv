@@ -1,0 +1,11 @@
+// spec: R-6g9-23 accept
+// Under --no-verify a from-result element view past the end fails its index check at run time.
+fn pick(v: Vec<String>, i: i64) -> ref str from(v) {
+  return vec_get::<String>(v, i);
+}
+fn checksum() -> i64 ! alloc {
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("ab"));
+  let e: ref str = pick(v, 1);
+  return len(e);
+}

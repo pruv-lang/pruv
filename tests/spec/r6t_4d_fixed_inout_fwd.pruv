@@ -1,0 +1,13 @@
+// spec: R-6t-4d reject
+// the callee forwards the parameter to a function that appends: still rejected
+fn grow(inout d: [u8]) -> () ! alloc {
+  arr_push(inout d, 1);
+}
+fn mid(inout d: [u8]) -> () ! alloc {
+  grow(inout d);
+}
+pub fn run() -> i64 ! alloc {
+  let mut a: [u8; 4] = [0; 4];
+  mid(inout a);
+  return len(a);
+}

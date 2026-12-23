@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "alloc_balance": true, "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["3101014000307052", "-2"], "gen_contains": ["match pruv_m_f_1_4_find(i) {", "if let Some(row) = pruv_m_f_1_4_find(i) {"], "gen_absent": [".clone()", "to_owned"]}

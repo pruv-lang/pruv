@@ -1,0 +1,1 @@
+{"flags": ["--foreign-checks", "all"], "gen_contains": ["m = pruv_g6_map_insert__i__i(m, k, 1i64)"], "gen_absent": ["let _ = m.insert(k, 1i64)"]}

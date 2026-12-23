@@ -1,0 +1,3 @@
+pub struct Item { label: Option<String> }
+pub struct State { items: Vec<Item> }
+pub fn update(inout s: State) -> i64 { return len(s.items); }

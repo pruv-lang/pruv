@@ -1,0 +1,4 @@
+// reserved: the function name is the builtin substr
+fn substr(s: str) -> i64 {
+  return len(s);
+}

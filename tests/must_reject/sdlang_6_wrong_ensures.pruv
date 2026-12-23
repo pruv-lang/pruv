@@ -1,0 +1,5 @@
+struct Collector { drafts: Vec<i64>, begun: usize }
+pred fn ok(c: Collector) -> bool { return len(c.drafts) == c.begun; }
+fn next(c: Collector) -> usize requires ok(c) && c.begun < 100 ensures result == len(c.drafts) {
+  return c.begun + 1;
+}

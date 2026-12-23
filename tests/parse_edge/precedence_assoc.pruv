@@ -1,0 +1,12 @@
+// Precedence and associativity: ==> is right associative, || and &&, binary - is left associative, !a == b, ==> in a quantifier body, a range end that is a + expression
+fn f(a: i64, b: i64, c: i64) -> bool
+  requires a ==> b ==> c
+  requires a || b && c
+  requires a && b || c
+  requires a - b - c == a * b / c % 2
+  requires !a == b
+  requires forall i in 0..a + 1 : i < b ==> i != c
+  ensures a <= b && b >= c || a != c
+{
+  return a < b;
+}

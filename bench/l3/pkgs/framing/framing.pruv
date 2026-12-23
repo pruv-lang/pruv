@@ -1,0 +1,47 @@
+mod lines;
+
+// Byte framing of edge and window inputs (edge lines, line windows, head text).
+// Frames are ranges into the caller's buffer; no stream, file or parser is involved.
+// Limits (hand LINE_BYTES, DROP_HEAD_BYTES); only the framing reads them.
+pub fn limit_line_bytes() -> i64 ensures result == 1048576 { return 1048576; }
+pub fn limit_drop_head() -> i64 ensures result == 8192 { return 8192; }
+
+pub enum Frame { Entry(start: i64, end: i64, next: i64), Dropped(start: i64, prefix_end: i64, next: i64), Done }
+
+// The first range of a cut input is discarded through its first LF, even if the input starts on a line boundary.
+pub fn skip_first(data: [u8], cut: bool) -> ref [u8] from(data)
+  ensures len(result) <= len(data)
+  ensures !cut ==> len(result) == len(data)
+{
+  if !cut { return subview(data, 0, len(data)); }
+  // hand: memchr for the first LF
+  let i: i64 = find_byte(data, 10, 0, len(data));
+  if i < len(data) { return subview(data, i + 1, len(data)); }
+  return subview(data, len(data), len(data));
+}
+
+// One window frame from offset. The raw length before LF counts a CR. An oversized line gives exactly one
+// Dropped frame at its position; a short unterminated tail is ignored (Done).
+pub fn window_next(data: [u8], offset: i64) -> Frame
+  requires 0 <= offset && offset <= len(data)
+  ensures is_variant(result, Frame::Entry) ==> (variant_field(result, Frame::Entry, start) == offset && variant_field(result, Frame::Entry, start) <= variant_field(result, Frame::Entry, end) && variant_field(result, Frame::Entry, end) <= variant_field(result, Frame::Entry, next) && variant_field(result, Frame::Entry, next) <= len(data) && variant_field(result, Frame::Entry, next) > offset)
+  ensures is_variant(result, Frame::Entry) ==> (0 < variant_field(result, Frame::Entry, next) && variant_field(result, Frame::Entry, next) <= len(data) && data[variant_field(result, Frame::Entry, next) - 1] == 10 && variant_field(result, Frame::Entry, next) - 1 - variant_field(result, Frame::Entry, start) <= 1048576)
+  ensures is_variant(result, Frame::Dropped) ==> (variant_field(result, Frame::Dropped, start) == offset && variant_field(result, Frame::Dropped, start) < variant_field(result, Frame::Dropped, prefix_end) && variant_field(result, Frame::Dropped, prefix_end) <= variant_field(result, Frame::Dropped, next) && variant_field(result, Frame::Dropped, prefix_end) - variant_field(result, Frame::Dropped, start) <= 8192 && variant_field(result, Frame::Dropped, next) > offset && variant_field(result, Frame::Dropped, next) <= len(data))
+  ensures is_variant(result, Frame::Done) ==> len(data) - offset <= 1048576
+{
+  let limit: i64 = limit_line_bytes();
+  // hand: split_inclusive(b'\n') (memchr for the next LF)
+  let i: i64 = find_byte(data, 10, offset, len(data));
+  if i < len(data) {
+    if i - offset > limit {
+      return Frame::Dropped(offset, offset + 8192, i + 1);
+    }
+    let mut end: i64 = i;
+    if i > offset { if data[i - 1] == 13 { end = i - 1; } }
+    return Frame::Entry(offset, end, i + 1);
+  }
+  if len(data) - offset > limit {
+    return Frame::Dropped(offset, offset + 8192, len(data));
+  }
+  return Frame::Done;
+}

@@ -1,0 +1,4 @@
+// spec: R-6g9-23 reject
+fn f(v: Vec<bool>) -> () {
+  v[0] = true;
+}

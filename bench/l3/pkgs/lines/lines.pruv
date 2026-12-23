@@ -1,0 +1,101 @@
+mod json;
+mod lex;
+mod parse;
+
+// Byte-preserving JSON Lines iteration and bounded range parsing.
+pub enum JsonlStep { Line(start: i64, end: i64, next: i64), NeedMore, Done }
+
+pub fn jsonl_next(data: [u8], offset: i64, is_final: bool) -> JsonlStep
+  requires 0 <= offset && offset <= len(data)
+  ensures is_variant(result, JsonlStep::Line) ==> (offset <= variant_field(result, JsonlStep::Line, start) && variant_field(result, JsonlStep::Line, start) <= variant_field(result, JsonlStep::Line, end) && variant_field(result, JsonlStep::Line, end) <= variant_field(result, JsonlStep::Line, next) && variant_field(result, JsonlStep::Line, next) <= len(data) && offset < variant_field(result, JsonlStep::Line, next))
+{
+  let i: i64 = find_byte(data, 10, offset, len(data));
+  if i < len(data) {
+    let mut end: i64 = i;
+    if i > offset && data[i - 1] == 13 { end = i - 1; }
+    return JsonlStep::Line(offset, end, i + 1);
+  }
+  if !is_final { return JsonlStep::NeedMore; }
+  if offset < len(data) { return JsonlStep::Line(offset, len(data), len(data)); }
+  return JsonlStep::Done;
+}
+
+// Hand `parse(&data[lo..hi])`: the document borrows data[lo..hi) (no copy), the scanned tape is moved in.
+pub fn parse_range(data: [u8], lo: i64, hi: i64, max_records: i64, max_depth: i64) -> crate::json::JsonParse from(data) ! alloc
+  requires 0 <= max_records && (hi - lo <= crate::json::MAX_INPUT ==> max_records <= crate::json::MAX_RECORDS)
+  requires 1 <= max_depth && max_depth <= 128
+  requires 0 <= lo && lo <= hi && hi <= len(data)
+  ensures is_variant(result, crate::json::JsonParse::Failed) ==> (0 <= variant_field(result, crate::json::JsonParse::Failed, error).position && variant_field(result, crate::json::JsonParse::Failed, error).position <= hi - lo)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> len(variant_field(result, crate::json::JsonParse::Parsed, document).tape) / 6 <= max_records
+  ensures hi - lo > crate::json::MAX_INPUT ==> is_variant(result, crate::json::JsonParse::Failed)
+  ensures hi - lo > crate::json::MAX_INPUT ==> (variant_field(result, crate::json::JsonParse::Failed, error).position == 0 && variant_field(result, crate::json::JsonParse::Failed, error).kind == 1)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_local(variant_field(result, crate::json::JsonParse::Parsed, document))
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_strings(variant_field(result, crate::json::JsonParse::Parsed, document))
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_parents(variant_field(result, crate::json::JsonParse::Parsed, document))
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_ordered(variant_field(result, crate::json::JsonParse::Parsed, document))
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_members(variant_field(result, crate::json::JsonParse::Parsed, document))
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_counts(variant_field(result, crate::json::JsonParse::Parsed, document))
+{
+  let n: i64 = hi - lo;
+  if n > crate::json::limit_input_bytes() {
+    return crate::json::JsonParse::Failed(crate::json::make_error(0, crate::json::err_input_too_large()));
+  }
+  let view: ref [u8] = subview(data, lo, hi);
+  let invalid: i64 = crate::lex::validate_utf8(view, 0, n);
+  if invalid >= 0 { return crate::json::JsonParse::Failed(crate::json::make_error(invalid, 4)); }
+  let checked: crate::parse::Checked = crate::parse::scan(view, max_records, max_depth);
+  match checked {
+    crate::parse::Checked::Rejected(position, kind) => {
+      return crate::json::JsonParse::Failed(crate::json::make_error(position, kind));
+    }
+    crate::parse::Checked::Tape(tape) => {
+      // scan proves the parent containment and subtree span facts that
+      // check_subtrees checked. The scanner also proves the array child counts before publication.
+      reveal crate::parse::contained;
+      reveal crate::parse::ordered in {
+        assert forall t in 0..len(tape) / 6: (forall j in t + 1..len(tape) / 6: (tape[6 * t + 3] <= j ==> tape[6 * t + 2] <= tape[6 * j + 1]));
+      }
+      reveal crate::parse::tree_ok;
+      reveal crate::json::doc_counts;
+      reveal crate::json::doc_members;
+      reveal crate::parse::sibling_chain;
+      reveal crate::parse::first_child;
+      reveal crate::parse::object_members;
+      return crate::json::JsonParse::Parsed(crate::json::JsonDocument { source: view, tape: move tape });
+    }
+  }
+}
+
+// There is no parse_owned (take the buffer) or parse_copy (copy a reused line buffer). The document borrows
+// its input, so every caller keeps its buffer and calls parse_range, as the hand calls `parse(&line[lo..hi])`.
+
+// The document of a span that parse::scan_into accepted (grok read): it borrows data[lo..hi), the tape prefix is
+// copied into an exact-size array. Failed (0, 18) when the tape does not pass check_tape, as parse_range does.
+pub fn build_span(data: [u8], lo: i64, hi: i64, tape: [i64], records: i64) -> crate::json::JsonParse from(data) ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(data) && hi - lo <= crate::json::MAX_INPUT
+  requires 0 <= records && records <= crate::json::MAX_RECORDS && 6 * records <= len(tape)
+  requires forall t in 0..records: ((tape[6 * t] == 4 || tape[6 * t] == 7) ==> utf8_valid_span(data, lo + tape[6 * t + 1] + 1, lo + tape[6 * t + 2] - 1))
+  ensures is_variant(result, crate::json::JsonParse::Failed) ==> (0 <= variant_field(result, crate::json::JsonParse::Failed, error).position && variant_field(result, crate::json::JsonParse::Failed, error).position <= hi - lo)
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_local(variant_field(result, crate::json::JsonParse::Parsed, document))
+  ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_strings(variant_field(result, crate::json::JsonParse::Parsed, document))
+{
+  // Hand: Document { source: &data[lo..hi], tape: tape[..m].to_vec() }. The tape is one exact copy (R-6g6-2).
+  let n: i64 = hi - lo;
+  let m: i64 = 6 * records;
+  let source: ref [u8] = subview(data, lo, hi);
+  let exact: [i64] = copy(subview(tape, 0, m));
+  if !crate::json::check_tape(exact, n) { return crate::json::JsonParse::Failed(crate::json::make_error(0, 18)); }
+  return crate::json::JsonParse::Parsed(crate::json::JsonDocument { source: source, tape: move exact });
+}
+
+// -1 denotes negative input or an unrepresentable absolute offset.
+pub fn absolute_offset(base: i64, start: i64, position: i64) -> i64
+  ensures result == -1 || (result >= 0 && result == base + start + position)
+  ensures (base < 0 || start < 0 || position < 0) ==> result == -1
+{
+  if base < 0 || start < 0 || position < 0 { return -1; }
+  if start > 9223372036854775807 - base { return -1; }
+  let sum: i64 = base + start;
+  if position > 9223372036854775807 - sum { return -1; }
+  return sum + position;
+}

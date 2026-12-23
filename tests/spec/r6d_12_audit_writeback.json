@@ -1,0 +1,1 @@
+{"backend":"rust","flags":["--foreign-checks","all"],"gen_contains":["match (s.slot).as_mut()","if let Some(p) = (s.slot).as_mut()","::std::mem::take(&mut s.slots)"]}

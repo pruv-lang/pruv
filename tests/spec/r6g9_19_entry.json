@@ -1,0 +1,1 @@
+{"backend": "rust", "gen_contains": ["pub fn name(e: i64) -> &'static str"]}

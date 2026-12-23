@@ -1,0 +1,1 @@
+{"flags":["--rust-extern","pruv_crypto=adapter"],"gen_contains":["::pruv_crypto::sha1_update(","::pruv_crypto::sha1_finish_into("]}

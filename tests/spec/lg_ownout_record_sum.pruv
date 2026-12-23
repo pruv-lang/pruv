@@ -1,0 +1,22 @@
+// spec: R-6f-16 accept
+pub struct Item { name: String, label: Option<String>, values: Vec<i64>, names: Vec<String> }
+pub fn maybe(yes: bool) -> Option<Item> ! alloc
+  ensures is_some(result) == yes
+{
+  if yes {
+    return Some(Item { name: string_from("one"), label: None,
+      values: vec_new::<i64>(), names: vec_new::<String>() });
+  }
+  return None;
+}
+pub fn checked(yes: bool) -> Result<Item, i64> ! alloc
+  ensures is_ok(result) == yes
+{
+  if yes {
+    let r: Result<Item, i64> = Ok(Item { name: string_from("two"), label: Some(string_from("tag")),
+      values: vec_push::<i64>(vec_new::<i64>(), 7),
+      names: vec_push::<String>(vec_new::<String>(), string_from("three")) });
+    return move r;
+  }
+  return Err(17);
+}

@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [["--foreign-checks", "all"]], "contract_budget": 1, "exit": 0, "stdout_lines": ["true"]}

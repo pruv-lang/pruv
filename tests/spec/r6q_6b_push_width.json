@@ -1,0 +1,1 @@
+{"gen_contains": ["for c in s.chars() {", "out.push(c);"]}

@@ -1,0 +1,7 @@
+// spec: R-6d-8d reject
+trusted rust fn unlink(path: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::unlink";
+pub fn check_unlink(path: str) -> i64 {
+  let mut err: i64 = 0;
+  unlink(path, inout err);
+  return err;
+}

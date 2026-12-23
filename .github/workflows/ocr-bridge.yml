@@ -1,0 +1,72 @@
+name: ocr-bridge
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - bridge/ocr/**
+      - bridge/fs/**
+      - bench/l3/ocr/**
+      - pkgs/documents/**
+      - pkgs/engineimport/adapter/**
+      - .github/workflows/ocr-bridge.yml
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pruvc-rs
+      - run: cargo build --manifest-path pruvc-rs/Cargo.toml -p pruvc --bin pruvc --release --no-default-features --locked
+      - run: python3 bridge/ocr/parity/check.py pruvc-rs/target/release/pruvc
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: bridge/ocr
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: bridge/ocr/target
+          key: ocr-${{ matrix.os }}-${{ hashFiles('bridge/ocr/vendor/SHA256SUMS', 'bridge/ocr/build.rs', 'bridge/ocr/checkpoints.cmake', 'bridge/ocr/monitor.h', 'bridge/ocr/CMakeLists.txt', 'bridge/ocr/Cargo.lock') }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: bash
+        run: |
+          if ! command -v rustup && [[ "$RUNNER_OS" == Windows && "$RUNNER_ARCH" == ARM64 ]]; then
+            curl -sSfLo "$RUNNER_TEMP/rustup-init.exe" https://static.rust-lang.org/rustup/dist/aarch64-pc-windows-msvc/rustup-init.exe
+            "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal
+            echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          npm install --ignore-scripts --no-save --no-package-lock tesseract.js@7.0.0 tesseract.js-core@7.0.0 @tesseract.js-data/eng@1.0.0 @tesseract.js-data/kor@1.0.0
+      - shell: bash
+        run: |
+          mkdir 한글
+          for lang in eng kor; do
+            gzip -dc node_modules/@tesseract.js-data/$lang/4.0.0_best_int/$lang.traineddata.gz > 한글/$lang.traineddata
+          done
+          export PRUV_OCR_DATA="$PWD/한글"
+          if [[ "$RUNNER_OS" == Windows ]]; then export PRUV_OCR_DATA=$(cygpath -w "$PWD/한글"); fi
+          rustc -vV
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then rustc -vV | grep 'host: aarch64'; fi
+          cargo test --release --locked
+          python ../../bench/l3/ocr/run.py target/release/examples/measure | tee comparison.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ocr-${{ matrix.os }}
+          path: bridge/ocr/comparison.jsonl
