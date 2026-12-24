@@ -169,7 +169,29 @@ pub fn scan_marked(input: [u8], inout pos: i64, end: i64, inout escaped:bool) ->
       pos = scalar_end;
     } else {
       pos = pos + 1;
-      if c == 92 {
+      if c != 92 {
+        // Skip whole words with no quote, backslash, control or non-ASCII byte and enter a hit word at its first such
+        // byte. Mixed text (a space before a non-ASCII scalar) stays in the byte loop.
+        if pos < end && input[pos] < 128 {
+          let next: i64 = pos;
+          while pos + 8 <= end
+            invariant old(pos) < next && next <= pos && pos <= end && end <= len(input)
+            invariant !escaped ==> (forall k in old(pos)+1..pos: input[k]!=92)
+            invariant utf8_valid_span(input, old(pos) + 1, pos)
+            decreases end - pos
+          {
+            let x: i64 = load_le(input, pos, 8);
+            let q: i64 = bxor(x, 2459565876494606882);
+            let b: i64 = bxor(x, 6655295901103053916);
+            let ctrl: i64 = band(wrapping_add(x, -2314885530818453536), bxor(x, -1));
+            let quote: i64 = band(wrapping_add(q, -72340172838076673), bxor(q, -1));
+            let back: i64 = band(wrapping_add(b, -72340172838076673), bxor(b, -1));
+            let hits: i64 = band(bor(bor(ctrl, quote), bor(back, x)), -9187201950435737472);
+            if hits != 0 { pos = pos + trailing_zeros(hits) / 8; break; }
+            pos = pos + 8;
+          }
+        }
+      } else {
         escaped=true;
         if pos == end { return Err::<(), Fault>(Fault { position: pos, kind: 5 }); }
         let esc: i64 = input[pos];
