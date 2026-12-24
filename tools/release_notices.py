@@ -36,8 +36,7 @@ def main():
         sys.exit("z3-src not found: the Z3 licence is missing")
     std = pathlib.Path(out("rustc", "--print", "sysroot").strip()) / "share" / "doc" / "rust"
     print(f"\n{'=' * 78}\nThe Rust standard library: MIT OR Apache-2.0\nhttps://github.com/rust-lang/rust")
-    for f in sorted(std.glob("LICENSE*")) + sorted(std.glob("licenses/*MIT*")):
-        print(f"\n--- {f.name}\n{f.read_text(encoding='utf-8').strip()}")
+    print(f"\n--- MIT.txt\n{(std / 'licenses' / 'MIT.txt').read_text(encoding='utf-8').strip()}")
 
 
 main()
