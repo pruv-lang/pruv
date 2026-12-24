@@ -111,10 +111,11 @@ fn run(
                     let mut internal = false;
                     if !no_verify {
                         timeout = Some(TIMEOUT_MS);
-                        // G4b-3: the compiler version is the pruvc crate's ("0.0.1").
+                        // G4b-3: this crate's version, not pruvc's, so the tool's records never mix with the ones pruvc writes.
                         let proof_cache = cache_dir.map(|d| {
                             std::sync::Arc::new(pruv_proof::proof_cache::ProofCache::new(
-                                d, "0.0.1",
+                                d,
+                                env!("CARGO_PKG_VERSION"),
                             ))
                         });
                         let opts = VerifyOptions {

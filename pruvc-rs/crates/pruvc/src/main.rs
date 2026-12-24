@@ -41,6 +41,10 @@ fn main() {
             }
         }
     }
+    if argv == ["--version"] {
+        println!("pruvc {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     // Hash the running binary right at start, before it could be replaced on disk
     if argv.iter().any(|a| {
         matches!(
