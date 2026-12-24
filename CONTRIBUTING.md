@@ -22,7 +22,7 @@ things" and keeps review time for bug fixes.
 
 ## Before you open a pull request
 
-1. Build the compiler: `cd pruvc-rs && cargo build --release` (see README.md for LLVM 22 and z3).
+1. Build the compiler: `cd pruvc-rs && cargo build --release` (see docs/BUILDING.md for LLVM 22 and z3).
 2. Run the tests for what you changed:
    - `python3 tests/run_all.py --only <group> --backend both` and `python3 tests/run_all.py --only must_reject`
    - Rust compiler changes: `cd pruvc-rs && cargo test --release`

@@ -28,7 +28,7 @@ Sitting on top of an existing language (§5) is the first way to spread, not a l
 4. **Built-in contracts**: use requires, ensures, invariant, decreases. If SMT (z3) proves it, the runtime check is erased. A safeguard is also a speed device.
 5. **Costs are visible**: allocation and copying show up in the syntax. In the future, even call cost and the state being read will show.
 6. **The compiler is the AI's conversation partner**: it emits errors as JSON, with counterexamples and ways to fix.
-7. **A short spec**: the whole language spec fits in the AI's context. The syntax is made similar to Rust to make up for the weakness of having no training data.
+7. **Learnable without training data**: the syntax is made similar to Rust, and `SPEC.md` states every rule. The spec has grown too long to read in one go, so an AI reads the sections it needs and learns the rest from the compiler's errors.
 
 ## 3. Current state (v0.1)
 
@@ -167,7 +167,7 @@ Next: Stage 3 (automatic testing on proof failure), then Stage 4 (optimization s
 - Automatically proving every property is impossible in principle. Stage 3 fills the gap practically.
 - The strengths conflict with each other (proof strength vs compile speed, number of features vs simplicity). Features are added only when they raise the test numbers.
 - The ecosystem (libraries, tools, editor support) is a multi-year job. AI speeds up writing code, but verifying the verifier's soundness and the time for real users to accumulate do not shrink.
-- Competitors: research attaching AI to Dafny and Verus, Lean and AI provers, Mojo. There are also new languages with the same idea ("for AI, contracts first, verification") (November 2026 survey): Vow (vow-lang, contract verification with ESBMC, JSON diagnostics for agents), Verum (verum-lang.org, contracts, SMT, LLVM), Prove (prove-lang.org, intent-first, started 2026-04). All are still small.
+- Competitors: research attaching AI to Dafny and Verus, Lean and AI provers, Mojo. There are also new languages with the same idea ("for AI, contracts first, verification") (November 2026 survey): Vow (vow-lang, contract verification with ESBMC, JSON diagnostics for agents), Verum (verum-lang.org, contracts, SMT, LLVM), Prove (prove-lang.org, intent-first, started 2026-04). All are still small. Rattle (Anthropic, December 2026, research preview) shares the goal but asks for written proofs in its own proof assistant and proves the compiler's output too; Pruv leaves most proof work to z3 and trusts its code generation.
 
 ## 7. Working rules
 

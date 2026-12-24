@@ -2,7 +2,7 @@
 
 This document states what a program compiled by Pruv relies on, what a successful verification guarantees, what it
 does not guarantee, and the holes known today. It describes the Rust compiler `pruvc-rs` (the Python `pruvc/` is
-frozen, README.md:16). Every claim points at the specification, the code or a test; when this document and SPEC.md
+frozen, docs/BUILDING.md). Every claim points at the specification, the code or a test; when this document and SPEC.md
 disagree, SPEC.md is the rule and this document is out of date.
 
 ## 1. What Pruv trusts
@@ -17,10 +17,10 @@ A verified build is only as sound as the following parts. None of them is proved
   (`build.rs:109-113`). A nightly CI step re-solves a seeded sample of the proved and refuted queries with cvc5 and fails on a disagreement (`tests/cvc5_check.py`); it is sampling, not a second proof of every build.
 - **The verifier itself** (VC generation in `pruvc-rs/crates/pruv-proof`). Its evidence is testing, not proof:
   random-program fuzzing found 0 contract violations in 12,000 proof-passing programs,
-  plus the reject regressions run by `tests/run_all.py` (README.md:54).
+  plus the reject regressions run by `tests/run_all.py` (CONTRIBUTING.md).
 - **Code generation.** Proof runs on the Pruv program before code generation
   (`pruvc-rs/crates/pruvc/src/driver.rs:583`); nothing checks the emitted Rust source, napi bindings or LLVM IR
-  against the proof. Proved checks are erased from that output (README.md:6), so a codegen bug can produce unchecked
+  against the proof. Proved checks are erased from that output (README.md), so a codegen bug can produce unchecked
   wrong behavior.
 - **rustc and LLVM.** Rust output is compiled by rustc (toolchain pinned to 1.99.1,
   `pruvc-rs/rust-toolchain.toml:2`); the LLVM backend links `llvm-sys =221.1.2` statically

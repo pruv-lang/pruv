@@ -1,21 +1,41 @@
 # Pruv
 
-Korean version: [README.ko.md](README.ko.md)
+A programming language where AI writes the code, people read only the promises, and the compiler proves that the code
+keeps them. Checks that the proof makes unnecessary are removed, so the program runs as fast as Rust.
 
-A language where AI writes the code, humans read only the promises (contracts), and the compiler proves that the code keeps those promises.
-Safeguards that have been proven (range checks, overflow checks) are erased so the program runs fast.
+**Status: prototype (v0.1).** The language still changes. It is already used in production by
+**[Lair](https://github.com/elitekid/lair)**, a desktop app for AI coding agents, with
+[about 64,000 lines of Pruv](https://github.com/elitekid/lair/tree/main/native).
 
-Used in production by **[Lair](https://github.com/elitekid/lair)**, a desktop app for AI coding agents. See [its Pruv code](https://github.com/elitekid/lair/tree/main/native) (about 64,000 lines).
+[한국어](README.ko.md) · [Language specification](SPEC.md) · [What you have to trust](docs/TRUST_MODEL.md) ·
+[Blueprint](BLUEPRINT.md) · [Discussions](https://github.com/pruv-lang/pruv/discussions)
 
-- Language specification: [SPEC.md](SPEC.md)
-- Blueprint (goals and stage plan): [BLUEPRINT.md](BLUEPRINT.md)
-- Trust model (what is trusted, guaranteed and not): [docs/TRUST_MODEL.md](docs/TRUST_MODEL.md)
-- How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md)
-- Reporting a security problem: [SECURITY.md](SECURITY.md)
+## What it looks like
 
-## Example
+A person writes or reviews the four lines between the function name and the `{`. The body can come from an AI.
 
-[examples/sum.pruv](examples/sum.pruv):
+```rust
+pub fn discount(price: i64, percent: i64) -> i64
+  requires 0 <= price && price <= 1_000_000_000
+  requires 0 <= percent && percent <= 100
+  ensures 0 <= result && result <= price
+{
+  return price - price * percent / 10;
+}
+```
+
+This body is wrong: it divides by 10 instead of 100. The compiler does not produce a program. It answers with the broken
+promise and an input that breaks it, as JSON that a coding agent can act on (some fields left out):
+
+```json
+{"stage": "verify", "line": 6, "code": "ensures",
+ "message": "cannot prove postcondition (line 4) in crate::discount",
+ "counterexample": {"price": 1000000000, "percent": 100}}
+```
+
+With `/ 100` it is accepted. No test had to guess the right input.
+
+Loops need one more thing, the facts that stay true on every turn (`invariant`). The AI writes those too:
 
 ```rust
 fn sum(a: [i64]) -> i64
@@ -36,106 +56,132 @@ fn sum(a: [i64]) -> i64
 }
 ```
 
-`requires` is the promise a caller has to keep, and the public function checks it on entry. The compiler proves the loop `invariant`s with z3 and, with them, that `a[i]` is in range and `s + a[i]` cannot overflow, so the loop runs without bounds or overflow checks.
+From these the compiler proves that `a[i]` is inside the array and that `s + a[i]` cannot overflow, so the loop runs
+without either check. `requires` is checked once, when the function is called from outside.
 
-## Current status (prototype v0.1)
-The canonical compiler is the Rust implementation `pruvc` (`pruvc-rs/`). It embeds Z3 and emits Rust source, Rust with
-Node-API wrappers (`--emit napi`) or textual LLVM IR. The default build also links LLVM 22 for object and executable output.
-The Python implementation `pruvc/` is frozen: it stays in the tree but gets no new features; new language features go into the Rust compiler `pruvc-rs/` only.
-The test harness runs Rust only by default. The old py-vs-rs comparisons (`tests/diff_parse.py`, `diff_trace.py`, `diff_llvm.py`, `diff_rust.py`, `diff_compilers.py`, `m3_all.py`) became golden-file checks (`tests/golden.py`, files in `tests/golden/`); the old comparison is opt-in via `--vs-py` and not run by CI. `tests/run_all.py --compiler py` is also opt-in and not run by CI.
-The default tests target the Rust implementation.
+## Try it
 
-### Building pruvc
-
-For Rust source output, install Rust via rustup (the version is pinned in
-`pruvc-rs/rust-toolchain.toml`), CMake and a C++ compiler for vendored Z3.
-Use Xcode Command Line Tools on macOS, GCC/G++ and Make on Linux, or MSVC
-with the Windows SDK on Windows. Run the same commands on all three systems:
+Download the archive for your system from the [v0.1.0 release](https://github.com/pruv-lang/pruv/releases/tag/v0.1.0):
+macOS (Apple silicon), Linux (x64, glibc 2.39 or newer, such as Ubuntu 24.04) or Windows (x64, with the
+[Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe)). For example, on a Mac:
 
 ```sh
-cd pruvc-rs
-cargo build --release --locked --no-default-features -p pruvc --bin pruvc --bin pruv-order
-target/release/pruvc ../examples/sum.pruv --emit rs -o sum.rs
-cd ..
+curl -LO https://github.com/pruv-lang/pruv/releases/download/v0.1.0/pruvc-aarch64-apple-darwin.tar.gz
+tar xzf pruvc-aarch64-apple-darwin.tar.gz
+cd pruvc-aarch64-apple-darwin
+./pruvc bad_index.pruv --emit rs -o bad.rs   # rejected, with a counterexample
+./pruvc sum.pruv --emit rs -o sum.rs         # proved, written as Rust source
 ```
 
-This build needs no LLVM installation or libzstd. It retains verification and
-textual IR output. Native `--emit obj` and `--emit exe` return the JSON error
-`codegen/llvm_disabled` (exit 1). The [artifact workflow](.github/workflows/pruvc-dist.yml)
-builds this variant on manual dispatch or a `pruvc-v*` tag push.
-
-For native output, install LLVM 22 with static libraries and its system dependencies
-(including Homebrew zstd on macOS). Set `LLVM_SYS_221_PREFIX` to the LLVM installation
-directory and keep the default `llvm` feature. For example, on Apple silicon:
+`sum.rs` is an ordinary Rust module. With [Rust](https://rustup.rs) installed:
 
 ```sh
-cd pruvc-rs
-LLVM_SYS_221_PREFIX=/opt/homebrew/opt/llvm@22 cargo build --release --locked
-cd ..
-pruvc-rs/target/release/pruvc examples/sum.pruv --emit exe -o sum     # executable
-pruvc-rs/target/release/pruvc examples/sum.pruv --emit rs -o sum.rs   # Rust source
-pruvc-rs/target/release/pruvc examples/sum.pruv --emit ll -o sum.ll --rust-bindings sum_bind.rs   # LLVM IR (+ Rust bindings sum_bind.rs)
+echo 'mod sum; fn main() { println!("{}", sum::sum(&[1, 2, 3])); }' > main.rs
+rustc -O main.rs && ./main                   # 6
 ```
-If `--rust-bindings` is omitted, `--emit ll` writes the bindings to the `-o` name with its extension stripped and `.rs` appended (sum.ll → sum.rs), so give it a different name to avoid overwriting the sum.rs from the rs example above.
-If `-o` is omitted, `--emit exe` uses the input name with its extension stripped (with `.exe` appended for a Windows target) and links with the system linker (the environment variable `PRUVC_LINKER` if set; otherwise macOS `xcrun --find cc` (or `cc` if that is missing), Linux `cc`). Linking an exe for a Windows target is not supported yet (only the `.exe` naming rule is in place). Other options:
-`--no-verify`, `--trust-callers`, `--contract-budget N` (for testing), `--target TRIPLE`, `-mcpu=CPU`, `--backend rust|llvm`, `--rust-bindings PATH`, `--also-llvm LL RS` (together with `--emit rs`, for testing).
-The test tools (`tests/run_all.py` etc.) use this binary by default (`--compiler py` for the Python implementation, `--compiler-path` for another location).
 
-### Node-API output (`--emit napi`)
+The downloads write Rust source, Node-API modules and LLVM IR text. To get object files and executables directly, build
+the compiler with LLVM 22: see [docs/BUILDING.md](docs/BUILDING.md).
 
-`pruvc bench/l0/stamp.pruv --emit napi -o stamp.rs` emits the Rust implementation
-and a checked `#[napi]` export for Node and Electron. Compile it as a module in
-a napi-rs v3 cdylib. See the [type mapping, restrictions and Windows build](bridge/node/README.md#generated-node-api-entries).
+## Benchmarks
 
-### Ordering a macOS or Linux cdylib with `pruv-order`
+Time of a Pruv program divided by the time of hand-written Rust that does the same job with the same algorithm. Below
+1.00 means Pruv is faster. The range in brackets is the 95% confidence interval; when it includes 1.00, treat the two
+as equal.
 
-The build also produces `pruv-order`, a tool for ordering functions in a release cdylib. See [docs/PRUV_ORDER.md](docs/PRUV_ORDER.md).
+| Program | Hand-written Rust | Pruv → Rust source | Pruv → LLVM |
+|---|---:|---:|---:|
+| primes | 18 ms | 0.94 (0.90–0.99) | 0.88 (0.84–0.91) |
+| revcomp | 170 ms | 0.90 (0.86–0.93) | 0.89 (0.85–0.93) |
+| sudoku | 1,499 ms | 0.94 (0.89–0.99) | 0.91 (0.85–0.96) |
+| nqueen | 2,617 ms | 0.92 (0.88–0.96) | 0.92 (0.85–0.98) |
+| bedcov | 830 ms | 0.95 (0.91–0.99) | 0.94 (0.91–0.98) |
+| binarytrees | 718 ms | 1.01 (0.99–1.02) | 0.95 (0.94–0.95) |
+| fannkuch | 16,916 ms | 0.96 (0.94–0.98) | 0.96 (0.93–0.98) |
+| brainfuck | 1,112 ms | 1.01 (0.98–1.03) | 0.92 (0.84–1.02) |
+| base64 | 533 ms | 0.99 (0.95–1.02) | 1.01 (0.96–1.06) |
+| **Geometric mean** | | **0.95** | **0.93** |
 
-### Library and host features
+Proofs are one source of the gain: once an index is proved to be in range, the compiler drops the bounds check that Rust
+keeps. The first column is what the downloaded compiler gives you; the second needs a build with LLVM. Peak memory
+is 0.71 of Rust on bedcov, 0.92 on primes, and within about 2% of Rust on the rest.
 
-- **Node-API**: synchronous, worker and queued entries, abort signals and shared
-  `PruvCancel` flags, opaque native state, immutable `PruvBytes` inputs and
-  in-place typed-array views ([SPEC.md](SPEC.md) R-7-9 to R-7-10).
-- **Processes**: bounded capture, interactive children, PTY and ConPTY, signals,
-  process groups and Windows jobs (SPEC.md section 6l).
-- **Files and crypto**: cancellable listing and reads, `check_each` row checks,
-  one-shot and streaming SHA-256, SHA-1 and Ed25519 verification (SPEC.md
-  section 6d).
-- **Proofs**: a query that exhausts its solver budget is retried with fixed seeds.
-  `verify_resource_limit`, `verify_timeout` and `verify_unknown` tell a solver
-  stop apart from a counterexample (SPEC.md section 8).
+What the table does not show:
 
-### Document package (`pkgs/documents`)
+- **brainfuck**: the published Rust program it was ported from is faster than both columns: it takes 0.82 of the time of the
+  hand-written Rust here. It uses arrays of enum values, which Pruv does not have yet, so the table compares with a
+  version that does without them.
+- **base64** through LLVM misses our own limit, which is to be no more than 5% slower with 95% confidence.
+- **Compile time** is the price. Checking proofs takes from 0.1 to 3 seconds for most of these programs, 7 for sudoku and 13 for
+  bedcov, where `rustc` needs under a second.
+- These are nine small programs on one machine, not a claim about large applications.
 
-A Pruv package for reading and indexing documents. Entry points are in
-[`root.pruv`](pkgs/documents/root.pruv):
+Measured on 2026-12-24 at commit `1402dca0e`: Apple M4, 16 GB, macOS 26.5, rustc 1.99.1 with `opt-level=3`,
+`codegen-units=1` and `target-cpu=native`, 30 rounds in random order, outputs checked to be identical. The machine was
+running other desktop programs. The rules are in [docs/PERF_SPEC.md](docs/PERF_SPEC.md) and the programs in
+[bench/perf](bench/perf). To run it yourself, build the
+compiler with LLVM, then: `python3 bench/perf/run.py --pairs rs/rust,rs/llvm`.
 
-| Input | Entry points |
+## What works today
+
+| Area | State |
 |---|---|
-| Plain text (with encoding detection) | `read_text`, `decode_window` |
-| CSV and TSV | `read_csv` |
-| Spreadsheets | `read_xlsx`, `start_book` / `feed_row` / `finish_sheet` |
-| Word | `read_word`, `read_rich` (HTML from a DOCX converter) |
-| PDF | `read_pdf`, `start_pdf` / `pdf_step` |
-| PNG and JPEG | `pixels`, `jpeg_orientation`, `jpeg_pixels` |
-| OCR | `read_ocr`, `read_image` (recognition through [`bridge/ocr`](bridge/ocr)) |
-| Search | `query_terms`, `recent_index`, `collect_hits`, `rank` |
+| Contracts, loop invariants, termination, overflow and bounds proofs, counterexamples | Works |
+| Structs, enums, pattern matching, generics, traits, closures, modules, borrowed and in-place parameters | Works |
+| Strings, bytes, `f64`, `Vec`, `HashMap`, sorting and searching | Works |
+| Files, child processes, TCP, async loops, parallel calls (`par`) | Works |
+| Calling Rust libraries; being called from Rust and Node/Electron | Works; the contract on a Rust function is trusted, not proved |
+| Output: Rust source, LLVM IR, objects, executables | Works; executables for Windows go through Rust source |
+| Finding loop invariants automatically (`--infer`) | Partial, off by default |
+| Bounds on the amount of work (`cost`) | Partial |
+| Falling back to generated tests when a proof fails | Not yet |
+| Editor support, package registry, debugger integration | Not yet |
+| Stable syntax | Not yet; the language can change before 1.0 |
 
-The direct Word, spreadsheet and PDF readers accept common simple files and
-return `None` for anything else, so the caller can fall back to a full decoder.
+Every change runs the full test suite on Linux, and pull requests also run it on macOS and Windows. The plan behind the
+open rows is in [BLUEPRINT.md](BLUEPRINT.md).
 
-### Frozen Python implementation
-A Python 3.9 + z3 prototype: parser → type and effect checking → z3 proof → Rust code generation → rustc.
+## What a proof does and does not tell you
 
-```
-python3 -m venv .venv && .venv/bin/pip install z3-solver
-.venv/bin/python pruvc/pruvc.py examples/sum.pruv -o sum.rs && rustc -O sum.rs
-```
+- **It covers what the promises say, nothing more.** A missing or wrong promise is not caught. That is why people read
+  the promises.
+- **You trust the compiler.** Pruv's checker, its code generation, the Z3 solver, and rustc or LLVM are tested, not
+  proved. So are the contracts written for Rust libraries.
+- **A correct program can be rejected** when the solver cannot find the proof. The error then says that the solver gave
+  up and gives no counterexample.
+- Running out of memory or stack is not ruled out.
 
-### Policy for new features
-A new language feature goes into the Rust implementation `pruvc-rs/` only (the Python `pruvc/` is frozen) and is covered by the golden-file checks (`tests/m3_all.py`, `tests/golden.py`). The default tests target the Rust implementation.
+[docs/TRUST_MODEL.md](docs/TRUST_MODEL.md) lists every trusted part and every known gap.
+
+## How it differs from similar tools
+
+| | You write | Proved by | Runs as |
+|---|---|---|---|
+| **Pruv** | A small Rust-like language with contracts | Z3, helped by loop invariants and asserts | Rust source or LLVM; also Node modules |
+| [Verus](https://github.com/verus-lang/verus) | A subset of Rust with specifications and proofs | Z3, helped by proof code | Rust |
+| [Dafny](https://github.com/dafny-lang/dafny) | Its own language with contracts | An SMT solver, helped by lemmas | C#, Go, Python, Java or JavaScript |
+| [SPARK](https://docs.adacore.com/spark2014-docs/html/ug/) | A subset of Ada with contracts | SMT solvers, optionally Coq | Ada, native code |
+| [Rattle](https://github.com/anthropics/rattle) | A Rust-like language; contracts and proofs in the AnTT proof assistant | Written proofs, checked down to the machine code | x86-64 Linux programs |
+
+Pick Verus if the code has to stay Rust, SPARK if you need a tool with a long industrial record, and Rattle if the
+compiler's output must be proved too (it is a research preview). Pruv aims at everyday application code: the solver does
+most of the proof work, errors are made for coding agents, and the result drops into an existing Rust or Node project on
+macOS, Linux and Windows.
+
+A new language has no training data. The syntax therefore stays close to Rust, and agents learn the rest from
+[SPEC.md](SPEC.md) and the compiler's errors. In an early, small experiment a model that had never seen Pruv solved 9 of
+10 easy problems on the first try from the specification alone, and the tenth after one error message; it solved all 10
+in Rust on the first try.
+
+## More
+
+- [Using Pruv from Node and Electron](bridge/node/README.md)
+- [Reading and indexing documents](pkgs/documents/README.md): text, CSV, spreadsheets, Word, PDF, images
+- [Ordering functions in a release library with `pruv-order`](docs/PRUV_ORDER.md)
+- [Contributing](CONTRIBUTING.md) · [Reporting a security problem](SECURITY.md)
 
 ## License
-You may choose either MIT or Apache-2.0 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
-Unless stated otherwise, contributions submitted to this repository are made under the same two licenses.
-The Rust implementation's executable statically includes z3 (MIT) and, with the default feature, LLVM (Apache-2.0 WITH LLVM-exception). When distributing the executable, include z3's MIT notice with it.
+
+MIT or Apache-2.0, at your option ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)). Code from other
+projects is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). A compiler you build includes Z3 (MIT) and, by
+default, LLVM (Apache-2.0 WITH LLVM-exception); keep their notices when you pass it on.
