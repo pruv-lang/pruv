@@ -18,7 +18,7 @@ Three bridges carry their own notices:
 | The Computer Language Benchmarks Game | bench/perf/{binarytrees,fannkuch,revcomp}/ | BSD-3-Clause |
 | attractivechaos/plb2 | bench/perf/{nqueen,bedcov,sudoku}/; tests/runtime/p2_rt_kernels.pruv | CC0-1.0 |
 | rustc-hash 2.1.4 | pruvc-rs/crates/pruv-core/src/fx_hasher.rs | MIT OR Apache-2.0 |
-| serde_json | pkgs/engineimport/lib/parse/parse.pruv, bench/l3/lib/parse.pruv, bench/l3/pkgs/ (string scan) | MIT OR Apache-2.0 |
+| serde_json | pkgs/engineimport/lib/lex/lex.pruv, pkgs/engineimport/lib/parse/parse.pruv, bench/l3/lib/parse.pruv, bench/l3/pkgs/ (string scan) | MIT OR Apache-2.0 |
 | Node.js 26.4.0 | bench/l3/lib/ent_path.pruv, bench/l3/lib/hand/ent_path.rs | MIT |
 | WHATWG Encoding Standard | bench/l0/data/index-euc-kr.txt | CC-BY-4.0 |
 | Unicode Character Database | see below | Unicode-3.0 |

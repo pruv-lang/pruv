@@ -170,8 +170,9 @@ pub fn scan_marked(input: [u8], inout pos: i64, end: i64, inout escaped:bool) ->
     } else {
       pos = pos + 1;
       if c != 92 {
-        // Skip whole words with no quote, backslash, control or non-ASCII byte and enter a hit word at its first such
-        // byte. Mixed text (a space before a non-ASCII scalar) stays in the byte loop.
+        // The word scan of serde_json `SliceRead::skip_to_escape` (MIT or Apache-2.0, see THIRD_PARTY_NOTICES.md), which
+        // also stops at a non-ASCII byte: skip whole words with no quote, backslash, control or non-ASCII byte and enter a
+        // hit word at its first such byte. Mixed text (a space before a non-ASCII scalar) stays in the byte loop.
         if pos < end && input[pos] < 128 {
           let next: i64 = pos;
           while pos + 8 <= end
