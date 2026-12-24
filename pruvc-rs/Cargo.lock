@@ -241,7 +241,7 @@ dependencies = [
 
 [[package]]
 name = "pruvc"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "ar_archive_writer",
  "cc",

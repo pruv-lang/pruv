@@ -1,9 +1,11 @@
-name: Build pruvc without LLVM
+name: Release
+
+# Builds pruvc without LLVM for three systems. A v* tag also publishes the archives as a GitHub pre-release.
 
 on:
   workflow_dispatch:
   push:
-    tags: ["pruvc-v*"]
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -14,6 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Z3 needs GCC 13 (<format>), so the binary needs glibc 2.39 or newer.
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
           - os: macos-15
@@ -45,6 +48,11 @@ jobs:
         run: |
           rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
           cargo build --release --locked --no-default-features -p pruvc --bin pruvc --bin pruv-order
+      - name: Check that a tag matches the version
+        run: |
+          version="$("target/release/$BIN" --version | tr -d '\r')"
+          echo "$version"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$version" = "pruvc ${GITHUB_REF_NAME#v}"; fi
       - name: Check source output and native diagnostics
         run: |
           python - <<'PY'
@@ -60,12 +68,33 @@ jobs:
                   assert run.returncode == 1 and not out.exists()
                   assert (result["stage"], result["code"]) == ("codegen", "llvm_disabled")
           PY
-      - name: Package executables and Z3 notice
+      - name: Package executables and licences
         run: |
-          cp "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/z3-src-*/z3/LICENSE.txt Z3-LICENSE.txt
-          tar -czf pruvc.tar.gz Z3-LICENSE.txt -C target/release "$BIN" "$ORDER_BIN"
+          dir="pruvc-${{ matrix.target }}"
+          mkdir "$dir"
+          cp "target/release/$BIN" "target/release/$ORDER_BIN" ../LICENSE-MIT ../LICENSE-APACHE ../examples/sum.pruv ../examples/bad_index.pruv "$dir"
+          python ../tools/release_notices.py > "$dir/THIRD_PARTY_LICENSES.txt"
+          tar -czf "$dir.tar.gz" "$dir"
       - uses: actions/upload-artifact@v4
         with:
           name: pruvc-${{ matrix.target }}
-          path: pruvc-rs/pruvc.tar.gz
+          path: pruvc-rs/pruvc-${{ matrix.target }}.tar.gz
           if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Create the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum pruvc-*.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "Pruv ${GITHUB_REF_NAME#v} (prototype)" --generate-notes pruvc-*.tar.gz SHA256SUMS

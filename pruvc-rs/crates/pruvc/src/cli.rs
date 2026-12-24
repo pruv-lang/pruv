@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 // The usage line on stdout is kept the same as Python pruvc.py (except for the executable name). New options are reported on stderr.
 pub const USAGE: &str = "usage: pruvc in.pruv -o OUT [--no-verify] [--trust-callers] [--proven-entries] [--backend rust|llvm] [--rust-bindings PATH] [--infer [--show-inferred]] [--rust-extern NAME=PATH] [--rust-search PATH] [--lib DIR] [--proof-cache DIR] [--module-cache DIR] [--foreign-checks requires|all|off]";
-pub const USAGE_MORE: &str = "       [--emit exe|obj|staticlib|ll|rs|napi] [--c-header PATH] [--abi-manifest PATH] [--napi-entry PATH] [--napi-sync NAME] [--napi-async NAME] [--napi-parallel NAME] [--napi-key NAME=PARAM[@GROUP]] [--napi-state TYPE] [--napi-owned-output] [--napi-external-string] [--target TRIPLE] [-mcpu=CPU] [--wasm-glue PATH.mjs]";
+pub const USAGE_MORE: &str = "       [--emit exe|obj|staticlib|ll|rs|napi] [--c-header PATH] [--abi-manifest PATH] [--napi-entry PATH] [--napi-sync NAME] [--napi-async NAME] [--napi-parallel NAME] [--napi-key NAME=PARAM[@GROUP]] [--napi-state TYPE] [--napi-owned-output] [--napi-external-string] [--target TRIPLE] [-mcpu=CPU] [--wasm-glue PATH.mjs]\n       pruvc --version";
 
 /// Internal output kind (the result of the backend x emit decision table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

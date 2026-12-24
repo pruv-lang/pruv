@@ -255,7 +255,7 @@ impl ProofCache {
             stores: self.store.stores(Kind::Function),
         }
     }
-    /// `version` is the compiler version (the `pruvc` crate version, "0.0.1").
+    /// `version` is the compiler version (the `pruvc` crate version).
     pub fn new(dir: PathBuf, version: &str) -> ProofCache {
         Self::with_identity(dir, version, code_identity().as_deref())
     }
