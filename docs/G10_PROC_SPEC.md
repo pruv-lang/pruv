@@ -947,8 +947,8 @@ tell that the command ended. Read watches the leader as well. When the leader
 has exited, stdout is still open and nothing is ready, read returns -3, once for
 a process. What the leader wrote or closed before exiting is read first, and a
 descendant that writes without a pause delays -3 until it pauses. A caller that
-wants the command to end with its leader calls End, which kills the group or the
-Job. A caller that wants the descendant's output reads again. Cancellation returns -1 even if already set, and
+wants the command to end with its leader calls End, which on Unix gives the group
+TERM and the grace described under End, then KILL, and on Windows ends the Job. A caller that wants the descendant's output reads again. Cancellation returns -1 even if already set, and
 leaves the handle available for another call. A read or wait failure returns -2.
 
 With start == len(buf) there is no room for output: read takes nothing from
@@ -993,9 +993,18 @@ that holds stderr cannot delay end. Drop discards them.
 
 ### End
 
-End sends TERM to a live group and discards output until leader exit or the
-deadline, even if EOF arrives first. It sends KILL to the group before reaping.
-An exited leader or drop skips TERM and grace. End returns Ok(exit code or
+End sends TERM to the group, whether or not the leader has exited, also after a
+read has seen the exit. It discards output while it waits until no member of the
+group runs any more, or until kill_after_ms passes, then sends KILL to the group
+before reaping. The wait is on exit events: the leader's first, then one member
+at a time, listing the group again until no running member is found, so members
+started during the grace are seen too. A group with nothing but its leader adds
+no wait. A member that ignores TERM makes End take kill_after_ms, whether or not
+it holds stdout. A process that had already left the group gets no signal and
+does not delay End. kill_after_ms 0 waits for nothing: KILL at once, with no
+TERM. Where the group cannot be listed or a member cannot be watched (for example
+Linux without pidfd), End waits out kill_after_ms. A caller that wants an
+immediate end passes 0. Drop skips TERM and grace. End returns Ok(exit code or
 negative signal), Err(5) on wait failure or Err(6) on kill failure. End and drop
 may block until the leader exits when the system refuses both KILLs. Windows has
 no TERM: End terminates the Job at once, and a leader stopped this way returns

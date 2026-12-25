@@ -89,6 +89,16 @@ pub fn parallel_used(s: S) -> i64 ! proc
 pub fn parallel_drop(take s: S) -> i64 ! proc { return s.used; }
 pub fn parallel_stop(take s: S, flag: Stop) -> i64 ! proc { return s.used; }
 pub fn hold_pool() -> i64 ! proc { return 1; }
+// The exit status of End without a grace.
+pub fn finish_now(inout s: S) -> i64 ! proc, alloc {
+  let Some(p) = replace(inout s.child, None::<LiveProcess>) else { return -100; };
+  let mut log: [u8] = alloc(0, 0);
+  let ended: Result<i64> = proc_live_end(move p, 0, inout log);
+  match ended {
+    Ok(code) => { return code; }
+    Err(e) => { assert e == 5 || e == 6; return -100 - e; }
+  }
+}
 pub fn first_into(flag: Stop, file: str, script: [u8], inout out: [u8]) -> Filled ! proc, alloc
   ensures 0 <= result.used && result.used <= len(out)
 {

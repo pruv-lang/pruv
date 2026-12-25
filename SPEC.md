@@ -6216,9 +6216,15 @@ whatever a descendant holds (R-6l-5).
   the child's stdin after the taken bytes. `proc_live_end` consumes it, requires 0 through 2^40 ms
   inclusive, appends the stderr tail (at most 1048576 bytes) to `inout tail: [u8]`,
   whose length is at most 2^40 - 1048576, and returns Ok(exit code or negative signal), Err(5) for wait
-  failure or Err(6) for kill failure. It drains during TERM grace, then kills
-  the group before reaping. Drop and an already exited leader skip grace, and
-  Windows always does.
+  failure or Err(6) for kill failure. On Unix it sends TERM to the group, also
+  after the leader has exited, and discards stdout while it waits for the leader
+  and every other member of the group to exit, for at most kill_after_ms. Then it
+  kills the group and reaps. So a member that ignores TERM, whether or not it
+  holds stdout, makes end block for kill_after_ms; with no other member end adds
+  no wait; and a process that had already left the group gets no signal and does
+  not delay end. kill_after_ms 0 waits for nothing: end sends KILL at once, with
+  no TERM. Where a member cannot be watched (for example Linux without pidfd) end
+  blocks for the whole kill_after_ms. Drop sends no TERM and has no grace, and Windows has neither.
   See [state and proof](tests/spec/r6l_13_live.pruv),
   [read start](tests/spec/r6l_13_live_start.pruv), [read bound](tests/must_reject/g10p_live_bound.pruv) and
   [execution](tests/runtime/g10p_live.cjs).

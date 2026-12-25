@@ -1,4 +1,5 @@
 """Test --emit napi headers and diagnostics. With --node, build and load the fixture."""
+import functools
 import json
 import os
 from pathlib import Path
@@ -363,6 +364,27 @@ def check_async(work, compile_entry):
     run_async(work, out, text, streams=True)
 
 
+def write_crate(root):
+    shutil.copy(BRIDGE / "build.rs", root)
+    (root / "Cargo.toml").write_text(f'''[package]
+name = "pruv_async_check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+pruv_fs = {{ path = "{(BRIDGE.parent / 'fs').as_posix()}" }}
+pruv_crypto = {{ path = "{(BRIDGE.parent / 'crypto').as_posix()}" }}
+sha2 = "=0.10.9"
+napi = {{ version = "=3.17.0", default-features = false, features = ["napi8"] }}
+napi-derive = "=3.8.0"
+[build-dependencies]
+napi-build = "=2.7.0"
+[workspace]
+''', encoding="utf-8")
+
+
 def run_async(work, out, text, streams):
     # napi8 for type tags. The bytes refcount probe sees the PruvBytes storage.
     probe_fn = """
@@ -400,24 +422,7 @@ fn main() {
         assert text.count(old) == 1, old
         text = text.replace(old, new)
     out.write_text(text + GATE, encoding="utf-8")
-    shutil.copy(BRIDGE / "build.rs", out.parents[1])
-    (out.parents[1] / "Cargo.toml").write_text(f'''[package]
-name = "pruv_async_check"
-version = "0.1.0"
-edition = "2021"
-publish = false
-[lib]
-crate-type = ["cdylib"]
-[dependencies]
-pruv_fs = {{ path = "{(BRIDGE.parent / 'fs').as_posix()}" }}
-pruv_crypto = {{ path = "{(BRIDGE.parent / 'crypto').as_posix()}" }}
-sha2 = "=0.10.9"
-napi = {{ version = "=3.17.0", default-features = false, features = ["napi8"] }}
-napi-derive = "=3.8.0"
-[build-dependencies]
-napi-build = "=2.7.0"
-[workspace]
-''', encoding="utf-8")
+    write_crate(out.parents[1])
     target = Path(os.environ.get("CARGO_TARGET_DIR", work / "target")).resolve()
     subprocess.run(["cargo", "build", "--release", "--target-dir", target], cwd=out.parents[1], check=True)
     if streams:
@@ -848,13 +853,24 @@ pub fn {label}_values(take v: Vec<f64>) -> Vec<f64> ! alloc {{ return move v; }}
         raise AssertionError(f"columns check exited without completing: {result.stdout!r}")
 
 
+def compile_napi(src, *flags, dest):
+    return subprocess.run([sys.argv[1], str(src), "-o", str(dest), "--emit", "napi", *flags],
+                          capture_output=True, text=True)
+
+
+def check_live_only(work):
+    # macOS CI runs only the LiveProcess addon; the whole file runs on Linux and Windows.
+    crate = work / "async"
+    (crate / "src").mkdir(parents=True)
+    write_crate(crate)
+    runpy.run_path(str(HERE / "lanes.py"))["check_live"](crate, functools.partial(compile_napi, dest=crate / "src/lib.rs"), GATE)
+
+
 def check(work):
     out = work / "src/lib.rs"
     out.parent.mkdir()
 
-    def compile_entry(src, *flags, dest=out):
-        return subprocess.run([sys.argv[1], str(src), "-o", str(dest), "--emit", "napi", *flags],
-                              capture_output=True, text=True)
+    compile_entry = functools.partial(compile_napi, dest=out)
 
     src = HERE / "entries.pruv"
     sync = ("--napi-sync", "launch_now", "--napi-sync", "start_marker", "--napi-sync", "raw_signal",
@@ -1198,4 +1214,4 @@ pub fn loop_probe() -> Result<i64> ! proc, async, net, alloc {
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="N1_napi_") as tmp:
-        check(Path(tmp))
+        (check_live_only if "--live" in sys.argv else check)(Path(tmp))

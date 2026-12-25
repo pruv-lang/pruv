@@ -576,6 +576,27 @@ fn input(fd: i32) -> Fd {
     }
 }
 
+// A watch on the exit of a process that is not a child, None when it has exited.
+#[cfg(target_os = "macos")]
+fn watch_member(pid: u32) -> Result<Option<::std::os::fd::OwnedFd>, ()> {
+    let mut watch = ExitWatch::default();
+    match watch.start(pid) {
+        Ok(true) => Ok(None),
+        Ok(false) => watch.fd.take().map(Some).ok_or(()),
+        Err(_) => Err(()),
+    }
+}
+
+// Without pidfd there is no watch, so the whole grace is waited out.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn watch_member(pid: u32) -> Result<Option<::std::os::fd::OwnedFd>, ()> {
+    match pidfd(pid) {
+        Some(watch) => Ok(Some(watch)),
+        None if !pruv_tree::alive(pid as i64) => Ok(None),
+        None => Err(()),
+    }
+}
+
 #[cfg(unix)]
 impl LiveProcess {
     // What a wait watches for stdin after a short write: room (POLLOUT).
@@ -656,19 +677,10 @@ impl LiveProcess {
         }
     }
 
-    // The fallback thread may not have run yet when the leader is already
-    // a zombie. Check synchronously before TERM, still leaving it waitable.
+    // Confirms what the fallback thread reported, still leaving the leader waitable.
     #[cfg(target_os = "linux")]
     fn fallback_exited(&self) -> Result<bool, i64> {
         self.waitable(4 | 1 | 0x01000000)
-    }
-
-    fn exit_ready(&self, exit: &mut Fd) -> Result<bool, i64> {
-        #[cfg(target_os = "linux")]
-        if self.exit.waiter.is_some() {
-            return self.fallback_exited();
-        }
-        polling::ready(exit)
     }
 
     fn observe_exit(&mut self, fd: Fd) -> Result<(), i64> {
@@ -763,25 +775,71 @@ impl LiveProcess {
         self.observe_exit(fds[0]).map_or(-2, |()| 0)
     }
 
+    // A watch on a member of the group that still runs, once the leader has
+    // exited. None: no member is left. Err: one may be left unwatched.
+    fn straggler(&self, deadline: Instant) -> Result<Option<::std::os::fd::OwnedFd>, ()> {
+        let mut seen = Vec::new();
+        loop {
+            let mut new = false;
+            for pid in pruv_tree::members(self.child.id()).ok_or(())? {
+                if let Some(watch) = watch_member(pid)? {
+                    return Ok(Some(watch));
+                }
+                if !seen.contains(&pid) {
+                    seen.push(pid);
+                    new = true;
+                }
+            }
+            // A member that exited during the listing may have left a child that
+            // the listing missed: list again until nothing is new.
+            if !new {
+                return Ok(None);
+            }
+            if Instant::now() >= deadline {
+                return Err(());
+            }
+        }
+    }
+
     fn terminate(&mut self, ms: i64) -> Result<(), i64> {
-        let Some(mut exit) = self.watch()? else {
-            return Ok(());
-        };
-        if self.exit_ready(&mut exit)? {
-            self.observed = true;
+        // No grace: KILL at once, with no TERM that the KILL would race.
+        if ms == 0 {
             return Ok(());
         }
+        // Ok(None): a read has already seen the leader exit. A leader that cannot
+        // be watched still gets TERM and the whole grace before the error.
+        let exit = self.watch();
         let deadline = Instant::now() + Duration::from_millis(ms as u64);
-        // The leader can move out of the group. A rejected TERM still gets a drain.
+        // Descendants get TERM even when the leader is gone; the unreaped leader
+        // keeps the group id reserved. The leader can move out of the group. A
+        // rejected TERM still gets a drain.
         let _ = pruv_tree::signal(self.child.id() as i64, true, false);
+        // The exit watched is the leader's, then that of one running member at a
+        // time, until none is left.
+        let mut member = None;
+        let mut unwatched = exit.is_err();
         let mut fds = [
-            exit,
+            exit.as_ref().ok().copied().flatten().unwrap_or(input(-1)),
             input(self.child.stdout.as_ref().map_or(-1, AsRawFd::as_raw_fd)),
         ];
-        while polling::wait(&mut fds, deadline).map_err(|_| 5i64)? {
-            if fds[0].revents != 0 {
-                return self.observe_exit(fds[0]);
+        while Instant::now() < deadline {
+            if fds[0].fd < 0 && !unwatched {
+                match self.straggler(deadline) {
+                    Ok(None) => break,
+                    Ok(Some(watch)) => fds[0] = input(member.insert(watch).as_raw_fd()),
+                    Err(()) => unwatched = true,
+                }
             }
+            if !polling::wait(&mut fds, deadline).map_err(|_| 5i64)? {
+                break;
+            }
+            if fds[0].revents != 0 {
+                if !self.observed {
+                    self.observe_exit(fds[0])?;
+                }
+                fds[0].fd = -1;
+            }
+            // Members keep writing while they clean up.
             if fds[1].revents != 0 {
                 let mut discard = |_: usize, _: &[u8]| Ok(());
                 if capture_chunk::<16384>(fds[1].fd, 0, &mut discard).unwrap_or(0) == 0 {
@@ -789,7 +847,7 @@ impl LiveProcess {
                 }
             }
         }
-        Ok(())
+        exit.map(drop)
     }
 
 }
