@@ -792,7 +792,7 @@ parenthesis before interpreting field 22 so arbitrary command-name bytes are har
 
 - Deadlines and cancellation on ordinary Process operations. Loops have bounded
   process waits and writes (G10_ASYNC_SPEC §8b). See [Live stdout](#live-stdout)
-  for cancellable reads from long-running Unix children.
+  for cancellable reads from long-running children.
 - Expressing an external event loop beyond a finite budget.
 - Explicit memory limits, backpressure or spooling for output queues.
 - Tracking Unix descendants that leave the group established by R-6l-7 or R-6l-8.
