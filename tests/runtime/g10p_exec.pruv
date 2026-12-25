@@ -34,6 +34,7 @@ pub fn execute(flag: Stop, file: str, mode: [u8], script: [u8], data: [u8],
                     inout err, 4, tail, deadline, grace, kill, flag);
   assert len(out) == 1 + s.out_len;
   assert s.out_len <= cap;
+  assert s.out_total == s.out_len;
   assert 1 <= len(err) && len(err) <= 5;
   assert out[0] == 42 && err[0] == 43;
   let mut first: i64 = -1;

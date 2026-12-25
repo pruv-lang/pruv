@@ -8555,7 +8555,7 @@ impl<'a> FnVerifier<'a> {
                 .ok_or_else(|| "not enough values to unpack".to_string())
         };
         match n {
-            "proc_exec" => return self.exec_call(e, args, st, g, code, rty),
+            "proc_exec" | "proc_exec_tail" => return self.exec_call(e, args, st, g, code, rty),
             "proc_pause" => return Ok(Val::Unit),
             "proc_resize"
             | "proc_launch_unattached"

@@ -6086,6 +6086,13 @@ whatever a descendant holds (R-6l-5).
   cancellation and stdout overflow end the process group or Job. A normal exit
   starts a bounded grace period for inherited pipes. See [proof](tests/spec/r6l_11_exec.pruv),
   [bad list](tests/spec/r6l_11_exec_views.pruv) and [execution](tests/runtime/g10p_exec.pruv).
+- R-6l-12 [proc_exec_tail](docs/G10_PROC_SPEC.md#bounded-byte-capture) drains stdout with
+  null stdin, keeping a head and a nonoverlapping tail. ExecStatus.out_total counts all
+  stdout bytes read. Dropping bytes sets overflow and capture continues. Stderr keeps
+  its tail. Unix sends KILL to the group before reaping even on normal exit. See
+  [proof](tests/spec/r6l_12_exec.pruv), [combined bound](tests/spec/r6l_12_exec_bound.pruv),
+  [alias](tests/must_reject/g10p_exec_tail_alias.pruv), [execution](tests/runtime/g10p_exec_tail.pruv)
+  and [platform checks](tests/napi/lanes.cjs).
 - R-6l-1 A `proc_read` whose `max` is not proved to be in `1..=2^40` is `verify/call_requires`. Tests:
   [accept](tests/spec/r6l_1_read_max_ok.pruv), [reject](tests/spec/r6l_1_read_max_zero.pruv).
 - R-6l-2 `proc_args_push(take a, arg)` requires `proc_args_len(a) < 2^40` and ensures the count is one more; a
@@ -10158,7 +10165,7 @@ of the previous call precede dispatch of its successor, including after failure.
 Empty lanes are removed. Unlike the default R-7-9d FIFO, an optional delivery
 AbortSignal aborting while queued rejects immediately with AbortError and
 skips execution. Running calls finish before delivery is rejected. The first
-cooperative Cancel keeps its ordinary R-7-9e meaning, with R-6l-11 waking
+cooperative Cancel keeps its ordinary R-7-9e meaning, with R-6l-11 and R-6l-12 waking
 directly on cancellation. Identical flags are idempotent. Conflicting modes,
 mixed group key types, missing entries or parameters, non-workers, native state,
 other handle inputs and Process results are `codegen/napi_glue` errors.

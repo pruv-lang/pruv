@@ -5,6 +5,8 @@
 //! Messages, fixes and positions are those of foreign.py character for character.
 
 mod capture;
+pub(crate) use capture::exec_status_decl;
+pub use capture::{exec_shape, ExecShape};
 mod resources;
 
 use crate::ast::*;
@@ -52,7 +54,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 174] = [
+pub const CATALOG_NAMES: [&str; 175] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -122,6 +124,7 @@ pub const CATALOG_NAMES: [&str; 174] = [
     "file_byte",
     "proc_run",
     "proc_exec",
+    "proc_exec_tail",
     "proc_spawn_detached",
     "proc_spawn_direct",
     "proc_spawn_direct_env",
@@ -1014,9 +1017,8 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         // (pruv-proof symbolic.rs proc_call, twin of verify.py FnVerifier.proc_call): the Process record and its
         // byte-map equalities are not expressible as typed contract ASTs. Both backends lower Process
         // programs.
-        "proc_args_new" | "proc_args_push" | "proc_args_len" | "proc_exec" | "proc_run" => {
-            capture::signature(name)
-        }
+        "proc_args_new" | "proc_args_push" | "proc_args_len" | "proc_exec" | "proc_exec_tail"
+        | "proc_run" => capture::signature(name),
         "proc_resize" => CatFn {
             requires: vec![],
             ensures: vec![],
@@ -4747,8 +4749,3 @@ fn tuple_component_borrow(e: &Expr) -> Res<()> {
         _ => Ok(()),
     }
 }
-
-pub const PROC_EXEC_BYTE_VIEWS: [usize; 2] = [1, 6];
-pub const PROC_EXEC_OUT: usize = 8;
-pub const PROC_EXEC_ERR: usize = 10;
-pub const PROC_EXEC_FLAG: usize = 16;

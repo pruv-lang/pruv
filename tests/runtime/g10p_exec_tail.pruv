@@ -1,0 +1,30 @@
+// R-6l-12. The Node driver compares both appended buffers byte for byte.
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+pub struct TailObservation {
+  spawned: bool, error: i64, exited: bool, code: i64, timed_out: bool,
+  cancelled: bool, overflow: bool, out_len: i64, out_total: i64, err_total: i64,
+  output: [u8], diagnostic: [u8]
+}
+pub fn execute_tail(flag: Stop, file: str, mode: [u8], script: [u8], raw: bool,
+                    head: i64, tail: i64, deadline: i64, grace: i64, kill: i64)
+                    -> TailObservation ! proc, fs, alloc
+  requires 0 <= head && head <= 67108864 && 0 <= tail && tail <= 67108864
+{
+  let mut args: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  if len(mode) == 0 {
+    vec_push::<ref [u8]>(inout args, str_bytes("/d"));
+    vec_push::<ref [u8]>(inout args, str_bytes("/s"));
+    vec_push::<ref [u8]>(inout args, str_bytes("/c"));
+  } else {
+    vec_push::<ref [u8]>(inout args, mode);
+  }
+  vec_push::<ref [u8]>(inout args, script);
+  let mut out: [u8] = alloc(1, 42);
+  let mut err: [u8] = alloc(1, 43);
+  let s: ExecStatus = proc_exec_tail(file, args, raw, "", proc_args_new(), proc_args_new(),
+    true, inout out, head, tail, inout err, 4, deadline, grace, kill, flag);
+  return TailObservation { spawned: s.spawned, error: s.error, exited: s.exited, code: s.code,
+    timed_out: s.timed_out, cancelled: s.cancelled, overflow: s.overflow,
+    out_len: s.out_len, out_total: s.out_total, err_total: s.err_total,
+    output: move out, diagnostic: move err };
+}

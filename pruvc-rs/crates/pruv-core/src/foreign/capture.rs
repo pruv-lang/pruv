@@ -31,30 +31,52 @@ pub(super) fn signature(name: &str) -> CatFn {
             effects: vec![],
             tparams: vec![],
         },
-        "proc_exec" => {
+        "proc_exec" | "proc_exec_tail" => {
             let byte_views = || vec_of(GType::new("@ref", vec![GType::array_u8()]));
+            let tail = name == "proc_exec_tail";
+            let mut params = vec![
+                p("program", GType::str(), false),
+                p("args", byte_views(), false),
+            ];
+            if tail {
+                params.push(p("raw_args", GType::bool(), false));
+            }
+            params.extend([
+                p("cwd", GType::str(), false),
+                p("env_names", process_args_t(), false),
+                p("env_values", process_args_t(), false),
+                p("inherit_env", GType::bool(), false),
+            ]);
+            if !tail {
+                params.extend([
+                    p("stdin", byte_views(), false),
+                    p("stdin_sep", GType::i64(), false),
+                ]);
+            }
+            params.extend([
+                inout("out", GType::array_u8()),
+                p("out_cap", GType::i64(), false),
+            ]);
+            if tail {
+                params.push(p("out_tail", GType::i64(), false));
+            }
+            params.extend([
+                inout("err", GType::array_u8()),
+                p("err_cap", GType::i64(), false),
+            ]);
+            if !tail {
+                params.push(p("err_tail", GType::bool(), false));
+            }
+            params.extend([
+                p("timeout_ms", GType::i64(), false),
+                p("grace_ms", GType::i64(), false),
+                p("kill_after_ms", GType::i64(), false),
+                p("flag", GType::new("Cancel", vec![]), false),
+            ]);
             CatFn {
                 requires: vec![],
                 ensures: vec![],
-                params: vec![
-                    p("program", GType::str(), false),
-                    p("args", byte_views(), false),
-                    p("cwd", GType::str(), false),
-                    p("env_names", process_args_t(), false),
-                    p("env_values", process_args_t(), false),
-                    p("inherit_env", GType::bool(), false),
-                    p("stdin", byte_views(), false),
-                    p("stdin_sep", GType::i64(), false),
-                    inout("out", GType::array_u8()),
-                    p("out_cap", GType::i64(), false),
-                    inout("err", GType::array_u8()),
-                    p("err_cap", GType::i64(), false),
-                    p("err_tail", GType::bool(), false),
-                    p("timeout_ms", GType::i64(), false),
-                    p("grace_ms", GType::i64(), false),
-                    p("kill_after_ms", GType::i64(), false),
-                    p("flag", GType::new("Cancel", vec![]), false),
-                ],
+                params,
                 ret: GType::new("ExecStatus", vec![]),
                 effects: proc_alloc(),
                 tparams: vec![],
@@ -80,4 +102,68 @@ pub(super) fn signature(name: &str) -> CatFn {
         },
         _ => unreachable!(),
     }
+}
+
+pub struct ExecShape {
+    pub byte_views: &'static [usize],
+    pub out: usize,
+    pub tail: Option<usize>,
+    pub err: usize,
+    pub flag: usize,
+}
+
+pub fn exec_shape(name: &str) -> Option<ExecShape> {
+    match name {
+        "proc_exec" => Some(ExecShape {
+            byte_views: &[1, 6],
+            out: 8,
+            tail: None,
+            err: 10,
+            flag: 16,
+        }),
+        "proc_exec_tail" => Some(ExecShape {
+            byte_views: &[1],
+            out: 7,
+            tail: Some(9),
+            err: 10,
+            flag: 15,
+        }),
+        _ => None,
+    }
+}
+
+pub(crate) fn exec_status_decl() -> TypeDecl {
+    let fields = [
+        ("spawned", "bool"),
+        ("error", "i64"),
+        ("exited", "bool"),
+        ("code", "i64"),
+        ("timed_out", "bool"),
+        ("cancelled", "bool"),
+        ("overflow", "bool"),
+        ("out_len", "i64"),
+        ("err_total", "i64"),
+        ("out_total", "i64"),
+    ];
+    TypeDecl::Struct(crate::ast::StructDecl {
+        sealed: false,
+        drop_effects: None,
+        line: 0,
+        col: 0,
+        name: "ExecStatus".into(),
+        fields: fields
+            .into_iter()
+            .map(|(name, ty)| crate::ast::FieldDecl {
+                borrowed: false,
+                line: 0,
+                col: 0,
+                name: name.into(),
+                ty: ty.into(),
+            })
+            .collect(),
+        tparams: vec![],
+        invariants: vec![],
+        invariant_lines: vec![],
+        host: None,
+    })
 }
