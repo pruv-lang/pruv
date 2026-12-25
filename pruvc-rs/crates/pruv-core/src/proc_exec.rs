@@ -149,9 +149,10 @@
             {
                 return Err(1);
             }
-            let cmd = command(program, args, _raw_args, cwd, names, values, inherit_env)?;
+            let (cmd, how) = command(program, args, _raw_args, cwd, names, values, inherit_env)?;
             run(
                 cmd,
+                how,
                 stdin,
                 stdin_sep,
                 timeout_ms,
@@ -177,7 +178,7 @@
     }
     #[cfg(unix)]
     fn finish_group(
-        child: &mut ::std::process::Child,
+        child: &mut pruv_tree::Child,
         tree: &pruv_tree::Tree,
         observed: bool,
         outcome: Result<(), i64>,
@@ -195,7 +196,8 @@
     }
     #[cfg(unix)]
     fn run(
-        mut cmd: ::std::process::Command,
+        cmd: ::std::process::Command,
+        mut how: PruvProcStart,
         stdin: &[&[u8]],
         stdin_sep: i64,
         timeout_ms: i64,
@@ -208,19 +210,13 @@
         use ::std::io::{IoSlice, Write};
         use ::std::os::fd::{AsRawFd, OwnedFd};
         let wake = ::pruv_fs::cancel_wake_fd(flag).map_err(|_| 3i64)?;
-        cmd.stdin(if stdin.is_empty() {
-            Stdio::null()
-        } else {
-            Stdio::piped()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        how.pipes = [!stdin.is_empty(), true, true];
         if ::pruv_fs::cancelled(flag) {
             sink.status.cancelled = true;
             return Ok(());
         }
         pruv_proc_sigpipe();
-        let (mut child, tree) = pruv_tree::spawn(&mut cmd).map_err(|_| 2i64)?;
+        let (mut child, tree) = pruv_tree::spawn(&cmd, &how).map_err(|_| 2i64)?;
         sink.status.spawned = true;
         let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
         let mut watcher = ExitWatch::default();
@@ -401,7 +397,8 @@
     }
     #[cfg(windows)]
     fn run(
-        mut cmd: ::std::process::Command,
+        cmd: ::std::process::Command,
+        mut how: PruvProcStart,
         stdin: &[&[u8]],
         stdin_sep: i64,
         timeout_ms: i64,
@@ -413,7 +410,7 @@
         use ::std::{
             cell::UnsafeCell,
             os::windows::io::AsRawHandle,
-            process::{Child, ExitStatus, Stdio},
+            process::ExitStatus,
             ptr::null_mut,
             time::{Duration, Instant},
         };
@@ -424,7 +421,7 @@
         const LEADER: usize = 4;
         use overlapped::{Overlapped, Pipe};
         struct Run<'a> {
-            child: Child,
+            child: pruv_tree::Child,
             tree: Option<pruv_tree::Tree>,
             pipes: [Option<Pipe<'a>>; 3],
             exit: Option<ExitStatus>,
@@ -482,18 +479,12 @@
         let ops = [(); 3].map(|_| UnsafeCell::new(Overlapped::default()));
         let scratch = UnsafeCell::new([0u8; CHUNK]);
         let extra = UnsafeCell::new([0u8; CHUNK]);
-        cmd.stdin(if stdin.is_empty() {
-            Stdio::null()
-        } else {
-            Stdio::piped()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        how.pipes = [!stdin.is_empty(), true, true];
         if ::pruv_fs::cancelled(flag) {
             sink.status.cancelled = true;
             return Ok(());
         }
-        let (child, tree) = pruv_tree::spawn(&mut cmd).map_err(|_| 2i64)?;
+        let (child, tree) = pruv_tree::spawn(&cmd, &how).map_err(|_| 2i64)?;
         let mut run = Run {
             child,
             tree: Some(tree),

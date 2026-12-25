@@ -2457,7 +2457,8 @@ pub(crate) mod pruv_proc_output {
     names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool, no_console: bool)
     -> ::std::result::Result<::std::string::String, i64> {
     use ::std::{result::Result::{self, Ok, Err}, option::Option::{Some, None}, string::String};
-    use ::std::{io, process::{Child, Stdio}, time::{Duration, Instant}};
+    use ::std::{io, time::{Duration, Instant}};
+    use pruv_tree::Child;
 
     //@capture
     #[cfg(unix)]
@@ -2831,10 +2832,9 @@ pub(crate) mod pruv_proc_output {
     //@hook bulk     text
     //@hook bulk });
     if !(1..=1i64 << 40).contains(&timeout_ms) || !(0..=1i64 << 40).contains(&cap) { return Err(1); }
-    let mut cmd = pruv_proc_command(program, args, cwd, &names.args, &values.args)?;
-    cmd.stdin(if keep_stdin_open { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped()).stderr(Stdio::piped());
-    let (mut child, tree) = pruv_tree::spawn_console(&mut cmd, no_console).map_err(|_| 2i64)?;
+    let cmd = pruv_proc_command(program, args, cwd, &names.args, &values.args)?;
+    let how = PruvProcStart { pipes: [keep_stdin_open, true, true], clear_env: false, raw_args: false };
+    let (mut child, tree) = pruv_tree::spawn_console(&cmd, &how, no_console).map_err(|_| 2i64)?;
     let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
     let mut stdout = String::new();
     let mut streams = [Stream { left: cap as u64, tail: [0; 4], used: 0 }; 2];

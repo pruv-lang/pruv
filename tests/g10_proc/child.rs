@@ -28,6 +28,8 @@
 //   orphan MS        start a grandchild (`nap MS`) that inherits stdout and stderr, then exit 5 at once (a descendant
 //                     holds both output pipes open MS milliseconds after the direct child is reaped)
 //   nap MS            sleep MS milliseconds, exit 0
+//   probe END         write one byte to descriptor (Windows: handle) END, which the parent did not hand over on
+//                     purpose; exit 41 when this process leads its own session, else 40
 //   touch MS FILE     sleep MS milliseconds, then create FILE, exit 0 (a killed child never creates it)
 //   take N [FILE]     read exactly N bytes of stdin (exit 18 on an early EOF), write them to FILE when given, print them to
 //                     stdout, then exit 0 WITHOUT reading more (a larger stdin write fails half way through with a broken
@@ -149,6 +151,28 @@ fn keep_out_err() {}
 
 fn sleep_ms(ms: u64) {
     std::thread::sleep(std::time::Duration::from_millis(ms));
+}
+
+// The write fails when nothing is open at `end`.
+#[cfg(unix)]
+fn probe(end: u64) -> i32 {
+    extern "C" {
+        fn write(fd: i32, data: *const std::ffi::c_void, len: usize) -> isize;
+        fn getsid(pid: i32) -> i32;
+    }
+    unsafe { write(end as i32, b"x".as_ptr().cast(), 1) };
+    40 + i32::from(unsafe { getsid(0) } as u32 == std::process::id())
+}
+
+#[cfg(windows)]
+fn probe(end: u64) -> i32 {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn WriteFile(handle: usize, data: *const u8, len: u32, done: *mut u32, overlapped: usize) -> i32;
+    }
+    let mut done = 0;
+    unsafe { WriteFile(end as usize, b"x".as_ptr(), 1, &mut done, 0) };
+    40
 }
 
 fn main() {
@@ -392,6 +416,7 @@ fn main() {
         "nap" => {
             sleep_ms(num(2));
         }
+        "probe" => std::process::exit(probe(num(2))),
         "touch" => {
             sleep_ms(num(2));
             let path = args.get(3).cloned().unwrap_or_default();
@@ -416,6 +441,10 @@ fn main() {
             std::fs::rename(&tmp, &path).unwrap();
             let mut buf = Vec::new();
             std::io::stdin().read_to_end(&mut buf).unwrap();
+        }
+        "cwdfile" => {
+            let path = args.get(2).cloned().unwrap_or_default();
+            std::fs::write(&path, os_bytes(std::env::current_dir().unwrap().as_os_str())).unwrap();
         }
         "exit_mark" => {
             let path = args.get(3).cloned().unwrap_or_default();

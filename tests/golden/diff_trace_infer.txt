@@ -2861,6 +2861,7 @@ runtime|tests/runtime/g10p_r21_copy_contract.pruv	1 case: obl=32 1	--infer=8290e
 runtime|tests/runtime/g10p_r22_env.pruv	1 case: obl=53 1	--infer=f94ec1000df1
 runtime|tests/runtime/g10p_r23_quiet.pruv	1 case: obl=68 1	--infer=24f641ebe4f7
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	1 case: obl=115 1	--infer=90678a311d5e
+runtime|tests/runtime/g10p_r25_isolation.pruv	1 case: obl=15 1	--infer=956ca8d5ab6e
 runtime|tests/runtime/g10p_reuse.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/g10p_run.pruv	1 case: obl=41 1	--infer=32923281021a
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: obl=3 1	--infer=0e7e82077b5f
