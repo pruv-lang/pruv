@@ -16,7 +16,8 @@ case $1 in
     target="$RUNNER_TEMP/z3-build"
     cargo build --release --locked -p z3-sys --target-dir "$target"
     out=$(ls -d "$(cygpath "$target")"/release/build/z3-sys-*/out)
-    version=$(sed -n 's/^#define Z3_FULL_VERSION.*"\([0-9.]*\).*/\1/p' "$out/include/z3_version.h")
+    version=$(sed -n 's/^#define Z3_FULL_VERSION[^0-9]*\([0-9.]*\).*/\1/p' "$out/include/z3_version.h")
+    [ -n "$version" ] || { echo "no Z3 version in $out/include/z3_version.h" >&2; exit 1; }
     crate=$(cargo metadata --format-version 1 --locked |
       python -c "import json,sys; print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name']=='z3-src'))")
     rm -rf "$prefix"
