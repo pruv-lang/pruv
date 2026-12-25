@@ -1,0 +1,50 @@
+// spec: R-6d-13 R-6d-13a accept
+trusted rust fn url_parts(text: str) -> String ! alloc ensures true = "::pruv_text::url_parts";
+trusted rust struct UrlSpans {
+  href: String, scheme_end: i64, user_start: i64, user_end: i64,
+  host_start: i64, host_end: i64, path_start: i64, path_end: i64, query_end: i64
+} = "::pruv_text::UrlSpans";
+trusted rust fn url_parse(text: str) -> Option<UrlSpans> ! alloc
+  ensures is_some(result) ==> 0 < some_val(result).scheme_end
+    && some_val(result).scheme_end < some_val(result).user_start
+    && some_val(result).user_start <= some_val(result).user_end
+    && some_val(result).user_end <= some_val(result).host_start
+    && some_val(result).host_start <= some_val(result).host_end
+    && some_val(result).host_end <= some_val(result).path_start
+    && some_val(result).path_start <= some_val(result).path_end
+    && some_val(result).path_end <= some_val(result).query_end
+    && some_val(result).query_end <= len(some_val(result).href)
+  ensures is_some(result) ==> (forall k in 0..len(some_val(result).href): some_val(result).href[k] < 128)
+  ensures is_some(result) && some_val(result).user_end < some_val(result).host_start
+    && some_val(result).href[some_val(result).user_end] == 58
+    ==> some_val(result).user_end + 2 <= some_val(result).host_start
+  = "::pruv_text::url_parse";
+pub fn six_fields(text: str) -> String ! alloc { return url_parts(text); }
+// Every part of the SPEC.md table is a subview without a runtime check.
+pub fn part_lengths(text: str) -> i64 ! alloc {
+  let Some(u) = url_parse(text) else { return -1; };
+  let href: ref str = u.href;
+  if len(href) > 1073741824 { return -1; }
+  let scheme: ref str = subview(href, 0, u.scheme_end);
+  let user: ref str = subview(href, u.user_start, u.user_end);
+  let host: ref str = subview(href, u.host_start, u.host_end);
+  let path: ref str = subview(href, u.path_start, u.path_end);
+  let mut total: i64 = len(scheme) + len(user) + len(host) + len(path);
+  if u.user_end < u.host_start && href[u.user_end] == 58 {
+    let password: ref str = subview(href, u.user_end + 1, u.host_start - 1);
+    total = total + len(password);
+  }
+  if u.host_end < u.path_start && href[u.host_end] == 58 {
+    let port: ref str = subview(href, u.host_end + 1, u.path_start);
+    total = total + len(port);
+  }
+  if u.path_end < u.query_end {
+    let query: ref str = subview(href, u.path_end + 1, u.query_end);
+    total = total + len(query);
+  }
+  if u.query_end < len(href) {
+    let fragment: ref str = subview(href, u.query_end + 1, len(href));
+    total = total + len(fragment);
+  }
+  return total;
+}

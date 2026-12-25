@@ -1,7 +1,7 @@
 //! Trusted text calls: canonical composition, full lowercase mapping and WHATWG URL parsing.
 
 use unicode_normalization::{is_nfc, UnicodeNormalization};
-use url::Url;
+use url::{Position, Url};
 
 /// Whether `text` is already in Normalization Form C.
 pub fn nfc_same(text: &str) -> bool {
@@ -32,6 +32,47 @@ pub fn url_parts(text: &str) -> String {
     [url.scheme(), &host, hostname, url.path(), url.query().unwrap_or(""), url.fragment().unwrap_or("")].join("\n")
 }
 
+/// A parsed URL: `href` is the serialised URL (always ASCII) and the other
+/// fields are byte offsets into it. SPEC.md tells how to read the parts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UrlSpans {
+    pub href: String,
+    pub scheme_end: i64,
+    pub user_start: i64,
+    pub user_end: i64,
+    pub host_start: i64,
+    pub host_end: i64,
+    pub path_start: i64,
+    pub path_end: i64,
+    pub query_end: i64,
+}
+
+/// WHATWG URL parse; SPEC.md lists where it differs from JavaScript. `None` when it does not parse.
+/// The parser's buffer moves into `href`, so nothing is copied.
+pub fn url_parse(text: &str) -> Option<UrlSpans> {
+    let url = Url::parse(text).ok()?;
+    let at = |position: Position| url[..position].len() as i64;
+    let scheme_end = at(Position::AfterScheme);
+    let user_start = at(Position::BeforeUsername);
+    let user_end = at(Position::AfterUsername);
+    let host_start = at(Position::BeforeHost);
+    let host_end = at(Position::AfterHost);
+    let path_start = at(Position::BeforePath);
+    let path_end = at(Position::AfterPath);
+    let query_end = at(Position::AfterQuery);
+    Some(UrlSpans {
+        href: url.into(),
+        scheme_end,
+        user_start,
+        user_end,
+        host_start,
+        host_end,
+        path_start,
+        path_end,
+        query_end,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,5 +90,85 @@ mod tests {
         assert_eq!(url_parts("http://[::1]:8080"), "http\n[::1]:8080\n[::1]\n/\n\n");
         assert_eq!(url_parts("http://한국.kr/"), "http\nxn--3e0b707e.kr\nxn--3e0b707e.kr\n/\n\n");
         assert_eq!(url_parts("not a url"), "");
+    }
+
+    #[test]
+    fn differs_from_javascript_where_spec_says() {
+        for (text, href) in [("file:////foo", "file:///foo"), ("data:a ?x", "data:a ?x"), ("a://:@/x", "a:///x")] {
+            assert_eq!(url_parse(text).unwrap().href, href, "{text}");
+        }
+    }
+
+    /// Each input keeps the offset contract that SPEC.md promises.
+    #[test]
+    fn spans_keep_their_contract() {
+        for text in [
+            "https://u:p@a/?#",
+            "https://u@a",
+            "https://:p@a/",
+            "https://@a/",
+            "http://a?",
+            "http://a#",
+            "http://a:80/x?q=1#f",
+            "http://a:8080",
+            "http://[::1]:1/",
+            "http://한국.kr/길?값=1#끝",
+            "file:///",
+            "file://host/x",
+            "mailto:a@b",
+            "data:,x",
+            "web+demo:/.//x",
+            "non-spec://h ost",
+            "ssh://ü:ñ@h/",
+            "a:",
+            "file:////foo",
+            "a://:@/x",
+            "a://u:@h/",
+            "web+demo:/a/..//x",
+        ] {
+            let Some(u) = url_parse(text) else {
+                assert!(Url::parse(text).is_err(), "{text}");
+                continue;
+            };
+            let url = Url::parse(text).unwrap();
+            let ends = [
+                u.scheme_end,
+                u.user_start,
+                u.user_end,
+                u.host_start,
+                u.host_end,
+                u.path_start,
+                u.path_end,
+                u.query_end,
+                u.href.len() as i64,
+            ];
+            assert!(u.href.is_ascii(), "{text}");
+            assert_eq!(u.href, url.as_str());
+            assert!(ends[0] > 0 && ends[0] < ends[1], "{text} {ends:?}");
+            assert!(ends.windows(2).all(|w| w[0] <= w[1]), "{text} {ends:?}");
+            let h = u.href.as_bytes();
+            let cut = |a: i64, b: i64| &u.href[a as usize..b as usize];
+            assert_eq!(h[u.scheme_end as usize], b':');
+            assert_eq!(cut(0, u.scheme_end), url.scheme());
+            assert_eq!(cut(u.user_start, u.user_end), url.username());
+            let password = u.user_end < u.host_start && h[u.user_end as usize] == b':';
+            assert_eq!(
+                password.then(|| cut(u.user_end + 1, u.host_start - 1)),
+                url.password(),
+                "{text}"
+            );
+            assert_eq!(cut(u.host_start, u.host_end), url.host_str().unwrap_or(""));
+            assert_eq!(cut(u.path_start, u.path_end), url.path());
+            let query = u.path_end < u.query_end;
+            assert!(!query || h[u.path_end as usize] == b'?', "{text}");
+            assert_eq!(query.then(|| cut(u.path_end + 1, u.query_end)), url.query());
+            let fragment = u.query_end < u.href.len() as i64;
+            assert!(!fragment || h[u.query_end as usize] == b'#', "{text}");
+            assert_eq!(
+                fragment.then(|| cut(u.query_end + 1, u.href.len() as i64)),
+                url.fragment()
+            );
+        }
+        assert_eq!(url_parse("not a url"), None);
     }
 }

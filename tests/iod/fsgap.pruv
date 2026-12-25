@@ -1,0 +1,127 @@
+// The three operations a Node port needs: read a file only inside a folder,
+// move a folder and take a URL apart. tests/iod/fs.py builds and runs this file.
+trusted rust type ReadFile = "::std::fs::File";
+trusted rust struct Info {
+  kind: i64, size: i64, mtime_ms: f64,
+  mode: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
+  dev_hi: i64, dev_lo: i64, ino_hi: i64, ino_lo: i64
+} = "::pruv_fs::Info";
+trusted rust fn lstat(path: str, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::lstat";
+trusted rust fn open_read(path: str, inout err: i64) -> Option<ReadFile> ! fs ensures true = "::pruv_fs::open_read";
+trusted rust fn stat(f: ReadFile, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::stat";
+trusted rust fn close(take f: ReadFile) -> () ! fs ensures true = "::pruv_fs::close";
+trusted rust fn opened_path(f: ReadFile, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::opened_path";
+trusted rust fn under_home(win: bool, home: str, real: str) -> bool ensures true = "::pruv_fs::under_home";
+trusted rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
+trusted rust fn rename_exclusive(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_exclusive";
+trusted rust fn rename(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename";
+
+trusted rust struct UrlSpans {
+  href: String, scheme_end: i64, user_start: i64, user_end: i64,
+  host_start: i64, host_end: i64, path_start: i64, path_end: i64, query_end: i64
+} = "::pruv_text::UrlSpans";
+trusted rust fn url_parse(text: str) -> Option<UrlSpans> ! alloc
+  ensures is_some(result) ==> 0 < some_val(result).scheme_end
+    && some_val(result).scheme_end < some_val(result).user_start
+    && some_val(result).user_start <= some_val(result).user_end
+    && some_val(result).user_end <= some_val(result).host_start
+    && some_val(result).host_start <= some_val(result).host_end
+    && some_val(result).host_end <= some_val(result).path_start
+    && some_val(result).path_start <= some_val(result).path_end
+    && some_val(result).path_end <= some_val(result).query_end
+    && some_val(result).query_end <= len(some_val(result).href)
+  ensures is_some(result) ==> (forall k in 0..len(some_val(result).href): some_val(result).href[k] < 128)
+  ensures is_some(result) && some_val(result).user_end < some_val(result).host_start
+    && some_val(result).href[some_val(result).user_end] == 58
+    ==> some_val(result).user_end + 2 <= some_val(result).host_start
+  = "::pruv_text::url_parse";
+
+// The size of the file at `path`, or -1. It is read only when the OS places the
+// opened file below `root` (a canonical folder), so a parent folder swapped before
+// the open is caught. Whatever is read comes from the checked handle: opening
+// `path` again would lose the check.
+pub fn size_inside(root: str, path: str) -> i64 ! fs, alloc {
+  let mut err: i64 = 0;
+  let Some(f) = open_read(path, inout err) else { return -1; };
+  let actual: String = opened_path(f, inout err);
+  let mut size: i64 = -1;
+  if err == 0 && under_home(is_windows(), root, actual) {
+    match stat(f, inout err) {
+      None => {}
+      Some(info) => { size = info.size; }
+    }
+  }
+  close(move f);
+  return size;
+}
+
+// Exclusive where the file system supports it. Elsewhere (9p, NFS) a folder is
+// moved with a plain rename after seeing that the destination is free; only an
+// empty folder created in between can be lost.
+pub fn move_folder(src: str, dst: str) -> i64 ! fs {
+  let mut err: i64 = 0;
+  rename_exclusive(src, dst, inout err);
+  if err != 2 { return err; }
+  let mut seen: i64 = 0;
+  let source: Option<Info> = lstat(src, inout seen);
+  match source {
+    None => { return err; }
+    Some(info) => { if info.kind != 2 { return err; } }
+  }
+  let target: Option<Info> = lstat(dst, inout seen);
+  if seen == 0 { return 4; }
+  if seen != 1 { return err; }
+  rename(src, dst, inout err);
+  return err;
+}
+
+// A URL for a log line: user info and the fragment are hidden, and an empty `?`
+// or `#` stays as written. Empty when the text is not a URL. Secrets in the path,
+// the query or an opaque path (`blob:https://u:p@h/`) stay.
+pub fn shown_url(text: str) -> String ! alloc {
+  let mut out: String = string_new();
+  let Some(u) = url_parse(text) else { return move out; };
+  let href: ref str = u.href;
+  if len(href) > 1073741824 { return move out; }
+  out = string_push_str(move out, subview(href, 0, u.user_start));
+  if u.user_end < u.host_start { out = string_push_str(move out, "***@"); }
+  out = string_push_str(move out, subview(href, u.host_start, u.query_end));
+  if u.query_end < len(href) {
+    out = string_push_str(move out, "#");
+    if u.query_end + 1 < len(href) { out = string_push_str(move out, "***"); }
+  }
+  return move out;
+}
+
+// Every part in the table of SPEC.md, one per line: scheme, user name, password,
+// host, port, path, query and fragment. Absent parts are empty lines.
+pub fn url_fields(text: str) -> String ! alloc {
+  let mut out: String = string_new();
+  let Some(u) = url_parse(text) else { return move out; };
+  let href: ref str = u.href;
+  if len(href) > 1073741824 { return move out; }
+  out = string_push_str(move out, subview(href, 0, u.scheme_end));
+  out = string_push_str(move out, "\n");
+  out = string_push_str(move out, subview(href, u.user_start, u.user_end));
+  out = string_push_str(move out, "\n");
+  if u.user_end < u.host_start && href[u.user_end] == 58 {
+    out = string_push_str(move out, subview(href, u.user_end + 1, u.host_start - 1));
+  }
+  out = string_push_str(move out, "\n");
+  out = string_push_str(move out, subview(href, u.host_start, u.host_end));
+  out = string_push_str(move out, "\n");
+  if u.host_end < u.path_start && href[u.host_end] == 58 {
+    out = string_push_str(move out, subview(href, u.host_end + 1, u.path_start));
+  }
+  out = string_push_str(move out, "\n");
+  out = string_push_str(move out, subview(href, u.path_start, u.path_end));
+  out = string_push_str(move out, "\n");
+  if u.path_end < u.query_end {
+    out = string_push_str(move out, subview(href, u.path_end + 1, u.query_end));
+  }
+  out = string_push_str(move out, "\n");
+  if u.query_end < len(href) {
+    out = string_push_str(move out, subview(href, u.query_end + 1, len(href)));
+  }
+  return move out;
+}
