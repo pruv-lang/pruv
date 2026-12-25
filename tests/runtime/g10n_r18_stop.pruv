@@ -94,18 +94,23 @@ pub fn looped(stop: Stop, host: str, port: i64) -> i64 ! async, net, proc, alloc
   requires 1 <= port && port <= 65535
 {
   let mut s: Socket = net_connect_for(host, port, 5000, stop);
+  if net_ok(s) { s = net_set_timeout(move s, 20000); }
   if !net_ok(s) {
     let r0: Result<i64> = net_close(move s);
     return -1;
   }
-  s = net_set_timeout(move s, 20000);
   let mut l: Loop = ev_new(1);
   l = ev_add_socket(move l, move s);
+  if !ev_ok(l) {
+    let r1: Result<i64> = ev_close(move l);
+    return -1;
+  }
   let mut total: i64 = 0;
   let mut rounds: i64 = 10000;
   while rounds > 0 && ev_ok(l)
     invariant 0 <= rounds && rounds <= 10000
     invariant 0 <= total && total <= (10000 - rounds) * 65536
+    invariant ev_cap(l) == 1 && ev_kind(l, 0) == 1
     decreases rounds
   {
     l = ev_wait(move l, 5000);

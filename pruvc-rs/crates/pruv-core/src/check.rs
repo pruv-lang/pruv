@@ -17877,6 +17877,7 @@ impl Checker {
 
     /// Catalog arguments with a rule of their own: a stop flag, the text of
     /// string_byte and the capacity of string_with_capacity.
+    #[allow(clippy::result_large_err)] // Res, as the rest of the checker
     fn own_rule_arg(
         &mut self,
         n: &str,

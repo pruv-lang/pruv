@@ -1569,16 +1569,21 @@ _PRUV_FS = []
 
 
 def pruv_fs_rlib():
-    """(rlib, deps directory, error) of bridge/fs, built once per run"""
+    """(rlib, dependency directories, error) of bridge/fs, built once per run"""
     with _PRUV_FS_LOCK:
         if not _PRUV_FS:
             target = os.path.join(WORK, "pruv_fs")
-            r = subprocess.run(["cargo", "build", "--release", "--manifest-path",
+            r = subprocess.run(["cargo", "build", "--release", "--message-format=json", "--manifest-path",
                                 os.path.join(ROOT, "bridge/fs/Cargo.toml"), "--target-dir", target],
                                capture_output=True, text=True, timeout=600)
-            out = os.path.join(target, "release")
             err = "cargo (pruv_fs): %s" % r.stderr[-400:] if r.returncode != 0 else None
-            _PRUV_FS.append((os.path.join(out, "libpruv_fs.rlib"), os.path.join(out, "deps"), err))
+            # cargo says where each library went: not every version puts them all in release/deps
+            deps = set()
+            for line in r.stdout.splitlines():
+                msg = json.loads(line)
+                if msg.get("reason") == "compiler-artifact":
+                    deps.update(os.path.dirname(f) for f in msg["filenames"])
+            _PRUV_FS.append((os.path.join(target, "release", "libpruv_fs.rlib"), sorted(deps), err))
         return _PRUV_FS[0]
 
 
@@ -1619,7 +1624,7 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
             if err:
                 return False, err
             xflags += ["--rust-extern", "pruv_fs=%s" % rlib]
-            xlink += ["--extern", "pruv_fs=%s" % rlib, "-L", "dependency=%s" % deps]
+            xlink += ["--extern", "pruv_fs=%s" % rlib] + [a for d in deps for a in ("-L", "dependency=" + d)]
         # "manifest": "tests/runtime/T.manifest" compiles the flat test with a package manifest (its
         # dependencies, e.g. bench/l3/pkgs/transport), passed as --manifest
         if spec.get("manifest"):

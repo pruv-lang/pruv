@@ -55,6 +55,32 @@ fn drain(mut s: TcpStream) -> Vec<u8> {
     got
 }
 
+// Linux drops the SYN while an accept queue is full, so a listener with no
+// room left keeps a connect blocked until the flag or the time limit ends it.
+#[cfg(target_os = "linux")]
+fn blocked_connect(host: &str) {
+    use std::os::fd::AsRawFd;
+    extern "C" {
+        fn listen(fd: i32, backlog: i32) -> i32;
+    }
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    assert_eq!(unsafe { listen(l.as_raw_fd(), 0) }, 0);
+    let port = l.local_addr().unwrap().port();
+    let _queued = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    std::thread::sleep(Duration::from_millis(100)); // until it is queued
+
+    let stop = flag();
+    let start = Instant::now();
+    let c = later(&stop, 200);
+    assert_eq!(sol::follow(&stop, host, port as i64, -1), -7, "cancel a blocked connect");
+    took(start, 200);
+    c.join().unwrap();
+
+    let start = Instant::now();
+    assert_eq!(sol::follow(&flag(), host, port as i64, 200), -6, "connect limit");
+    took(start, 200);
+}
+
 fn main() {
     let host = "127.0.0.1";
     let stop = flag();
@@ -75,6 +101,9 @@ fn main() {
     let set = flag();
     set.cancel();
     assert_eq!(sol::follow(&set, host, port, -1), -7, "cancelled before connect");
+
+    #[cfg(target_os = "linux")]
+    blocked_connect(host);
 
     // a silent stream: the stop ends the blocked read
     let (port, t) = peer(b"part", 1500);
