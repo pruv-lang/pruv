@@ -125,6 +125,9 @@ fn idx_err() -> String {
     "list index out of range".to_string()
 }
 
+mod live;
+pub(crate) use live::capture_runtime;
+
 pub struct ForeignGen {
     /// requires | all | off
     pub mode: String,
@@ -152,6 +155,7 @@ pub struct ForeignGen {
     pkg_catalog: BTreeMap<String, BTreeSet<(String, Vec<String>)>>,
     /// R-6g9-18: borrowing structs; a Vec helper over one names the element's lifetime `'a`.
     pub borrowing: HashSet<String>,
+    pub resources: HashSet<String>,
 }
 
 impl crate::codegen::TrustData {
@@ -181,6 +185,7 @@ impl ForeignGen {
             cur_pkg: None,
             pkg_catalog: BTreeMap::new(),
             borrowing: HashSet::new(),
+            resources: HashSet::new(),
         }
     }
 
@@ -452,14 +457,6 @@ impl ForeignGen {
         self.record_pkg_catalog(op, src.iter().map(format_type).collect());
         if !self.has_item(&name) {
             self.op = op.to_string();
-            if crate::foreign::exec_shape(op).is_some() && !self.has_item("pruv_proc_exec") {
-                self.add_item(
-                    "pruv_proc_exec",
-                    include_str!("proc_exec.rs")
-                        .replace("//@capture", CAPTURE)
-                        .replace("//@pipe", WINDOWS_PIPE),
-                );
-            }
             let mut text = self.catalog_text(op, &name, low, owned_payload, deque)?;
             // R-6g9-18: `Vec<B<'a>>` of a borrowing struct B: the helper is generic over the borrowed lifetime.
             if !deque
@@ -626,7 +623,7 @@ impl ForeignGen {
                 let t = rty_g(g(0)?, false);
                 let v = rty_g(&GType::new(vector, vec![g(0)?.clone()]), false);
                 let mut body = self.proved_line("(v.len() as u64) < (1u64 << 40)", "len(v) < 2^40");
-                body.extend(self.snap(&v, "v"));
+                body.extend(self.collection_snap(&v, "v", g(0)?));
                 body.push(
                     if deque {
                         "v.push_back(x);"
@@ -769,7 +766,7 @@ impl ForeignGen {
                         "k in m || len(m) < 2^40",
                     );
                     if self.ens {
-                        body.extend(self.snap(&m, "m"));
+                        body.extend(self.collection_snap(&m, "m", g(1)?));
                         body.extend(
                             [
                                 "let mut pruv_snap = pruv_snap;",
@@ -827,7 +824,7 @@ impl ForeignGen {
                     "m.contains_key(&k) || (m.len() as u64) < (1u64 << 40)",
                     "k in m || len(m) < 2^40",
                 );
-                body.extend(self.snap(&m, "m"));
+                body.extend(self.collection_snap(&m, "m", g(1)?));
                 body.push("let _ = m.insert(k, v);".to_string());
                 body.extend(self.ens_line(
                     "m.len() == pruv_snap.len() + (if pruv_snap.contains_key(&k) { 0 } else { 1 })",
@@ -1419,6 +1416,7 @@ impl ForeignGen {
                     "valid start ID or unavailable"));
                 Ok(self.fn_text(name, "pid: i64", Some("::std::result::Result<::std::string::String, i64>"), &with(body, "pruv_r")))
             }
+            "proc_live_spawn" | "proc_live_read" | "proc_live_end" => Ok(self.live_text(op,name)),
             "proc_exec" | "proc_exec_tail" => {
                 let wrapper = if op == "proc_exec" {
                     self.fn_text(name, "program: &str, args: &[&[u8]], cwd: &str, names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, inherit: bool, stdin: &[&[u8]], sep: i64, out: &mut ::std::vec::Vec<u8>, out_cap: i64, err: &mut ::std::vec::Vec<u8>, err_cap: i64, tail: bool, ms: i64, grace: i64, kill: i64, flag: &::pruv_fs::Cancel",Some("ExecStatus"),&["pruv_proc_exec(program,args,cwd,names,values,inherit,stdin,sep,out,out_cap,err,err_cap,tail,ms,grace,kill,flag,false,None)".into()])

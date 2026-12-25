@@ -673,7 +673,14 @@ must_reject|must_reject/g10p_in_collection.pruv	2 cases: exit 2	llvm=bac3c7aa540
 must_reject|must_reject/g10p_in_result.pruv	2 cases: exit 2	llvm=b1d16ad65852	rust=b1d16ad65852
 must_reject|must_reject/g10p_in_struct.pruv	2 cases: exit 2	llvm=e1ece03a786b	rust=e1ece03a786b
 must_reject|must_reject/g10p_indirect_par.pruv	2 cases: exit 2	llvm=4d8cd0f13a61	rust=4d8cd0f13a61
+must_reject|must_reject/g10p_live_bound.pruv	2 cases: exit 2	llvm=c97b058f099a	rust=c97b058f099a
+must_reject|must_reject/g10p_live_effect.pruv	2 cases: exit 2	llvm=c97b058f099a	rust=c97b058f099a
+must_reject|must_reject/g10p_live_flag.pruv	2 cases: exit 2	llvm=ed0c37d3c14c	rust=ed0c37d3c14c
+must_reject|must_reject/g10p_live_grace.pruv	2 cases: exit 2	llvm=75f73352c5a9	rust=75f73352c5a9
+must_reject|must_reject/g10p_live_llvm.pruv	2 cases: exit 2	llvm=f62eb78d42f5	rust=9cef88cd58a5
+must_reject|must_reject/g10p_live_moved.pruv	2 cases: exit 2	llvm=0c267931fba0	rust=0c267931fba0
 must_reject|must_reject/g10p_live_overwrite.pruv	2 cases: exit 2	llvm=e4fa33465d1f	rust=e4fa33465d1f
+must_reject|must_reject/g10p_live_reserved.pruv	2 cases: exit 2	llvm=091be034a259	rust=091be034a259
 must_reject|must_reject/g10p_loop_local.pruv	2 cases: exit 2	llvm=ab66171f0076	rust=ab66171f0076
 must_reject|must_reject/g10p_loop_outer.pruv	2 cases: exit 2	llvm=e005babae533	rust=e005babae533
 must_reject|must_reject/g10p_main_signature.pruv	2 cases: exit 2	llvm=5595024f082f	rust=5595024f082f
@@ -3054,6 +3061,8 @@ runtime|runtime/g10n_r17_copy_contract [--no-verify --foreign-checks all]	2 case
 runtime|runtime/g10n_r17_copy_contract [--no-verify]	2 cases: exit 2	llvm=f8d22f4e5786	rust=362dde8fffce
 runtime|runtime/g10n_r17_copy_contract [--trust-callers]	2 cases: exit 2	llvm=c609fba8fa92	rust=cdc5801b5f74
 runtime|runtime/g10n_r17_copy_contract [default]	2 cases: exit 2	llvm=cc4aed30e71f	rust=76f94a54dbfa
+runtime|runtime/g10p_live [--foreign-checks all]	2 cases: exit 2	llvm=f62eb78d42f5	rust=6ea6e6d38d32
+runtime|runtime/g10p_live [default]	2 cases: exit 2	llvm=f62eb78d42f5	rust=018dd92bf769
 runtime|runtime/g10p_pid	2 cases: exit 2	llvm=1f5e74522d50	rust=df49c837ad1b
 runtime|runtime/g10p_r01_args [--foreign-checks all]	2 cases: exit 2	llvm=01f79794f72f	rust=aa9df75ecc7f
 runtime|runtime/g10p_r01_args [--foreign-checks off]	2 cases: exit 2	llvm=3b4b83e5ec5f	rust=9a5d53c2dd2a

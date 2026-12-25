@@ -1,0 +1,6 @@
+trusted rust type Stop = "::pruv_fs::Cancel";
+fn read(inout p: LiveProcess, inout buf: [u8], flag: Stop) -> i64 ! fs
+  requires 0 < len(buf)
+{
+  return proc_live_read(inout p, inout buf, 0, flag);
+}

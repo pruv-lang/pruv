@@ -1,0 +1,98 @@
+use super::*;
+
+pub(crate) fn capture_runtime(prog: &Program) -> Option<String> {
+    let has = |name: &str| prog.types.iter().any(|d| d.name() == name);
+    let exec = has("ExecStatus");
+    let live = has("LiveProcess");
+    if !exec && !live {
+        return None;
+    }
+    let mut source = include_str!("../proc_capture.rs")
+        .replace("//@capture", CAPTURE)
+        .replace(
+            "//@live",
+            if live {
+                include_str!("../proc_live.rs")
+            } else {
+                ""
+            },
+        )
+        .replace(
+            "//@exec",
+            if exec {
+                include_str!("../proc_exec.rs")
+            } else {
+                ""
+            },
+        );
+    if exec {
+        source = source.replace("//@pipe", WINDOWS_PIPE);
+        source.push_str("\nuse self::pruv_exec_capture::pruv_proc_exec;\n");
+    }
+    Some(source)
+}
+
+impl ForeignGen {
+    // R-6d-12: owned payload checks inspect the original indices or keys,
+    // never the values. Keep the same contract charges without cloning handles.
+    pub(super) fn collection_snap(&self, ty: &str, src: &str, payload: &GType) -> Vec<String> {
+        if !self.ens || !payload.contains_resource(&self.resources) {
+            return self.snap(ty, src);
+        }
+        let snapshot = match src {
+            "v" => "let pruv_snap = 0..v.len();",
+            "m" => "let pruv_snap: ::std::collections::HashMap<_, ()> = m.keys().cloned().map(|k| (k, ())).collect();",
+            _ => unreachable!(),
+        };
+        vec![
+            format!("pruv_g6_charge(&mut pruv_budget, {src}.len());"),
+            snapshot.into(),
+        ]
+    }
+
+    pub(super) fn live_text(&self, op: &str, name: &str) -> String {
+        match op {
+            "proc_live_spawn" => self.fn_text(
+                name,
+                "program: &str, args: &[&[u8]], raw: bool, cwd: &str, names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, inherit: bool, err: &mut i64",
+                Some("::std::option::Option<LiveProcess>"),
+                &["pruv_exec_capture::spawn_live(program, args, raw, cwd, names, values, inherit, err)".into()],
+            ),
+            "proc_live_read" => {
+                let mut body = self.proved_line(
+                    "0 <= start && start < buf.len() as i64",
+                    "0 <= start && start < len(buf)",
+                );
+                let dst = if self.proved {
+                    // R-6l-13 proves the suffix is nonempty at every call.
+                    "unsafe { buf.get_unchecked_mut(start as usize..) }"
+                } else {
+                    "&mut buf[start as usize..]"
+                };
+                body.extend([
+                    "if ::pruv_fs::cancelled(flag) { return -1; }".into(),
+                    "#[cfg(unix)] {".into(),
+                    "let Ok(wake) = ::pruv_fs::cancel_wake_fd(flag) else { return -2; };".into(),
+                    format!("p.read({dst}, wake)"),
+                    "}".into(),
+                    "#[cfg(windows)] { -2 }".into(),
+                ]);
+                self.fn_text(
+                    name,
+                    "p: &mut LiveProcess, buf: &mut [u8], start: i64, flag: &::pruv_fs::Cancel",
+                    Some("i64"),
+                    &body,
+                )
+            }
+            "proc_live_end" => {
+                let mut body = self.proved_line(
+                    "(0..=(1i64 << 40)).contains(&ms)",
+                    "0 <= kill_after_ms <= 2^40",
+                );
+                body.push("p.end(ms)".into());
+                self.fn_text(name, "p: LiveProcess, ms: i64", Some("::std::result::Result<i64, i64>"), &body)
+            }
+            _ => unreachable!(),
+        }
+    }
+}

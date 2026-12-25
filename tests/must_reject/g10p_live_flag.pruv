@@ -1,0 +1,5 @@
+fn read(inout p: LiveProcess, inout buf: [u8], flag: bool) -> i64 ! proc
+  requires 0 < len(buf)
+{
+  return proc_live_read(inout p, inout buf, 0, flag);
+}

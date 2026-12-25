@@ -4,6 +4,7 @@
 
 mod buffer;
 mod inout;
+mod live;
 #[path = "napi_output.rs"]
 mod output;
 mod state;
@@ -538,6 +539,7 @@ struct Emitter<'a> {
     external_string: bool,
     proc_output: bool,
     loop_output: bool,
+    live_readers: HashSet<String>,
 }
 
 // How an entry receives a native state: take, a shared borrow or inout.
@@ -1230,15 +1232,8 @@ impl Emitter<'_> {
             }
             if cooperative {
                 params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
-                let (submit, queue) = if serial {
-                    self.emitted.insert("#proc_state".into());
-                    (
-                        "pruv_async::serial(env, &QUEUE, |env| advance(&QUEUE, env), ",
-                        "        thread_local! { static QUEUE: Queue = Default::default(); }\n",
-                    )
-                } else {
-                    ("pruv_async::start(env, ", "")
-                };
+                let (submit, queue) =
+                    self.cooperative_submit(serial, (lease.is_some(), output.is_some()), name);
                 let (hold, deliver, result, ts) =
                     buffer::deliver(output.as_ref(), lease, &m.js, ts);
                 return Ok(format!(
@@ -1651,6 +1646,8 @@ pub fn llvm_glue(
 }
 
 fn emit_async(emitter: &mut Emitter<'_>, tasks: usize, lanes: bool, bytes: bool, reader: bool) {
+    let live = emitter.emitted.contains("#live");
+    let lanes = lanes || live;
     let proc_state = emitter.emitted.contains("#proc_state");
     let cooperative = emitter.emitted.contains("#cancel");
     if tasks != 0 || proc_state || cooperative || lanes {
@@ -1678,6 +1675,9 @@ fn emit_async(emitter: &mut Emitter<'_>, tasks: usize, lanes: bool, bytes: bool,
                 emitter.records.push_str(crate::napi_exec::BORROW_OUTPUT);
             }
             emitter.records.push_str(crate::napi_exec::EXECUTOR);
+            if live {
+                emitter.records.push_str(include_str!("napi_live.rs"));
+            }
             emitter
                 .records
                 .push_str("    }\n    use self::pruv_async::exec as pruv_exec;\n");
@@ -1716,6 +1716,7 @@ fn emit_glue(
         external_string: options.external_string,
         proc_output: false,
         loop_output: false,
+        live_readers: live::readers(program),
     };
     if emitter.owned_output {
         emitter

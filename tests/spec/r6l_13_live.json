@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--rust-extern","pruv_fs=adapter","--napi-state","S","--napi-sync","open_live"],"gen_contains":["PruvState_S","cancel_wake_fd","pruv_g6_proc_live_end","pruv_async::live(env,"]}

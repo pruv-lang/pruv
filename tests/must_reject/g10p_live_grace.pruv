@@ -1,0 +1,5 @@
+fn close(take p: LiveProcess, ms: i64) -> Result<i64> ! proc
+  requires 0 <= ms
+{
+  return proc_live_end(move p, ms);
+}
