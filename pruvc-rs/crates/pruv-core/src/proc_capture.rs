@@ -255,6 +255,11 @@ mod pruv_exec_capture {
             }
         }
 
+        /// Runs the completions that are queued, without waiting.
+        pub(super) fn deliver() {
+            unsafe { SleepEx(0, 1) };
+        }
+
         // One end of a capture pipe with at most one read in flight.
         pub(super) struct Pipe<'a> {
             handle: OwnedHandle,

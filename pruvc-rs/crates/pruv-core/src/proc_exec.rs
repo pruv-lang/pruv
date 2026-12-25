@@ -556,10 +556,7 @@
                 let ms = if run.pipes.iter().flatten().any(apc::Pipe::done) {
                     0
                 } else {
-                    let left = limit.saturating_duration_since(Instant::now());
-                    left.as_nanos()
-                        .div_ceil(1_000_000)
-                        .min((u32::MAX - 1) as u128) as u32
+                    wait_ms(limit.saturating_duration_since(Instant::now()))
                 };
                 let token = apc::wait(&handles[..count], ms)?.map(|index| tokens[index]);
                 if token == Some(CANCEL) {
@@ -597,6 +594,9 @@
                             rest = &rest[n..];
                         }
                     }
+                    // A signalled handle ends the wait before any completion runs,
+                    // and writes that finish at once would keep the reads waiting.
+                    apc::deliver();
                 }
 
                 // One finished read per turn, the two outputs in turns.
