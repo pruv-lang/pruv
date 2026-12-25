@@ -61,7 +61,11 @@ def check(work):
     trusted = json.loads((work / "trust.json").read_text(encoding="utf-8"))["packages"][0]["trusted"]
     assert [(t["path"], t["drop_effects"]) for t in trusted if t["kind"] == "trusted_rust_type"] == [
         ("::std::fs::File", ["fs"])]
-    (work / "main.rs").write_text('''mod generated;
+    # tests/iod/fsgap.pruv: opened-file check, folder move and URL parts on the real bridges.
+    subprocess.run([compiler, HERE / "fsgap.pruv", "--emit", "rs", "--rust-extern", "pruv_fs=adapter",
+                    "--rust-extern", "pruv_text=adapter", "-o", work / "gaps.rs"], check=True)
+    (work / "main.rs").write_text('''mod gaps;
+mod generated;
 mod handles;
 #[cfg(unix)]
 fn descriptors() -> usize {
@@ -75,6 +79,43 @@ fn main() {
     assert_eq!(descriptors(), before);
     assert!(generated::plain_dir("."));
     assert!(!generated::plain_dir("main.rs"));
+    check_gaps();
+}
+fn check_gaps() {
+    for (url, shown) in [
+        ("https://u:p@a/?#", "https://***@a/?#"),
+        ("https://u@a", "https://***@a/"),
+        ("https://:p@a:8/x?q=1#f", "https://***@a:8/x?q=1#***"),
+        ("HTTP://A/b", "http://a/b"),
+        ("mailto:a@b", "mailto:a@b"),
+        ("not a url", ""),
+    ] {
+        assert_eq!(gaps::shown_url(url), shown, "{url}");
+    }
+    assert_eq!(gaps::url_fields("https://u:p@a:8/x?q=1#f"), "https\\nu\\np\\na\\n8\\n/x\\nq=1\\nf");
+    assert_eq!(gaps::url_fields("file:///x"), "file\\n\\n\\n\\n\\n/x\\n\\n");
+    let mut err = 0;
+    std::fs::create_dir_all("gap/root/dir").unwrap();
+    std::fs::write("gap/root/dir/file", b"x").unwrap();
+    std::fs::write("gap/outside", b"x").unwrap();
+    let root = pruv_fs::realpath("gap/root", &mut err);
+    assert_eq!(err, 0);
+    assert!(gaps::open_inside(&root, "gap/root/dir/file").is_some());
+    assert!(gaps::open_inside(&root, "gap/outside").is_none());
+    assert!(gaps::open_inside(&root, "gap/root/missing").is_none());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("..", "gap/root/out").unwrap();
+        assert!(gaps::open_inside(&root, "gap/root/out/outside").is_none());
+    }
+    assert_eq!(gaps::move_folder("gap/root/dir", "gap/root/staged"), 0);
+    std::fs::create_dir_all("gap/root/dir/kept").unwrap();
+    assert_eq!(gaps::move_folder("gap/root/staged", "gap/root/dir"), 4);
+    assert_eq!(gaps::move_folder("gap/root/missing", "gap/root/other"), 1);
+    assert!(std::fs::metadata("gap/root/staged/file").is_ok());
+    // Into itself: the exclusive rename answers 2, so the plain-rename path runs.
+    #[cfg(unix)]
+    assert_eq!(gaps::move_folder("gap/root/staged", "gap/root/staged/sub"), 2);
 }
 ''', encoding="utf-8")
     shutil.copy(BRIDGE / "node/build.rs", work)
@@ -90,6 +131,7 @@ name = "probe"
 path = "main.rs"
 [dependencies]
 pruv_fs = {{ path = "{(BRIDGE / 'fs').as_posix()}" }}
+pruv_text = {{ path = "{(BRIDGE / 'text').as_posix()}" }}
 napi = {{ version = "=3.17.0", default-features = false, features = ["napi4"] }}
 napi-derive = "=3.8.0"
 [build-dependencies]

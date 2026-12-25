@@ -1448,6 +1448,7 @@ trusted rust fn pread_into(inout f: ReadFile, offset: i64, inout buf: [u8], coun
   ensures 0 <= result && result <= count && result <= len(buf) = "::pruv_fs::pread_into";
 trusted rust fn readdir(path: str, inout err: i64) -> Vec<Entry> ! fs, alloc ensures true = "::pruv_fs::readdir";
 trusted rust fn realpath(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::realpath";
+trusted rust fn opened_path(f: ReadFile, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::opened_path";
 trusted rust fn under_home(win: bool, home: str, real: str) -> bool ensures true = "::pruv_fs::under_home";
 trusted rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
 trusted rust fn is_absolute(win: bool, path: str) -> bool ensures true = "::pruv_fs::is_absolute";
@@ -1524,6 +1525,20 @@ trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs
   Unicode normalization. For example, ς matches Σ, K differs from K, and İ differs from
   the sequence U+0069 U+0307.
   This comparison does no filesystem lookup or parent-directory normalization.
+- R-6d-8o `opened_path` — The path the OS records for the open file at the time of the call,
+  in the form of `realpath`: `/proc/self/fd` on Linux, `F_GETPATH` on Apple systems and
+  `GetFinalPathNameByHandleW` on Windows (other hosts give 2). It follows a rename made after the
+  open, and a link in a parent folder is resolved, so comparing it with a canonical root by
+  `under_home` catches a parent swapped between a check and the open. Read through the handle that was
+  checked; opening the path again loses the check. It is not an identity: compare
+  `stat` results with `same_file` as well. A removed file gives the old path followed by ` (deleted)`
+  on Linux (`stat` then reports `nlink == 0`; the suffix can also be part of a real name), the old
+  path on macOS and a name under `\$Extend\$Deleted` on an NTFS volume, each with error 0. Other file
+  systems can fail instead. A file with several hard links can answer any of its names on some hosts,
+  so a file opened through a name outside the root can pass. On macOS `realpath` keeps a
+  `/System/Volumes/Data` prefix that this path drops, so such a root rejects its own files.
+  A path that is not UTF-8 gives 2, and a Linux host without `/proc` gives 1. An error returns an
+  empty string.
 - Directory watches use `bridge/watch/watch.pruv`. Empty or invalid UTF-8 names cause a rescan.
   Depth, suffix and exact-name filters precede hiding. Dot hiding includes the leaf, component
   hiding only ancestors. Only Windows treats backslash as a separator. A fixed window starts
@@ -1577,6 +1592,7 @@ trusted rust fn close_write(take f: WriteFile, inout err: i64) -> () ! fs ensure
 trusted rust fn copy_stream(inout src: ReadFile, inout dst: WriteFile, cancel: Cancel, inout err: i64) -> () ! fs ensures true = "::pruv_fs::copy_stream";
 trusted rust fn rename_exclusive(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_exclusive";
 trusted rust fn rename_replace(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_replace";
+trusted rust fn rename(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename";
 trusted rust fn sync_file(inout f: WriteFile, inout err: i64) -> () ! fs ensures true = "::pruv_fs::sync_file";
 trusted rust fn sync_dir(path: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::sync_dir";
 trusted rust fn remove_tree(path: str, force: bool, inout err: i64) -> () ! fs ensures true = "::pruv_fs::remove_tree";
@@ -1657,6 +1673,15 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
   and is never emulated by a copy. On Windows a read-only target, or a target another process
   holds open without delete sharing (antivirus, indexers, editors), gives 2 where Unix succeeds;
   the caller decides whether to clear the attribute or retry.
+- R-6d-8p `rename` — Move a file, link or folder to `dst` on the same file system, never by copying.
+  Unix uses rename(2): a file or link source replaces a file or link at `dst`, a folder source replaces
+  only an empty folder, and a folder never replaces a file. Windows uses MoveFileExW with flags zero
+  and replaces nothing, so an existing `dst` gives 4 (its replacing move would let a folder overwrite a
+  file). When `src` and `dst` are hard links to one file, Unix returns 0 and keeps both.
+  Use `rename_replace` to publish a file, and `rename_exclusive` where `dst` must stay untouched.
+  Where `rename_exclusive` gives 2 because the file system lacks the operation (9p in WSL, NFS), a
+  caller that owns the source folder can check that `dst` does not exist with `lstat` and then `rename`;
+  on Unix only an empty folder created in between can be lost. See [move_folder](tests/iod/fsgap.pruv).
 - Nothing is durable until it is synced. To publish a file durably, write a sibling temporary,
   call `sync_file`, close it, `rename_replace` it over the target and `sync_dir` the parent.
   `sync_file` flushes data and metadata of the write handle (F_FULLFSYNC on Apple systems).
@@ -1680,8 +1705,63 @@ copies. A later removal requires a non-link directory, checks the canonical dest
 parent against the source and refuses a copy that equals or contains the source.
 A missing copy counts as removed.
 
-Tests cover [the required effect](tests/spec/fsmeta_no_fs.pruv), [replacement while open](bridge/fs/tests/metadata.rs)
+Tests cover [the required effect](tests/spec/fsmeta_no_fs.pruv), [its use by opened_path](tests/must_reject/opened_path_no_fs.pruv),
+[opened paths and renames on each platform](bridge/fs/tests/opened.rs), [the Pruv callers](tests/iod/fsgap.pruv), [replacement while open](bridge/fs/tests/metadata.rs)
 and [both emit modes](tests/iod/fs.py) with a [generated Node comparison](tests/iod/fs.cjs).
+
+### URLs (Rust backend)
+
+Register [pruv_text](bridge/text/src/lib.rs) with `--rust-extern pruv_text=PATH`. Both functions parse as
+the WHATWG URL standard with the `url` crate, which mostly agrees with JavaScript `new URL(text)`.
+The known differences: a `file:` URL whose path starts with extra `/` loses them (`file:////foo` gives
+`file:///foo`), a space before `?` or `#` in an opaque path stays (`data:a ?x`, where JavaScript writes `%20`),
+and empty user info without a host is accepted (`a://:@/x`, where JavaScript throws).
+
+```pruv
+trusted rust fn url_parts(text: str) -> String ! alloc ensures true = "::pruv_text::url_parts";
+trusted rust struct UrlSpans {
+  href: String, scheme_end: i64, user_start: i64, user_end: i64,
+  host_start: i64, host_end: i64, path_start: i64, path_end: i64, query_end: i64
+} = "::pruv_text::UrlSpans";
+trusted rust fn url_parse(text: str) -> Option<UrlSpans> ! alloc
+  ensures is_some(result) ==> 0 < some_val(result).scheme_end
+    && some_val(result).scheme_end < some_val(result).user_start
+    && some_val(result).user_start <= some_val(result).user_end
+    && some_val(result).user_end <= some_val(result).host_start
+    && some_val(result).host_start <= some_val(result).host_end
+    && some_val(result).host_end <= some_val(result).path_start
+    && some_val(result).path_start <= some_val(result).path_end
+    && some_val(result).path_end <= some_val(result).query_end
+    && some_val(result).query_end <= len(some_val(result).href)
+  ensures is_some(result) ==> (forall k in 0..len(some_val(result).href): some_val(result).href[k] < 128)
+  ensures is_some(result) && some_val(result).user_end < some_val(result).host_start
+    && some_val(result).href[some_val(result).user_end] == 58
+    ==> some_val(result).user_end + 2 <= some_val(result).host_start
+  = "::pruv_text::url_parse";
+```
+
+- R-6d-13 `url_parts` — Six fields joined by newlines: scheme, host with a non-default port, hostname,
+  path, query and fragment. It returns an empty string when the text does not parse. It drops user info
+  and does not tell an empty `?` or `#` from a missing one. The last field takes the rest of the text.
+- R-6d-13a `url_parse` — `None` when the text does not parse. `href` is the serialised URL, always
+  ASCII, and the other fields are byte offsets into it. It allocates nothing beyond the parser's own
+  buffers: `href` is that buffer. Parts are read with `subview`, and the contract lets the proof drop the
+  range and boundary checks. The LLVM backend rejects the record (R-6d-4).
+
+| Part | Where it is in `href` |
+|---|---|
+| scheme | `0..scheme_end`, followed by `:` |
+| user name | `user_start..user_end` |
+| password | present when `user_end < host_start` and `href[user_end]` is `:`; it is `user_end+1..host_start-1` |
+| any user info | present when `user_end < host_start` |
+| host | `host_start..host_end` |
+| port | present when `host_end < path_start` and `href[host_end]` is `:`; it is `host_end+1..path_start` |
+| path | `path_start..path_end` |
+| query | a `?` is present, even an empty one, when `path_end < query_end`; the text is `path_end+1..query_end` |
+| fragment | a `#` is present, even an empty one, when `query_end < len(href)`; the text follows it |
+
+Tests: [the offsets against the parser](bridge/text/src/lib.rs),
+[every part read in Pruv and a redacting caller](tests/iod/fsgap.pruv).
 
 ### Raw DEFLATE and local time (Rust backend)
 
