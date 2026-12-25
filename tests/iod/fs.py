@@ -100,13 +100,13 @@ fn check_gaps() {
     std::fs::write("gap/outside", b"x").unwrap();
     let root = pruv_fs::realpath("gap/root", &mut err);
     assert_eq!(err, 0);
-    assert!(gaps::open_inside(&root, "gap/root/dir/file").is_some());
-    assert!(gaps::open_inside(&root, "gap/outside").is_none());
-    assert!(gaps::open_inside(&root, "gap/root/missing").is_none());
+    assert_eq!(gaps::size_inside(&root, "gap/root/dir/file"), 1);
+    assert_eq!(gaps::size_inside(&root, "gap/outside"), -1);
+    assert_eq!(gaps::size_inside(&root, "gap/root/missing"), -1);
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink("..", "gap/root/out").unwrap();
-        assert!(gaps::open_inside(&root, "gap/root/out/outside").is_none());
+        assert_eq!(gaps::size_inside(&root, "gap/root/out/outside"), -1);
     }
     assert_eq!(gaps::move_folder("gap/root/dir", "gap/root/staged"), 0);
     std::fs::create_dir_all("gap/root/dir/kept").unwrap();

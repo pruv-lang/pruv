@@ -1715,7 +1715,7 @@ Register [pruv_text](bridge/text/src/lib.rs) with `--rust-extern pruv_text=PATH`
 the WHATWG URL standard with the `url` crate, which mostly agrees with JavaScript `new URL(text)`.
 The known differences: a `file:` URL whose path starts with extra `/` loses them (`file:////foo` gives
 `file:///foo`), a space before `?` or `#` in an opaque path stays (`data:a ?x`, where JavaScript writes `%20`),
-and empty user info without a host is accepted (`a://:@/x`, where JavaScript throws).
+and an empty `:@` without a host is accepted (`a://:@/x`, where JavaScript throws).
 
 ```pruv
 trusted rust fn url_parts(text: str) -> String ! alloc ensures true = "::pruv_text::url_parts";

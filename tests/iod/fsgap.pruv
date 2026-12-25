@@ -1,5 +1,5 @@
-// The three operations a Node port needs: open a file inside a folder, move a
-// folder and take a URL apart. tests/iod/fs.py builds and runs this file.
+// The three operations a Node port needs: read a file only inside a folder,
+// move a folder and take a URL apart. tests/iod/fs.py builds and runs this file.
 trusted rust type ReadFile = "::std::fs::File";
 trusted rust struct Info {
   kind: i64, size: i64, mtime_ms: f64,
@@ -8,6 +8,7 @@ trusted rust struct Info {
 } = "::pruv_fs::Info";
 trusted rust fn lstat(path: str, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::lstat";
 trusted rust fn open_read(path: str, inout err: i64) -> Option<ReadFile> ! fs ensures true = "::pruv_fs::open_read";
+trusted rust fn stat(f: ReadFile, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::stat";
 trusted rust fn close(take f: ReadFile) -> () ! fs ensures true = "::pruv_fs::close";
 trusted rust fn opened_path(f: ReadFile, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::opened_path";
 trusted rust fn under_home(win: bool, home: str, real: str) -> bool ensures true = "::pruv_fs::under_home";
@@ -35,16 +36,23 @@ trusted rust fn url_parse(text: str) -> Option<UrlSpans> ! alloc
     ==> some_val(result).user_end + 2 <= some_val(result).host_start
   = "::pruv_text::url_parse";
 
-// Opens `path` and keeps the handle only when the OS places that file below `root`
-// (a canonical folder), so a parent folder swapped before the open is caught.
-// Read through the returned handle: opening `path` again would lose the check.
-pub fn open_inside(root: str, path: str) -> Option<ReadFile> ! fs, alloc {
+// The size of the file at `path`, or -1. It is read only when the OS places the
+// opened file below `root` (a canonical folder), so a parent folder swapped before
+// the open is caught. Whatever is read comes from the checked handle: opening
+// `path` again would lose the check.
+pub fn size_inside(root: str, path: str) -> i64 ! fs, alloc {
   let mut err: i64 = 0;
-  let Some(f) = open_read(path, inout err) else { return None; };
+  let Some(f) = open_read(path, inout err) else { return -1; };
   let actual: String = opened_path(f, inout err);
-  if err == 0 && under_home(is_windows(), root, actual) { return Some(move f); }
+  let mut size: i64 = -1;
+  if err == 0 && under_home(is_windows(), root, actual) {
+    match stat(f, inout err) {
+      None => {}
+      Some(info) => { size = info.size; }
+    }
+  }
   close(move f);
-  return None;
+  return size;
 }
 
 // Exclusive where the file system supports it. Elsewhere (9p, NFS) a folder is
