@@ -70,7 +70,8 @@ jobs:
         run: |
           exe=; if [[ "$RUNNER_OS" == Windows ]]; then exe=.exe; fi
           cd pruvc-rs/target/release
-          tar -czf "$GITHUB_WORKSPACE/pruvc-bin.tar.gz" pruvc$exe pruvc-ir-tool$exe pruv-order$exe pruv-proof-spike$exe \
+          # A relative path: GNU tar on Windows reads "D:" in an absolute one as a remote host.
+          tar -czf ../../../pruvc-bin.tar.gz pruvc$exe pruvc-ir-tool$exe pruv-order$exe pruv-proof-spike$exe \
             pruv-{parse,check,trace,llvm,rust}-dump$exe
       - uses: actions/upload-artifact@v4
         with:
