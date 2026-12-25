@@ -1709,16 +1709,21 @@ trusted rust fn offset_minutes(zone: LocalZone, epoch_ms: i64) -> i64
   at the end of the first raw stream. ZIP metadata, trailing bytes and CRC validation belong to the caller.
 - `local_offset_minutes` returns UTC minus local time at the given Unix millisecond, in whole minutes
   truncated toward zero, like JavaScript's `Date.getTimezoneOffset()` (New York winter +300, Seoul −540).
-  It uses the IANA name in `TZ` (also accepting `:`, `posix/` and `right/` prefixes)
-  or the system zone identified on first use with `TZ` unset. Zone lookup
-  can read system files (§6h) and allocate, hence `fs, alloc`. Only the system zone identity is cached.
-  Each instant uses its own transition rules. An unknown zone or failed lookup falls back to UTC.
-  Results depend on the timezone database version, which can differ from Node's.
+  `TZ` may hold an IANA name (`posix/` and `right/` prefixes are skipped), the path of a zone file
+  (`/usr/share/zoneinfo/Europe/Paris`, `/etc/localtime`) or a POSIX rule (`KST-9`, `EST5EDT,M3.2.0,M11.1.0`),
+  each with an optional leading `:`. A path below a `zoneinfo` directory is read as the IANA name it ends in.
+  A POSIX rule that names daylight saving time without dates uses the US dates. With `TZ` unset the system zone
+  is used. It is looked up again at most once a second, so a zone changed while the program runs is
+  picked up. Zone lookup can read system files (§6h) and allocate, hence `fs, alloc`.
+  Each instant uses its own transition rules. An unknown zone, a failed lookup or an
+  offset beyond 24 hours falls back to UTC. Results depend on the timezone database version, which can differ
+  from Node's. Some Node versions also ignore the daylight saving rules of a path or a POSIX rule in `TZ`;
+  these functions apply them.
 - For a batch, call `local_zone()` once and pass the borrowed handle to
   `offset_minutes(zone, epoch_ms)` for each timestamp. The handle captures the zone identity
   (including the UTC fallback) and uses the rules for each instant, even across daylight saving
   transitions. Consume the handle with `release_zone(move zone)` on every exit. Later changes to
-  `TZ` apply to new handles and to `local_offset_minutes`.
+  `TZ` or the system zone apply to new handles and to `local_offset_minutes`.
   See the [declarations](tests/iod/host.pruv) and [runtime comparison](tests/iod/host.py).
 
 ### zlib streams, randomness and clocks (Rust backend)
