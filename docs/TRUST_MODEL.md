@@ -12,8 +12,8 @@ A verified build is only as sound as the following parts. None of them is proved
 - **The Z3 solver.** An obligation counts as proved when Z3 answers `unsat` (docs/G4B_SPEC.md:326-327,
   SPEC.md §7 "Proof cache"). BLUEPRINT.md records that Z3 "must still be trusted as is". The version is pinned: `z3 =0.22.0`,
   `z3-src =503.3.0`, `z3-sys =0.14.1` (`pruvc-rs/crates/pruv-proof/Cargo.toml:11-16`). Public builds and CI use the
-  vendored build; a developer machine may use the same source prebuilt, whose header, stamp and archive hash are
-  checked (`pruvc-rs/crates/pruv-proof/build.rs:87-91`, `:130-159`). Any linked Z3 other than 5.3.3 fails the build
+  vendored build; a developer machine may use the same source prebuilt, and Windows CI links a cached copy of its own
+  vendored build. The header, stamp and archive hash of such a library are checked (`pruvc-rs/crates/pruv-proof/build.rs:87-91`, `:130-159`). Any linked Z3 other than 5.3.3 fails the build
   (`build.rs:109-113`). A nightly CI step re-solves a seeded sample of the proved and refuted queries with cvc5 and fails on a disagreement (`tests/cvc5_check.py`); it is sampling, not a second proof of every build.
 - **The verifier itself** (VC generation in `pruvc-rs/crates/pruv-proof`). Its evidence is testing, not proof:
   random-program fuzzing found 0 contract violations in 12,000 proof-passing programs,

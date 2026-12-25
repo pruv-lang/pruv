@@ -1,6 +1,7 @@
 # All builds and tests of one OS, called by ci.yml. `build` compiles the release binaries once; every shard downloads
 # them and runs a part of the tests, so the parts run at the same time. `unit` compiles the cargo test binaries, which
-# no other job needs, next to `build` instead of after it.
+# no other job needs, next to `build` instead of after it. It uses the fast-release profile (release without thin LTO):
+# linking about 30 test binaries with LTO took most of its time. The shards test the real release binaries.
 #
 # The `parts` of a shard name the steps it runs. A part must be in the list of every OS that can run it (ci.yml).
 name: ci-os
@@ -92,15 +93,21 @@ jobs:
           save-cargo: "true"
 
       # From here on the cargo cache is complete, so rust-cache may save it even when a test fails.
+      # Windows only: lld links the test binaries in about half the time of link.exe. Set in the steps, not in the job,
+      # because CARGO* variables of the job are part of the cache key.
       - name: Build the tests
         working-directory: pruvc-rs
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link
         run: |
-          cargo test --release --locked --workspace --no-run
+          cargo test --profile fast-release --locked --workspace --no-run
           echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
 
       - name: cargo test
         working-directory: pruvc-rs
-        run: cargo test --release --locked --workspace
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link
+        run: cargo test --profile fast-release --locked --workspace
 
       - name: Compiler quality regression guards
         if: runner.os == 'Linux'
@@ -252,7 +259,7 @@ jobs:
         run: cargo test --locked --release --manifest-path bridge/host/Cargo.toml -p pruv_host -- --include-ignored
 
       - name: Node-API tasks, process handles and tree cleanup (Linux and Windows)
-        if: contains(matrix.parts, 'host') && runner.os != 'macOS'
+        if: contains(matrix.parts, 'napi') && runner.os != 'macOS'
         run: |
           compiler=pruvc-rs/target/release/pruvc
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
