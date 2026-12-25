@@ -146,7 +146,7 @@ compile_error!("Pruv Node-API requires panic = 'unwind' for checked entry contra
 #[allow(non_snake_case, non_camel_case_types, unused_imports)]
 mod pruv_node {
     use napi_derive::napi;
-    use napi::bindgen_prelude::{Buffer, Uint8Array};
+    use napi::bindgen_prelude::Buffer;
 
     #[allow(dead_code)]
     fn integer(n: f64, lo: f64, hi: f64) -> napi::Result<f64> {
