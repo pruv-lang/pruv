@@ -1838,10 +1838,10 @@ fn resizing_params(prog: &Program, length_only: bool) -> HashSet<(String, usize)
         .iter()
         .any(|t| matches!(t, TypeDecl::Struct(s) if s.name=="ExecStatus"))
     {
-        resizes.extend([
-            ("proc_exec".to_owned(), crate::foreign::PROC_EXEC_OUT),
-            ("proc_exec".to_owned(), crate::foreign::PROC_EXEC_ERR),
-        ]);
+        for name in ["proc_exec", "proc_exec_tail"] {
+            let shape = crate::foreign::exec_shape(name).unwrap();
+            resizes.extend([(name.to_owned(), shape.out), (name.to_owned(), shape.err)]);
+        }
     }
 
     let mut forwarded = HashMap::<_, Vec<_>>::new();
@@ -8190,7 +8190,7 @@ impl Checker {
         for (call, conditional) in calls {
             let f = self.funcs.get(&call.name);
             if f.is_some()
-                || call.name == "proc_exec"
+                || crate::foreign::exec_shape(&call.name).is_some()
                 || array_grow_builtin(&call.name)
                 || matches!(
                     call.name.as_str(),
@@ -8296,7 +8296,7 @@ impl Checker {
                         ));
                     }
                 }
-                effect_before |= call.name == "proc_exec"
+                effect_before |= crate::foreign::exec_shape(&call.name).is_some()
                     || f.is_some_and(|f| f.effects.iter().any(|effect| effect != "alloc"));
             } else if !effect_before {
                 effect_before = call.name == "print"
@@ -15737,22 +15737,32 @@ impl Checker {
         Ok(())
     }
 
-    fn exec_arg(&mut self, arg: &mut Expr, i: usize, scope: &Scope, c: bool) -> Res<bool> {
-        if crate::foreign::PROC_EXEC_BYTE_VIEWS.contains(&i) {
+    fn exec_arg(
+        &mut self,
+        name: &str,
+        arg: &mut Expr,
+        i: usize,
+        scope: &Scope,
+        c: bool,
+    ) -> Res<bool> {
+        let Some(shape) = crate::foreign::exec_shape(name) else {
+            return Ok(false);
+        };
+        if shape.byte_views.contains(&i) {
             if !matches!(arg, Expr::Var(v) if scope.get(&v.name).is_some_and(|b| b.kind == "view_list_u8"))
             {
                 return Err(terr(
                     arg.line(),
                     arg.col(),
                     "type_mismatch",
-                    "proc_exec expects a Vec<ref [u8]> view list",
+                    format!("{name} expects a Vec<ref [u8]> view list"),
                     "bind a list initialized with vec_new::<ref [u8]>()",
                 ));
             }
             self.expect(arg, &GType::from_key("vec<string>"), scope, c, None)?;
             return Ok(true);
         }
-        if i == crate::foreign::PROC_EXEC_FLAG {
+        if i == shape.flag {
             let got = self.expr(arg, scope, c)?;
             if matches!(arg, Expr::Move(_))
                 || !self
@@ -15763,7 +15773,7 @@ impl Checker {
                     arg.line(),
                     arg.col(),
                     "type_mismatch",
-                    "proc_exec expects a borrowed ::pruv_fs::Cancel handle",
+                    format!("{name} expects a borrowed ::pruv_fs::Cancel handle"),
                     "pass the trusted handle without move",
                 ));
             }
@@ -15834,7 +15844,7 @@ impl Checker {
                         format!("remove `inout`, or declare the parameter `inout {}: ...`", pname),
                     ));
                 }
-                if n == "proc_exec" && self.exec_arg(&mut e.args[i], i, scope, c)? {
+                if self.exec_arg(&n, &mut e.args[i], i, scope, c)? {
                     continue;
                 }
                 if crate::borrowed::key_call(e) && n == "set_insert" && i == 1 {
@@ -23116,41 +23126,6 @@ pub fn is_sort_literal(name: &str) -> bool {
         .is_some_and(|base| base.starts_with("pruv_cls"))
 }
 
-fn exec_status_decl() -> TypeDecl {
-    let fields = [
-        ("spawned", "bool"),
-        ("error", "i64"),
-        ("exited", "bool"),
-        ("code", "i64"),
-        ("timed_out", "bool"),
-        ("cancelled", "bool"),
-        ("overflow", "bool"),
-        ("out_len", "i64"),
-        ("err_total", "i64"),
-    ];
-    TypeDecl::Struct(crate::ast::StructDecl {
-        sealed: false,
-        drop_effects: None,
-        line: 0,
-        col: 0,
-        name: "ExecStatus".into(),
-        fields: fields
-            .into_iter()
-            .map(|(name, ty)| crate::ast::FieldDecl {
-                borrowed: false,
-                line: 0,
-                col: 0,
-                name: name.into(),
-                ty: ty.into(),
-            })
-            .collect(),
-        tparams: vec![],
-        invariants: vec![],
-        invariant_lines: vec![],
-        host: None,
-    })
-}
-
 fn register_exec_status(prog: &mut Program) {
     if !prog
         .types
@@ -23163,11 +23138,11 @@ fn register_exec_status(prog: &mut Program) {
         let mut used = f.ret == "ExecStatus" || f.params.iter().any(|p| p.ty == "ExecStatus");
         crate::foreign_shim::walk_stmts(&f.body, &mut |node| {
             if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = node {
-                used |= c.name == "proc_exec";
+                used |= crate::foreign::exec_shape(&c.name).is_some();
             }
         });
         if used {
-            prog.types.push(exec_status_decl());
+            prog.types.push(crate::foreign::exec_status_decl());
             return;
         }
     }

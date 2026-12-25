@@ -3625,15 +3625,18 @@ fn view_lists(f: &Function, funcs: &HashMap<&str, &Function>) -> Res<Vec<String>
             {
                 c.args[1..].iter().try_for_each(|a| uses(a, set, funcs))
             }
-            Expr::Call(c) if c.name == "proc_exec" || funcs.contains_key(c.name.as_str()) => {
+            Expr::Call(c)
+                if crate::foreign::exec_shape(&c.name).is_some()
+                    || funcs.contains_key(c.name.as_str()) =>
+            {
                 let callee = funcs.get(c.name.as_str());
                 c.args.iter().enumerate().try_for_each(|(i, a)| {
                     let param = callee.and_then(|f| f.params.get(i));
                     if list(a, true) && param.is_some_and(|p| p.view_source.is_some())
                         || list(a, false)
                             && (param.is_some_and(read_text_list)
-                                || c.name == "proc_exec"
-                                    && crate::foreign::PROC_EXEC_BYTE_VIEWS.contains(&i))
+                                || crate::foreign::exec_shape(&c.name)
+                                    .is_some_and(|s| s.byte_views.contains(&i)))
                     {
                         Ok(())
                     } else {

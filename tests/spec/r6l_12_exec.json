@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--rust-extern","pruv_fs=adapter"],"gen_contains":["pruv_proc_exec(","cancel_wake_fd","cancel_wake_handle"]}

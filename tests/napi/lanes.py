@@ -15,13 +15,16 @@ def check_lanes(work, compile_entry, gate):
     src = work / "lanes.pruv"
     out = work / "src/lib.rs"
     entries = fixture.with_suffix(".pruv").read_text(encoding="utf-8")
-    process = (HERE.parent / "runtime/g10p_exec.pruv").read_text(encoding="utf-8")
-    src.write_text(entries + "\n" + process.split('pub trusted rust type Stop = "::pruv_fs::Cancel";', 1)[1],
-                   encoding="utf-8")
-    result = compile_entry(src, *flags, "--napi-key", "execute=file", "--napi-key", "next_job=store@git", dest=out)
+    for name in ("g10p_exec", "g10p_exec_tail"):
+        process = (HERE.parent / f"runtime/{name}.pruv").read_text(encoding="utf-8")
+        entries += "\n" + process.split('pub trusted rust type Stop = "::pruv_fs::Cancel";', 1)[1]
+    src.write_text(entries, encoding="utf-8")
+    result = compile_entry(src, *flags, "--napi-key", "execute=file", "--napi-key", "execute_tail=file",
+                           "--napi-key", "next_job=store@git", dest=out)
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
     assert "pruv_exec::submit" in text and "static QUEUE:" not in text
+    assert text.count("mod pruv_exec_capture {") == 1
     capture = text.split("mod pruv_exec_capture {", 1)[1].split("\n}", 1)[0]
     assert capture.index("pruv_proc_sigpipe();") < capture.index("pruv_tree::spawn(")
     if "--node" not in sys.argv:

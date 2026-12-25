@@ -448,7 +448,7 @@ The queue struct is an implementation detail, but public state and worker state 
 4. Check NUL in program/arguments/cwd and an empty program before spawning.
 5. On Windows, `.bat`/`.cmd` are refused as targets, including when a bare name would resolve to one.
    Refusal is error 1.
-6. Windows quoting uses `Command`'s standard argument passing. No `raw_arg`, no hand-made shell quoting.
+6. Windows quoting of `proc_run` uses `Command`'s standard argument passing. No `raw_arg`, no hand-made shell quoting.
    argv identity for non-standard command-line parsers is not promised.
 7. If collector setup fails after spawn, clean up the child and return a failed handle with error 2.
 
@@ -804,7 +804,7 @@ parenthesis before interpreting field 22 so arbitrary command-name bytes are har
 
 ## Bounded byte capture
 
-R-6l-11 uses the Rust backend with `--rust-extern pruv_fs=PATH`.
+R-6l-11 and R-6l-12 use the Rust backend with `--rust-extern pruv_fs=PATH`.
 The trusted type may have any local name bound to `"::pruv_fs::Cancel"`.
 
 ```pruv
@@ -841,8 +841,48 @@ Windows terminates the Job immediately. Both intervals permit 0 through 2^40 ms.
 An already cancelled flag skips spawn. The call reaps the leader before returning.
 
 ExecStatus contains bool fields spawned, exited, timed_out, cancelled and
-overflow, and i64 fields error, code, out_len and err_total. A normal nonzero
+overflow, and i64 fields error, code, out_len, err_total and out_total. A normal nonzero
 exit retains its code. err_total counts observed stderr bytes before truncation.
 Error 0 indicates no runtime failure, 1 invalid input, 2 spawn, 3 read or wake,
 4 write, 5 exit observation or reap, 6 failure to terminate. Check the reason
 flags independently of error. See [Node integration](../tests/napi/lanes.cjs).
+
+A program that builds an ExecStatus literal must list out_total, which v0.1.0
+did not have. For proc_exec, out_total equals out_len, including on overflow. R-6l-12 adds
+the following operation with the same environment, timing ranges, error codes
+and cancellation handle.
+
+```pruv
+proc_exec_tail(program: str, args: Vec<ref [u8]>, raw_args: bool, cwd: str,
+               env_names: ProcessArgs, env_values: ProcessArgs, inherit_env: bool,
+               inout out: [u8], out_cap: i64, out_tail: i64,
+               inout err: [u8], err_cap: i64,
+               timeout_ms: i64, grace_ms: i64, kill_after_ms: i64,
+               flag: Cancel) -> ExecStatus ! proc, alloc
+```
+
+Stdin is null. Unix ignores raw_args. On Windows, true passes each UTF-8
+argument verbatim with one space between arguments. The caller supplies any
+quotes needed by the target, including the outer quotes for cmd.exe /d /s /c.
+Raw arguments are not escaped: untrusted text placed in one can add arguments
+or, with cmd.exe, run other commands. The caller must reject or escape it.
+NUL bytes and invalid Windows UTF-8 give error 1.
+
+All three capacities must be nonnegative. Prove that len(out) + out_cap +
+out_tail and len(err) + err_cap are each at most 2^40. Both exclusive buffers
+retain their original prefixes. Append the first out_cap stdout bytes, then
+the last out_tail bytes of the remaining stdout, in order. Append only the last
+err_cap stderr bytes. Capture continues after overflow. The verifier knows
+that error is in 0..=6, out grows by out_len = min(out_total, out_cap + out_tail)
+with out_len nonnegative, and err grows by 0 through err_cap bytes. These
+bounds also hold on failure. Counts cover bytes actually read and start at
+zero even when spawn is skipped. The number dropped from stdout is out_total
+minus out_len. A positive difference sets overflow.
+
+After leader exit, drain inherited pipes until EOF or the earlier of the
+deadline and grace_ms after exit. On cancellation or timeout Unix sends TERM
+to the group and drains both pipes for up to kill_after_ms. Cancellation
+during timeout cleanup sets both flags. Every Unix path after spawn sends
+KILL to the group before reaping the leader, including normal return. A failed
+KILL after observed exit is ignored. Windows terminates the Job immediately
+on cancellation or timeout.

@@ -15,49 +15,89 @@ mod pruv_exec_capture {
         out: &'a mut ::std::vec::Vec<u8>,
         err: &'a mut ::std::vec::Vec<u8>,
         out_left: usize,
-        err_start: usize,
+        out_start: usize,
+        out_tail: Option<Ring>,
+        stderr: Ring,
+        err_tail: bool,
+    }
+
+    // Grow geometrically, but never double a nearly full buffer past its limit.
+    fn reserve_bounded(dst: &mut Vec<u8>, needed: usize, left: usize) {
+        if dst.capacity() - dst.len() < needed {
+            let growth = dst.len().max(needed).min(left);
+            dst.reserve_exact(growth);
+        }
+    }
+
+    struct Ring {
+        start: usize,
         cap: usize,
-        tail: bool,
         next: usize,
+    }
+    impl Ring {
+        fn new(start: usize, cap: i64) -> Self {
+            Self {
+                start,
+                cap: cap as usize,
+                next: 0,
+            }
+        }
+        fn append(&mut self, dst: &mut Vec<u8>, bytes: &[u8], tail: bool) {
+            if self.cap == 0 {
+                return;
+            }
+            let left = self.cap - (dst.len() - self.start);
+            let n = bytes.len().min(left);
+            reserve_bounded(dst, n, left);
+            dst.extend_from_slice(&bytes[..n]);
+            if !tail || n == bytes.len() {
+                return;
+            }
+            let ring = &mut dst[self.start..];
+            let rest = &bytes[n..];
+            if rest.len() >= self.cap {
+                ring.copy_from_slice(&rest[rest.len() - self.cap..]);
+                self.next = 0;
+            } else {
+                let k = rest.len().min(self.cap - self.next);
+                ring[self.next..self.next + k].copy_from_slice(&rest[..k]);
+                ring[..rest.len() - k].copy_from_slice(&rest[k..]);
+                self.next = (self.next + rest.len()) % self.cap;
+            }
+        }
+        fn finish(&self, dst: &mut [u8]) {
+            if self.next != 0 {
+                dst[self.start..].rotate_left(self.next);
+            }
+        }
     }
     //@capture
     impl CaptureSink for Sink<'_> {
         #[cfg(unix)]
         fn direct(&mut self) -> Option<(&mut Vec<u8>, &mut usize, &mut i64)> {
-            Some((self.out, &mut self.out_left, &mut self.status.out_len))
+            if self.out_left == 0 && self.out_tail.is_some() {
+                return None;
+            }
+            if self.out_tail.is_some() && self.out.capacity() == self.out.len() {
+                reserve_bounded(self.out, self.out_left.min(16384), self.out_left);
+            }
+            Some((self.out, &mut self.out_left, &mut self.status.out_total))
         }
         fn accept(&mut self, i: usize, bytes: &[u8]) -> Result<(), i64> {
             if i == 0 {
-                let n = self.out_left.min(bytes.len());
-                self.out.extend_from_slice(&bytes[..n]);
-                self.out_left -= n;
-                self.status.out_len += n as i64;
-                if n != bytes.len() {
-                    self.status.overflow = true;
-                    return Err(7);
-                }
-            } else {
-                self.status.err_total = self.status.err_total.saturating_add(bytes.len() as i64);
-                if self.cap == 0 {
+                // Both readers fill the head directly before switching to scratch.
+                if bytes.is_empty() {
                     return Ok(());
                 }
-                let n = bytes
-                    .len()
-                    .min(self.cap - (self.err.len() - self.err_start));
-                self.err.extend_from_slice(&bytes[..n]);
-                if self.tail && n < bytes.len() {
-                    let ring = &mut self.err[self.err_start..];
-                    let rest = &bytes[n..];
-                    if rest.len() >= self.cap {
-                        ring.copy_from_slice(&rest[rest.len() - self.cap..]);
-                        self.next = 0;
-                    } else {
-                        let k = rest.len().min(self.cap - self.next);
-                        ring[self.next..self.next + k].copy_from_slice(&rest[..k]);
-                        ring[..rest.len() - k].copy_from_slice(&rest[k..]);
-                        self.next = (self.next + rest.len()) % self.cap;
-                    }
-                }
+                let Some(ring) = &mut self.out_tail else {
+                    self.status.overflow = true;
+                    return Err(7);
+                };
+                self.status.out_total = self.status.out_total.saturating_add(bytes.len() as i64);
+                ring.append(self.out, bytes, true);
+            } else {
+                self.status.err_total = self.status.err_total.saturating_add(bytes.len() as i64);
+                self.stderr.append(self.err, bytes, self.err_tail);
             }
             Ok(())
         }
@@ -80,6 +120,8 @@ mod pruv_exec_capture {
         grace_ms: i64,
         kill_after_ms: i64,
         flag: &::pruv_fs::Cancel,
+        _raw_args: bool,
+        out_tail: Option<i64>,
     ) -> ExecStatus {
         let status = ExecStatus {
             spawned: false,
@@ -91,19 +133,21 @@ mod pruv_exec_capture {
             overflow: false,
             out_len: 0,
             err_total: 0,
+            out_total: 0,
         };
         if status.cancelled {
             return status;
         }
         let mut sink = Sink {
             status,
+            out_start: out.len(),
+            out_tail: out_tail
+                .map(|cap| Ring::new(out.len().saturating_add(out_cap as usize), cap)),
             out,
-            err_start: err.len(),
+            stderr: Ring::new(err.len(), err_cap),
             err,
             out_left: out_cap as usize,
-            cap: err_cap as usize,
-            tail: err_tail,
-            next: 0,
+            err_tail,
         };
         let result = (|| -> Result<(), i64> {
             let max = 1i64 << 40;
@@ -112,6 +156,7 @@ mod pruv_exec_capture {
                 || !(0..=max).contains(&kill_after_ms)
                 || !(-1..=255).contains(&stdin_sep)
                 || !(0..=max - sink.out.len() as i64).contains(&out_cap)
+                || !(0..=max - sink.out.len() as i64 - out_cap).contains(&out_tail.unwrap_or(0))
                 || !(0..=max - sink.err.len() as i64).contains(&err_cap)
             {
                 return Err(1);
@@ -134,7 +179,15 @@ mod pruv_exec_capture {
                 #[cfg(unix)]
                 cmd.arg(<::std::ffi::OsStr as ::std::os::unix::ffi::OsStrExt>::from_bytes(arg));
                 #[cfg(windows)]
-                cmd.arg(::std::str::from_utf8(arg).map_err(|_| 1i64)?);
+                {
+                    use ::std::os::windows::process::CommandExt;
+                    let text = ::std::str::from_utf8(arg).map_err(|_| 1i64)?;
+                    if _raw_args {
+                        cmd.raw_arg(text);
+                    } else {
+                        cmd.arg(text);
+                    }
+                }
             }
             run(
                 cmd,
@@ -152,10 +205,71 @@ mod pruv_exec_capture {
                 sink.status.error = code;
             }
         }
-        if sink.next != 0 {
-            sink.err[sink.err_start..].rotate_left(sink.next);
+        sink.stderr.finish(sink.err);
+        sink.status.out_len = (sink.out.len() - sink.out_start) as i64;
+        if let Some(ring) = &sink.out_tail {
+            ring.finish(sink.out);
+            sink.status.overflow = sink.status.out_total > sink.status.out_len;
+            sink.status.cancelled |= ::pruv_fs::cancelled(flag);
         }
         sink.status
+    }
+    #[cfg(unix)]
+    mod polling {
+        use super::*;
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub(super) struct Fd {
+            pub(super) fd: i32,
+            pub(super) events: i16,
+            pub(super) revents: i16,
+        }
+        #[cfg(target_os = "macos")]
+        type Count = u32;
+        #[cfg(not(target_os = "macos"))]
+        type Count = ::std::os::raw::c_ulong;
+        unsafe extern "C" {
+            fn poll(fds: *mut Fd, n: Count, ms: i32) -> i32;
+            pub(super) fn fcntl(fd: i32, op: i32, ...) -> i32;
+        }
+        pub(super) fn wait(fds: &mut [Fd], deadline: Instant) -> Result<bool, i64> {
+            loop {
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                    return Ok(false);
+                };
+                let ms = left.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32;
+                let n = unsafe { poll(fds.as_mut_ptr(), fds.len() as Count, ms) };
+                if n > 0 {
+                    return Ok(true);
+                }
+                if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                    return Err(3);
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn finish_group(
+        child: &mut ::std::process::Child,
+        tree: &pruv_tree::Tree,
+        observed: bool,
+        outcome: Result<(), i64>,
+        status: &mut ExecStatus,
+    ) {
+        // Keep the leader's PID reserved until the last group signal.
+        let killed = tree.kill(child).is_ok() || observed;
+        if !observed {
+            // The leader may have moved to another group.
+            let _ = child.kill();
+        }
+        if !killed {
+            status.error = 6;
+        } else if let Err(code) = outcome {
+            if code != 7 {
+                status.error = code;
+            }
+        }
     }
     #[cfg(unix)]
     fn run(
@@ -168,6 +282,7 @@ mod pruv_exec_capture {
         flag: &::pruv_fs::Cancel,
         sink: &mut Sink<'_>,
     ) -> Result<(), i64> {
+        use self::polling::{fcntl, wait, Fd};
         use ::std::io::{IoSlice, Write};
         use ::std::os::fd::{AsRawFd, OwnedFd};
         let wake = ::pruv_fs::cancel_wake_fd(flag).map_err(|_| 3i64)?;
@@ -190,36 +305,6 @@ mod pruv_exec_capture {
         let mut waiter = None;
         let mut exit: Option<OwnedFd> = None;
         let mut observed = false;
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        struct Fd {
-            fd: i32,
-            events: i16,
-            revents: i16,
-        }
-        #[cfg(target_os = "macos")]
-        type Count = u32;
-        #[cfg(not(target_os = "macos"))]
-        type Count = ::std::os::raw::c_ulong;
-        unsafe extern "C" {
-            fn poll(fds: *mut Fd, n: Count, ms: i32) -> i32;
-            fn fcntl(fd: i32, op: i32, ...) -> i32;
-        }
-        fn wait(fds: &mut [Fd], deadline: Instant) -> Result<bool, i64> {
-            loop {
-                let Some(left) = deadline.checked_duration_since(Instant::now()) else {
-                    return Ok(false);
-                };
-                let ms = left.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32;
-                let n = unsafe { poll(fds.as_mut_ptr(), fds.len() as Count, ms) };
-                if n > 0 {
-                    return Ok(true);
-                }
-                if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                    return Err(3);
-                }
-            }
-        }
         let outcome = (|| -> Result<(), i64> {
             #[cfg(target_os = "macos")]
             {
@@ -276,8 +361,9 @@ mod pruv_exec_capture {
             let mut offset = 0;
             let sep = [stdin_sep as u8];
             let mut grace = false;
+            let mut terminating = false;
             loop {
-                if observed && !grace {
+                if observed && !grace && !terminating {
                     input = None;
                     end = deadline.min(Instant::now() + Duration::from_millis(grace_ms as u64));
                     grace = true;
@@ -298,22 +384,29 @@ mod pruv_exec_capture {
                 if !observed {
                     fds[2].fd = exit.as_ref().ok_or(5i64)?.as_raw_fd();
                 }
-                fds[3].fd = wake;
+                if !terminating {
+                    fds[3].fd = wake;
+                }
                 if let Some(w) = &input {
                     fds[4].fd = w.as_raw_fd();
                     fds[4].events = 4;
                 }
                 let ready = wait(&mut fds, end)?;
-                if fds[3].revents != 0 {
-                    sink.status.cancelled = true;
-                    return Err(7);
-                }
-                if !ready || Instant::now() >= end {
-                    if end < deadline {
+                let cancelled = fds[3].revents != 0;
+                if cancelled || !ready || Instant::now() >= end {
+                    if terminating || (!cancelled && end < deadline) {
                         return Ok(());
                     }
-                    sink.status.timed_out = true;
-                    return Err(7);
+                    sink.status.cancelled = cancelled;
+                    sink.status.timed_out = !cancelled;
+                    if sink.out_tail.is_none() {
+                        return Err(7);
+                    }
+                    terminating = true;
+                    end = Instant::now() + Duration::from_millis(kill_after_ms as u64);
+                    // An exited leader can reject the signal while its output is still unread.
+                    let _ = pruv_tree::signal(child.id() as i64, true, false);
+                    continue;
                 }
                 if fds[2].revents != 0 {
                     if fds[2].revents & 1 == 0 {
@@ -386,7 +479,9 @@ mod pruv_exec_capture {
                 }
             }
         })();
-        if let Err(code) = outcome {
+        if sink.out_tail.is_some() {
+            finish_group(&mut child, &tree, observed, outcome, &mut sink.status);
+        } else if let Err(code) = outcome {
             let sent = pruv_tree::signal(child.id() as i64, true, false) == Some(true);
             if sent && !observed {
                 if let Some(fd) = &exit {
@@ -403,8 +498,11 @@ mod pruv_exec_capture {
                         && fds[0].revents & 1 != 0;
                 }
             }
-            if !observed && tree.kill(&mut child).is_err() {
+            let killed = observed || tree.kill(&mut child).is_ok();
+            if !observed {
                 let _ = child.kill();
+            }
+            if !killed {
                 sink.status.error = 6;
             } else if code != 7 {
                 sink.status.error = code;
@@ -503,7 +601,7 @@ mod pruv_exec_capture {
         // Drop Run before freeing any buffer with outstanding overlapped I/O.
         let ops = [(); 3].map(|_| UnsafeCell::new(Overlapped::default()));
         let scratch = UnsafeCell::new([0u8; CHUNK]);
-        let probe = UnsafeCell::new(0u8);
+        let extra = UnsafeCell::new([0u8; CHUNK]);
         cmd.stdin(if stdin.is_empty() {
             Stdio::null()
         } else {
@@ -568,10 +666,13 @@ mod pruv_exec_capture {
                         let (ptr, size) = if i == 1 {
                             (scratch.get().cast(), CHUNK)
                         } else if sink.out_left == 0 {
-                            (probe.get(), 1)
+                            (
+                                extra.get().cast(),
+                                if sink.out_tail.is_some() { CHUNK } else { 1 },
+                            )
                         } else {
                             if sink.out.capacity() == sink.out.len() {
-                                sink.out.reserve(sink.out_left.min(CHUNK));
+                                reserve_bounded(sink.out, sink.out_left.min(CHUNK), sink.out_left);
                             }
                             let spare = sink.out.spare_capacity_mut();
                             (
@@ -657,14 +758,15 @@ mod pruv_exec_capture {
                     Some(n) if n != 0 => {
                         if token == 0 {
                             if sink.out_left == 0 {
-                                return Err(7);
+                                sink.accept(0, unsafe { &(&*extra.get())[..n] })?;
+                                continue;
                             }
                             // The completion owns n newly initialized bytes in spare capacity.
                             unsafe {
                                 sink.out.set_len(sink.out.len() + n);
                             }
                             sink.out_left -= n;
-                            sink.status.out_len += n as i64;
+                            sink.status.out_total += n as i64;
                         } else {
                             sink.accept(token, unsafe { &(&*scratch.get())[..n] })?;
                         }

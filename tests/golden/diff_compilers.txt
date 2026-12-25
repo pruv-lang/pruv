@@ -666,6 +666,7 @@ must_reject|must_reject/g10p_early_return.pruv	2 cases: exit 2	llvm=2e813b8dae73
 must_reject|must_reject/g10p_env_quiet_unconsumed.pruv	2 cases: exit 2	llvm=ff0cc86766e5	rust=ff0cc86766e5
 must_reject|must_reject/g10p_env_unconsumed.pruv	2 cases: exit 2	llvm=ff0cc86766e5	rust=ff0cc86766e5
 must_reject|must_reject/g10p_exec_alias.pruv	2 cases: exit 2	llvm=954643a90fa4	rust=954643a90fa4
+must_reject|must_reject/g10p_exec_tail_alias.pruv	2 cases: exit 2	llvm=8c51c7960b0b	rust=8c51c7960b0b
 must_reject|must_reject/g10p_forgotten_take.pruv	2 cases: exit 2	llvm=ba339bf11389	rust=ba339bf11389
 must_reject|must_reject/g10p_host_entry.pruv	2 cases: exit 2	llvm=b988df306271	rust=b988df306271
 must_reject|must_reject/g10p_in_collection.pruv	2 cases: exit 2	llvm=bac3c7aa540e	rust=bac3c7aa540e

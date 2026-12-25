@@ -1,0 +1,12 @@
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+pub fn capture_tail(flag: Stop, file: str, head: i64, tail: i64) -> i64 ! proc, fs, alloc
+  requires 0 <= head && head < 1099511627776 && 0 <= tail && tail <= 1099511627775 - head
+  ensures 0 <= result
+{
+  let mut args: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  let mut out: [u8] = alloc(1, 42);
+  let mut err: [u8] = alloc(1, 43);
+  let s: ExecStatus = proc_exec_tail(file, args, false, "", proc_args_new(), proc_args_new(),
+    true, inout out, head, tail, inout out, 4, 30000, 2000, 1000, flag);
+  return 0;
+}

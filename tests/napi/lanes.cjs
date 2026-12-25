@@ -180,9 +180,127 @@ async function processes(dir) {
   assert.equal(fs.existsSync(file+'.queued'),false);
   assert.throws(()=>process.kill(Number(fs.readFileSync(file)),0),{code:'ESRCH'});
 }
+async function tails(dir) {
+  const capture = (script, head, tail, raw=false, stop=flag(), timeout=10000, grace=2000) =>
+    m.executeTail(stop, process.execPath, Buffer.from('-e'), Buffer.from(script),
+                  raw, head, tail, timeout, grace, 2000);
+  const pre = new AbortController();
+  pre.abort();
+  const skipped = await capture('process.exit(7)', 1, 1, false, pre.signal);
+  assert.equal(skipped.cancelled, true);
+  assert.equal(skipped.spawned, false);
+  assert.equal(skipped.outTotal, 0);
+  assert.equal(skipped.outLen, 0);
+  assert.deepEqual(Buffer.from(skipped.output), Buffer.from('*'));
+  const invalid = await capture(Buffer.from([0]), 2, 2, true);
+  assert.equal(invalid.error, 1);
+  assert.equal(invalid.spawned, false);
+  assert.equal(invalid.outTotal, 0);
+  assert.equal(invalid.outLen, 0);
+  for (const [data, head, tail] of [['abc',3,2], ['abcde',3,2], ['abcdef',3,2],
+                                    ['abcdef',3,0], ['abcdef',0,2], ['abcdef',0,0]]) {
+    const r = await capture('process.stdout.write('+JSON.stringify(data)+')', head, tail);
+    assert.equal(r.error, 0);
+    assert.equal(r.code, 0);
+    assert.equal(r.outTotal, data.length);
+    assert.equal(r.outLen, Math.min(data.length, head+tail));
+    assert.equal(r.overflow, data.length > head+tail);
+    assert.equal(Buffer.from(r.output).toString(), '*'+data.slice(0,head)+data.slice(Math.max(head,data.length-tail)));
+  }
+  const large = await capture(`const fs=require('fs');
+    fs.writeFileSync(1,Buffer.from(Array.from({length:200000}, (_,i)=>i%251)));
+    fs.writeFileSync(2,'0123456789');
+    fs.writeFileSync(1,'\\nEND'); process.exit(3);`, 65536, 8192);
+  const data = Buffer.from(Array.from({length:200000}, (_,i)=>i%251));
+  assert.equal(large.error, 0);
+  assert.equal(large.exited, true);
+  assert.equal(large.code, 3);
+  assert.equal(large.overflow, true);
+  assert.equal(large.outTotal, 200004);
+  assert.equal(large.outLen, 73728);
+  assert.deepEqual(Buffer.from(large.output), Buffer.concat([
+    Buffer.from('*'), data.subarray(0,65536), data.subarray(-8188), Buffer.from('\nEND')]));
+  // Reads are smaller than this tail, so they cross the end of the ring.
+  const wrapped = await capture(`require('fs').writeFileSync(1,
+    Buffer.from(Array.from({length:200000}, (_,i)=>i%251)))`, 1000, 70001);
+  assert.equal(wrapped.outTotal, 200000);
+  assert.deepEqual(Buffer.from(wrapped.output), Buffer.concat([
+    Buffer.from('*'), data.subarray(0,1000), data.subarray(-70001)]));
+  assert.equal(large.errTotal, 10);
+  assert.equal(Buffer.from(large.diagnostic).toString(), '+6789');
+  if (process.platform === 'win32') {
+    assert.equal((await capture(Buffer.from([255]), 2, 2, true)).error, 1);
+    for (const value of ['hello', '"a b"']) {
+      const r = await m.executeTail(flag(), 'cmd.exe', Buffer.alloc(0),
+        Buffer.from('"echo '+value+'"'), true, 64, 8, 10000, 2000, 100);
+      assert.equal(r.error, 0);
+      assert.equal(r.code, 0);
+      assert.equal(Buffer.from(r.output).toString(), '*'+value+'\r\n');
+    }
+    return;
+  }
+  const script = 'process.stdout.write("a b")';
+  assert.deepEqual(await capture(script,2,2,true), await capture(script,2,2));
+  const cancelFile = path.join(dir, 'tail-cancel');
+  const cancel = new AbortController();
+  const running = capture(child(cancelFile, false), 1, 1, false, cancel.signal);
+  await ready(cancelFile);
+  cancel.abort();
+  const interrupted = await running;
+  assert.equal(interrupted.cancelled, true);
+  assert.equal(interrupted.timedOut, false);
+  assert.equal(interrupted.error, 0);
+  assert.equal(fs.existsSync(cancelFile+'.term'), true);
+  const file = path.join(dir, 'tail-term');
+  const stop = new AbortController();
+  const pending = capture(`const fs=require('fs');
+    process.on('SIGTERM',()=>{fs.writeFileSync(1,'abcdef');fs.writeFileSync(2,'error');
+      fs.writeFileSync(${JSON.stringify(file)},String(process.pid));setTimeout(()=>process.exit(3),300);});
+    setInterval(()=>{},1000);`, 2, 2, false, stop.signal, 1000);
+  await ready(file);
+  stop.abort();
+  const term = await pending;
+  assert.equal(term.timedOut, true);
+  assert.equal(term.cancelled, true);
+  assert.equal(term.code, 3);
+  assert.equal(term.error, 0);
+  assert.equal(Buffer.from(term.output).toString(), '*abef');
+  assert.equal(Buffer.from(term.diagnostic).toString(), '+rror');
+  const deafFile = path.join(dir, 'tail-deaf');
+  const deaf = new AbortController();
+  const endless = capture(`const fs=require('fs'); process.on('SIGTERM',()=>{});
+    fs.writeFileSync(${JSON.stringify(deafFile)},String(process.pid));
+    for(;;) fs.writeSync(1,'x'.repeat(4096));`, 2, 2, false, deaf.signal, 20000);
+  await ready(deafFile);
+  deaf.abort();
+  const killed = await endless;
+  assert.equal(killed.cancelled, true);
+  assert.equal(killed.timedOut, false);
+  assert.equal(killed.code, -9);
+  assert.equal(killed.error, 0);
+  const moved = await m.executeTail(flag(), 'perl', Buffer.from('-e'),
+    Buffer.from('setpgrp(0,getpgrp(getppid())) or die; $|=1; print "moved"; sleep 20'),
+    false, 8, 0, 2000, 100, 100);
+  assert.equal(moved.timedOut, true);
+  assert.equal(moved.code, -9);
+  assert.equal(moved.error, 0);
+  assert.equal(Buffer.from(moved.output).toString(), '*moved');
+  const held = await capture(`const p=require('child_process').spawn(process.execPath,
+    ['-e','setTimeout(()=>{},10000)'],{stdio:['ignore','inherit','inherit']});
+    require('fs').writeFileSync(1,String(p.pid));p.unref();process.exit(6);`, 32, 0, false, flag(), 5000, 200);
+  assert.equal(held.code, 6);
+  assert.equal(held.error, 0);
+  const pid = Number(Buffer.from(held.output).subarray(1).toString());
+  assert(pid > 1);
+  for (let i=0; i<100; ++i) {
+    try { process.kill(pid,0); } catch (e) { if (e.code==='ESRCH') break; throw e; }
+    await delay(10);
+  }
+  assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
+}
 async function main() {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pruv-lanes-'));
-  try { await jobs(); await processes(dir); }
+  try { await jobs(); await processes(dir); await tails(dir); }
   finally { fs.rmSync(dir,{force:true,recursive:true}); }
   // The executor alone must keep this last request alive until settlement.
   process.exitCode=1;

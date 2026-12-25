@@ -9,6 +9,7 @@ pub fn capture(flag: Stop, file: str) -> i64 ! proc, fs, alloc
   let s: ExecStatus = proc_exec(file, args, "", proc_args_new(), proc_args_new(), true,
     args, -1, inout out, 64, inout err, 4, false, 30000, 2000, 1000, flag);
   assert len(out) == s.out_len;
+  assert s.out_total == s.out_len;
   assert len(err) <= 4;
   return len(out);
 }

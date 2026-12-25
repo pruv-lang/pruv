@@ -10633,16 +10633,16 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
         }
         let mut args: Vec<String> = Vec::new();
+        let exec = crate::foreign::exec_shape(&x.name).is_some();
         for (p, xa) in cat.params.iter().zip(x.args.iter()) {
             if let Expr::InoutArg(arg) = xa {
                 if let Expr::Var(v) = arg.expr.as_ref() {
-                    let borrow =
-                        if self.inouts.contains(&v.name) && p.ty == GType::i64() && !self.cost {
-                            v.name.clone()
-                        } else {
-                            self.array_mut_arg(&v.name, x.name == "proc_exec")
-                        };
-                    args.push(borrow);
+                    let scalar = p.ty == GType::i64() && !self.cost;
+                    args.push(if scalar && self.inouts.contains(&v.name) {
+                        v.name.clone()
+                    } else {
+                        self.array_mut_arg(&v.name, exec)
+                    });
                     continue;
                 }
             }
@@ -10658,7 +10658,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 args.push(format!("({}).iter().map(|s| s.as_str())", self.cref(xa)?));
             } else if p.take && (p.ty.is_collection() || p.ty == GType::str()) {
                 args.push(self.e(xa)?);
-            } else if p.ty.is_collection() || x.name == "proc_exec" && p.name == "flag" {
+            } else if p.ty.is_collection() || exec && p.name == "flag" {
                 args.push(self.cref(xa)?);
             } else if x.name == "proc_args_push" && p.name == "arg" {
                 args.push(short_process_arg(xa, self.cost).map_or_else(|| self.arr_ref(xa), Ok)?);
