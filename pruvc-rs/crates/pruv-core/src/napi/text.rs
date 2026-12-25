@@ -156,7 +156,7 @@ const INPUT_TEXT: &str = r#"
 
 /// A mapped type carrying PruvNodeBytes spells its TypeScript name (`Buffer`) out.
 pub(super) fn node_bytes(js: &str) -> bool {
-    js.contains("PruvNodeBytes")
+    js.contains("PruvNodeBytes") || js.contains("PruvNodeView")
 }
 
 // Owned bytes cross as a Node-owned copy. An external Buffer frees its Rust
@@ -172,12 +172,37 @@ pub(super) const NODE_BYTES: &str = r#"
 
     impl napi::bindgen_prelude::ToNapiValue for PruvNodeBytes {
         unsafe fn to_napi_value(env: napi::sys::napi_env, value: Self) -> napi::Result<napi::sys::napi_value> {
-            let mut out = std::ptr::null_mut();
-            let mut data = std::ptr::null_mut();
-            napi::check_status!(unsafe {
-                napi::sys::napi_create_buffer_copy(env, value.0.len(), value.0.as_ptr().cast(), &mut data, &mut out)
-            })?;
-            Ok(out)
+            buffer_copy(env, &value.0)
+        }
+    }
+
+    fn buffer_copy(env: napi::sys::napi_env, bytes: &[u8]) -> napi::Result<napi::sys::napi_value> {
+        let mut out = std::ptr::null_mut();
+        let mut data = std::ptr::null_mut();
+        napi::check_status!(unsafe {
+            napi::sys::napi_create_buffer_copy(env, bytes.len(), bytes.as_ptr().cast(), &mut data, &mut out)
+        })?;
+        Ok(out)
+    }
+
+    /// A Buffer already made from borrowed bytes on the JS thread.
+    pub struct PruvNodeView(napi::sys::napi_value);
+
+    impl PruvNodeView {
+        #[allow(dead_code)]
+        fn copy(env: &napi::Env, bytes: &[u8]) -> napi::Result<Self> {
+            buffer_copy(env.raw(), bytes).map(Self)
+        }
+    }
+
+    impl napi::bindgen_prelude::TypeName for PruvNodeView {
+        fn type_name() -> &'static str { "Buffer" }
+        fn value_type() -> napi::ValueType { napi::ValueType::Object }
+    }
+
+    impl napi::bindgen_prelude::ToNapiValue for PruvNodeView {
+        unsafe fn to_napi_value(_: napi::sys::napi_env, value: Self) -> napi::Result<napi::sys::napi_value> {
+            Ok(value.0)
         }
     }
 

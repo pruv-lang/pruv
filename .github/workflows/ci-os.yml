@@ -256,6 +256,9 @@ jobs:
 
       - name: Host zlib streams, randomness and clocks (all platforms)
         if: contains(matrix.parts, 'host')
+        env:
+          # The runner is thrown away, so a test may change its time zone and watch a running program follow.
+          PRUV_CHANGE_SYSTEM_ZONE: "1"
         run: cargo test --locked --release --manifest-path bridge/host/Cargo.toml -p pruv_host -- --include-ignored
 
       - name: Node-API tasks, process handles and tree cleanup (Linux and Windows)

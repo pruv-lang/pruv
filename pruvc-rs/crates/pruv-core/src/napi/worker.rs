@@ -66,7 +66,10 @@ impl Emitter<'_> {
                 None => self.map(ty, "answer", Site::Return)?,
             }
         } else {
-            self.map(ty, "answer", Site::Return)?
+            self.view_output = !worker;
+            let m = self.map(ty, "answer", Site::Return)?;
+            self.view_output = false;
+            m
         };
         Ok((m, unwrap))
     }

@@ -71,6 +71,25 @@ pub fn transfer(inout b: [u8], src: [u8], inout c: [u8]) -> ()
   c[0] = 1;
 }
 
+// Byte arguments beside a record whose getter runs during conversion.
+pub struct Probe { x: i64 }
+pub struct ByteBox { data: [u8] }
+pub fn first_byte(b: [u8], p: Probe) -> i64 {
+  if len(b) == 0 { return -1; }
+  return i64(b[0]);
+}
+pub fn queued_byte(b: [u8], p: Probe) -> i64 ! io {
+  if len(b) == 0 { return -1; }
+  return i64(b[0]);
+}
+pub fn kept_byte(take b: [u8], p: Probe) -> [u8] ! alloc { return move b; }
+pub fn boxed_byte(v: ByteBox) -> i64 {
+  if len(v.data) == 0 { return -1; }
+  return i64(v.data[0]);
+}
+pub fn same_bytes(b: [u8]) -> ref [u8] from(b) { return b; }
+pub fn text_bytes(s: str) -> ref [u8] from(s) { return str_bytes(s); }
+
 pub fn larger(a: i64, b: i64) -> i64
   ensures result >= a && result >= b && (result == a || result == b)
 { return max(a, b); }
