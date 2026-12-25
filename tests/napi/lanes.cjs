@@ -228,7 +228,50 @@ async function tails(dir) {
     Buffer.from('*'), data.subarray(0,1000), data.subarray(-70001)]));
   assert.equal(large.errTotal, 10);
   assert.equal(Buffer.from(large.diagnostic).toString(), '+6789');
+  // Zero grace ends with the leader: all of its output, and nothing a descendant writes afterwards.
+  // The descendant leaves libuv's Job on Windows and stays in the group elsewhere.
+  const late = `const p=require('child_process').spawn(process.execPath,
+    ['-e','setTimeout(()=>process.stdout.write("late"),8000)'],
+    {stdio:['ignore','inherit','inherit'],windowsHide:true,detached:process.platform==='win32'});
+    p.unref();require('fs').writeFileSync(1,p.pid+':'+'x'.repeat(200000)+'END');process.exit(6)`;
+  let started = Date.now();
+  const ended = await capture(late, 65536, 8192, false, flag(), 10000, 0);
+  assert.ok(Date.now()-started < 6000, 'zero grace waited for a descendant');
+  assert.deepEqual([ended.error, ended.code, ended.timedOut], [0, 6, false]);
+  assert.equal(Buffer.from(ended.output).subarray(-4).toString(), 'xEND');
+  const leaf = Number(Buffer.from(ended.output).subarray(1, 20).toString().split(':')[0]);
+  assert(leaf > 1);
+  assert.equal(ended.outTotal, String(leaf).length + 200004);
+  for (let i=0; i<200; ++i) {
+    try { process.kill(leaf,0); } catch (e) { if (e.code==='ESRCH') break; throw e; }
+    await delay(10);
+  }
+  assert.throws(()=>process.kill(leaf,0),{code:'ESRCH'}, 'the descendant outlived the leader');
+  // A leader that exits at once can leave all of its output unread.
+  for (let i=0; i<10; ++i) {
+    const quick = await run(`require('fs').writeFileSync(1,'x'.repeat(8000)+'D');process.exit(0)`,
+                            flag(), Buffer.alloc(0), 2 << 20, false, 10000, 0);
+    assert.deepEqual([quick.error, quick.code, quick.timedOut, quick.outLen, quick.last],
+                     [0, 0, false, 8001, 'D'.charCodeAt(0)]);
+  }
+  if (process.platform !== 'win32') {
+    // proc_exec leaves descendants running. One that never stops writing is cut at the deadline,
+    // unless the pipe happens to empty first; a call that reaches the deadline must say so.
+    const noisy = `require('child_process').spawn(process.execPath,['-e',
+      'const b=Buffer.alloc(65536);for(;;){try{require("fs").writeSync(2,b)}catch(e){if(e.code!=="EAGAIN")process.exit()}}'],
+      {stdio:['ignore','ignore','inherit']}).unref();setTimeout(()=>process.exit(0),300)`;
+    started = Date.now();
+    const cut = await run(noisy, flag(), Buffer.alloc(0), 2 << 20, false, 4000, 0);
+    assert.deepEqual([cut.error, cut.code], [0, 0]);
+    assert.ok(cut.timedOut || Date.now()-started < 4000, 'a truncated drain did not report the deadline');
+  }
   if (process.platform === 'win32') {
+    started = Date.now();
+    const shell = await m.executeTail(flag(), 'cmd.exe', Buffer.alloc(0),
+      Buffer.from('"start /b ping -n 30 127.0.0.1 & echo done"'), true, 4096, 0, 20000, 0, 100);
+    assert.ok(Date.now()-started < 10000, 'zero grace waited for a background program');
+    assert.deepEqual([shell.error, shell.code, shell.timedOut], [0, 0, false]);
+    assert.ok(Buffer.from(shell.output).toString().includes('done'));
     assert.equal((await capture(Buffer.from([255]), 2, 2, true)).error, 1);
     for (const value of ['hello', '"a b"']) {
       const r = await m.executeTail(flag(), 'cmd.exe', Buffer.alloc(0),

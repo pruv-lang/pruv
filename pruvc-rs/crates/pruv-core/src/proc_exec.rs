@@ -156,7 +156,7 @@
         flag: &::pruv_fs::Cancel,
         sink: &mut Sink<'_>,
     ) -> Result<(), i64> {
-        use self::polling::{fcntl, wait, Fd};
+        use self::polling::{fcntl, peek, wait, Fd};
         use ::std::io::{IoSlice, Write};
         use ::std::os::fd::{AsRawFd, OwnedFd};
         let wake = ::pruv_fs::cancel_wake_fd(flag).map_err(|_| 3i64)?;
@@ -195,8 +195,13 @@
             loop {
                 if observed && !grace && !terminating {
                     input = None;
-                    end = deadline.min(Instant::now() + Duration::from_millis(grace_ms as u64));
                     grace = true;
+                    if grace_ms != 0 {
+                        end = deadline.min(Instant::now() + Duration::from_millis(grace_ms as u64));
+                    } else if sink.out_tail.is_some() {
+                        // A tail capture kills the group before its reap anyway.
+                        let _ = pruv_tree::signal(child.id() as i64, true, true);
+                    }
                 }
                 if observed && pipes.iter().all(Option::is_none) {
                     return Ok(());
@@ -221,8 +226,17 @@
                     fds[4].fd = w.as_raw_fd();
                     fds[4].events = 4;
                 }
-                let ready = wait(&mut fds, end)?;
+                // Zero grace waits for no writer: it ends once the pipes hold nothing.
+                let drain = grace && grace_ms == 0 && !terminating;
+                let ready = if drain {
+                    peek(&mut fds)?
+                } else {
+                    wait(&mut fds, end)?
+                };
                 let cancelled = fds[3].revents != 0;
+                if drain && !ready {
+                    return Ok(());
+                }
                 if cancelled || !ready || Instant::now() >= end {
                     if terminating || (!cancelled && end < deadline) {
                         return Ok(());
@@ -557,12 +571,19 @@
                 }
                 if token == LEADER {
                     run.exit = Some(run.child.wait().map_err(|_| 5i64)?);
+                    drop(run.pipes[STDIN].take());
+                    if grace_ms == 0 {
+                        // The tree ends with the leader, so the pipes reach EOF on their own.
+                        if let Some(tree) = &run.tree {
+                            tree.terminate().map_err(|_| 6i64)?;
+                        }
+                        continue;
+                    }
                     let now = Instant::now();
                     grace_end = Some(
                         now + Duration::from_millis(grace_ms as u64)
                             .min(deadline.saturating_duration_since(now)),
                     );
-                    drop(run.pipes[STDIN].take());
                     continue;
                 }
 

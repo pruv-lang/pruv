@@ -835,7 +835,18 @@ err_cap. The consumer can reserve capacity before calling.
 
 The deadline runs from spawn for 1 through 2^40 ms. After leader exit, close
 stdin and wait for output EOF up to grace_ms within that deadline. Use 2000 ms
-for Git hooks. Zero grace can discard unread pipe data at leader exit.
+for Git hooks.
+
+A grace_ms of 0 ends the call with the leader: nothing waits for descendants,
+and what the leader wrote is still read, within the deadline and the caps. On
+Windows the Job is terminated when the leader's exit is observed and both pipes
+are read to EOF, so no descendant runs on after that. Unix reads until the pipes
+have nothing ready. proc_exec_tail kills the group first. proc_exec leaves the
+descendants running, as on any normal return. On Unix, a writer that survives
+(a proc_exec descendant, or one that left the group) and never lets the pipes
+empty is read until out_cap or the deadline, which then applies as usual. Use 0
+when the output of a command ends with its shell.
+
 Cancel, timeout or overflow closes the pipes and requests TERM
 for the Unix group, escalating to KILL if the leader remains after kill_after_ms.
 Windows terminates the Job immediately. Both intervals permit 0 through 2^40 ms.
@@ -881,7 +892,8 @@ zero even when spawn is skipped. The number dropped from stdout is out_total
 minus out_len. A positive difference sets overflow.
 
 After leader exit, drain inherited pipes until EOF or the earlier of the
-deadline and grace_ms after exit. On cancellation or timeout Unix sends TERM
+deadline and grace_ms after exit (a grace_ms of 0 as described for
+proc_exec). On cancellation or timeout Unix sends TERM
 to the group and drains both pipes for up to kill_after_ms. Cancellation
 during timeout cleanup sets both flags. Every Unix path after spawn sends
 KILL to the group before reaping the leader, including normal return. A failed
