@@ -1,10 +1,10 @@
-# When a run of ci.yml ends, start the jobs again that GitHub cancelled because no runner was free (mostly macOS).
+# When a run of ci.yml or ci-cache.yml ends, start the jobs again that GitHub cancelled because no runner was free (mostly macOS).
 # Test failures are never repeated: see tools/ci/rerun_lost_jobs.py.
 name: ci-rerun
 
 on:
   workflow_run:
-    workflows: [ci]
+    workflows: [ci, ci-cache]
     types: [completed]
 
 permissions:

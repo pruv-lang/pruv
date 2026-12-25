@@ -11,6 +11,9 @@ outputs:
   z3-hit:
     description: Whether the z3 object cache was found.
     value: ${{ steps.z3cache.outputs.cache-hit }}
+  cargo-hit:
+    description: Whether the cargo cache was found under its exact key ("true" or not).
+    value: ${{ steps.cargo.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -43,11 +46,12 @@ runs:
         key: ${{ steps.z3key.outputs.key }}
 
     - uses: Swatinem/rust-cache@v2
+      id: cargo
       with:
         workspaces: pruvc-rs
         # One cache per OS for all jobs. Raise the number when a flag cargo does not track (such as CL) changes z3.
         prefix-key: v2-rust
         shared-key: pruvc
         save-if: ${{ inputs.save-cargo }}
-        # Keep the expensive z3/LLVM build even when a later test step fails.
-        cache-on-failure: true
+        # Not cache-on-failure: a run cancelled in the middle of the build would save a partial target dir under the
+        # final key, and later runs would never replace it. The unit job sets CACHE_ON_FAILURE once everything is built.

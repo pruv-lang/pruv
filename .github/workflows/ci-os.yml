@@ -91,6 +91,13 @@ jobs:
         with:
           save-cargo: "true"
 
+      # From here on the cargo cache is complete, so rust-cache may save it even when a test fails.
+      - name: Build the tests
+        working-directory: pruvc-rs
+        run: |
+          cargo test --release --locked --workspace --no-run
+          echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+
       - name: cargo test
         working-directory: pruvc-rs
         run: cargo test --release --locked --workspace
