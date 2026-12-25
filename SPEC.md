@@ -6131,7 +6131,7 @@ whatever a descendant holds (R-6l-5).
   Without a PTY the session has no controlling terminal, so opening `/dev/tty` fails
   and a program that would ask there for a password fails at once. `proc_spawn`, its
   variants and `proc_spawn_direct` keep the caller's session and group.
-  [Runtime](tests/runtime/g10p_r25_isolation.pruv), [driver](tests/runtime/g10p_r25_isolation.rs).
+  [Streams](tests/spec/r6l_14_streams.pruv), [Pass-on](tests/spec/r6l_14_pass_on.pruv), [Runtime](tests/runtime/g10p_r25_isolation.pruv), [driver](tests/runtime/g10p_r25_isolation.rs).
 - R-6l-1 A `proc_read` whose `max` is not proved to be in `1..=2^40` is `verify/call_requires`. Tests:
   [accept](tests/spec/r6l_1_read_max_ok.pruv), [reject](tests/spec/r6l_1_read_max_zero.pruv).
 - R-6l-2 `proc_args_push(take a, arg)` requires `proc_args_len(a) < 2^40` and ensures the count is one more; a
