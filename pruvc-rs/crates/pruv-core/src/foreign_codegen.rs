@@ -2457,7 +2457,8 @@ pub(crate) mod pruv_proc_output {
     names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, timeout_ms: i64, cap: i64, keep_stdin_open: bool, no_console: bool)
     -> ::std::result::Result<::std::string::String, i64> {
     use ::std::{result::Result::{self, Ok, Err}, option::Option::{Some, None}, string::String};
-    use ::std::{io, time::{Duration, Instant}};
+    use ::std::{io, time::Duration};
+    use pruv_clock::Instant;
     use pruv_tree::Child;
 
     //@capture

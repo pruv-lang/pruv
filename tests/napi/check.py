@@ -177,6 +177,7 @@ def check_close_direct(work, compact, mixed):
     src = work / "close.rs"
     exe = work / ("close.exe" if os.name == "nt" else "close")
     src.write_text(body.replace("pruv_tree::Child", "Child") + r"""
+mod pruv_clock { pub use std::time::Instant; }
 type Poll = Result<Option<i64>, ()>;
 struct Child { polls: std::vec::IntoIter<Poll>, kill: Option<Result<(), ()>> }
 impl Child {

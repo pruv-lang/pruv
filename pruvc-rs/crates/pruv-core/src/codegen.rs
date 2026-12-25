@@ -285,7 +285,7 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
         drop(stdin);
         let _ = child.kill();
         let _ = child.wait();
-        let until = ::std::time::Instant::now() + ::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
+        let until = pruv_clock::Instant::now() + ::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
         if let Some(q) = outq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
         if let Some(q) = errq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
         return pruv_proc_failed(2);
@@ -346,7 +346,7 @@ fn pruv_proc_discard(q: &PruvProcStream) {
     q.discard.store(true, ::std::sync::atomic::Ordering::SeqCst);
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_proc_finish_stream(mut q: PruvProcStream, until: ::std::time::Instant) -> bool {
+fn pruv_proc_finish_stream(mut q: PruvProcStream, until: pruv_clock::Instant) -> bool {
     // discard the rest of a stream up to EOF, then join its reader thread; false = the stream failed. The direct
     // child is reaped already: a stream still open at `until` is held by a descendant, so its reader thread is left
     // to end on its own (discarding) and the stream counts as ended (R-6l-5)
@@ -354,7 +354,7 @@ fn pruv_proc_finish_stream(mut q: PruvProcStream, until: ::std::time::Instant) -
     loop {
         if q.done { break; }
         if q.failed { ok = false; break; }
-        match q.rx.recv_timeout(until.saturating_duration_since(::std::time::Instant::now())) {
+        match q.rx.recv_timeout(until.saturating_duration_since(pruv_clock::Instant::now())) {
             Ok(PruvProcMsg::Chunk(_)) => {}
             Ok(PruvProcMsg::Eof) => { q.done = true; }
             Ok(PruvProcMsg::Err) | Err(::std::sync::mpsc::RecvTimeoutError::Disconnected) => { q.failed = true; }
@@ -486,7 +486,7 @@ fn pruv_proc_finish(mut p: pruv_Process, kill: bool) -> ::std::result::Result<i6
         }
     }
     let mut cbad: bool = false;
-    let until = ::std::time::Instant::now() + ::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
+    let until = pruv_clock::Instant::now() + ::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
     if let Some(q) = p.outq.take() { if !pruv_proc_finish_stream(q, until) { cbad = true; } }
     if let Some(q) = p.errq.take() { if !pruv_proc_finish_stream(q, until) { cbad = true; } }
     let err: i64 = if p.error != 0 { p.error } else if op_err != 0 { op_err } else if cbad { 3 } else { 0 };
@@ -16603,7 +16603,7 @@ fn pruv_ev_chunk(buf: &mut Vec<u8>, n: usize) -> Vec<u8> {
 #[derive(Default)]
 struct PruvEvQueue { bytes: [PruvEvBuf;2], ended: [bool;2], err: i64, closing: bool, accepting: bool, reported: bool, seen: [u8;2], pending: ::std::collections::VecDeque<::std::net::TcpStream> }
 struct PruvEvShared { state: ::std::sync::Mutex<Vec<PruvEvQueue>>, cv: ::std::sync::Condvar }
-enum PruvEvResource { Free, Socket(::std::net::TcpStream, Option<::std::thread::JoinHandle<()>>), Listener(::std::net::SocketAddr, Option<::std::thread::JoinHandle<()>>, ::std::net::TcpListener), Process(pruv_Process), Timer(::std::time::Instant) }
+enum PruvEvResource { Free, Socket(::std::net::TcpStream, Option<::std::thread::JoinHandle<()>>), Listener(::std::net::SocketAddr, Option<::std::thread::JoinHandle<()>>, ::std::net::TcpListener), Process(pruv_Process), Timer(pruv_clock::Instant) }
 #[allow(non_camel_case_types)]
 struct pruv_Loop { shared: ::std::sync::Arc<PruvEvShared>, slots: Vec<PruvEvResource>, public: Vec<PruvEvPublic>, error: i64, first_err: i64, last: i64, event_slot: i64, event_kind: i64, cursor: usize, buf: Vec<u8>, exit: i64, writers: Vec<Option<PruvEvWriter>>, now: i64 }
 struct PruvEvJob { data: Vec<u8>, off: usize, busy: bool, err: bool, stop: bool, done: bool }
@@ -16673,7 +16673,7 @@ fn pruv_ev_writer(s: ::std::process::ChildStdin, job: PruvEvJobRef) {
             let mut j=m.lock().unwrap_or_else(|e| e.into_inner());
             while !j.busy && !j.stop { j=cv.wait(j).unwrap_or_else(|e| e.into_inner()); }
             //@hook writer_past_grace if j.stop { j.data=Vec::new(); drop(j); ::std::thread::sleep(::std::time::Duration::from_millis(300)); return; }
-            //@hook slow_writer_end if j.stop { j.data=Vec::new(); drop(j); let t=::std::time::Instant::now(); while !PRUV_HOOK_ENDING.swap(false,::std::sync::atomic::Ordering::SeqCst) && t.elapsed()<::std::time::Duration::from_secs(1) { ::std::thread::yield_now(); } ::std::thread::sleep(::std::time::Duration::from_micros(300)); return; }
+            //@hook slow_writer_end if j.stop { j.data=Vec::new(); drop(j); let t=pruv_clock::Instant::now(); while !PRUV_HOOK_ENDING.swap(false,::std::sync::atomic::Ordering::SeqCst) && t.elapsed()<::std::time::Duration::from_secs(1) { ::std::thread::yield_now(); } ::std::thread::sleep(::std::time::Duration::from_micros(300)); return; }
             if j.stop { j.data=Vec::new(); return; }
             let a=j.off; let end=j.data.len(); let b=(a+scratch.len()).min(end);
             // A blocked writer may outlive the deadline. Own at most one piece outside
@@ -16733,7 +16733,7 @@ fn pruv_ev_listener(mut l: pruv_Loop, mut x: pruv_Listener) -> pruv_Loop {
     });
     match h {Some(h)=>{l.slots[i]=PruvEvResource::Listener(local,Some(h),own);l.public[i].kind=2;l.last=i as i64;},None=>pruv_ev_fail(&mut l,2)} l
 }
-fn pruv_ev_timer(mut l: pruv_Loop, ms: i64) -> pruv_Loop { l.last=-1; if let Some(i)=pruv_ev_free(&l) {if l.error==0 && (0..=86400000).contains(&ms) {l.slots[i]=PruvEvResource::Timer(::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64));l.public[i].kind=4;l.last=i as i64;return l;}} pruv_ev_fail(&mut l,1);l }
+fn pruv_ev_timer(mut l: pruv_Loop, ms: i64) -> pruv_Loop { l.last=-1; if let Some(i)=pruv_ev_free(&l) {if l.error==0 && (0..=86400000).contains(&ms) {l.slots[i]=PruvEvResource::Timer(pruv_clock::Instant::now()+::std::time::Duration::from_millis(ms as u64));l.public[i].kind=4;l.last=i as i64;return l;}} pruv_ev_fail(&mut l,1);l }
 fn pruv_ev_process(mut l: pruv_Loop, mut p: pruv_Process) -> pruv_Loop {
     l.last=-1; let i=match pruv_ev_free(&l){Some(i) if l.error==0 && p.error==0 && p.session.is_none()=>i,_=>{let _=pruv_proc_finish(p,true);pruv_ev_fail(&mut l,1);return l;}};
     let mut forced=false;
@@ -16752,7 +16752,7 @@ fn pruv_ev_process(mut l: pruv_Loop, mut p: pruv_Process) -> pruv_Loop {
     l.public[i]=PruvEvPublic{kind:3,open:p.stdin_open,ends:[false,p.errq.is_none()],..Default::default()};l.slots[i]=PruvEvResource::Process(p);l.last=i as i64;l
 }
 // R-6r-4a: one monotonic clock for every loop, in milliseconds since its first reading
-fn pruv_ev_clock() -> i64 { static T0: ::std::sync::OnceLock<::std::time::Instant> = ::std::sync::OnceLock::new(); T0.get_or_init(::std::time::Instant::now).elapsed().as_millis().min(1u128 << 62) as i64 }
+fn pruv_ev_clock() -> i64 { static T0: ::std::sync::OnceLock<pruv_clock::Instant> = ::std::sync::OnceLock::new(); T0.get_or_init(pruv_clock::Instant::now).elapsed().as_millis().min(1u128 << 62) as i64 }
 // R-6r-4a: wait for one event until the reading d; with no event the stored reading has reached d (a poll that ends
 // early waits again), and the reading never goes back
 fn pruv_ev_wait_until(mut l: pruv_Loop, d: i64) -> pruv_Loop {
@@ -16767,10 +16767,10 @@ fn pruv_ev_wait_until(mut l: pruv_Loop, d: i64) -> pruv_Loop {
 }
 fn pruv_ev_wait(mut l: pruv_Loop, ms: i64) -> pruv_Loop {
     l.last=-1; if l.error!=0 || !(-1..=86400000).contains(&ms){pruv_ev_fail(&mut l,1);return l;}
-    l.event_slot=-1;l.event_kind=0; let deadline=if ms<0 {None}else{Some(::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64))};
+    l.event_slot=-1;l.event_kind=0; let deadline=if ms<0 {None}else{Some(pruv_clock::Instant::now()+::std::time::Duration::from_millis(ms as u64))};
     pruv_ev_direct_mixed(&mut l);
     loop {
-        let sh=l.shared.clone(); let mut q=sh.state.lock().unwrap(); let now=::std::time::Instant::now(); let mut next=deadline; let mut event=None; let mut switch=false;
+        let sh=l.shared.clone(); let mut q=sh.state.lock().unwrap(); let now=pruv_clock::Instant::now(); let mut next=deadline; let mut event=None; let mut switch=false;
         for step in 1..=l.slots.len() {let i=(l.cursor+step)%l.slots.len();if l.public[i].failed{continue;}
             let mut kind=match &l.slots[i] {
                 PruvEvResource::Free=>0,
@@ -16949,7 +16949,7 @@ mod pruv_ev_sys {
 #[cfg(unix)]
 // R-6l-5e: while the write waits for room, the slot's direct output pipes are polled too and read into the slot queue
 // (up to the 1 MiB cap, as the reader thread would), so a child that answers as it reads is never stalled by the write
-fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadline: Option<::std::time::Instant>, rd: &mut dyn FnMut(&mut Vec<pruv_ev_sys::PollFd>, bool)) -> u8 {
+fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadline: Option<pruv_clock::Instant>, rd: &mut dyn FnMut(&mut Vec<pruv_ev_sys::PollFd>, bool)) -> u8 {
     use pruv_ev_sys::*;
     let fd=::std::os::unix::io::AsRawFd::as_raw_fd(s);
     let fl=unsafe { fcntl(fd,F_GETFL) };
@@ -16960,13 +16960,13 @@ fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadlin
     // the deadline, so a write never succeeds past it
     let mut first=true;
     while r==0 && off<data.len() {
-        if !first && deadline.map_or(false,|d| ::std::time::Instant::now()>=d) { r=2; break; }
+        if !first && deadline.map_or(false,|d| pruv_clock::Instant::now()>=d) { r=2; break; }
         first=false;
         match ::std::io::Write::write(s,&data[off..]) {
             Ok(0)=>r=1, Ok(n)=>off+=n,
             Err(e) if e.kind()==::std::io::ErrorKind::Interrupted=>{},
             Err(e) if e.kind()==::std::io::ErrorKind::WouldBlock=>{
-                let now=::std::time::Instant::now(); if deadline.map_or(false,|d| now>=d) { r=2; break; }
+                let now=pruv_clock::Instant::now(); if deadline.map_or(false,|d| now>=d) { r=2; break; }
                 let ms=deadline.map_or(-1,|d| (((d-now).as_micros()+999)/1000).min(i32::MAX as u128) as i32);
                 let mut fds=vec![PollFd { fd, events: POLLOUT, revents: 0 }]; rd(&mut fds,false);
                 let pr=unsafe { poll(fds.as_mut_ptr(),fds.len() as Nfds,ms) };
@@ -16986,14 +16986,14 @@ fn pruv_ev_write_for(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_
     if pruv_ev_sys::O_NONBLOCK == 0 { return pruv_ev_write_for_thread(l, slot, data, ms); }
     l.last=-1; if !pruv_ev_valid(&l,slot,3) || !l.public[slot as usize].open || !(0..=86400000).contains(&ms) {pruv_ev_fail(&mut l,1);return l;}
     let i=slot as usize; if data.is_empty() {return l;}
-    let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64);
+    let deadline=pruv_clock::Instant::now()+::std::time::Duration::from_millis(ms as u64);
     let r=pruv_ev_write_slot(&mut l,i,data,Some(deadline));
     if r!=0 { pruv_ev_half(&mut l,i); }
     //@hook queue_len pruv_hook_queued(&l);
     l
 }
 #[cfg(unix)]
-fn pruv_ev_write_slot(l: &mut pruv_Loop, i: usize, data: &[u8], deadline: Option<::std::time::Instant>) -> u8 {
+fn pruv_ev_write_slot(l: &mut pruv_Loop, i: usize, data: &[u8], deadline: Option<pruv_clock::Instant>) -> u8 {
     let sh=l.shared.clone(); let public=&l.public;
     let (head,rest)=l.slots.split_at_mut(i);
     let Some((me,tail))=rest.split_first_mut() else { return 1 };
@@ -17159,7 +17159,7 @@ mod pruv_ev_win {
 }
 // 0: all written, 1: write error, 2: deadline passed with bytes left
 #[cfg(windows)]
-fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadline: ::std::time::Instant) -> u8 {
+fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadline: pruv_clock::Instant) -> u8 {
     use pruv_ev_win::*;
     let h=::std::os::windows::io::AsRawHandle::as_raw_handle(s) as H;
     let ev=unsafe { CreateEventW(::std::ptr::null_mut(),1,0,::std::ptr::null()) };
@@ -17169,7 +17169,7 @@ fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadlin
     // the first write is always tried; every later one only before the deadline, so a write never succeeds past it
     let mut first=true;
     while r==0 && off<data.len() {
-        let now=::std::time::Instant::now();
+        let now=pruv_clock::Instant::now();
         if !first && now>=deadline { r=2; break; }
         first=false;
         let n=(data.len()-off).min(1<<30) as u32;
@@ -17178,7 +17178,7 @@ fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadlin
         if unsafe { WriteFile(h,data[off..].as_ptr(),n,&mut done,&mut ov) }==0 {
             if unsafe { GetLastError() }!=ERROR_IO_PENDING { r=1; break; }
             // the wait is measured from after the WriteFile call, so it never runs past the absolute deadline
-            let left=deadline.saturating_duration_since(::std::time::Instant::now());
+            let left=deadline.saturating_duration_since(pruv_clock::Instant::now());
             let ms=((left.as_nanos()+999_999)/1_000_000).min((INFINITE-1) as u128) as u32;
             let w=unsafe { WaitForSingleObject(ev,ms) };
             if w!=WAIT_OBJECT_0 { unsafe { CancelIoEx(h,&mut ov); } }
@@ -17199,7 +17199,7 @@ fn pruv_ev_write_direct(s: &mut ::std::process::ChildStdin, data: &[u8], deadlin
 fn pruv_ev_write_for(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -> pruv_Loop {
     l.last=-1; if !pruv_ev_valid(&l,slot,3) || !l.public[slot as usize].open || !(0..=86400000).contains(&ms) {pruv_ev_fail(&mut l,1);return l;}
     let i=slot as usize; if data.is_empty() {return l;}
-    let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64);
+    let deadline=pruv_clock::Instant::now()+::std::time::Duration::from_millis(ms as u64);
     let r=match &mut l.slots[i] { PruvEvResource::Process(p)=>match p.stdin.as_mut() { Some(s)=>pruv_ev_write_direct(s,data,deadline), None=>1 }, _=>1 };
     if r!=0 { pruv_ev_half(&mut l,i); }
     //@hook queue_len pruv_hook_queued(&l);
@@ -17218,8 +17218,8 @@ fn pruv_ev_write_for_thread(mut l: pruv_Loop, slot: i64, data: &[u8], ms: i64) -
         let job=l.writers[i].as_ref().unwrap().job.clone(); let (m,cv)=&*job; let mut j=m.lock().unwrap_or_else(|e| e.into_inner());
         if j.err { ok=false; } else {
             j.data=data.to_vec(); j.off=0; j.busy=true; cv.notify_all();
-            let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64);
-            loop { if j.err {ok=false;break;} if !j.busy {break;} let now=::std::time::Instant::now(); if now>=deadline {ok=false;timed=true;j.stop=true;j.data=Vec::new();cv.notify_all();break;} j=cv.wait_timeout(j,deadline-now).unwrap_or_else(|e| e.into_inner()).0; }
+            let deadline=pruv_clock::Instant::now()+::std::time::Duration::from_millis(ms as u64);
+            loop { if j.err {ok=false;break;} if !j.busy {break;} let now=pruv_clock::Instant::now(); if now>=deadline {ok=false;timed=true;j.stop=true;j.data=Vec::new();cv.notify_all();break;} j=cv.wait_timeout(j,deadline-now).unwrap_or_else(|e| e.into_inner()).0; }
         }
     }
     if !ok { pruv_ev_half(&mut l,i); }
@@ -17238,8 +17238,8 @@ fn pruv_ev_wait_for(mut l: pruv_Loop, slot: i64, ms: i64) -> pruv_Loop {
     if l.public[i].failed { pruv_ev_end(&mut l,i,true); return l; }
     // test-only ordering: the loop's earliest timer (and any due within 1 s of it) expires and the waited child exits before
     // this wait looks at them, so an exit and that timer land in the same wait (transport tests; up to 5 s for the exit)
-    //@hook exit_timer { let t0=::std::time::Instant::now(); let first=l.slots.iter().filter_map(|s| if let PruvEvResource::Timer(d)=s { Some(*d) } else { None }).min(); if let Some(m)=first { for s in l.slots.iter_mut() { if let PruvEvResource::Timer(d)=s { if *d<=m+::std::time::Duration::from_secs(1) { *d=t0; } } } } while t0.elapsed()<::std::time::Duration::from_secs(5) && match &mut l.slots[i] { PruvEvResource::Process(p)=>!pruv_proc_poll(p).unwrap_or(true), _=>false } { ::std::thread::sleep(::std::time::Duration::from_millis(1)); } }
-    let deadline=::std::time::Instant::now()+::std::time::Duration::from_millis(ms as u64); let mut step: u64=1;
+    //@hook exit_timer { let t0=pruv_clock::Instant::now(); let first=l.slots.iter().filter_map(|s| if let PruvEvResource::Timer(d)=s { Some(*d) } else { None }).min(); if let Some(m)=first { for s in l.slots.iter_mut() { if let PruvEvResource::Timer(d)=s { if *d<=m+::std::time::Duration::from_secs(1) { *d=t0; } } } } while t0.elapsed()<::std::time::Duration::from_secs(5) && match &mut l.slots[i] { PruvEvResource::Process(p)=>!pruv_proc_poll(p).unwrap_or(true), _=>false } { ::std::thread::sleep(::std::time::Duration::from_millis(1)); } }
+    let deadline=pruv_clock::Instant::now()+::std::time::Duration::from_millis(ms as u64); let mut step: u64=1;
     loop {
         let exited=match &mut l.slots[i] { PruvEvResource::Process(p)=>pruv_proc_poll(p).unwrap_or(true), _=>true };
         let sh=l.shared.clone(); let mut q=sh.state.lock().unwrap();
@@ -17248,7 +17248,7 @@ fn pruv_ev_wait_for(mut l: pruv_Loop, slot: i64, ms: i64) -> pruv_Loop {
         let mut fds: Vec<i32>=Vec::new();
         for j in 0..l.slots.len() { if l.public[j].failed { continue; } if let PruvEvResource::Process(p)=&mut l.slots[j] { for k in 0..2 { let st=if k==0 {&mut p.outq} else {&mut p.errq}; if j==i { while pruv_ev_pipe_fill(st,&mut q[j],k) {} } else { pruv_ev_pipe_fill(st,&mut q[j],k); } if q[j].err==0 && !q[j].ended[k] && q[j].bytes[k].len()<=PRUV_EV_READ_CAP { if let Some(f)=pruv_ev_pipe_of(st) { #[cfg(unix)] fds.push(::std::os::unix::io::AsRawFd::as_raw_fd(f)); } } } } }
         if exited && (q[i].err!=0 || (q[i].ended[0] && q[i].ended[1])) { drop(q); pruv_ev_end(&mut l,i,true); return l; }
-        let now=::std::time::Instant::now(); if now>=deadline { return l; }
+        let now=pruv_clock::Instant::now(); if now>=deadline { return l; }
         let wait=::std::time::Duration::from_millis(step).min(deadline-now); step=(step*2).min(10);
         #[cfg(unix)]
         if !fds.is_empty() {
@@ -17274,10 +17274,10 @@ fn pruv_ev_end(l: &mut pruv_Loop, i: usize, wait: bool) {
             // R-6l-5e: a blocking wait for a running child has the other direct slots read by their reader threads meanwhile
             if !kill && !pruv_proc_poll(&mut p).unwrap_or(true) { pruv_ev_direct_threads(l); }let r=pruv_proc_finish(p,kill);match r {Ok(n)=>if wait{l.exit=n;},Err(_)=>{code=8;if wait{l.exit=0;}}}
             // a writer still blocked on a pipe a descendant holds past the grace is left to end on its own
-            if let Some(mut w)=w {if let Some(h)=w.h.take() {let until=::std::time::Instant::now()+::std::time::Duration::from_millis(if w.left {0} else {PRUV_PROC_GRACE_MS});
+            if let Some(mut w)=w {if let Some(h)=w.h.take() {let until=pruv_clock::Instant::now()+::std::time::Duration::from_millis(if w.left {0} else {PRUV_PROC_GRACE_MS});
                 //@hook slow_writer_end PRUV_HOOK_ENDING.store(true,::std::sync::atomic::Ordering::SeqCst);
                 let (m,cv)=&*w.job; let mut j=m.lock().unwrap_or_else(|e| e.into_inner());
-                while !j.done { let now=::std::time::Instant::now(); if now>=until {break;} j=cv.wait_timeout(j,until-now).unwrap_or_else(|e| e.into_inner()).0; }
+                while !j.done { let now=pruv_clock::Instant::now(); if now>=until {break;} j=cv.wait_timeout(j,until-now).unwrap_or_else(|e| e.into_inner()).0; }
                 let done=j.done; drop(j); if done && h.join().is_err(){code=8;}}}
             //@hook reap code=8;
         },_=>{}
@@ -17368,11 +17368,11 @@ impl PruvEvRx {
     }
     // the reader thread is left running: its later messages go to a private queue, never to a reused loop slot
     fn detach(&self) { let mut route=self.route.lock().unwrap(); *route=(pruv_ev_new(1).shared.clone(),0,0,false); }
-    fn recv_until(&self, until: ::std::time::Instant) -> Result<Option<PruvProcMsg>,()> {
+    fn recv_until(&self, until: pruv_clock::Instant) -> Result<Option<PruvProcMsg>,()> {
         loop {let route=self.route.lock().unwrap();let (shared,i,k,_)=&*route;let sh=shared.clone();let mut q=sh.state.lock().unwrap();
             if !q[*i].bytes[*k].is_empty(){q[*i].bytes[*k].clear();sh.cv.notify_all();return Ok(Some(PruvProcMsg::Chunk(Vec::new())));}
             if q[*i].err!=0{return Ok(Some(PruvProcMsg::Err));}if q[*i].ended[*k]{return Ok(Some(PruvProcMsg::Eof));}
-            let now=::std::time::Instant::now(); if now>=until {return Ok(None);}
+            let now=pruv_clock::Instant::now(); if now>=until {return Ok(None);}
             let sh=sh.clone();drop(route);q=sh.cv.wait_timeout(q,until-now).unwrap().0;drop(q);
         }
     }
@@ -17616,7 +17616,7 @@ fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: 
         drop(stdin);
         let _ = child.kill();
         let _ = child.wait();
-        let until = ::std::time::Instant::now() + ::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
+        let until = pruv_clock::Instant::now() + ::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
         if let Some(q) = outq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
         if let Some(q) = errq.take() { pruv_proc_discard(&q); let _ = pruv_proc_finish_stream(q, until); }
         return pruv_proc_failed(2);
@@ -17687,7 +17687,7 @@ fn pruv_proc_discard(q: &PruvProcStream) {
 // thread that ends on its own (R-6l-5). false = a read error
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 #[cfg(unix)]
-fn pruv_proc_drain(f: ::std::fs::File, until: ::std::time::Instant) -> bool {
+fn pruv_proc_drain(f: ::std::fs::File, until: pruv_clock::Instant) -> bool {
     use pruv_ev_sys::*;
     let fd = ::std::os::unix::io::AsRawFd::as_raw_fd(&f);
     if set_nonblocking(fd, true) {
@@ -17696,13 +17696,13 @@ fn pruv_proc_drain(f: ::std::fs::File, until: ::std::time::Instant) -> bool {
             let r = ::std::io::Read::read(&mut &f, &mut buf);
             //@async_hook drain_busy let r = match r { Err(e) if e.kind() == ::std::io::ErrorKind::WouldBlock => Ok(1), r => r };
             // a descendant that keeps writing, or reads cut short by signals, do not hold the caller past `until`
-            let late = ::std::time::Instant::now() >= until;
+            let late = pruv_clock::Instant::now() >= until;
             match r {
                 Ok(0) => return true,
                 Ok(_) => { if late { break; } }
                 Err(e) if e.kind() == ::std::io::ErrorKind::Interrupted => { if late { break; } }
                 Err(e) if e.kind() == ::std::io::ErrorKind::WouldBlock => {
-                    let now = ::std::time::Instant::now(); if now >= until { break; }
+                    let now = pruv_clock::Instant::now(); if now >= until { break; }
                     let ms = ((until - now).as_micros() + 999) / 1000;
                     let mut p = PollFd { fd, events: POLLIN, revents: 0 };
                     unsafe { poll(&mut p, 1, ms.min(i32::MAX as u128) as i32) };
@@ -17721,14 +17721,14 @@ fn pruv_proc_drain(f: ::std::fs::File, until: ::std::time::Instant) -> bool {
     r.is_ok()
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_proc_finish_stream(mut q: PruvProcStream, until: ::std::time::Instant) -> bool {
+fn pruv_proc_finish_stream(mut q: PruvProcStream, until: pruv_clock::Instant) -> bool {
     // discard the rest of a stream up to EOF, then join its reader thread; false = the stream failed. The direct
     // child is reaped already: a stream still open at `until` is held by a descendant, so its reader thread is left
     // to end on its own (discarding) and the stream counts as ended (R-6l-5)
     let mut ok: bool = true;
     // a direct stream (R-6l-5e) may have its end or error in the loop queue it is attached to
     while q.pipe.is_some() && !q.done && !q.failed {
-        match q.rx.recv_until(::std::time::Instant::now()) {
+        match q.rx.recv_until(pruv_clock::Instant::now()) {
             Ok(Some(PruvProcMsg::Chunk(_))) => {}
             Ok(Some(PruvProcMsg::Eof)) => { q.done = true; }
             Ok(Some(PruvProcMsg::Err)) | Err(_) => { q.failed = true; }
@@ -17882,7 +17882,7 @@ fn pruv_proc_finish(mut p: pruv_Process, kill: bool) -> ::std::result::Result<i6
         }
     }
     let mut cbad: bool = false;
-    let until = ::std::time::Instant::now() + ::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
+    let until = pruv_clock::Instant::now() + ::std::time::Duration::from_millis(PRUV_PROC_GRACE_MS);
     if let Some(q) = p.outq.take() { if !pruv_proc_finish_stream(q, until) { cbad = true; } }
     if let Some(q) = p.errq.take() { if !pruv_proc_finish_stream(q, until) { cbad = true; } }
     let err: i64 = if p.error != 0 { p.error } else if op_err != 0 { op_err } else if cbad { 3 } else { 0 };

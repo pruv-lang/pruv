@@ -901,7 +901,7 @@ proc_live_spawn(program: str, args: Vec<ref [u8]>, raw_args: bool, cwd: str,
 proc_live_read(inout p: LiveProcess, inout buf: [u8], start: i64, flag: Cancel) -> i64 ! proc
   requires 0 <= start && start < len(buf)
   ensures len(buf) == len(old(buf))
-  ensures -2 <= result && start + result <= len(buf)
+  ensures -3 <= result && start + result <= len(buf)
   ensures forall k in 0..start: buf[k] == old(buf)[k]
 proc_live_end(take p: LiveProcess, kill_after_ms: i64) -> Result<i64> ! proc
   requires 0 <= kill_after_ms && kill_after_ms <= 1099511627776
@@ -915,9 +915,17 @@ failure (2).
 Read waits on stdout and the cancellation descriptor, then reads directly into
 the suffix once. Windows starts one overlapped read into the suffix and waits for
 it or the cancellation event. A cancelled read has ended before the call returns.
-If it had already received bytes, the call returns them instead of -1. A descendant may keep stdout open after leader exit. At EOF
+If it had already received bytes, the call returns them instead of -1. At EOF
 the reader waits for the leader without reaping it. Further reads return 0
-once both conditions hold. Cancellation returns -1 even if already set, and
+once both conditions hold.
+
+A descendant may keep stdout open after the leader exits, so EOF alone does not
+tell that the command ended. Read watches the leader as well. When the leader
+has exited, stdout is still open and nothing is ready, read returns -3, once for
+a process. What the leader wrote or closed before exiting is read first, and a
+descendant that writes without a pause delays -3 until it pauses. A caller that
+wants the command to end with its leader calls End, which kills the group or the
+Job. A caller that wants the descendant's output reads again. Cancellation returns -1 even if already set, and
 leaves the handle available for another call. A read or wait failure returns -2.
 
 End sends TERM to a live group and discards output until leader exit or the

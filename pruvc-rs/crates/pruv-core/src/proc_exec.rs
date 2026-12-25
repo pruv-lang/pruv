@@ -412,7 +412,7 @@
             os::windows::io::AsRawHandle,
             process::ExitStatus,
             ptr::null_mut,
-            time::{Duration, Instant},
+            time::Duration,
         };
 
         const CHUNK: usize = 16 * 1024;

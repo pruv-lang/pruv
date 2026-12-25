@@ -3,11 +3,12 @@
 mod pruv_exec_capture {
     #[cfg(unix)]
     use super::pruv_proc_sigpipe;
+    use super::pruv_clock::Instant;
     use super::{pruv_ProcessArgs, pruv_proc_command, pruv_proc_status, pruv_tree, PruvProcStart};
     use ::std::{
         io,
         result::Result::{self, Err, Ok},
-        time::{Duration, Instant},
+        time::Duration,
     };
 
     //@capture
@@ -70,6 +71,18 @@ mod pruv_exec_capture {
                 }
                 if n > 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
                     return Err(5);
+                }
+            }
+        }
+        // What is ready now, without waiting.
+        pub(super) fn peek(fds: &mut [Fd]) -> Result<bool, i64> {
+            loop {
+                let n = unsafe { poll(fds.as_mut_ptr(), fds.len() as Count, 0) };
+                if n >= 0 {
+                    return Ok(n > 0);
+                }
+                if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                    return Err(3);
                 }
             }
         }

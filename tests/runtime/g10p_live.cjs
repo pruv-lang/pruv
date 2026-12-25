@@ -103,11 +103,16 @@ async function windowsExit(ready) {
   const leader = ready('leader'), go = ready('late');
   const late = python(`open(${JSON.stringify(leader)},'w').write(str(os.getpid())+' ')
 subprocess.Popen([sys.executable,'-c',${JSON.stringify('import os,time\n' + pause(go) + "os.write(1,b'late')")}],close_fds=False)
+os.write(1,b'a')
 os._exit(23)`);
   await until(() => fs.existsSync(leader) && fs.readFileSync(leader, 'utf8').includes(' '), 'missing PID');
   await until(() => gone(Number(fs.readFileSync(leader, 'utf8'))), 'leader did not exit');
+  // What the leader wrote comes first, then its exit is reported once.
+  assert.equal(await read(late), 1);
+  assert.equal(await read(late), -3);
+  const held = await waiting(late, flag());
   fs.writeFileSync(go, '');
-  assert.equal(await read(late), 4);
+  assert.equal(await held.result, 4);
   assert.equal(await read(late), 0);
   assert.equal(await read(late), 0);
   const pre = flag();
@@ -115,6 +120,15 @@ os._exit(23)`);
   assert.equal(await read(late, pre), -1);
   assert.equal(await m.finish(late), 23);
   console.log('inherited stdout, repeated EOF and exit status passed');
+
+  const exit = ready('exit');
+  const orphan = python(`subprocess.Popen([sys.executable,'-c','import time;time.sleep(15)'],close_fds=False)
+${pause(exit)}os._exit(29)`);
+  const blocked = await waiting(orphan, flag());
+  fs.writeFileSync(exit, '');
+  assert.equal(await blocked.result, -3);
+  assert.equal(await m.finish(orphan), 29);
+  console.log('leader exit reported to a blocked read passed');
 
   const failed = python('os._exit(7)');
   assert.equal(await read(failed), 0);
@@ -237,13 +251,37 @@ async function unixExit(ready, pre) {
   assert.equal(await m.finish(quiet), 18);
   console.log('EOF before exit, cancellation and watcher reuse passed');
 
-  const late = perl('my $pid=$$; if (fork) { exit 23; } while (getppid()==$pid) { select undef,undef,undef,0.01; } print "late";');
-  assert.equal(await read(late), 4);
+  const go = ready('late');
+  const late = perl('if (fork) { print "a"; exit 23; } until (-e "' + go + '") { select undef,undef,undef,0.01; } print "late";');
+  // What the leader wrote comes first, then its exit is reported once.
+  assert.equal(await read(late), 1);
+  assert.equal(await read(late), -3);
+  const held = await waiting(late, flag());
+  fs.writeFileSync(go, '');
+  assert.equal(await held.result, 4);
   assert.equal(await read(late), 0);
   assert.equal(await read(late), 0);
   assert.equal(await read(late, pre), -1);
   assert.equal(await m.finish(late), 23);
   console.log('inherited stdout, repeated EOF and exit status passed');
+
+  const exit = ready('exit');
+  const orphan = perl('if (fork) { until (-e "' + exit + '") { select undef,undef,undef,0.01; } exit 29; } sleep 15');
+  const blocked = await waiting(orphan, flag());
+  fs.writeFileSync(exit, '');
+  assert.equal(await blocked.result, -3);
+  assert.equal(await m.finish(orphan), 29);
+  console.log('leader exit reported to a blocked read passed');
+
+  // A first read can find the leader still exiting. Without a descendant that
+  // must not be reported as -3.
+  for (let i = 0; i < 400; i++) {
+    const brief = open('exit 7');
+    await delay(i % 9);
+    assert.equal(await read(brief), 0, 'no descendant, round ' + i);
+    assert.equal(await m.finish(brief), 7);
+  }
+  console.log('no -3 without a descendant passed');
 
   const failed = open('exit 7');
   assert.equal(await read(failed), 0);
