@@ -112,9 +112,10 @@ pub fn first_into(flag: Stop, file: str, script: [u8], inout out: [u8]) -> Fille
     marker = "let n = unsafe { poll(fds.as_mut_ptr(), fds.len() as Count, ms) };"
     assert text.count(marker) == 1
     text = text.replace(marker, "if ms == -1 { crate::LIVE_WAITS.fetch_add(1, ::std::sync::atomic::Ordering::Release); } " + marker)
-    marker = "let result = unsafe { WaitForMultipleObjects(n, handles.as_ptr(), 0, ms) };"
+    # A Windows live read waits alertably, so that its completion can run.
+    marker = "let signalled = unsafe { WaitForMultipleObjectsEx(count, stop.as_ptr(), 0, u32::MAX, 1) };"
     assert text.count(marker) == 1
-    text = text.replace(marker, "if ms == u32::MAX { crate::LIVE_WAITS.fetch_add(1, ::std::sync::atomic::Ordering::Release); } " + marker)
+    text = text.replace(marker, "crate::LIVE_WAITS.fetch_add(1, ::std::sync::atomic::Ordering::Release); " + marker)
     # Always send the real KILL. Only fault its reported result.
     kill = "let killed = tree.kill(child).is_ok();"
     assert text.count(kill) == 1
