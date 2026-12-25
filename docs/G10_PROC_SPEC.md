@@ -909,20 +909,31 @@ handle for `::pruv_fs::Cancel`.
 ```pruv
 proc_live_spawn(program: str, args: Vec<ref [u8]>, raw_args: bool, cwd: str,
                 env_names: ProcessArgs, env_values: ProcessArgs, inherit_env: bool,
-                inout err: i64) -> Option<LiveProcess> ! proc, alloc
+                keep_stdin_open: bool, stderr_cap: i64, inout err: i64)
+                -> Option<LiveProcess> ! proc, alloc
+  requires 0 <= stderr_cap && stderr_cap <= 1048576
 proc_live_read(inout p: LiveProcess, inout buf: [u8], start: i64, flag: Cancel) -> i64 ! proc
-  requires 0 <= start && start < len(buf)
+  requires 0 <= start && start <= len(buf)
   ensures len(buf) == len(old(buf))
-  ensures -3 <= result && start + result <= len(buf)
+  ensures -4 <= result && start + result <= len(buf)
   ensures forall k in 0..start: buf[k] == old(buf)[k]
-proc_live_end(take p: LiveProcess, kill_after_ms: i64) -> Result<i64> ! proc
+proc_live_write(inout p: LiveProcess, data: [u8], start: i64) -> i64 ! proc
+  requires 0 <= start && start <= len(data)
+  ensures -2 <= result && start + result <= len(data)
+proc_live_close_stdin(inout p: LiveProcess) -> () ! proc
+proc_live_end(take p: LiveProcess, kill_after_ms: i64, inout tail: [u8])
+                -> Result<i64> ! proc, alloc
   requires 0 <= kill_after_ms && kill_after_ms <= 1099511627776
+  requires len(tail) <= 1099510579200
+  ensures len(old(tail)) <= len(tail) && len(tail) <= len(old(tail)) + 1048576
+  ensures forall k in 0..len(old(tail)): tail[k] == old(tail)[k]
 ```
 
 Arguments and environment follow the rules of proc_exec_tail. The child leads
-its own session and process group, or runs in its own Job on Windows, with null
-stdin and stderr (SPEC R-6l-14). Some means success (err 0). None means invalid input (1) or spawn
-failure (2).
+its own session and process group, or runs in its own Job on Windows (SPEC R-6l-14).
+Stdout is a pipe. Stdin is a pipe when keep_stdin_open is true and null
+otherwise. Stderr is a pipe when stderr_cap is above 0 and null otherwise. Some
+means success (err 0). None means invalid input (1) or spawn failure (2).
 
 Read waits on stdout and the cancellation descriptor, then reads directly into
 the suffix once. Windows starts one overlapped read into the suffix and waits for
@@ -940,11 +951,54 @@ wants the command to end with its leader calls End, which kills the group or the
 Job. A caller that wants the descendant's output reads again. Cancellation returns -1 even if already set, and
 leaves the handle available for another call. A read or wait failure returns -2.
 
+With start == len(buf) there is no room for output: read takes nothing from
+stdout and waits for the other results only. -1, -4 and -3 are as above, except
+that -3 means that the leader has exited and stdout has not been read to its end.
+0 means that stdout was read to its end and the leader exited. A caller that
+holds back stdout uses this to wait until stdin takes bytes again.
+
+### Stdin
+
+Write never waits for the child. It returns how many bytes of data[start..] it
+took, 0 when stdin is full, -1 when stdin is not open (not requested, closed by
+the caller, or closed by the child) and -2 on any other failure. After -1 or -2
+stdin stays closed, so that no later bytes follow a gap. A child that has
+closed stdin, or exited, never ends the host with SIGPIPE.
+
+A short write (fewer bytes than given, including 0) is followed by one -4 from a
+read when stdin may take more. Only a read that would otherwise wait returns -4,
+so a child that writes without a pause delays it: a caller with bytes left tries
+the write again after every read, not only after -4. A write of 0 bytes right
+after -4 is possible; wait with read again.
+
+Close stdin after the last write. The child reads end of file after all bytes
+that were taken. Calling it twice, or without a stdin pipe, does nothing.
+
+On Unix a write moves bytes into the pipe. Windows has no wait for room in a
+pipe, so the handle copies up to 65536 bytes into a buffer of its own and writes
+them with one overlapped operation; write returns 0 while one is in flight. That
+operation does not belong to the calling thread. The buffer is allocated by
+spawn. Taken bytes that are still in flight are lost when the process ends, and
+close_stdin closes the pipe only when a later read finds them delivered, so
+keep reading until 0.
+
+### Stderr tail
+
+With stderr_cap above 0 the handle reads stderr on a thread of its own with a
+small stack, so the child never waits on stderr, whether or not the caller is
+reading. It keeps the last stderr_cap bytes. End appends them to tail after the
+group is dead: these are the last bytes that were in the pipe when the leader was
+reaped, plus at most 1 MiB from a writer outside the group, so a descendant
+that holds stderr cannot delay end. Drop discards them.
+
+### End
+
 End sends TERM to a live group and discards output until leader exit or the
 deadline, even if EOF arrives first. It sends KILL to the group before reaping.
 An exited leader or drop skips TERM and grace. End returns Ok(exit code or
 negative signal), Err(5) on wait failure or Err(6) on kill failure. End and drop
 may block until the leader exits when the system refuses both KILLs. Windows has
 no TERM: End terminates the Job at once, and a leader stopped this way returns
-Ok(1).
+Ok(1). Stdin that is still open is closed after KILL: before the reap on Unix,
+after it on Windows.
 See the [Node tests](../tests/runtime/g10p_live.cjs).

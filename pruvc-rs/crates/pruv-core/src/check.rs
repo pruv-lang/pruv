@@ -1845,6 +1845,14 @@ fn resizing_params(prog: &Program, length_only: bool) -> HashSet<(String, usize)
             resizes.extend([(name.to_owned(), shape.out), (name.to_owned(), shape.err)]);
         }
     }
+    if prog
+        .types
+        .iter()
+        .any(|t| matches!(t, TypeDecl::Struct(s) if live::injected(s)))
+    {
+        let (call, arg) = crate::foreign::LIVE_TAIL;
+        resizes.insert((call.to_owned(), arg));
+    }
 
     let mut forwarded = HashMap::<_, Vec<_>>::new();
     for f in &prog.functions {
@@ -15799,6 +15807,9 @@ impl Checker {
             && matches!(
                 n.as_str(),
                 "proc_live_read"
+                    | "proc_live_write"
+                    | "proc_live_close_stdin"
+                    | "proc_live_end"
                     | "map_get_mut"
                     | "vec_at_mut"
                     | "set_insert"

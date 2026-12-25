@@ -1,4 +1,4 @@
-fn twice(take p: LiveProcess) -> Result<i64> ! proc {
-  let first: Result<i64> = proc_live_end(move p, 0);
-  return proc_live_end(move p, 0);
+fn twice(take p: LiveProcess, inout tail: [u8]) -> Result<i64> ! proc, alloc {
+  let first: Result<i64> = proc_live_end(move p, 0, inout tail);
+  return proc_live_end(move p, 0, inout tail);
 }

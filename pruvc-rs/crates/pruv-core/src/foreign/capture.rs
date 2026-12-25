@@ -1,5 +1,10 @@
 use super::*;
 
+// R-6l-13: the largest stderr tail of a live process.
+pub const LIVE_STDERR_MAX: i64 = 1 << 20;
+// The catalog call and argument index of an inout buffer that the call resizes.
+pub const LIVE_TAIL: (&str, usize) = ("proc_live_end", 2);
+
 pub(super) fn has_signature(name: &str) -> bool {
     matches!(
         name,
@@ -51,6 +56,26 @@ pub(super) fn signature(name: &str) -> CatFn {
             ret: GType::i64(),
             effects: vec!["proc".into()],
         },
+        "proc_live_write" => CatFn {
+            requires: vec![],
+            ensures: vec![],
+            tparams: vec![],
+            params: vec![
+                inout("p", GType::new("LiveProcess", vec![])),
+                p("data", GType::array_u8(), false),
+                p("start", GType::i64(), false),
+            ],
+            ret: GType::i64(),
+            effects: vec!["proc".into()],
+        },
+        "proc_live_close_stdin" => CatFn {
+            requires: vec![],
+            ensures: vec![],
+            tparams: vec![],
+            params: vec![inout("p", GType::new("LiveProcess", vec![]))],
+            ret: GType::unit(),
+            effects: vec!["proc".into()],
+        },
         "proc_live_end" => CatFn {
             requires: vec![],
             ensures: vec![],
@@ -58,9 +83,10 @@ pub(super) fn signature(name: &str) -> CatFn {
             params: vec![
                 p("p", GType::new("LiveProcess", vec![]), true),
                 p("kill_after_ms", GType::i64(), false),
+                inout("tail", GType::array_u8()),
             ],
             ret: crate::gtype::mk_result(GType::i64()),
-            effects: vec!["proc".into()],
+            effects: proc_alloc(),
         },
         "proc_exec" | "proc_exec_tail" | "proc_live_spawn" => {
             let byte_views = || vec_of(GType::new("@ref", vec![GType::array_u8()]));
@@ -79,7 +105,11 @@ pub(super) fn signature(name: &str) -> CatFn {
                 p("inherit_env", GType::bool(), false),
             ]);
             if name == "proc_live_spawn" {
-                params.push(inout("err", GType::i64()));
+                params.extend([
+                    p("keep_stdin_open", GType::bool(), false),
+                    p("stderr_cap", GType::i64(), false),
+                    inout("err", GType::i64()),
+                ]);
                 return CatFn {
                     requires: vec![],
                     ensures: vec![],
@@ -146,9 +176,19 @@ pub(super) fn signature(name: &str) -> CatFn {
     }
 }
 
+pub fn is_live(name: &str) -> bool {
+    matches!(
+        name,
+        "proc_live_spawn"
+            | "proc_live_read"
+            | "proc_live_write"
+            | "proc_live_close_stdin"
+            | "proc_live_end"
+    )
+}
+
 pub fn is_capture(name: &str) -> bool {
-    matches!(name, "proc_live_spawn" | "proc_live_read" | "proc_live_end")
-        || exec_shape(name).is_some()
+    is_live(name) || exec_shape(name).is_some()
 }
 
 pub fn byte_views(name: &str) -> &'static [usize] {

@@ -21,7 +21,7 @@ pub(super) const WINDOWS_PIPE: &str = r#"
             fn GetOverlappedResult(h: RawHandle, op: *mut Overlapped, done: *mut u32, wait: i32) -> i32;
         }
 
-        fn pipe_closed(code: Option<i32>) -> bool {
+        pub(crate) fn pipe_closed(code: Option<i32>) -> bool {
             matches!(code, Some(109 | 232 | 233))
         }
 

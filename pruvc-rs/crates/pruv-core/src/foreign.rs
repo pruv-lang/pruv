@@ -5,8 +5,7 @@
 //! Messages, fixes and positions are those of foreign.py character for character.
 
 mod capture;
-pub(crate) use capture::exec_status_decl;
-pub use capture::{byte_views, cancel_arg, exec_shape, is_capture, ExecShape};
+pub use capture::*;
 mod resources;
 
 use crate::ast::*;
@@ -127,6 +126,8 @@ pub const CATALOG_NAMES: [&str; 180] = [
     "proc_exec_tail",
     "proc_live_spawn",
     "proc_live_read",
+    "proc_live_write",
+    "proc_live_close_stdin",
     "proc_live_end",
     "proc_spawn_detached",
     "proc_spawn_direct",

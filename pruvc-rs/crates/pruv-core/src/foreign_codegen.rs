@@ -1420,7 +1420,7 @@ impl ForeignGen {
                     "valid start ID or unavailable"));
                 Ok(self.fn_text(name, "pid: i64", Some("::std::result::Result<::std::string::String, i64>"), &with(body, "pruv_r")))
             }
-            "proc_live_spawn" | "proc_live_read" | "proc_live_end" => Ok(self.live_text(op,name)),
+            op if crate::foreign::is_live(op) => Ok(self.live_text(op,name)),
             "proc_exec" | "proc_exec_tail" => {
                 let wrapper = if op == "proc_exec" {
                     self.fn_text(name, "program: &str, args: &[&[u8]], cwd: &str, names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, inherit: bool, stdin: &[&[u8]], sep: i64, out: &mut ::std::vec::Vec<u8>, out_cap: i64, err: &mut ::std::vec::Vec<u8>, err_cap: i64, tail: bool, ms: i64, grace: i64, kill: i64, flag: &::pruv_fs::Cancel",Some("ExecStatus"),&["pruv_proc_exec(program,args,cwd,names,values,inherit,stdin,sep,out,out_cap,err,err_cap,tail,ms,grace,kill,flag,false,None)".into()])
