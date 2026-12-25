@@ -13,7 +13,7 @@ fn part(source: &'static str, from: &str, to: &str) -> &'static str {
 
 /// The runtime of net_connect_for / net_accept_for. `clock`: the program has
 /// no process or event runtime that already declares pruv_clock.
-pub(crate) fn net_stop_runtime(clock: bool) -> String {
+fn net_stop_runtime(clock: bool) -> String {
     let polling = part(
         PROC_CAPTURE,
         "    #[cfg(unix)]\n    mod polling {",
@@ -49,8 +49,7 @@ pub(crate) fn net_stop_runtime(clock: bool) -> String {
 
 /// The socket and event-loop preludes of a program with net_connect_for or
 /// net_accept_for: the Socket keeps its Stop and every wait goes through it.
-/// Other programs keep the plain text.
-pub(crate) fn net_stop_prelude(mut text: String) -> String {
+fn net_stop_prelude(mut text: String) -> String {
     const EMPTY: &str = "eof: false, buf: ::std::vec::Vec::new() }";
     text = text.replace(
         EMPTY,
@@ -96,6 +95,74 @@ pub(crate) fn net_stop_prelude(mut text: String) -> String {
         text = text.replace(from, to);
     }
     text
+}
+
+/// Route the socket prelude (and the event one when `ev`), the last ones
+/// pushed, through the Stop runtime and append it. Other programs keep the
+/// plain text.
+pub(crate) fn add_net_stop(out: &mut Vec<String>, ev: bool, clock: bool) {
+    let from = out.len() - 1 - usize::from(ev);
+    for text in &mut out[from..] {
+        *text = net_stop_prelude(std::mem::take(text));
+    }
+    out.push(net_stop_runtime(clock));
+}
+
+impl ForeignGen {
+    /// The checked wrappers of net_accept_for and net_connect_for.
+    pub(super) fn net_for_text(&self, op: &str, name: &str) -> R<String> {
+        const S: &str = "pruv_Socket";
+        const L: &str = "pruv_Listener";
+        let with = |mut body: Vec<String>, last: &str| -> Vec<String> {
+            body.push(last.to_string());
+            body
+        };
+        match op {
+            "net_accept_for" => {
+                let mut body = self.req_line("l.error == 0", "lok(l)");
+                body.extend(self.req_line(
+                    "timeout_ms >= -1 && timeout_ms <= 86400000",
+                    "-1 <= timeout_ms && timeout_ms <= 86400000",
+                ));
+                body.push(format!(
+                    "let pruv_r: {} = pruv_net_accept_for(l, timeout_ms, flag);",
+                    S
+                ));
+                body.extend(self.ens_line(
+                    "(if pruv_r.error == 0 { pruv_r.write_open } else { pruv_r.error >= 5 && pruv_r.error <= 7 }) && pruv_net_wf(&pruv_r) && pruv_r.buf.is_empty() && !pruv_r.eof",
+                    "ok(result) && open(result) || 5 <= err(result) && err(result) <= 7, empty buffer, EOF false",
+                ));
+                Ok(self.fn_text(
+                    name,
+                    &format!("l: &{}, timeout_ms: i64, flag: &::pruv_fs::Cancel", L),
+                    Some(S),
+                    &with(body, "pruv_r"),
+                ))
+            }
+            _ => {
+                let mut body =
+                    self.req_line("port >= 1 && port <= 65535", "1 <= port && port <= 65535");
+                body.extend(self.req_line(
+                    "timeout_ms >= -1 && timeout_ms <= 86400000",
+                    "-1 <= timeout_ms && timeout_ms <= 86400000",
+                ));
+                body.push(format!(
+                    "let pruv_r: {} = pruv_net_connect_for(host, port, timeout_ms, flag);",
+                    S
+                ));
+                body.extend(self.ens_line(
+                    "(if pruv_r.error == 0 { pruv_r.write_open } else { pruv_r.error == 1 || pruv_r.error == 2 || pruv_r.error == 6 || pruv_r.error == 7 }) && pruv_net_wf(&pruv_r) && pruv_r.buf.is_empty() && !pruv_r.eof",
+                    "ok(result) && open(result) || err(result) is 1, 2, 6 or 7, empty buffer, EOF false",
+                ));
+                Ok(self.fn_text(
+                    name,
+                    "host: &str, port: i64, timeout_ms: i64, flag: &::pruv_fs::Cancel",
+                    Some(S),
+                    &with(body, "pruv_r"),
+                ))
+            }
+        }
+    }
 }
 
 #[cfg(test)]

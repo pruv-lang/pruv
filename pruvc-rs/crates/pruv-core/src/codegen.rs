@@ -3534,23 +3534,15 @@ impl<'a> Gen<'a> {
                 proc_prelude(&self.proc_hook)
             });
         }
-        let waits = |text: String| {
-            if self.net_stop {
-                crate::foreign_codegen::net_stop_prelude(text)
-            } else {
-                text
-            }
-        };
         if self.net || self.ev {
-            self.out.push(waits(net_prelude(&self.net_hook)));
+            self.out.push(net_prelude(&self.net_hook));
         }
         if self.ev {
-            self.out.push(waits(async_prelude(&self.async_hook)));
+            self.out.push(async_prelude(&self.async_hook));
         }
         if self.net_stop {
-            self.out.push(crate::foreign_codegen::net_stop_runtime(
-                !(self.proc || self.ev),
-            ));
+            let clock = !(self.proc || self.ev);
+            crate::foreign_codegen::add_net_stop(&mut self.out, self.ev, clock);
         }
         if self.proc {
             self.out

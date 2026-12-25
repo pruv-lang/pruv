@@ -17875,6 +17875,32 @@ impl Checker {
         }).collect()
     }
 
+    /// Catalog arguments with a rule of their own: a stop flag, the text of
+    /// string_byte and the capacity of string_with_capacity.
+    fn own_rule_arg(
+        &mut self,
+        n: &str,
+        arg: &mut Expr,
+        want: &GType,
+        i: usize,
+        scope: &Scope,
+        c: bool,
+    ) -> Res<bool> {
+        if crate::foreign::cancel_arg(n) == Some(i) {
+            self.exec_arg(n, arg, i, scope, c)?;
+        } else if n == "string_byte" && i == 0 {
+            let got = self.expr(arg, scope, c)?;
+            if !got.is_owned_text() {
+                self.check_expected_type(arg, want, None, got)?;
+            }
+        } else if n == "string_with_capacity" {
+            self.text_position(arg, scope, c)?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
     fn call(&mut self, e: &mut Call, scope: &Scope, c: bool, want_deque: bool) -> Res<GType> {
         if let Some(args) = &e.targs {
             if !collection_catalog(&e.name) || self.funcs.contains_key(&e.name) {
@@ -19646,15 +19672,7 @@ impl Checker {
             _ => {
                 for (i, (arg, p)) in e.args.iter_mut().zip(f.params.iter()).enumerate() {
                     let want = substitute(p, &m);
-                    if cat.is_some() && crate::foreign::cancel_arg(&n) == Some(i) {
-                        self.exec_arg(&n, arg, i, scope, c)?;
-                    } else if n == "string_byte" && i == 0 && cat.is_some() {
-                        let got = self.expr(arg, scope, c)?;
-                        if !got.is_owned_text() {
-                            self.check_expected_type(arg, &want, None, got)?;
-                        }
-                    } else if n == "string_with_capacity" && cat.is_some() {
-                        self.text_position(arg, scope, c)?;
+                    if cat.is_some() && self.own_rule_arg(&n, arg, &want, i, scope, c)? {
                     } else if i == 1
                         && matches!(n.as_str(), "string_contains_text" | "string_replace")
                         && cat.is_some()
