@@ -872,7 +872,7 @@ def check(work):
     assert "fn export_spawn_detached(env: napi::Env" in text
     assert all("pub fn " + method + "(" in text for method in ("try_read", "try_write", "close_stdin", "resize"))
     assert "Box::new(run)" in text  # Share task code across worker entries.
-    assert "fn export_write_now(#[napi(ts_arg_type = \"string\")] a0: InputText, a1: Uint8Array) -> napi::Result<f64>" in text
+    assert "fn export_write_now(#[napi(ts_arg_type = \"string\")] a0: InputText, #[napi(ts_arg_type = \"Uint8Array\")] a1: napi::bindgen_prelude::Unknown<'_>) -> napi::Result<f64>" in text
     assert "fn export_write_bytes(env: napi::Env" in text
     capture = text.split("fn pruv_proc_run<", 1)[1].split("\n}", 1)[0]
     assert "pruv_proc_output::enter()" not in text and "submit_output" not in text

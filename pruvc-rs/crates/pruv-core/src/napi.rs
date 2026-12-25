@@ -44,7 +44,7 @@ compile_error!("Pruv Node-API requires panic = 'unwind' for checked entry contra
 #[allow(non_snake_case, non_camel_case_types, unused_imports)]
 mod pruv_node {
     use napi_derive::napi;
-    use napi::bindgen_prelude::{Buffer, Uint8Array};
+    use napi::bindgen_prelude::Buffer;
 
     #[allow(dead_code)]
     fn integer(n: f64, lo: f64, hi: f64) -> napi::Result<f64> {
@@ -315,56 +315,6 @@ const NUMBERS: &str = r#"
     }
 "#;
 
-// After conversion, check every rooted view before creating slices for the synchronous callback.
-const TYPED_VIEW: &str = r#"
-    // Share the Node validation sequence across arguments of the same element type.
-    #[inline(never)]
-    fn typed_view<T>(
-        arg: napi::bindgen_prelude::Unknown<'_>,
-        expected: napi::sys::napi_typedarray_type,
-        reason: &'static str,
-    ) -> napi::Result<(*mut T, usize)> {
-        use napi::{JsValue, sys};
-        let a = arg.value();
-        let mut kind = 0;
-        let mut len = 0;
-        let mut data = std::ptr::null_mut();
-        let mut buffer = std::ptr::null_mut();
-        let mut offset = 0;
-        let mut base = std::ptr::null_mut();
-        let mut capacity = 0;
-        let mut ordinary = false;
-        let valid = unsafe {
-            sys::napi_get_typedarray_info(a.env, a.value, &mut kind, &mut len, &mut data,
-                &mut buffer, &mut offset) == sys::Status::napi_ok
-                && kind == expected
-                && sys::napi_is_arraybuffer(a.env, buffer, &mut ordinary) == sys::Status::napi_ok
-                && ordinary
-                && attached(a.env, buffer)
-                && sys::napi_get_arraybuffer_info(a.env, buffer, &mut base, &mut capacity) == sys::Status::napi_ok
-        };
-        let invalid = || napi::Error::new(napi::Status::InvalidArg, reason);
-        let width = std::mem::size_of::<T>();
-        let bytes = len.checked_mul(width).ok_or_else(invalid)?;
-        if !valid || bytes > isize::MAX as usize || offset % width != 0
-            || offset > capacity || bytes > capacity - offset
-        {
-            return Err(invalid());
-        }
-        if len == 0 {
-            return Ok((std::ptr::NonNull::<T>::dangling().as_ptr(), 0));
-        }
-        // napi_get_typedarray_info already includes the view's byte offset.
-        let addr = data as usize;
-        if data.is_null() || base.is_null() || addr % std::mem::align_of::<T>() != 0
-            || (base as usize).checked_add(offset) != Some(addr) || addr.checked_add(bytes).is_none()
-        {
-            return Err(invalid());
-        }
-        Ok((data.cast(), len))
-    }
-"#;
-
 const VIEW_OVERLAP: &str = r#"
     fn overlaps<T, U>((a, n): (*mut T, usize), (b, m): (*mut U, usize)) -> bool {
         let a = a as usize;
@@ -519,7 +469,7 @@ fn ts_return_type(js: &str, nested: bool) -> String {
         "bool" => "boolean".into(),
         "f64" => "number".into(),
         "String" | "PruvExternalString" => "string".into(),
-        "PruvNodeBytes" => "Buffer".into(),
+        "PruvNodeBytes" | "PruvNodeView" => "Buffer".into(),
         _ if js.starts_with("PruvOut_") => js.to_case(Case::Pascal),
         // Buffer and exported classes retain their Rust names.
         _ => js.into(),
@@ -537,6 +487,8 @@ struct Emitter<'a> {
     llvm: bool,
     owned_output: bool,
     external_string: bool,
+    /// Mapping the result of a sync entry: borrowed bytes copy straight into a Buffer.
+    view_output: bool,
     proc_output: bool,
     loop_output: bool,
     live_readers: HashSet<String>,
@@ -602,14 +554,26 @@ impl Emitter<'_> {
             }
             "str" if input => return make("String", value.into()),
             "&str" if !input => return make("String", format!("{value}.to_owned()")),
-            "Vec<u8>" if input => return make("Uint8Array", format!("{value}.to_vec()")),
+            "Vec<u8>" | "[u8]" if input => {
+                if self.emitted.insert("#typed_view".into()) {
+                    self.records.push_str(text::TYPED_VIEW);
+                }
+                self.emitted.insert("#byte_input".into());
+                return make("pruv_input::Uint8Array", format!("{value}.0"));
+            }
             "Vec<u8>" => {
                 self.emitted.insert("#node_bytes".into());
                 return make("PruvNodeBytes", format!("PruvNodeBytes({value})"));
             }
-            "[u8]" if input => return make("Uint8Array", value.into()),
             "&[u8]" if !input => {
                 self.emitted.insert("#node_bytes".into());
+                if self.view_output {
+                    // The result may borrow a local or a leased state, so copy before either ends.
+                    return make(
+                        "PruvNodeView",
+                        format!("PruvNodeView::copy(&env, {value})?"),
+                    );
+                }
                 return make("PruvNodeBytes", format!("PruvNodeBytes({value}.to_vec())"));
             }
             _ => {}
@@ -701,7 +665,13 @@ impl Emitter<'_> {
             } else {
                 (&native, &name)
             };
-            writeln!(self.records, "    #[napi(object)]\n    pub struct {name} {{\n{fields}    }}\n    fn convert_{name}(v: {from}) -> napi::Result<{to}> {{\n        Ok({to} {{\n{init}        }})\n    }}").unwrap();
+            // A byte input has no conversion back to JS.
+            let object = if input && self.has_bytes(ty, &mut HashSet::new()) {
+                "object, object_to_js = false"
+            } else {
+                "object"
+            };
+            writeln!(self.records, "    #[napi({object})]\n    pub struct {name} {{\n{fields}    }}\n    fn convert_{name}(v: {from}) -> napi::Result<{to}> {{\n        Ok({to} {{\n{init}        }})\n    }}").unwrap();
         }
         make(&name, format!("convert_{name}({value})?"))
     }
@@ -848,7 +818,7 @@ impl Emitter<'_> {
             return Ok(false);
         };
         if self.emitted.insert("#typed_view".into()) {
-            self.records.push_str(TYPED_VIEW);
+            self.records.push_str(text::TYPED_VIEW);
         }
         if self.emitted.insert("#numbers".into()) {
             self.records.push_str(NUMBERS);
@@ -935,7 +905,7 @@ impl Emitter<'_> {
         let mut views = Vec::new();
         let mut pointers = String::new();
         if borrow && self.emitted.insert("#typed_view".into()) {
-            self.records.push_str(TYPED_VIEW);
+            self.records.push_str(text::TYPED_VIEW);
         }
         let mut cooperative = false;
         let mut lease = None;
@@ -1118,9 +1088,7 @@ impl Emitter<'_> {
             }
             let m = self.map(ty.trim_start_matches('&'), &n, Site::Input)?;
             params.push(format!("{n}: {}", m.js));
-            if worker && ty == "&[u8]" {
-                writeln!(bindings, "        let {n} = {n}.to_vec();").unwrap();
-            } else if m.expr != n {
+            if m.expr != n {
                 writeln!(bindings, "        let {n} = {};", m.expr).unwrap();
             }
             args.push(if ty.starts_with('&') {
@@ -1310,6 +1278,9 @@ impl Emitter<'_> {
                 m.js,
                 m.expr
             ));
+        }
+        if lease != Some(Access::Write) && m.js.contains("PruvNodeView") {
+            params.insert(0, "env: napi::Env".into());
         }
         if lease == Some(Access::Write) || m.is_external_string() || text::node_bytes(&m.js) {
             write!(ts, ", ts_return_type = {:?}", ts_return_type(&m.js, false)).unwrap();
@@ -1717,6 +1688,7 @@ fn emit_glue(
         llvm,
         owned_output: options.owned_output,
         external_string: options.external_string,
+        view_output: false,
         proc_output: false,
         loop_output: false,
         live_readers: live::readers(program),
@@ -1916,6 +1888,9 @@ fn emit_glue(
     }
     if emitter.emitted.contains("#node_bytes") {
         emitter.records.push_str(text::NODE_BYTES);
+    }
+    if emitter.emitted.contains("#byte_input") {
+        emitter.records.push_str(text::BYTE_INPUT);
     }
     if emitter.emitted.contains("#external_string") {
         let alarm = emitter.emitted.contains("#output_alarm");

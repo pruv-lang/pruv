@@ -92,21 +92,129 @@ fn posix(rule: &str) -> Option<Zone> {
     Some(Zone::Owned(Arc::new(zone)))
 }
 
-/// The system zone. Identifying it takes tens of microseconds, so repeated calls share one
-/// answer for up to a second. A zone changed while the program runs is then picked up.
+/// The system zone. Identifying it takes tens to hundreds of microseconds, so calls share one
+/// answer for a second. After that a zone from the bundled database is kept while the operating
+/// system's setting reads the same; a zone read from a file is read again, as its content can
+/// change. A zone changed while the program runs is then picked up.
 fn system() -> Option<Zone> {
-    static LAST: Mutex<Option<(Instant, Option<Zone>)>> = Mutex::new(None);
+    static LAST: Mutex<Option<Known<setting::Setting>>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((at, zone)) = &*last {
-        if at.elapsed() < Duration::from_secs(1) {
-            return zone.clone();
+    remembered(&mut last, Instant::now(), setting::read, identify)
+}
+
+fn identify() -> Option<Zone> {
+    tzdb::local_tz()
+        .map(Zone::Named)
+        .or_else(|| zone_file("/etc/localtime"))
+}
+
+/// The last identified zone, when it was last checked and the setting it was read from.
+struct Known<S> {
+    checked: Instant,
+    setting: Option<S>,
+    zone: Option<Zone>,
+}
+
+fn remembered<S: PartialEq>(
+    last: &mut Option<Known<S>>,
+    now: Instant,
+    read: impl FnOnce() -> Option<S>,
+    identify: impl FnOnce() -> Option<Zone>,
+) -> Option<Zone> {
+    if let Some(known) = last {
+        if now.saturating_duration_since(known.checked) < Duration::from_secs(1) {
+            return known.zone.clone();
         }
     }
-    let zone = tzdb::local_tz()
-        .map(Zone::Named)
-        .or_else(|| zone_file("/etc/localtime"));
-    *last = Some((Instant::now(), zone.clone()));
-    zone
+    // Read before identifying: a change made in between is seen at the next check.
+    let setting = read();
+    match last {
+        Some(known)
+            if matches!(known.zone, Some(Zone::Named(_)))
+                && setting.is_some()
+                && known.setting == setting =>
+        {
+            known.checked = now;
+            known.zone.clone()
+        }
+        _ => {
+            let zone = identify();
+            *last = Some(Known {
+                checked: now,
+                setting,
+                zone: zone.clone(),
+            });
+            zone
+        }
+    }
+}
+
+/// What the operating system stores about the system zone, read without identifying it.
+/// `None` when it cannot be read; the zone is then identified again.
+#[cfg(target_os = "macos")]
+mod setting {
+    use std::os::unix::fs::MetadataExt;
+
+    /// The `/etc/localtime` link: a zone change replaces it, which gives a new identity.
+    pub type Setting = (u64, u64, i64, i64);
+
+    pub fn read() -> Option<Setting> {
+        of("/etc/localtime")
+    }
+
+    pub fn of(path: &str) -> Option<Setting> {
+        let m = std::fs::symlink_metadata(path).ok()?;
+        Some((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
+    }
+}
+
+#[cfg(windows)]
+mod setting {
+    /// `DYNAMIC_TIME_ZONE_INFORMATION`: everything Windows stores about the zone. The region, which
+    /// can pick another IANA name with the same current rules for one key, is not read: that
+    /// takes about 25 us, and it is seen at the next zone change or restart.
+    #[repr(C)]
+    #[derive(PartialEq)]
+    pub struct Setting {
+        bias: i32,
+        standard_name: [u16; 32],
+        standard_date: [u16; 8],
+        standard_bias: i32,
+        daylight_name: [u16; 32],
+        daylight_date: [u16; 8],
+        daylight_bias: i32,
+        key_name: [u16; 128],
+        daylight_disabled: u8,
+    }
+
+    const _: () = assert!(std::mem::size_of::<Setting>() == 432);
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDynamicTimeZoneInformation(out: *mut Setting) -> u32;
+    }
+
+    pub fn read() -> Option<Setting> {
+        const INVALID: u32 = u32::MAX;
+        // SAFETY: the structure is plain integers, so zero is a value of it, and the call
+        // writes at most its size.
+        let mut info: Setting = unsafe { std::mem::zeroed() };
+        if unsafe { GetDynamicTimeZoneInformation(&mut info) } == INVALID {
+            return None;
+        }
+        Some(info)
+    }
+}
+
+/// Elsewhere the zone is identified again each time. On Linux that reads one link, which costs
+/// no more than looking for a change.
+#[cfg(not(any(windows, target_os = "macos")))]
+mod setting {
+    pub type Setting = ();
+
+    pub fn read() -> Option<Setting> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -174,5 +282,114 @@ mod tests {
         let zone = LocalZone(zone_file(path.to_str().unwrap()));
         std::fs::remove_file(&path).unwrap();
         assert_eq!(offset_minutes(&zone, WINTER), -540);
+    }
+
+    fn offset(zone: Option<Zone>) -> i64 {
+        offset_minutes(&LocalZone(zone), WINTER)
+    }
+
+    #[test]
+    fn a_zone_is_identified_again_only_when_the_setting_changes() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut last = None;
+        let mut identified = 0;
+        let mut ask = |ms, setting: Option<u8>, name| {
+            let zone = remembered(
+                &mut last,
+                at(ms),
+                || setting,
+                || {
+                    identified += 1;
+                    named(name).or_else(|| posix(name))
+                },
+            );
+            (offset(zone), identified)
+        };
+        assert_eq!(ask(0, Some(1), "Asia/Seoul"), (-540, 1));
+        // Within the second the setting is not even read.
+        assert_eq!(ask(999, Some(2), "America/Bogota"), (-540, 1));
+        assert_eq!(ask(1000, Some(1), "America/Bogota"), (-540, 1));
+        // The reading above started a new second.
+        assert_eq!(ask(1999, Some(2), "America/Bogota"), (-540, 1));
+        assert_eq!(ask(2000, Some(2), "America/Bogota"), (300, 2));
+        // A setting that cannot be read is never taken as unchanged.
+        assert_eq!(ask(3000, None, "Asia/Seoul"), (-540, 3));
+        assert_eq!(ask(4000, None, "America/Bogota"), (300, 4));
+        // A zone that came from a file or a rule is read again although the setting is the same.
+        assert_eq!(ask(5000, Some(3), "KST-9"), (-540, 5));
+        assert_eq!(ask(6000, Some(3), "EST5"), (300, 6));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_setting_reading_sees_a_new_link() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("pruv-setting-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = dir.join("localtime");
+        let next = dir.join("next");
+        let read = || setting::of(link.to_str().unwrap());
+        assert!(read().is_none());
+        symlink("a", &link).unwrap();
+        let first = read();
+        assert!(first.is_some() && first == read());
+        // Replaced the way `systemsetup` and `ln -sf` do it, also with the same target.
+        for target in ["b", "b"] {
+            let before = read();
+            symlink(target, &next).unwrap();
+            std::fs::rename(&next, &link).unwrap();
+            assert!(read() != before);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Changes the zone of the machine, so it runs only where that is asked for (CI runners).
+    #[test]
+    #[ignore = "changes the system time zone"]
+    fn a_running_program_follows_the_system_zone() {
+        if std::env::var_os("PRUV_CHANGE_SYSTEM_ZONE").is_none() {
+            return;
+        }
+        fn command(line: &[&str]) {
+            let status = std::process::Command::new(line[0])
+                .args(&line[1..])
+                .status()
+                .unwrap();
+            assert!(status.success(), "{line:?}: {status}");
+        }
+        fn set(iana: &str, windows: &str) {
+            if cfg!(windows) {
+                command(&["tzutil", "/s", windows]);
+            } else if cfg!(target_os = "macos") {
+                command(&["sudo", "-n", "systemsetup", "-settimezone", iana]);
+            } else {
+                command(&["sudo", "-n", "timedatectl", "set-timezone", iana]);
+            }
+        }
+        let now = || offset(system());
+        // Twice, so that the second change finds a remembered setting.
+        for (iana, windows, minutes) in [
+            ("Asia/Tokyo", "Tokyo Standard Time", -540),
+            ("America/Bogota", "SA Pacific Standard Time", 300),
+        ] {
+            set(iana, windows);
+            std::thread::sleep(Duration::from_millis(1100));
+            assert_eq!(now(), minutes, "{iana}");
+            // An unchanged setting keeps the answer.
+            std::thread::sleep(Duration::from_millis(1100));
+            assert_eq!(now(), minutes, "{iana}");
+        }
+        // macOS lists no `Etc/UTC`.
+        set(
+            if cfg!(target_os = "macos") {
+                "GMT"
+            } else {
+                "Etc/UTC"
+            },
+            "UTC",
+        );
+        std::thread::sleep(Duration::from_millis(1100));
+        assert_eq!(now(), 0);
     }
 }

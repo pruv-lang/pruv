@@ -96,7 +96,7 @@ and verification rules still apply. Use the Rust backend without `--trust-caller
 | `&str`, `String` | String via Node-API UTF-8 conversion |
 | `&HashMap<String, String>` input | JS object with string values, converted by napi-rs |
 | `&mut [u8]` input | Non-overlapping Uint8Array or Buffer over an ordinary ArrayBuffer, mutated in place |
-| `&[u8]`, `Vec<u8>` | Uint8Array or Buffer input, Buffer output. Owned inputs copy. |
+| `&[u8]`, `Vec<u8>` | Uint8Array or Buffer over an ordinary ArrayBuffer as input, Buffer output. Owned inputs copy. |
 | `i32`, `u32`, other integer widths including `i64`, `u64`, `usize` | Number. Must be an integer in both the Rust range and ±(2^53 − 1) on input and output, else `InvalidArg`. |
 | `f64`, `bool` | Number, boolean |
 | `Option<T>` | null or undefined on input for None, null on return, optional fields may be omitted |

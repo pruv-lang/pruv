@@ -143,7 +143,7 @@ compile_error!("Pruv Node-API requires panic = 'unwind' for checked entry contra
 #[allow(non_snake_case, non_camel_case_types, unused_imports)]
 mod pruv_node {
     use napi_derive::napi;
-    use napi::bindgen_prelude::{Buffer, Uint8Array};
+    use napi::bindgen_prelude::Buffer;
 
     #[allow(dead_code)]
     fn integer(n: f64, lo: f64, hi: f64) -> napi::Result<f64> {
@@ -172,9 +172,59 @@ mod pruv_node {
         };
         napi::Error::new(status, msg.to_owned())
     }
+
+    // Share the Node validation sequence across arguments of the same element type.
+    #[inline(never)]
+    fn typed_view<T>(
+        arg: napi::bindgen_prelude::Unknown<'_>,
+        expected: napi::sys::napi_typedarray_type,
+        reason: &'static str,
+    ) -> napi::Result<(*mut T, usize)> {
+        use napi::{JsValue, sys};
+        let a = arg.value();
+        let mut kind = 0;
+        let mut len = 0;
+        let mut data = std::ptr::null_mut();
+        let mut buffer = std::ptr::null_mut();
+        let mut offset = 0;
+        let mut base = std::ptr::null_mut();
+        let mut capacity = 0;
+        let mut ordinary = false;
+        let valid = unsafe {
+            sys::napi_get_typedarray_info(a.env, a.value, &mut kind, &mut len, &mut data,
+                &mut buffer, &mut offset) == sys::Status::napi_ok
+                && kind == expected
+                && sys::napi_is_arraybuffer(a.env, buffer, &mut ordinary) == sys::Status::napi_ok
+                && ordinary
+                // A detached byte view stays an empty one, as before.
+                && (expected == sys::TypedarrayType::uint8_array || attached(a.env, buffer))
+                && sys::napi_get_arraybuffer_info(a.env, buffer, &mut base, &mut capacity) == sys::Status::napi_ok
+        };
+        let invalid = || napi::Error::new(napi::Status::InvalidArg, reason);
+        let width = std::mem::size_of::<T>();
+        let bytes = len.checked_mul(width).ok_or_else(invalid)?;
+        if !valid || bytes > isize::MAX as usize || offset % width != 0
+            || offset > capacity || bytes > capacity - offset
+        {
+            return Err(invalid());
+        }
+        if len == 0 {
+            return Ok((std::ptr::NonNull::<T>::dangling().as_ptr(), 0));
+        }
+        // napi_get_typedarray_info already includes the view's byte offset.
+        let addr = data as usize;
+        if data.is_null() || base.is_null() || addr % std::mem::align_of::<T>() != 0
+            || (base as usize).checked_add(offset) != Some(addr) || addr.checked_add(bytes).is_none()
+        {
+            return Err(invalid());
+        }
+        Ok((data.cast(), len))
+    }
+    fn attached(_: napi::sys::napi_env, _: napi::sys::napi_value) -> bool { true }
     #[napi(js_name = "zipSize")]
-    pub fn export_zip_size(a0: Uint8Array) -> napi::Result<Option<f64>> {
-        let answer = checked(|| super::pruv_impl::zip_size(&a0))?;
+    pub fn export_zip_size(#[napi(ts_arg_type = "Uint8Array")] a0: napi::bindgen_prelude::Unknown<'_>) -> napi::Result<Option<f64>> {
+        let a0 = typed_view::<u8>(a0, napi::sys::TypedarrayType::uint8_array, "expected a non-shared Uint8Array")?;
+        let answer = checked(|| super::pruv_impl::zip_size(unsafe { std::slice::from_raw_parts(a0.0, a0.1) }))?;
         Ok(answer.map(|v| -> napi::Result<_> { Ok(integer(v as f64, -9007199254740991.0, 9007199254740991.0)?) }).transpose()?)
     }
 }

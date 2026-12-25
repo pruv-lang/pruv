@@ -1793,8 +1793,10 @@ trusted rust fn offset_minutes(zone: LocalZone, epoch_ms: i64) -> i64
   (`/usr/share/zoneinfo/Europe/Paris`, `/etc/localtime`) or a POSIX rule (`KST-9`, `EST5EDT,M3.2.0,M11.1.0`),
   each with an optional leading `:`. A path below a `zoneinfo` directory is read as the IANA name it ends in.
   A POSIX rule that names daylight saving time without dates uses the US dates. With `TZ` unset the system zone
-  is used. It is looked up again at most once a second, so a zone changed while the program runs is
-  picked up. Zone lookup can read system files (§6h) and allocate, hence `fs, alloc`.
+  is used. At most once a second its setting is checked and the zone is identified again if that changed
+  (on Linux it is identified each time), so a zone changed while the program runs is picked up. On Windows a
+  change of the region alone, which can select another IANA name for the same zone, is seen at the next zone
+  change or restart. Zone lookup can read system files (§6h) and allocate, hence `fs, alloc`.
   Each instant uses its own transition rules. An unknown zone, a failed lookup or an
   offset beyond 24 hours falls back to UTC. Results depend on the timezone database version, which can differ
   from Node's. Some Node versions also ignore the daylight saving rules of a path or a POSIX rule in `TZ`;
@@ -10027,8 +10029,8 @@ element types and asynchronous or worker entries are `codegen/napi_glue` errors.
 An owned column is a snapshot and may overlap the byte input. Ordinary arrays
 are decoded to native storage. A typed input requiring ownership (including
 `take` and asynchronous calls) is copied once before use. A synchronous
-read-only `[u16]` also accepts a JS string (R-7-9k). Bytes retain the
-separate byte mappings below. Typed numeric inputs require Node-API 7 or newer.
+read-only `[u16]` also accepts a JS string (R-7-9k). Bytes follow the byte
+argument rules below. Typed numeric inputs require Node-API 7 or newer.
 
 The default outputs are strings and ordinary arrays. `--napi-owned-output`
 exposes owned f64 vectors (including record fields) as Float64Array and
@@ -10078,8 +10080,8 @@ roots and the [Node test](tests/napi/multi/check.cjs).
 Pure entries and entries with only `alloc` stay
 synchronous. By default any other declared effect selects a napi-rs Task on the libuv pool, returning a Promise
 of the same converted value. Arguments are converted on the JS thread before submission. Conversion
-errors there can throw synchronously. Byte inputs are copied and asynchronous `inout [u8]` is rejected
-(`codegen/napi_glue`). Checked call failures and outer Result errors reject the Promise.
+errors there can throw synchronously. Byte inputs are copied (see byte arguments below) and
+asynchronous `inout [u8]` is rejected (`codegen/napi_glue`). Checked call failures and outer Result errors reject the Promise.
 An Option result resolves to the converted payload or JS null. Command failures in the
 [fixture](tests/napi/entries.pruv) return None, so they resolve to null.
 
@@ -10413,6 +10415,28 @@ A synchronous Node-API entry with `inout b: [u8]` borrows the calling Buffer or 
 for the checked call. Borrowed byte arguments must have ordinary ArrayBuffer backing and no nonempty
 byte range may overlap a mutable one. Disjoint subarrays of the same buffer are supported. The caller
 must not access the borrowed storage concurrently or reenter JS during the call.
+
+A byte argument (`[u8]`) is a non-shared Uint8Array, a Buffer included (a `--napi-async` entry takes
+`PruvBytes` for a read-only `[u8]` parameter instead). A SharedArrayBuffer view,
+another typed array or any other value throws `InvalidArg`; `new Uint8Array(view)` makes an ordinary
+copy of shared bytes. A detached view is an empty one.
+
+- A synchronous entry borrows a read-only `[u8]` parameter in place. The pointer is taken after every
+  argument has converted, so a later getter that transfers the buffer leaves an empty view.
+- Every owned byte input is copied once while its argument converts: `take [u8]`, a worker entry's
+  `[u8]`, and bytes inside a record, `Option` or `Vec`. The cost is one allocation and `len` bytes per
+  argument on the JS thread, and the copy lives until the call finishes. A later getter cannot change
+  what was copied.
+- The copy of a worker entry's bytes is required. The proofs assume that the bytes do not change while
+  the entry reads them, and JavaScript can write to, transfer or resize the buffer while the call runs
+  on another thread. Node-API cannot take the storage away from JavaScript (detaching an ArrayBuffer
+  frees it), and a transferred buffer is still written by a native writer already in flight. Sound
+  hand-written Rust with napi-rs copies here too. `--napi-async` entries avoid a per-call copy with
+  `PruvBytes`, which JavaScript cannot write.
+- A borrowed `[u8]` result of a synchronous entry is copied once into a new Buffer.
+
+While the call borrows or copies an argument, no other thread may write it: for example an `fs.read`
+or `crypto.randomFill` into the same buffer must have finished.
 
 For a verified entry with just one borrowed `Vec<String>` parameter and no Pruv
 callers, the emitter can borrow a Node-API Array instead. It requires lazy element

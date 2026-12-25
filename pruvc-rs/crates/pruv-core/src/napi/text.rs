@@ -156,8 +156,81 @@ const INPUT_TEXT: &str = r#"
 
 /// A mapped type carrying PruvNodeBytes spells its TypeScript name (`Buffer`) out.
 pub(super) fn node_bytes(js: &str) -> bool {
-    js.contains("PruvNodeBytes")
+    js.contains("PruvNodeBytes") || js.contains("PruvNodeView")
 }
+
+// After conversion, check every rooted view before creating slices for the synchronous callback.
+pub(super) const TYPED_VIEW: &str = r#"
+    // Share the Node validation sequence across arguments of the same element type.
+    #[inline(never)]
+    fn typed_view<T>(
+        arg: napi::bindgen_prelude::Unknown<'_>,
+        expected: napi::sys::napi_typedarray_type,
+        reason: &'static str,
+    ) -> napi::Result<(*mut T, usize)> {
+        use napi::{JsValue, sys};
+        let a = arg.value();
+        let mut kind = 0;
+        let mut len = 0;
+        let mut data = std::ptr::null_mut();
+        let mut buffer = std::ptr::null_mut();
+        let mut offset = 0;
+        let mut base = std::ptr::null_mut();
+        let mut capacity = 0;
+        let mut ordinary = false;
+        let valid = unsafe {
+            sys::napi_get_typedarray_info(a.env, a.value, &mut kind, &mut len, &mut data,
+                &mut buffer, &mut offset) == sys::Status::napi_ok
+                && kind == expected
+                && sys::napi_is_arraybuffer(a.env, buffer, &mut ordinary) == sys::Status::napi_ok
+                && ordinary
+                // A detached byte view stays an empty one, as before.
+                && (expected == sys::TypedarrayType::uint8_array || attached(a.env, buffer))
+                && sys::napi_get_arraybuffer_info(a.env, buffer, &mut base, &mut capacity) == sys::Status::napi_ok
+        };
+        let invalid = || napi::Error::new(napi::Status::InvalidArg, reason);
+        let width = std::mem::size_of::<T>();
+        let bytes = len.checked_mul(width).ok_or_else(invalid)?;
+        if !valid || bytes > isize::MAX as usize || offset % width != 0
+            || offset > capacity || bytes > capacity - offset
+        {
+            return Err(invalid());
+        }
+        if len == 0 {
+            return Ok((std::ptr::NonNull::<T>::dangling().as_ptr(), 0));
+        }
+        // napi_get_typedarray_info already includes the view's byte offset.
+        let addr = data as usize;
+        if data.is_null() || base.is_null() || addr % std::mem::align_of::<T>() != 0
+            || (base as usize).checked_add(offset) != Some(addr) || addr.checked_add(bytes).is_none()
+        {
+            return Err(invalid());
+        }
+        Ok((data.cast(), len))
+    }
+"#;
+
+// Owned bytes are copied while their argument converts, so no pointer into a JS
+// buffer is held while a later getter can detach it. The module path keeps the
+// TypeScript name `Uint8Array`.
+pub(super) const BYTE_INPUT: &str = r#"
+    pub mod pruv_input {
+        pub struct Uint8Array(pub Vec<u8>);
+
+        impl napi::bindgen_prelude::TypeName for Uint8Array {
+            fn type_name() -> &'static str { "Uint8Array" }
+            fn value_type() -> napi::ValueType { napi::ValueType::Object }
+        }
+
+        impl napi::bindgen_prelude::FromNapiValue for Uint8Array {
+            unsafe fn from_napi_value(env: napi::sys::napi_env, value: napi::sys::napi_value) -> napi::Result<Self> {
+                let arg = unsafe { <napi::bindgen_prelude::Unknown as napi::bindgen_prelude::FromNapiValue>::from_napi_value(env, value)? };
+                let (data, len) = super::typed_view::<u8>(arg, napi::sys::TypedarrayType::uint8_array, "expected a non-shared Uint8Array")?;
+                Ok(Self(unsafe { std::slice::from_raw_parts(data, len) }.to_vec()))
+            }
+        }
+    }
+"#;
 
 // Owned bytes cross as a Node-owned copy. An external Buffer frees its Rust
 // storage only after GC and a later event-loop turn, so a synchronous loop
@@ -172,12 +245,37 @@ pub(super) const NODE_BYTES: &str = r#"
 
     impl napi::bindgen_prelude::ToNapiValue for PruvNodeBytes {
         unsafe fn to_napi_value(env: napi::sys::napi_env, value: Self) -> napi::Result<napi::sys::napi_value> {
-            let mut out = std::ptr::null_mut();
-            let mut data = std::ptr::null_mut();
-            napi::check_status!(unsafe {
-                napi::sys::napi_create_buffer_copy(env, value.0.len(), value.0.as_ptr().cast(), &mut data, &mut out)
-            })?;
-            Ok(out)
+            buffer_copy(env, &value.0)
+        }
+    }
+
+    fn buffer_copy(env: napi::sys::napi_env, bytes: &[u8]) -> napi::Result<napi::sys::napi_value> {
+        let mut out = std::ptr::null_mut();
+        let mut data = std::ptr::null_mut();
+        napi::check_status!(unsafe {
+            napi::sys::napi_create_buffer_copy(env, bytes.len(), bytes.as_ptr().cast(), &mut data, &mut out)
+        })?;
+        Ok(out)
+    }
+
+    /// A Buffer already made from borrowed bytes on the JS thread.
+    pub struct PruvNodeView(napi::sys::napi_value);
+
+    impl PruvNodeView {
+        #[allow(dead_code)]
+        fn copy(env: &napi::Env, bytes: &[u8]) -> napi::Result<Self> {
+            buffer_copy(env.raw(), bytes).map(Self)
+        }
+    }
+
+    impl napi::bindgen_prelude::TypeName for PruvNodeView {
+        fn type_name() -> &'static str { "Buffer" }
+        fn value_type() -> napi::ValueType { napi::ValueType::Object }
+    }
+
+    impl napi::bindgen_prelude::ToNapiValue for PruvNodeView {
+        unsafe fn to_napi_value(_: napi::sys::napi_env, value: Self) -> napi::Result<napi::sys::napi_value> {
+            Ok(value.0)
         }
     }
 

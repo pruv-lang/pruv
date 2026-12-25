@@ -2,16 +2,16 @@
 //! writes; a number[] has no storage to write back.
 use std::fmt::Write;
 
-// `&mut [T]` from a sync `inout [T]` numeric parameter (not bytes, which keep the Uint8Array path).
+// `&mut [T]` from a sync `inout [T]` numeric parameter (bytes are bound by the wrapper).
 fn mut_column(ty: &str) -> Option<(&str, &'static str, &'static str)> {
     let rest = ty.strip_prefix("&mut ")?;
     rest.starts_with('[').then(|| super::column(rest)).flatten()
 }
 
-/// Whether a sync parameter of type `ty` reads its argument through a typed view
-/// (entries with only read-only bytes keep the existing Uint8Array binding).
+/// Whether a sync parameter of type `ty` borrows its argument through a typed view.
+/// The pointer is taken after every argument has converted, so no getter can move it.
 pub(super) fn borrows_view(ty: &str) -> bool {
-    ty == "&mut [u8]"
+    matches!(ty, "&[u8]" | "&mut [u8]")
         || ty.starts_with("&[") && super::column(ty).is_some()
         || mut_column(ty).is_some()
 }

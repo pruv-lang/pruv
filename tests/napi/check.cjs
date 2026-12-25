@@ -120,6 +120,40 @@ assert.throws(() => m.transfer(dst, bytes.subarray(3), Buffer.alloc(0)), invalid
 assert.throws(() => m.borrow(new Uint16Array(1)), invalid);
 assert.throws(() => m.borrow(new Uint8Array(new SharedArrayBuffer(4))), invalid);
 
+// Read-only and owned bytes reject shared memory and other array kinds as inout does.
+const shared = new Uint8Array(new SharedArrayBuffer(4));
+for (const bad of [shared, new Uint8ClampedArray(4), [1, 2]]) {
+  assert.throws(() => m.digest(bad), invalid);
+  assert.throws(() => m.firstByte(bad, { x: 0 }), invalid);
+  assert.throws(() => m.keptByte(bad, { x: 0 }), invalid);
+  assert.throws(() => m.boxedByte({ data: bad }), invalid);
+}
+// A later argument's getter moves the bytes away before the entry runs. A borrowing
+// entry then sees the detached, empty view; an owned argument keeps what it converted.
+const moving = () => {
+  const buffer = new ArrayBuffer(1 << 20);
+  const bytes = new Uint8Array(buffer).fill(1);
+  return [bytes, { get x() {
+    new Uint8Array(structuredClone(buffer, { transfer: [buffer] })).fill(9);
+    return 0;
+  } }];
+};
+assert.equal(m.firstByte(...moving()), -1);
+assert.equal(m.keptByte(...moving())[0], 1);
+assert.deepEqual(m.keptByte(new Uint8Array([9, 5, 6]).subarray(1), { x: 0 }), Buffer.from([5, 6]));
+assert.equal(m.boxedByte({ data: Buffer.from([7]) }), 7);
+const gone = new Uint8Array(4);
+structuredClone(gone.buffer, { transfer: [gone.buffer] });
+assert.equal(m.firstByte(gone, { x: 0 }), -1);
+assert.equal(m.keptByte(gone, { x: 0 }).length, 0);
+const viewed = Buffer.from([9, 2, 3]);
+const same = m.sameBytes(viewed.subarray(1));
+assert.deepEqual(same, Buffer.from([2, 3]));
+viewed.fill(0);
+assert.deepEqual(same, Buffer.from([2, 3]));
+assert.deepEqual(m.textBytes('한a'), Buffer.from('한a'));
+assert.deepEqual(m.textBytes('x'.repeat(5000)), Buffer.from('x'.repeat(5000)));
+
 assert.equal(m.lookup({}), 0);
 assert.equal(m.lookup({ 한글: '🌳', '': '', 'a b': 'x' }), 3);
 assert.throws(() => m.lookup({ bad: 3 }), /String/);
@@ -616,6 +650,8 @@ async function commands() {
     assert(digest instanceof Promise);
     data.fill(0);
     assert.deepEqual(await digest, m.digest(Buffer.from('hello')));
+    assert.equal(await m.queuedByte(...moving()), 1);
+    assert.throws(() => m.queuedByte(shared, { x: 0 }), invalid);
 
     const jobs = Array.from({ length: 6 }, (_, i) => {
       const p = run(`const mark = s => require("node:fs").appendFileSync(${JSON.stringify(log)}, s);
