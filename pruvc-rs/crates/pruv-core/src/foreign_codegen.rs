@@ -126,7 +126,9 @@ fn idx_err() -> String {
 }
 
 mod live;
+mod windows_pipe;
 pub(crate) use live::capture_runtime;
+use windows_pipe::WINDOWS_PIPE;
 
 pub struct ForeignGen {
     /// requires | all | off
@@ -2109,133 +2111,6 @@ fn with_lifetime(text: &str, name: &str, ty: &str) -> String {
     out
 }
 
-const WINDOWS_PIPE: &str = r#"
-        const IO_INCOMPLETE: i32 = 996;
-        const IO_PENDING: i32 = 997;
-
-        #[repr(C)]
-        #[derive(Default)]
-        struct Overlapped {
-            internal: usize,
-            high: usize,
-            offset: [u32; 2],
-            event: RawHandle,
-        }
-
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn CreateEventW(attr: RawHandle, manual: i32, initial: i32, name: *const u16) -> RawHandle;
-            fn ReadFile(h: RawHandle, buf: *mut u8, n: u32, done: *mut u32, op: *mut Overlapped) -> i32;
-            fn WriteFile(h: RawHandle, buf: *const u8, n: u32, done: *mut u32, op: *mut Overlapped) -> i32;
-            fn CancelIoEx(h: RawHandle, op: *mut Overlapped) -> i32;
-            fn GetOverlappedResult(h: RawHandle, op: *mut Overlapped, done: *mut u32, wait: i32) -> i32;
-        }
-
-        fn pipe_closed(code: Option<i32>) -> bool {
-            matches!(code, Some(109 | 232 | 233))
-        }
-
-        struct Pipe<'a> {
-            handle: OwnedHandle,
-            event: OwnedHandle,
-            op: &'a UnsafeCell<Overlapped>,
-            active: bool,
-            write: bool,
-        }
-
-        impl<'a> Pipe<'a> {
-            fn new(handle: OwnedHandle, write: bool, op: &'a UnsafeCell<Overlapped>) -> Result<Self, i64> {
-                let raw = unsafe { CreateEventW(null_mut(), 1, 0, null()) };
-                if raw.is_null() {
-                    return Err(if write { 4 } else { 3 });
-                }
-                Ok(Self {
-                    handle,
-                    event: unsafe { OwnedHandle::from_raw_handle(raw) },
-                    op,
-                    active: false,
-                    write,
-                })
-            }
-
-            fn operation(event: RawHandle) -> Overlapped {
-                Overlapped {
-                    internal: 0,
-                    high: 0,
-                    offset: [0; 2],
-                    event,
-                }
-            }
-
-            fn error(&self) -> i64 {
-                if self.write {
-                    4
-                } else {
-                    3
-                }
-            }
-
-            unsafe fn post(&mut self, buf: *mut u8, len: usize) -> Result<bool, i64> {
-                debug_assert!(!self.active && (1..=CHUNK).contains(&len));
-                let op = self.op.get();
-                let handle = self.handle.as_raw_handle();
-                let ok = unsafe {
-                    op.write(Self::operation(self.event.as_raw_handle()));
-                    if self.write {
-                        WriteFile(handle, buf.cast_const(), len as u32, null_mut(), op)
-                    } else {
-                        ReadFile(handle, buf, len as u32, null_mut(), op)
-                    }
-                };
-                if ok == 0 {
-                    let code = io::Error::last_os_error().raw_os_error();
-                    if code != Some(IO_PENDING) {
-                        return if pipe_closed(code) {
-                            Ok(false)
-                        } else {
-                            Err(self.error())
-                        };
-                    }
-                }
-                self.active = true;
-                Ok(true)
-            }
-
-            fn complete(&mut self) -> Result<Option<usize>, i64> {
-                let mut n = 0;
-                let ok = unsafe {
-                    GetOverlappedResult(self.handle.as_raw_handle(), self.op.get(), &mut n, 0)
-                };
-                if ok != 0 {
-                    self.active = false;
-                    return Ok(Some(n as usize));
-                }
-                let code = io::Error::last_os_error().raw_os_error();
-                self.active = matches!(code, Some(IO_INCOMPLETE | IO_PENDING));
-                if pipe_closed(code) {
-                    Ok(None)
-                } else {
-                    Err(self.error())
-                }
-            }
-        }
-
-        impl Drop for Pipe<'_> {
-            fn drop(&mut self) {
-                if self.active {
-                    let h = self.handle.as_raw_handle();
-                    let op = self.op.get();
-                    let mut n = 0;
-                    unsafe {
-                        CancelIoEx(h, op);
-                        GetOverlappedResult(h, op, &mut n, 1);
-                    }
-                }
-            }
-        }
-
-"#;
-
 // Capture dispatch is local to each emitted worker. The UTF-8 decoder consumes
 // borrowed chunks. The binary sink can lend spare capacity directly to read.
 const CAPTURE: &str = r#"
@@ -2300,17 +2175,21 @@ const CAPTURE: &str = r#"
     }
 
     #[cfg(windows)]
-    fn wait_handles(handles: &[::std::os::windows::io::RawHandle], deadline: Instant, error: i64) -> Result<usize, i64> {
+    fn wait_handles(handles: &[::std::os::windows::io::RawHandle], deadline: impl Into<Option<Instant>>, error: i64) -> Result<usize, i64> {
         use ::std::os::windows::io::RawHandle;
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn WaitForMultipleObjects(n: u32, handles: *const RawHandle, all: i32, ms: u32) -> u32;
         }
+        let deadline = deadline.into();
         loop {
-            let ms = remaining(deadline)?.as_nanos().div_ceil(1_000_000).min((u32::MAX - 1) as u128);
+            let ms = match deadline {
+                Some(at) => remaining(at)?.as_nanos().div_ceil(1_000_000).min((u32::MAX - 1) as u128) as u32,
+                None => u32::MAX, // INFINITE
+            };
             let n = handles.len() as u32;
-            let result = unsafe { WaitForMultipleObjects(n, handles.as_ptr(), 0, ms as u32) };
-            if result < n { return remaining(deadline).map(|_| result as usize); }
+            let result = unsafe { WaitForMultipleObjects(n, handles.as_ptr(), 0, ms) };
+            if result < n { return deadline.map_or(Ok(()), |at| remaining(at).map(|_| ())).map(|_| result as usize); }
             if result != 258 { return Err(error); } // WAIT_TIMEOUT, possibly a capped slice
         }
     }

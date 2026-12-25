@@ -9,6 +9,7 @@ pub(crate) fn capture_runtime(prog: &Program) -> Option<String> {
     }
     let mut source = include_str!("../proc_capture.rs")
         .replace("//@capture", CAPTURE)
+        .replace("//@pipe", WINDOWS_PIPE)
         .replace(
             "//@live",
             if live {
@@ -26,7 +27,6 @@ pub(crate) fn capture_runtime(prog: &Program) -> Option<String> {
             },
         );
     if exec {
-        source = source.replace("//@pipe", WINDOWS_PIPE);
         source.push_str("\nuse self::pruv_exec_capture::pruv_proc_exec;\n");
     }
     Some(source)
@@ -71,11 +71,10 @@ impl ForeignGen {
                 };
                 body.extend([
                     "if ::pruv_fs::cancelled(flag) { return -1; }".into(),
-                    "#[cfg(unix)] {".into(),
-                    "let Ok(wake) = ::pruv_fs::cancel_wake_fd(flag) else { return -2; };".into(),
+                    "#[cfg(unix)] let wake = ::pruv_fs::cancel_wake_fd(flag);".into(),
+                    "#[cfg(windows)] let wake = ::pruv_fs::cancel_wake_handle(flag);".into(),
+                    "let Ok(wake) = wake else { return -2; };".into(),
                     format!("p.read({dst}, wake)"),
-                    "}".into(),
-                    "#[cfg(windows)] { -2 }".into(),
                 ]);
                 self.fn_text(
                     name,

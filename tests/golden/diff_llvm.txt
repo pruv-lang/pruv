@@ -6571,8 +6571,8 @@ runtime|tests/runtime/g10p_r21_copy_contract.pruv	4 cases: ok 4	VT=af5ba752cd64	
 runtime|tests/runtime/g10p_r22_env.pruv	4 cases: ok 4	VT=e75545724a21	Vt=45ea49b25c59	vT=bede1a634a29	vt=5e5c3d0e751b
 runtime|tests/runtime/g10p_r23_quiet.pruv	4 cases: ok 4	VT=38ef0949e98c	Vt=08ac12d9ca29	vT=15b0d22883d1	vt=794b51bc603c
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	4 cases: ok 4	VT=bc700dd46cf8	Vt=1b69cb235e9e	vT=6705ed1a3232	vt=367f6721d6e3
-runtime|tests/runtime/g10p_reuse.pruv	4 cases: ok 4	VT=4b78cd6bda5a	Vt=4b78cd6bda5a	vT=4b78cd6bda5a	vt=4b78cd6bda5a
-runtime|tests/runtime/g10p_run.pruv	4 cases: ok 4	VT=e00319aa09ed	Vt=e00319aa09ed	vT=64ff49de2c8d	vt=64ff49de2c8d
+runtime|tests/runtime/g10p_reuse.pruv	4 cases: ok 4	VT=522d86461e52	Vt=522d86461e52	vT=522d86461e52	vt=522d86461e52
+runtime|tests/runtime/g10p_run.pruv	4 cases: ok 4	VT=22ccbb6a5881	Vt=22ccbb6a5881	vT=0f7992735c1c	vt=0f7992735c1c
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	4 cases: ok 4	VT=2e3663b92359	Vt=2e3663b92359	vT=8e981af71365	vt=8e981af71365
 runtime|tests/runtime/g10p_tree.pruv	4 cases: ok 4	VT=4b9561836b4d	Vt=4b9561836b4d	vT=6fcaac87805d	vt=6fcaac87805d
 runtime|tests/runtime/g14a_0_field_keys.pruv	4 cases: ok 4	VT=3f387fcbcb8b	Vt=25df175d5576	vT=4b7af97daae5	vt=eb15de1779e6

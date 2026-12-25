@@ -109,7 +109,17 @@ mod pruv_exec_capture {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(windows)]
+    mod overlapped {
+        use ::std::{
+            cell::UnsafeCell,
+            io,
+            os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+            ptr::{null, null_mut},
+        };
+        //@pipe
+    }
+
     fn kill_group(
         child: &mut ::std::process::Child,
         tree: &pruv_tree::Tree,

@@ -6102,9 +6102,9 @@ whatever a descendant holds (R-6l-5).
   handle with `drop ! proc`. Its name is reserved. Using the type or a `proc_live_*`
   operation supplies the declaration. The Rust backend supports it in records,
   options, vector slots, map values and R-7-9g native state. LLVM rejects it.
-  On macOS and Linux, `proc_live_spawn` starts a group with null stdin and stderr
-  and piped stdout. It returns Some exactly when err is 0. Invalid input gives 1,
-  spawn failure gives 2. On Windows it always returns None with err 2.
+  `proc_live_spawn` starts a process group (a Job on Windows) with null stdin and
+  stderr and piped stdout. It returns Some exactly when err is 0. Invalid input
+  gives 1, spawn failure gives 2.
   `proc_live_read` requires `0 <= start && start < len(buf)`. It preserves the
   length and bytes before start and ensures `-2 <= result && start + result <= len(buf)`.
   A positive count comes from one read, 0 requires both EOF and leader exit,
@@ -6112,7 +6112,8 @@ whatever a descendant holds (R-6l-5).
   the handle usable. `proc_live_end` consumes it, requires 0 through 2^40 ms
   inclusive and returns Ok(exit code or negative signal), Err(5) for wait
   failure or Err(6) for kill failure. It drains during TERM grace, then kills
-  the group before reaping. Drop and an already exited leader skip grace.
+  the group before reaping. Drop and an already exited leader skip grace, and
+  Windows always does.
   See [state and proof](tests/spec/r6l_13_live.pruv),
   [read bound](tests/must_reject/g10p_live_bound.pruv) and
   [execution](tests/runtime/g10p_live.cjs).

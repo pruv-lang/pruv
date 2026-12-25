@@ -9,7 +9,17 @@ const addon = isMainThread ? process.argv[2] : workerData.addon;
 const m = require(addon);
 const flag = () => new m.PruvCancel();
 const read = (s, stop = flag()) => m.next(s, stop);
-const open = script => m.openLive('/bin/sh', Buffer.from(script));
+// Windows has no POSIX shell. Its children are Python scripts passed with the same -c.
+const win = process.platform === 'win32';
+const shell = win ? process.env.PRUV_PYTHON : '/bin/sh';
+const open = script => m.openLive(shell, Buffer.from(script));
+const python = code => open('import os,subprocess,sys,time\n' + code);
+const say = text => win ? `import sys;sys.stdout.write('${text}')` : 'printf ' + text;
+const pause = file => win ? `while not os.path.exists(${JSON.stringify(file)}): time.sleep(0.01)\n`
+  : 'until (-e "' + file + '") { select undef,undef,undef,0.01; } ';
+const sayAfter = (file, text) => win
+  ? python(pause(file) + `os.write(1,b'${text}')\ntime.sleep(${text === 'hello' ? 15 : 0})`)
+  : perl(pause(file) + 'print "' + text + '";' + (text === 'hello' ? ' sleep 15' : ''));
 const perl = code => open("exec perl -e 'alarm 20; $|=1; " + code + "'");
 async function until(test, reason) {
   const end = Date.now() + 10000;
@@ -31,8 +41,7 @@ async function waiting(s, stop, polls = 1) {
 
 async function parallelReaders(dir) {
   const gates = ['left', 'right'].map(name => path.join(dir, name));
-  const [a, b] = gates.map((file, i) => perl(
-    'until (-e "' + file + '") { select undef,undef,undef,0.01; } print "' + (i ? 'B' : 'A') + '";'));
+  const [a, b] = gates.map((file, i) => sayAfter(file, i ? 'B' : 'A'));
   // Failed submission and a failed borrow both leave the state available.
   assert.throws(() => m.parallelNext(a, flag(), {}));
   await assert.rejects(m.parallelUsed(a), /requires/);
@@ -67,7 +76,7 @@ async function parallelReaders(dir) {
   await Promise.all(jobs);
   assert.equal(await m.parallelNext(a, flag()), 0);
   assert.equal(await m.finish(a), 0);
-  const c = open('printf C');
+  const c = open(say('C'));
   const filled = await m.parallelInto(c, flag(), 8);
   assert.equal(filled.out.toString(), 'C');
   assert.equal(await m.parallelUsed(c), 2);
@@ -76,20 +85,58 @@ async function parallelReaders(dir) {
   console.log('parallel poll, busy, queued delivery abort and state reuse passed');
 }
 
+// Windows ends the Job at once, so there is no TERM or grace period to observe.
+async function windowsExit(ready) {
+  const closed = ready('closed'), release = ready('release');
+  const quiet = python(`os.close(1)\nopen(${JSON.stringify(closed)},'w').close()\n${pause(release)}os._exit(18)`);
+  await until(() => fs.existsSync(closed), 'stdout was not closed');
+  const token = flag();
+  const first = await waiting(quiet, token);
+  token.cancel();
+  assert.equal(await first.result, -1);
+  const retry = await waiting(quiet, flag());
+  fs.writeFileSync(release, '');
+  assert.equal(await retry.result, 0);
+  assert.equal(await m.finish(quiet), 18);
+  console.log('EOF before exit and cancellation passed');
+
+  const leader = ready('leader'), go = ready('late');
+  const late = python(`open(${JSON.stringify(leader)},'w').write(str(os.getpid())+' ')
+subprocess.Popen([sys.executable,'-c',${JSON.stringify('import os,time\n' + pause(go) + "os.write(1,b'late')")}],close_fds=False)
+os._exit(23)`);
+  await until(() => fs.existsSync(leader) && fs.readFileSync(leader, 'utf8').includes(' '), 'missing PID');
+  await until(() => gone(Number(fs.readFileSync(leader, 'utf8'))), 'leader did not exit');
+  fs.writeFileSync(go, '');
+  assert.equal(await read(late), 4);
+  assert.equal(await read(late), 0);
+  assert.equal(await read(late), 0);
+  const pre = flag();
+  pre.cancel();
+  assert.equal(await read(late, pre), -1);
+  assert.equal(await m.finish(late), 23);
+  console.log('inherited stdout, repeated EOF and exit status passed');
+
+  const failed = python('os._exit(7)');
+  assert.equal(await read(failed), 0);
+  m.failNextKill();
+  assert.equal(await m.finish(failed), -106);
+  assert.equal(await m.finish(failed), -100);
+  const verbose = python("while True: os.write(1,b'x'*65536)");
+  assert(await read(verbose) > 0);
+  assert.equal(await m.finish(verbose), 1);
+  console.log('KILL failure and ending a blocked writer passed');
+}
+
 async function run(dir) {
-  if (process.platform === 'win32') {
-    assert.equal(await m.spawnError('cmd.exe', Buffer.alloc(0)), 2);
-    return;
-  }
-  assert.equal(await m.spawnError('/bin/sh', Buffer.from([0])), 1);
+  assert.equal(await m.spawnError(shell, Buffer.from([0])), 1);
   assert.equal(await m.spawnError(path.join(dir, 'missing'), Buffer.alloc(0)), 2);
-  assert.equal(await m.spawnError('/usr/bin/true', Buffer.from([255])), 0);
+  assert.equal(await m.spawnError(win ? shell : '/usr/bin/true', Buffer.from([255])), win ? 1 : 0);
   console.log('spawn errors and raw bytes passed');
   await parallelReaders(dir);
 
   const ready = name => path.join(dir, name);
   const go = ready('go');
-  const s = perl('until (-e "' + go + '") { select undef,undef,undef,0.01; } print "hello"; sleep 15');
+  const s = sayAfter(go, 'hello');
   const pre = flag();
   pre.cancel();
   assert.equal(await read(s, pre), -1);
@@ -97,7 +144,7 @@ async function run(dir) {
   const blocked = await waiting(s, stop);
   assert.throws(() => read(s), /state busy/);
   // Without a lane the next state stays queued behind the blocked export.
-  const queued = open('printf Q');
+  const queued = open(say('Q'));
   const skip = new AbortController();
   const skipped = m.next(queued, flag(), skip.signal);
   assert.throws(() => m.liveByte(queued, 1), /state busy/);
@@ -116,10 +163,62 @@ async function run(dir) {
   assert.equal(m.liveByte(s, 0), 42);
   assert.equal(m.liveByte(s, 1), 104);
   assert.equal(m.liveByte(s, 5), 111);
-  assert.equal(await m.finish(s), -15);
+  assert.equal(await m.finish(s), win ? 1 : -15);
   assert.equal(await m.finish(s), -100);
   console.log('pre-cancel, wake, resume and single consumption passed');
+  await (win ? windowsExit : unixExit)(ready, pre);
 
+  assert.equal(await m.first(flag(), shell, Buffer.from(say('hey'))), 3);
+  const filled = await m.firstInto(flag(), shell, Buffer.from(say('hey')), 8);
+  assert.equal(filled.used, 1);
+  assert.equal(filled.out.toString(), 'h');
+  for (const mode of ['exited', 'gc', 'teardown', 'reading', 'stateless', 'parallel', 'buffered', 'statelessInto']) {
+    const file = ready(mode);
+    const script = win ? windowsGroup(file, mode === 'exited') : mode === 'exited'
+      ? `exec perl -e '
+          my $p=$$;
+          if (fork) { exit 29; }
+          while (getppid()==$p) { select undef,undef,undef,0.01; }
+          $SIG{TERM}=sub { open T, ">", "${file}.term"; close T; exit 1 };
+          open F, ">", "${file}" or die; print F "$p $$"; close F;
+          sleep 15'`
+      : `sleep 15 & echo "$$ $!" > "${file}"; wait; echo done > "${file}.done"`;
+    let state, worker;
+    const files = ['parallel', 'buffered'].includes(mode) ? [file, file + '-second'] : [file];
+    if (mode !== 'exited' && mode !== 'gc') {
+      const scripts = files.map(name => win ? windowsGroup(name) : script.replaceAll(file, name));
+      worker = new Worker(__filename, {workerData: {addon, scripts, mode}});
+      await new Promise((resolve, reject) => worker.once('message', resolve).once('error', reject));
+    } else {
+      state = open(script);
+    }
+    await until(() => files.every(f => fs.existsSync(f) && fs.readFileSync(f, 'utf8').includes(' ')), 'missing PIDs');
+    const pids = files.flatMap(f => fs.readFileSync(f, 'utf8').trim().split(' ').map(Number));
+    assert(pids.length === 2 * files.length && pids.every(pid => pid > 1));
+    if (win && mode === 'exited') await until(() => gone(pids[0]), 'leader did not exit');
+    if (worker) {
+      await worker.terminate();
+      assert(files.every(f => !fs.existsSync(f + '.done')), 'worker waited for natural exit');
+    } else if (mode === 'exited') {
+      assert.equal(await m.finish(state), 29);
+    } else {
+      state = null;
+    }
+    await until(() => { global.gc(); return pids.every(gone); }, mode + ' leaked a process');
+    assert(!fs.existsSync(file + '.term'), 'group received TERM after leader exit');
+    console.log(mode + ' group cleanup passed');
+  }
+}
+
+function windowsGroup(file, exited) {
+  const name = JSON.stringify(file);
+  return `import os,subprocess,sys
+p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(15)'],close_fds=False)
+f=open(${name},'w');f.write(str(os.getpid())+' '+str(p.pid));f.close()
+${exited ? 'os._exit(29)' : `p.wait();open(${name}+'.done','w').close()`}`;
+}
+
+async function unixExit(ready, pre) {
   const closed = perl('$SIG{TERM}=sub { exit 17 }; close STDOUT; sleep 15');
   const controller = new AbortController();
   const eof = await waiting(closed, controller.signal, 2);
@@ -169,46 +268,6 @@ async function run(dir) {
   assert.equal(await read(escaped), 1);
   assert.equal(await m.finish(escaped), -9);
   console.log('rejected group TERM and direct KILL fallback passed');
-
-  assert.equal(await m.first(flag(), '/bin/sh', Buffer.from('printf hey')), 3);
-  const filled = await m.firstInto(flag(), '/bin/sh', Buffer.from('printf hey'), 8);
-  assert.equal(filled.used, 1);
-  assert.equal(filled.out.toString(), 'h');
-  for (const mode of ['exited', 'gc', 'teardown', 'reading', 'stateless', 'parallel', 'buffered', 'statelessInto']) {
-    const file = ready(mode);
-    const script = mode === 'exited'
-      ? `exec perl -e '
-          my $p=$$;
-          if (fork) { exit 29; }
-          while (getppid()==$p) { select undef,undef,undef,0.01; }
-          $SIG{TERM}=sub { open T, ">", "${file}.term"; close T; exit 1 };
-          open F, ">", "${file}" or die; print F "$p $$"; close F;
-          sleep 15'`
-      : `sleep 15 & echo "$$ $!" > "${file}"; wait; echo done > "${file}.done"`;
-    let state, worker;
-    const files = ['parallel', 'buffered'].includes(mode) ? [file, file + '-second'] : [file];
-    if (mode !== 'exited' && mode !== 'gc') {
-      const scripts = files.map(name => script.replaceAll(file, name));
-      worker = new Worker(__filename, {workerData: {addon, scripts, mode}});
-      await new Promise((resolve, reject) => worker.once('message', resolve).once('error', reject));
-    } else {
-      state = open(script);
-    }
-    await until(() => files.every(f => fs.existsSync(f) && fs.readFileSync(f, 'utf8').includes(' ')), 'missing PIDs');
-    const pids = files.flatMap(f => fs.readFileSync(f, 'utf8').trim().split(' ').map(Number));
-    assert(pids.length === 2 * files.length && pids.every(pid => pid > 1));
-    if (worker) {
-      await worker.terminate();
-      assert(files.every(f => !fs.existsSync(f + '.done')), 'worker waited for natural exit');
-    } else if (mode === 'exited') {
-      assert.equal(await m.finish(state), 29);
-    } else {
-      state = null;
-    }
-    await until(() => { global.gc(); return pids.every(gone); }, mode + ' leaked a process');
-    assert(!fs.existsSync(file + '.term'), 'group received TERM after leader exit');
-    console.log(mode + ' group cleanup passed');
-  }
 }
 if (!isMainThread) {
   const {mode, scripts} = workerData;
@@ -217,8 +276,8 @@ if (!isMainThread) {
     parentPort.postMessage('ready');
   } else {
     const target = m.liveWaits() + scripts.length;
-    if (mode === 'stateless') m.first(flag(), '/bin/sh', Buffer.from(scripts[0]));
-    else if (mode === 'statelessInto') m.firstInto(flag(), '/bin/sh', Buffer.from(scripts[0]), 8);
+    if (mode === 'stateless') m.first(flag(), shell, Buffer.from(scripts[0]));
+    else if (mode === 'statelessInto') m.firstInto(flag(), shell, Buffer.from(scripts[0]), 8);
     else {
       global.states = scripts.map(open);
       for (const state of global.states) {

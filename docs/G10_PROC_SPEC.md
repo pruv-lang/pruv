@@ -907,13 +907,15 @@ proc_live_end(take p: LiveProcess, kill_after_ms: i64) -> Result<i64> ! proc
   requires 0 <= kill_after_ms && kill_after_ms <= 1099511627776
 ```
 
-Unix uses the argument and environment rules of proc_exec_tail. The child leads
-its own process group with null stdin and stderr. Some means success (err 0).
-None means invalid input (1) or spawn failure (2). Windows always returns None
-with err 2.
+Arguments and environment follow the rules of proc_exec_tail. The child leads
+its own process group, or runs in its own Job on Windows, with null stdin and
+stderr. Some means success (err 0). None means invalid input (1) or spawn
+failure (2).
 
 Read waits on stdout and the cancellation descriptor, then reads directly into
-the suffix once. A descendant may keep stdout open after leader exit. At EOF
+the suffix once. Windows starts one overlapped read into the suffix and waits for
+it or the cancellation event. A cancelled read has ended before the call returns.
+If it had already received bytes, the call returns them instead of -1. A descendant may keep stdout open after leader exit. At EOF
 the reader waits for the leader without reaping it. Further reads return 0
 once both conditions hold. Cancellation returns -1 even if already set, and
 leaves the handle available for another call. A read or wait failure returns -2.
@@ -922,5 +924,7 @@ End sends TERM to a live group and discards output until leader exit or the
 deadline, even if EOF arrives first. It sends KILL to the group before reaping.
 An exited leader or drop skips TERM and grace. End returns Ok(exit code or
 negative signal), Err(5) on wait failure or Err(6) on kill failure. End and drop
-may block until the leader exits when the system refuses both KILLs.
+may block until the leader exits when the system refuses both KILLs. Windows has
+no TERM: End terminates the Job at once, and a leader stopped this way returns
+Ok(1).
 See the [Node tests](../tests/runtime/g10p_live.cjs).

@@ -1,14 +1,17 @@
-// The leader remains waitable until the last signal to its process group.
+// The Unix leader remains waitable until the last signal to its process group.
 #[cfg(unix)]
 use self::polling::Fd;
 #[cfg(unix)]
 use ::std::os::fd::AsRawFd;
+#[cfg(windows)]
+use ::std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle, RawHandle};
 
 pub struct LiveProcess {
-    #[cfg(unix)]
     child: ::std::process::Child,
-    #[cfg(unix)]
     tree: Option<pruv_tree::Tree>,
+    // The pipe and the event of its reads. No read is pending between calls.
+    #[cfg(windows)]
+    stdout: Option<(OwnedHandle, OwnedHandle)>,
     #[cfg(unix)]
     exit: ExitWatch,
     #[cfg(unix)]
@@ -26,35 +29,82 @@ pub(super) fn spawn_live(
     err: &mut i64,
 ) -> Option<LiveProcess> {
     *err = 2;
-    #[cfg(windows)]
-    {
-        None
-    }
+    let Ok(mut cmd) = command(program, args, raw, cwd, names, values, inherit) else {
+        *err = 1;
+        return None;
+    };
+    cmd.stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped());
     #[cfg(unix)]
-    {
-        let Ok(mut cmd) = command(program, args, raw, cwd, names, values, inherit) else {
-            *err = 1;
-            return None;
-        };
-        cmd.stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .stdout(Stdio::piped());
-        pruv_proc_sigpipe();
-        let (child, tree) = pruv_tree::spawn(&mut cmd).ok()?;
-        *err = 0;
-        Some(LiveProcess {
-            child,
-            tree: Some(tree),
-            exit: ExitWatch::default(),
-            observed: false,
-        })
-    }
+    pruv_proc_sigpipe();
+    #[cfg(windows)]
+    let event = overlapped::pipe_event()?;
+    #[cfg_attr(unix, allow(unused_mut))]
+    let (mut child, tree) = pruv_tree::spawn(&mut cmd).ok()?;
+    *err = 0;
+    Some(LiveProcess {
+        #[cfg(windows)]
+        stdout: child.stdout.take().map(|pipe| (pipe.into(), event)),
+        child,
+        tree: Some(tree),
+        #[cfg(unix)]
+        exit: ExitWatch::default(),
+        #[cfg(unix)]
+        observed: false,
+    })
 }
 
 #[cfg(windows)]
 impl LiveProcess {
-    pub(super) fn end(self, _: i64) -> Result<i64, i64> {
-        Err(5)
+    pub(super) fn read(&mut self, buf: &mut [u8], wake: RawHandle) -> i64 {
+        use overlapped::{Overlapped, Pipe};
+        while let Some((handle, event)) = &self.stdout {
+            let op = ::std::cell::UnsafeCell::new(Overlapped::default());
+            // Dropping the guard cancels a pending read before op and buf are released.
+            let mut pipe = Pipe {
+                handle: handle.as_handle(),
+                event: event.as_handle(),
+                op: &op,
+                active: false,
+                write: false,
+            };
+            let mut woken = false;
+            let size = buf.len().min(u32::MAX as usize);
+            let done = match unsafe { pipe.post(buf.as_mut_ptr(), size) } {
+                Err(_) => return -2,
+                Ok(false) => Ok(None),
+                Ok(true) => match pipe.complete() {
+                    Err(_) if pipe.active => {
+                        match wait_handles(&[wake, event.as_raw_handle()], None, 3) {
+                            Ok(1) => pipe.complete(),
+                            Ok(_) => {
+                                woken = true;
+                                pipe.cancel()
+                            }
+                            Err(_) => pipe.cancel(),
+                        }
+                    }
+                    done => done,
+                },
+            };
+            drop(pipe);
+            match done {
+                // Bytes that arrived before the cancellation are already out of the pipe.
+                Ok(Some(n)) if n != 0 => return n as i64,
+                Ok(None) => self.stdout = None,
+                Err(_) if !woken => return -2,
+                _ => {}
+            }
+            if woken {
+                return -1;
+            }
+        }
+        match wait_handles(&[wake, self.child.as_raw_handle()], None, 5) {
+            Ok(0) => -1,
+            Ok(_) => 0,
+            Err(_) => -2,
+        }
     }
 }
 
@@ -181,10 +231,21 @@ impl LiveProcess {
         Ok(())
     }
 
+}
+
+impl LiveProcess {
     fn reap(&mut self) -> Result<i64, i64> {
         let tree = self.tree.take().ok_or(5i64)?;
-        let killed = kill_group(&mut self.child, &tree, self.observed);
+        #[cfg(unix)]
+        let observed = self.observed;
+        #[cfg(windows)]
+        let observed = false;
+        let killed = kill_group(&mut self.child, &tree, observed);
+        // Closing the Job kills what a failed termination left.
+        #[cfg(windows)]
+        drop(tree);
         let status = self.child.wait();
+        #[cfg(unix)]
         self.exit.join();
         if !killed {
             return Err(6);
@@ -192,14 +253,17 @@ impl LiveProcess {
         status.map(pruv_proc_status).map_err(|_| 5)
     }
 
-    pub(super) fn end(mut self, ms: i64) -> Result<i64, i64> {
-        let outcome = self.terminate(ms);
+    // Windows has no TERM, so the grace period does not apply.
+    pub(super) fn end(mut self, _ms: i64) -> Result<i64, i64> {
+        #[cfg(unix)]
+        let outcome = self.terminate(_ms);
+        #[cfg(windows)]
+        let outcome = Ok(());
         let code = self.reap()?;
         outcome.map(|()| code)
     }
 }
 
-#[cfg(unix)]
 impl Drop for LiveProcess {
     fn drop(&mut self) {
         if self.tree.is_some() {

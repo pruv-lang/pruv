@@ -112,6 +112,9 @@ pub fn first_into(flag: Stop, file: str, script: [u8], inout out: [u8]) -> Fille
     marker = "let n = unsafe { poll(fds.as_mut_ptr(), fds.len() as Count, ms) };"
     assert text.count(marker) == 1
     text = text.replace(marker, "if ms == -1 { crate::LIVE_WAITS.fetch_add(1, ::std::sync::atomic::Ordering::Release); } " + marker)
+    marker = "let result = unsafe { WaitForMultipleObjects(n, handles.as_ptr(), 0, ms) };"
+    assert text.count(marker) == 1
+    text = text.replace(marker, "if ms == u32::MAX { crate::LIVE_WAITS.fetch_add(1, ::std::sync::atomic::Ordering::Release); } " + marker)
     # Always send the real KILL. Only fault its reported result.
     kill = "let killed = tree.kill(child).is_ok();"
     assert text.count(kill) == 1
@@ -126,7 +129,7 @@ pub fn live_waits() -> u32 { LIVE_WAITS.load(::std::sync::atomic::Ordering::Acqu
 """, encoding="utf-8")
     addon = build_addon(work, "live")
     subprocess.run(["node", "--expose-gc", HERE.parent / "runtime/g10p_live.cjs", addon],
-                   check=True, timeout=60, env={**os.environ, "UV_THREADPOOL_SIZE": "1"})
+                   check=True, timeout=60, env={**os.environ, "UV_THREADPOOL_SIZE": "1", "PRUV_PYTHON": sys.executable})
 
     # A lane on a native state must not depend on a Cancel or on pruv_fs.
     src.write_text("""pub struct S { n: i64 }

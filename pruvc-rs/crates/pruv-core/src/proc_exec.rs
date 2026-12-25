@@ -412,10 +412,9 @@
     ) -> Result<(), i64> {
         use ::std::{
             cell::UnsafeCell,
-            io,
-            os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+            os::windows::io::AsRawHandle,
             process::{Child, ExitStatus, Stdio},
-            ptr::{null, null_mut},
+            ptr::null_mut,
             time::{Duration, Instant},
         };
 
@@ -423,7 +422,7 @@
         const STDIN: usize = 2;
         const CANCEL: usize = 3;
         const LEADER: usize = 4;
-        //@pipe
+        use overlapped::{Overlapped, Pipe};
         struct Run<'a> {
             child: Child,
             tree: Option<pruv_tree::Tree>,
