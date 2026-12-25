@@ -260,14 +260,11 @@ async function unixExit(ready, pre) {
   assert.equal(await m.finish(deaf), -9);
   console.log('TERM drain and forced KILL after EOF passed');
 
-  // A moved leader rejects a group TERM. Its normal exit must still win over KILL.
-  const moved = perl('setpgrp(0,getpgrp(getppid())) or die; print "+"; sleep 1; print "y" x 1048576; exit 19');
-  assert.equal(await read(moved), 1);
-  assert.equal(await m.finish(moved), 19);
-  const escaped = perl('setpgrp(0,getpgrp(getppid())) or die; print "+"; sleep 15');
-  assert.equal(await read(escaped), 1);
-  assert.equal(await m.finish(escaped), -9);
-  console.log('rejected group TERM and direct KILL fallback passed');
+  // The child leads its own session, so it cannot leave its group: group signals reach it.
+  const kept = perl('$SIG{TERM}="IGNORE"; setpgrp(0,getpgrp(getppid())) and die; print "+"; sleep 1; print "y" x 1048576; exit 19');
+  assert.equal(await read(kept), 1);
+  assert.equal(await m.finish(kept), 19);
+  console.log('leader stayed in its group; exit after ignored TERM won over KILL');
 }
 if (!isMainThread) {
   const {mode, scripts} = workerData;

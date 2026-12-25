@@ -1,0 +1,7 @@
+// spec: R-6l-14 reject
+fn share(file: str) -> i64 ! proc, alloc {
+  let first: Process = proc_spawn_detached(file, proc_args_new(), "");
+  let second: Process = proc_spawn_detached(file, proc_args_new(), "", first);
+  let one: Result<i64> = proc_kill(move second);
+  return 0;
+}

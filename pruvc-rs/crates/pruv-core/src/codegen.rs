@@ -126,7 +126,7 @@ struct PruvProcStream {
 pub(crate) struct pruv_Process {
     session: ::std::option::Option<::std::boxed::Box<pruv_interactive::Session>>,
     tree: ::std::option::Option<pruv_tree::Tree>,
-    child: ::std::option::Option<::std::process::Child>,
+    child: ::std::option::Option<pruv_tree::Child>,
     stdin: ::std::option::Option<::std::process::ChildStdin>,
     outq: ::std::option::Option<PruvProcStream>,
     errq: ::std::option::Option<PruvProcStream>,
@@ -256,15 +256,13 @@ fn pruv_proc_spawn_env_quiet(program: &str, args: &pruv_ProcessArgs, cwd: &str, 
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: &pruv_ArgStorage, values: &pruv_ArgStorage, quiet: bool) -> pruv_Process {
     pruv_proc_sigpipe();
-    let mut cmd = match pruv_proc_command(program, args.args.iter(), cwd, names, values) {
+    let cmd = match pruv_proc_command(program, args.args.iter(), cwd, names, values) {
         Ok(c) => c,
         Err(e) => return pruv_proc_failed(e),
     };
-    cmd.stdin(::std::process::Stdio::piped());
-    cmd.stdout(::std::process::Stdio::piped());
     // A quiet spawn hands the child's stderr to the null device
-    cmd.stderr(if quiet { ::std::process::Stdio::null() } else { ::std::process::Stdio::piped() });
-    let mut child = match cmd.spawn() {
+    let how = PruvProcStart { pipes: [true, true, !quiet], clear_env: false, raw_args: false };
+    let mut child = match pruv_tree::launch(&cmd, &how) {
         Ok(c) => c,
         Err(_) => return pruv_proc_failed(2),
     };
@@ -589,8 +587,6 @@ fn pruv_proc_command<'a>(program: &str, args: impl ::std::iter::Iterator<Item=&'
         return Err(1);
     }
     let mut cmd = ::std::process::Command::new(program);
-    #[cfg(windows)]
-    ::std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000); // CREATE_NO_WINDOW
     cmd.args(args);
     for (k, v) in names.iter().zip(values.iter()) {
         cmd.env(k, v);
@@ -627,14 +623,12 @@ fn pruv_proc_spawn_direct(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> 
     pruv_proc_spawn_null(program, args, cwd, false, &pruv_ArgStorage::EMPTY, &pruv_ArgStorage::EMPTY)
 }
 fn pruv_proc_spawn_null(program: &str, args: &pruv_ProcessArgs, cwd: &str, detached: bool, names: &pruv_ArgStorage, values: &pruv_ArgStorage) -> pruv_Process {
-    use ::std::process::Stdio;
-    let mut cmd = match pruv_proc_command(program, args.args.iter(), cwd, names, values) {
+    let cmd = match pruv_proc_command(program, args.args.iter(), cwd, names, values) {
         Ok(c) => c,
         Err(e) => return pruv_proc_failed(e),
     };
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let mut p = pruv_proc_failed(0);
-    match pruv_proc_launch(&mut cmd, detached) {
+    match pruv_proc_launch(&cmd, detached) {
         Ok((child, tree)) => {
             p.child = Some(child);
             p.tree = tree;
@@ -17418,7 +17412,7 @@ struct PruvProcStream {
 pub(crate) struct pruv_Process {
     session: ::std::option::Option<::std::boxed::Box<pruv_interactive::Session>>,
     tree: ::std::option::Option<pruv_tree::Tree>,
-    child: ::std::option::Option<::std::process::Child>,
+    child: ::std::option::Option<pruv_tree::Child>,
     stdin: ::std::option::Option<::std::process::ChildStdin>,
     outq: ::std::option::Option<PruvProcStream>,
     errq: ::std::option::Option<PruvProcStream>,
@@ -17593,15 +17587,13 @@ fn pruv_proc_spawn_env_quiet(program: &str, args: &pruv_ProcessArgs, cwd: &str, 
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_spawn_in(program: &str, args: &pruv_ProcessArgs, cwd: &str, names: &pruv_ArgStorage, values: &pruv_ArgStorage, quiet: bool) -> pruv_Process {
     pruv_proc_sigpipe();
-    let mut cmd = match pruv_proc_command(program, args.args.iter(), cwd, names, values) {
+    let cmd = match pruv_proc_command(program, args.args.iter(), cwd, names, values) {
         Ok(c) => c,
         Err(e) => return pruv_proc_failed(e),
     };
-    cmd.stdin(::std::process::Stdio::piped());
-    cmd.stdout(::std::process::Stdio::piped());
     // A quiet spawn hands the child's stderr to the null device
-    cmd.stderr(if quiet { ::std::process::Stdio::null() } else { ::std::process::Stdio::piped() });
-    let mut child = match cmd.spawn() {
+    let how = PruvProcStart { pipes: [true, true, !quiet], clear_env: false, raw_args: false };
+    let mut child = match pruv_tree::launch(&cmd, &how) {
         Ok(c) => c,
         Err(_) => return pruv_proc_failed(2),
     };

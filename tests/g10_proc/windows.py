@@ -43,6 +43,7 @@ PORTABLE = [
     ("g10p_r08_flood_both", ["--no-verify"]),
     ("g10p_r09_read_all_nodup", ["--no-verify"]),
     ("g10p_r21_copy_contract", []),
+    ("g10p_r25_isolation", []),
 ]
 
 CWD_DRIVER = r'''

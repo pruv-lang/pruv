@@ -7,7 +7,7 @@ use ::std::os::fd::AsRawFd;
 use ::std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle, RawHandle};
 
 pub struct LiveProcess {
-    child: ::std::process::Child,
+    child: pruv_tree::Child,
     tree: Option<pruv_tree::Tree>,
     // The pipe and the event of its reads. No read is pending between calls.
     #[cfg(windows)]
@@ -29,19 +29,17 @@ pub(super) fn spawn_live(
     err: &mut i64,
 ) -> Option<LiveProcess> {
     *err = 2;
-    let Ok(mut cmd) = command(program, args, raw, cwd, names, values, inherit) else {
+    let Ok((cmd, mut how)) = command(program, args, raw, cwd, names, values, inherit) else {
         *err = 1;
         return None;
     };
-    cmd.stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped());
+    how.pipes = [false, true, false];
     #[cfg(unix)]
     pruv_proc_sigpipe();
     #[cfg(windows)]
     let event = overlapped::pipe_event()?;
     #[cfg_attr(unix, allow(unused_mut))]
-    let (mut child, tree) = pruv_tree::spawn(&mut cmd).ok()?;
+    let (mut child, tree) = pruv_tree::spawn(&cmd, &how).ok()?;
     *err = 0;
     Some(LiveProcess {
         #[cfg(windows)]

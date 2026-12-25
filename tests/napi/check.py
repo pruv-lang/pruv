@@ -176,7 +176,7 @@ def check_close_direct(work, compact, mixed):
     assert "#[cfg(not(windows))]\n            let _ = child.wait();" in compact
     src = work / "close.rs"
     exe = work / ("close.exe" if os.name == "nt" else "close")
-    src.write_text(body.replace("::std::process::Child", "Child") + r"""
+    src.write_text(body.replace("pruv_tree::Child", "Child") + r"""
 type Poll = Result<Option<i64>, ()>;
 struct Child { polls: std::vec::IntoIter<Poll>, kill: Option<Result<(), ()>> }
 impl Child {

@@ -6,6 +6,6 @@
     ["--no-verify"]
   ],
   "exit": 0,
-  "gen_contains": ["fn pruv_proc_spawn_quiet", "pruv_g6_proc_spawn_quiet", "::std::process::Stdio::null()"],
+  "gen_contains": ["fn pruv_proc_spawn_quiet", "pruv_g6_proc_spawn_quiet", "pipes: [true, true, !quiet]"],
   "stderr_absent": "2Qp"
 }

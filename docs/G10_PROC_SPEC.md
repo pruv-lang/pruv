@@ -908,8 +908,8 @@ proc_live_end(take p: LiveProcess, kill_after_ms: i64) -> Result<i64> ! proc
 ```
 
 Arguments and environment follow the rules of proc_exec_tail. The child leads
-its own process group, or runs in its own Job on Windows, with null stdin and
-stderr. Some means success (err 0). None means invalid input (1) or spawn
+its own session and process group, or runs in its own Job on Windows, with null
+stdin and stderr (SPEC R-6l-14). Some means success (err 0). None means invalid input (1) or spawn
 failure (2).
 
 Read waits on stdout and the cancellation descriptor, then reads directly into

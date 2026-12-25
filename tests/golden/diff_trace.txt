@@ -2861,6 +2861,7 @@ runtime|tests/runtime/g10p_r21_copy_contract.pruv	1 case: obl=20 1	default=233ab
 runtime|tests/runtime/g10p_r22_env.pruv	1 case: obl=41 1	default=a083c35247f4
 runtime|tests/runtime/g10p_r23_quiet.pruv	1 case: obl=48 1	default=54d91bf1cc60
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	1 case: obl=74 1	default=73b6664759a4
+runtime|tests/runtime/g10p_r25_isolation.pruv	1 case: obl=15 1	default=d1cb1159dae2
 runtime|tests/runtime/g10p_reuse.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/g10p_run.pruv	1 case: obl=41 1	default=39577affe9ed
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: obl=3 1	default=19d341fd96db

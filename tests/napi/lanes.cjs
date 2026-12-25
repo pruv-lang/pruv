@@ -278,13 +278,14 @@ async function tails(dir) {
   assert.equal(killed.timedOut, false);
   assert.equal(killed.code, -9);
   assert.equal(killed.error, 0);
-  const moved = await m.executeTail(flag(), 'perl', Buffer.from('-e'),
-    Buffer.from('setpgrp(0,getpgrp(getppid())) or die; $|=1; print "moved"; sleep 20'),
+  // A session leader cannot leave its group.
+  const kept = await m.executeTail(flag(), 'perl', Buffer.from('-e'),
+    Buffer.from('$SIG{TERM}="IGNORE"; setpgrp(0,getpgrp(getppid())) and die; $|=1; print "kept"; sleep 20'),
     false, 8, 0, 2000, 100, 100);
-  assert.equal(moved.timedOut, true);
-  assert.equal(moved.code, -9);
-  assert.equal(moved.error, 0);
-  assert.equal(Buffer.from(moved.output).toString(), '*moved');
+  assert.equal(kept.timedOut, true);
+  assert.equal(kept.code, -9);
+  assert.equal(kept.error, 0);
+  assert.equal(Buffer.from(kept.output).toString(), '*kept');
   const held = await capture(`const p=require('child_process').spawn(process.execPath,
     ['-e','setTimeout(()=>{},10000)'],{stdio:['ignore','inherit','inherit']});
     require('fs').writeFileSync(1,String(p.pid));p.unref();process.exit(6);`, 32, 0, false, flag(), 5000, 200);

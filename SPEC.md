@@ -6029,7 +6029,7 @@ whatever a descendant holds (R-6l-5).
   without consulting boot_id. Compare such markers only within one boot. Other platforms return
   the same value as `proc_start_id`. Compare like identifiers before signalling. An unreadable ID for a live pid
   leaves identity unknown. Checks are snapshots and do not make a later signal atomic.
-  Unix uses a new process group, positive pid or negative group target, kill with signal zero for
+  Unix uses a new session and its process group (R-6l-14), positive pid or negative group target, kill with signal zero for
   existence (EPERM counts as alive), ESRCH for absence and EPERM for denial. Invalid targets, including
   group 1 and nonpositive inputs, never broadcast or confirm absence. Windows starts suspended with
   CREATE_NEW_PROCESS_GROUP and CREATE_NO_WINDOW and assigns a kill-on-close Job before resuming.
@@ -6102,8 +6102,8 @@ whatever a descendant holds (R-6l-5).
   handle with `drop ! proc`. Its name is reserved. Using the type or a `proc_live_*`
   operation supplies the declaration. The Rust backend supports it in records,
   options, vector slots, map values and R-7-9g native state. LLVM rejects it.
-  `proc_live_spawn` starts a process group (a Job on Windows) with null stdin and
-  stderr and piped stdout. It returns Some exactly when err is 0. Invalid input
+  `proc_live_spawn` starts a new session (a group and a Job on Windows, R-6l-14)
+  with null stdin and stderr and piped stdout. It returns Some exactly when err is 0. Invalid input
   gives 1, spawn failure gives 2.
   `proc_live_read` requires `0 <= start && start < len(buf)`. It preserves the
   length and bytes before start and ensures `-2 <= result && start + result <= len(buf)`.
@@ -6117,6 +6117,21 @@ whatever a descendant holds (R-6l-5).
   See [state and proof](tests/spec/r6l_13_live.pruv),
   [read start](tests/spec/r6l_13_live_start.pruv), [read bound](tests/must_reject/g10p_live_bound.pruv) and
   [execution](tests/runtime/g10p_live.cjs).
+- R-6l-14 A child of a process operation receives its three standard streams and no
+  other resource of the parent. Operations that run at the same time, on any thread,
+  never give a child another child's pipe, so a pipe reaches end of file when its own
+  processes end. Windows passes the three handles in an explicit handle list. macOS
+  closes every other descriptor at spawn. On Linux, and in a Unix PTY child, pipes
+  made by these operations are close-on-exec, and a descriptor that other code left
+  inheritable is still inherited. On Windows, other code that starts a process with
+  handle inheritance and no handle list can inherit a stream handle during a spawn.
+  On Unix, `proc_spawn_detached`, `proc_launch_unattached`, `proc_spawn_stream`,
+  `proc_spawn_pty`, `proc_exec`, `proc_exec_tail`, `proc_live_spawn` and `proc_run`
+  start the child as the leader of a new session, which is also a new process group.
+  Without a PTY the session has no controlling terminal, so opening `/dev/tty` fails
+  and a program that would ask there for a password fails at once. `proc_spawn`, its
+  variants and `proc_spawn_direct` keep the caller's session and group.
+  [Streams](tests/spec/r6l_14_streams.pruv), [Pass-on](tests/spec/r6l_14_pass_on.pruv), [Runtime](tests/runtime/g10p_r25_isolation.pruv), [driver](tests/runtime/g10p_r25_isolation.rs).
 - R-6l-1 A `proc_read` whose `max` is not proved to be in `1..=2^40` is `verify/call_requires`. Tests:
   [accept](tests/spec/r6l_1_read_max_ok.pruv), [reject](tests/spec/r6l_1_read_max_zero.pruv).
 - R-6l-2 `proc_args_push(take a, arg)` requires `proc_args_len(a) < 2^40` and ensures the count is one more; a

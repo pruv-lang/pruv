@@ -1,0 +1,41 @@
+// A child gets its three standard streams and no other descriptor or handle of this process. A child in its
+// own group also leads its own session (R-6l-14). `probe` reports 41 for a session leader and 40 otherwise.
+pub fn probe(child: str, end: str, kind: i64) -> i64 ! proc, alloc
+  requires 0 <= kind && kind <= 2
+{
+  let args: ProcessArgs = proc_args_push(proc_args_push(proc_args_new(), "probe"), end);
+  let mut p: Process = proc_spawn(child, args, "");
+  if kind != 0 {
+    let dropped: Result<i64> = proc_wait(move p);
+    let again: ProcessArgs = proc_args_push(proc_args_push(proc_args_new(), "probe"), end);
+    if kind == 1 {
+      p = proc_spawn_detached(child, again, "");
+    } else {
+      p = proc_spawn_stream(child, again, "", proc_args_new(), proc_args_new());
+    }
+  }
+  let r: Result<i64> = proc_wait(move p);
+  match r {
+    Ok(v) => { return v; }
+    Err(code) => { return 600 + code; }
+  }
+}
+
+// A program is found as std finds it: a script without `#!`, an explicit path whose name holds a dot, and a
+// current folder in the `\\?\` form.
+pub fn start(program: str, mode: str, arg: str, cwd: str, path: str) -> i64 ! proc, alloc {
+  let args: ProcessArgs = proc_args_push(proc_args_push(proc_args_new(), mode), arg);
+  let mut p: Process = proc_spawn(program, args, cwd);
+  if len(path) > 0 {
+    let dropped: Result<i64> = proc_wait(move p);
+    let again: ProcessArgs = proc_args_push(proc_args_push(proc_args_new(), mode), arg);
+    let names: ProcessArgs = proc_args_push(proc_args_new(), "PATH");
+    let values: ProcessArgs = proc_args_push(proc_args_new(), path);
+    p = proc_spawn_stream(program, again, cwd, names, values);
+  }
+  let r: Result<i64> = proc_wait(move p);
+  match r {
+    Ok(v) => { return v; }
+    Err(code) => { return 600 + code; }
+  }
+}

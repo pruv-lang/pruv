@@ -2,11 +2,11 @@
 // collectors, an interactive handle owns its read descriptors until consumed.
 #[allow(dead_code)]
 mod pruv_interactive {
-    use super::{pruv_proc_status, pruv_tree};
+    use super::{pruv_proc_status, pruv_tree, PruvProcStart};
     use std::{
         fs::File,
         io::{self, ErrorKind, Read, Write},
-        process::{Child, Command, Stdio},
+        process::Command,
     };
 
     pub(super) struct Session {
@@ -21,7 +21,7 @@ mod pruv_interactive {
     }
 
     enum Leader {
-        Child(Child, pruv_tree::Tree),
+        Child(pruv_tree::Child, pruv_tree::Tree),
         #[cfg(windows)]
         Console(platform::Console),
     }
@@ -30,8 +30,7 @@ mod pruv_interactive {
             if let Some(size) = size {
                 return platform::pty(cmd, size);
             }
-            cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-            let (mut c, tree) = pruv_tree::spawn(cmd)?;
+            let (mut c, tree) = pruv_tree::spawn(cmd, &PruvProcStart::PIPED)?;
             let input = platform::file(c.stdin.take().unwrap());
             let out = platform::file(c.stdout.take().unwrap());
             let err = platform::file(c.stderr.take().unwrap());
@@ -351,7 +350,7 @@ mod pruv_interactive {
                     Ok(())
                 });
             }
-            let child = cmd.spawn()?;
+            let child = pruv_tree::Child::adopt(pruv_tree::between_pipes(|| cmd.spawn())?);
             let group = pruv_tree::Tree(child.id() as i32);
             Session::new(Leader::Child(child, group), input, master, None)
         }
@@ -361,37 +360,13 @@ mod pruv_interactive {
     mod platform {
         use super::*;
         use std::{
-            ffi::{c_void, OsStr, OsString},
+            ffi::c_void,
             mem::size_of,
-            os::windows::{
-                ffi::{OsStrExt, OsStringExt},
-                io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
-            },
-            ptr::{null, null_mut},
+            os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+            ptr::null_mut,
             sync::mpsc::{sync_channel, SyncSender, TrySendError},
         };
 
-        #[repr(C)]
-        struct Startup {
-            cb: u32,
-            reserved: *mut u16,
-            desktop: *mut u16,
-            title: *mut u16,
-            geometry: [u32; 7],
-            flags: u32,
-            show: u16,
-            extra: u16,
-            bytes: *mut u8,
-            stdio: [RawHandle; 3],
-            attributes: *mut c_void,
-        }
-        #[repr(C)]
-        struct Info {
-            process: RawHandle,
-            thread: RawHandle,
-            pid: u32,
-            tid: u32,
-        }
         #[repr(C)]
         struct Coord {
             x: i16,
@@ -400,8 +375,6 @@ mod pruv_interactive {
 
         #[link(name = "kernel32")]
         unsafe extern "system" {
-            fn GetSystemDirectoryW(path: *mut u16, size: u32) -> u32;
-            fn GetWindowsDirectoryW(path: *mut u16, size: u32) -> u32;
             fn CreatePipe(read: *mut RawHandle, write: *mut RawHandle, attrs: *mut c_void, size: u32) -> i32;
             fn PeekNamedPipe(
                 h: RawHandle,
@@ -420,34 +393,6 @@ mod pruv_interactive {
             ) -> i32;
             fn ResizePseudoConsole(h: RawHandle, size: Coord) -> i32;
             fn ClosePseudoConsole(h: RawHandle);
-            fn InitializeProcThreadAttributeList(
-                list: *mut c_void,
-                count: u32,
-                flags: u32,
-                bytes: *mut usize,
-            ) -> i32;
-            fn UpdateProcThreadAttribute(
-                list: *mut c_void,
-                flags: u32,
-                key: usize,
-                value: *mut c_void,
-                bytes: usize,
-                prev: *mut c_void,
-                size: *mut usize,
-            ) -> i32;
-            fn DeleteProcThreadAttributeList(list: *mut c_void);
-            fn CreateProcessW(
-                app: *const u16,
-                line: *mut u16,
-                pa: *mut c_void,
-                ta: *mut c_void,
-                inherit: i32,
-                flags: u32,
-                env: *const u16,
-                cwd: *const u16,
-                startup: *mut Startup,
-                info: *mut Info,
-            ) -> i32;
             fn AssignProcessToJobObject(job: RawHandle, process: RawHandle) -> i32;
             fn ResumeThread(thread: RawHandle) -> u32;
             fn WaitForSingleObject(h: RawHandle, ms: u32) -> u32;
@@ -633,97 +578,12 @@ mod pruv_interactive {
                 ) >= 0
             })
         }
-        fn wide(s: &OsStr) -> Vec<u16> {
-            s.encode_wide().chain([0]).collect()
-        }
-        fn quote(line: &mut Vec<u16>, arg: &OsStr) {
-            line.push(34);
-            let mut slashes = 0;
-            for ch in arg.encode_wide() {
-                if ch == 92 {
-                    slashes += 1;
-                    continue;
-                }
-                line.extend(std::iter::repeat_n(
-                    92,
-                    if ch == 34 { slashes * 2 + 1 } else { slashes },
-                ));
-                slashes = 0;
-                line.push(ch);
-            }
-            line.extend(std::iter::repeat_n(92, slashes * 2));
-            line.push(34);
-        }
-        fn application(cmd: &Command) -> io::Result<Vec<u16>> {
-            use std::{env, path::{Path, PathBuf}};
-
-            fn directory(get: unsafe extern "system" fn(*mut u16, u32) -> u32) -> Option<PathBuf> {
-                let mut buf = vec![0u16; 260];
-                loop {
-                    let n = unsafe { get(buf.as_mut_ptr(), buf.len() as u32) } as usize;
-                    if n == 0 { return None; }
-                    if n < buf.len() { return Some(OsString::from_wide(&buf[..n]).into()); }
-                    buf.resize(n + 1, 0);
-                }
-            }
-
-            let program = cmd.get_program();
-            let path = Path::new(program);
-            let file = path.file_name().ok_or(ErrorKind::InvalidInput)?;
-            if program.as_encoded_bytes().ends_with(b"/") || program.as_encoded_bytes().ends_with(b"\\") {
-                return Err(ErrorKind::InvalidInput.into());
-            }
-            let mut name = program.to_owned();
-            let add_exe = !file.as_encoded_bytes().contains(&b'.');
-            if add_exe { name.push(".exe"); }
-            // Explicit paths bypass search. Preserve existing suffixes and allow an
-            // extensionless file if the inferred .exe does not exist.
-            if file != program {
-                if add_exe && !Path::new(&name).is_file() { return Ok(wide(program)); }
-                return Ok(wide(&name));
-            }
-
-            // Match std's Windows search_paths order: child PATH, application
-            // directory, system directory, Windows directory, then parent PATH.
-            // Never give CreateProcessW a null application name: that adds an
-            // implicit current-directory search and limits the module token length.
-            let candidate = |dir: PathBuf| {
-                let path = dir.join(&name);
-                path.is_file().then(|| wide(path.as_os_str()))
-            };
-            let search = |paths: &OsStr| env::split_paths(paths)
-                .filter(|dir| !dir.as_os_str().is_empty()).find_map(candidate);
-            cmd.get_envs().find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
-                .and_then(|(_, v)| v).and_then(search)
-                .or_else(|| env::current_exe().ok()?.parent().and_then(|dir| candidate(dir.to_owned())))
-                .or_else(|| directory(GetSystemDirectoryW).and_then(candidate))
-                .or_else(|| directory(GetWindowsDirectoryW).and_then(candidate))
-                .or_else(|| env::var_os("PATH").as_deref().and_then(search))
-                .ok_or_else(|| ErrorKind::NotFound.into())
-        }
         pub(super) fn pty(cmd: &mut Command, (cols, rows): (u16, u16)) -> io::Result<Session> {
-            let app = application(cmd)?;
-            let cwd = cmd.get_current_dir().map(|p| wide(p.as_os_str()));
-            let mut line = Vec::new();
-            quote(&mut line, cmd.get_program());
-            for arg in cmd.get_args() {
-                line.push(32);
-                quote(&mut line, arg);
-            }
-            line.push(0);
-            let mut env = Vec::new();
-            for (name, v) in cmd.get_envs() {
-                if let Some(value) = v {
-                    env.extend(name.encode_wide());
-                    env.push(61);
-                    env.extend(value.encode_wide());
-                    env.push(0);
-                }
-            }
-            if env.is_empty() {
-                env.push(0);
-            }
-            env.push(0);
+            let app = pruv_tree::application(cmd, true)?;
+            let cwd = pruv_tree::folder(cmd)?;
+            let line = pruv_tree::command_line(cmd, true, false)?;
+            // The terminal's environment is the listed variables alone.
+            let env = pruv_tree::environment(cmd, true)?;
 
             let (reader, input) = pipe()?;
             let keep_input = input.try_clone()?;
@@ -747,64 +607,31 @@ mod pruv_interactive {
             let pseudo = Pseudo { handle: handle as usize, _input: keep_input };
             drop((reader, writer));
             let job = pruv_tree::job()?;
-            let mut size = 0;
-            unsafe {
-                InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size);
-            }
-            if size == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let mut attrs = vec![0usize; size.div_ceil(size_of::<usize>())];
-            let list = attrs.as_mut_ptr().cast();
-            let mut si: Startup = unsafe { std::mem::zeroed() };
-            si.cb = size_of::<Startup>() as u32;
-            si.flags = 0x100; // STARTF_USESTDHANDLES with all three handles null.
-            si.attributes = list;
-            let mut info: Info = unsafe { std::mem::zeroed() };
-            unsafe {
-                check(InitializeProcThreadAttributeList(list, 1, 0, &mut size))?;
-                let result = check(UpdateProcThreadAttribute(
-                    list,
-                    0,
-                    0x20016,
-                    handle,
-                    size_of::<RawHandle>(),
-                    null_mut(),
-                    null_mut(),
-                ))
-                .and_then(|_| {
-                    // Extended startup info, Unicode environment and suspended launch.
-                    check(CreateProcessW(
-                        app.as_ptr(),
-                        line.as_mut_ptr(),
-                        null_mut(),
-                        null_mut(),
-                        0,
-                        0x80404,
-                        env.as_ptr(),
-                        cwd.as_ref().map_or(null(), |v| v.as_ptr()),
-                        &mut si,
-                        &mut info,
-                    ))
-                });
-                DeleteProcThreadAttributeList(list);
-                result?;
-            }
-            let process = unsafe { OwnedHandle::from_raw_handle(info.process) };
-            let thread = unsafe { OwnedHandle::from_raw_handle(info.thread) };
-            if let Err(e) = check(unsafe { AssignProcessToJobObject(job.as_raw_handle(), info.process) })
+            // Suspended (4), with null standard handles and nothing inherited.
+            let (process, thread, pid) = pruv_tree::create(pruv_tree::Process {
+                app: &app,
+                line,
+                env,
+                cwd,
+                flags: 4,
+                inherit: false,
+                stdio: [null_mut(); 3],
+                attribute: (0x20016, handle, size_of::<RawHandle>()), // the pseudoconsole
+            })?;
+            let raw = process.as_raw_handle();
+            if let Err(e) = check(unsafe { AssignProcessToJobObject(job.as_raw_handle(), raw) })
                 .and_then(|_| check((unsafe { ResumeThread(thread.as_raw_handle()) } != u32::MAX) as i32))
             {
                 unsafe {
-                    TerminateProcess(info.process, 1);
-                    WaitForSingleObject(info.process, 1000);
+                    TerminateProcess(raw, 1);
+                    WaitForSingleObject(raw, 1000);
                 }
                 return Err(e);
             }
             let child = Console {
-                pid: info.pid,
+                pid,
                 process,
-                job: pruv_tree::register(info.pid, job),
+                job: pruv_tree::register(pid, job),
                 pseudo: Some(pseudo),
             };
             Session::new(Leader::Console(child), input, output, None)
@@ -825,8 +652,7 @@ fn pruv_proc_spawn_direct_env(
 
 #[allow(dead_code)]
 fn pruv_proc_launch_unattached(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> bool {
-    use ::std::process::Stdio;
-    let Ok(mut cmd) = pruv_proc_command(
+    let Ok(cmd) = pruv_proc_command(
         program,
         args.args.iter(),
         cwd,
@@ -835,30 +661,15 @@ fn pruv_proc_launch_unattached(program: &str, args: &pruv_ProcessArgs, cwd: &str
     ) else {
         return false;
     };
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {
-        use ::std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0200).spawn().is_ok()
+        pruv_tree::unattached(&cmd).is_ok()
     }
     #[cfg(unix)]
     {
-        use ::std::os::unix::process::CommandExt;
-        unsafe extern "C" {
-            fn setsid() -> i32;
-        }
-        unsafe {
-            cmd.pre_exec(|| {
-                if setsid() < 0 {
-                    Err(::std::io::Error::last_os_error())
-                } else {
-                    Ok(())
-                }
-            });
-        }
         // Reserve the reaper first. A failed reservation must not leave a
         // successful launch that a caller might then retry.
-        let (tx, rx) = ::std::sync::mpsc::sync_channel::<::std::process::Child>(1);
+        let (tx, rx) = ::std::sync::mpsc::sync_channel::<pruv_tree::Child>(1);
         if ::std::thread::Builder::new()
             .spawn(move || {
                 if let Ok(mut c) = rx.recv() {
@@ -869,7 +680,7 @@ fn pruv_proc_launch_unattached(program: &str, args: &pruv_ProcessArgs, cwd: &str
         {
             return false;
         }
-        let Ok(child) = cmd.spawn() else { return false };
+        let Ok(child) = pruv_tree::unattached(&cmd) else { return false };
         let _ = tx.send(child);
         true
     }

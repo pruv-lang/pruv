@@ -3,10 +3,9 @@
 mod pruv_exec_capture {
     #[cfg(unix)]
     use super::pruv_proc_sigpipe;
-    use super::{pruv_ProcessArgs, pruv_proc_command, pruv_proc_status, pruv_tree};
+    use super::{pruv_ProcessArgs, pruv_proc_command, pruv_proc_status, pruv_tree, PruvProcStart};
     use ::std::{
         io,
-        process::Stdio,
         result::Result::{self, Err, Ok},
         time::{Duration, Instant},
     };
@@ -15,12 +14,12 @@ mod pruv_exec_capture {
     fn command(
         program: &str,
         args: &[&[u8]],
-        _raw_args: bool,
+        raw_args: bool,
         cwd: &str,
         names: &pruv_ProcessArgs,
         values: &pruv_ProcessArgs,
         inherit_env: bool,
-    ) -> Result<::std::process::Command, i64> {
+    ) -> Result<(::std::process::Command, PruvProcStart), i64> {
         let mut cmd = pruv_proc_command(
             program,
             ::std::iter::empty(),
@@ -28,10 +27,6 @@ mod pruv_exec_capture {
             &names.args,
             &values.args,
         )?;
-        if !inherit_env {
-            cmd.env_clear()
-                .envs(names.args.iter().zip(values.args.iter()));
-        }
         for &arg in args {
             if arg.contains(&0) {
                 return Err(1);
@@ -39,17 +34,11 @@ mod pruv_exec_capture {
             #[cfg(unix)]
             cmd.arg(<::std::ffi::OsStr as ::std::os::unix::ffi::OsStrExt>::from_bytes(arg));
             #[cfg(windows)]
-            {
-                use ::std::os::windows::process::CommandExt;
-                let text = ::std::str::from_utf8(arg).map_err(|_| 1i64)?;
-                if _raw_args {
-                    cmd.raw_arg(text);
-                } else {
-                    cmd.arg(text);
-                }
-            }
+            cmd.arg(::std::str::from_utf8(arg).map_err(|_| 1i64)?);
         }
-        Ok(cmd)
+        // The caller names the streams it wants as pipes.
+        let how = PruvProcStart { clear_env: !inherit_env, raw_args, ..PruvProcStart::NULL };
+        Ok((cmd, how))
     }
 
     #[cfg(unix)]
@@ -121,7 +110,7 @@ mod pruv_exec_capture {
     }
 
     fn kill_group(
-        child: &mut ::std::process::Child,
+        child: &mut pruv_tree::Child,
         tree: &pruv_tree::Tree,
         observed: bool,
     ) -> bool {

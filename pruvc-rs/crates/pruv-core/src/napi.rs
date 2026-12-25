@@ -3311,7 +3311,7 @@ impl pruv_Process {
 // requires no further reaper. Report an unconfirmed close on timeout.
 const CLOSE_DIRECT: &str = r#"
 #[cfg(windows)]
-fn pruv_close_direct(mut child: ::std::process::Child) -> ::std::result::Result<i64, i64> {
+fn pruv_close_direct(mut child: pruv_tree::Child) -> ::std::result::Result<i64, i64> {
     if let Ok(Some(status)) = child.try_wait() { return Ok(pruv_proc_status(status)); }
     let failed = child.kill().is_err();
     let start = ::std::time::Instant::now();
@@ -3332,7 +3332,7 @@ fn pruv_close_direct(mut child: ::std::process::Child) -> ::std::result::Result<
 // fallback kill/reap guard until compute, including when JS loses the handle.
 const DIRECT_PROCESS: &str = r#"
 #[allow(non_camel_case_types, dead_code)]
-pub(super) struct pruv_NodeProcess(::std::option::Option<::std::process::Child>);
+pub(super) struct pruv_NodeProcess(::std::option::Option<pruv_tree::Child>);
 
 #[allow(non_camel_case_types, dead_code)]
 struct pruv_ProcessArgs { args: pruv_ArgStorage }
@@ -3352,16 +3352,12 @@ pub(crate) struct pruv_Process {
 
 #[inline(always)]
 fn pruv_proc_spawn_direct(program: &str, args: &pruv_ProcessArgs, cwd: &str) -> pruv_Process {
-    use ::std::process::Stdio;
     let (child, error) = match pruv_proc_command(program, args.args.iter(), cwd, &pruv_ArgStorage::EMPTY, &pruv_ArgStorage::EMPTY) {
         Err(code) => (None, code),
-        Ok(mut cmd) => {
-            cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-            match cmd.spawn() {
-                Ok(child) => (Some(child), 0),
-                Err(_) => (None, 2),
-            }
-        }
+        Ok(cmd) => match pruv_proc_launch(&cmd, false) {
+            Ok((child, _)) => (Some(child), 0),
+            Err(_) => (None, 2),
+        },
     };
     pruv_Process { child: pruv_NodeProcess(child), error, stdin_open: false,
         stdout_eof: false, stderr_eof: false, stdout_buf: [], stderr_buf: [] }
