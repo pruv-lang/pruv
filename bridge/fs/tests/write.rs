@@ -1,17 +1,8 @@
 //! `write_at` and `set_mtime`: what every platform does.
+mod common;
+use common::folder;
 use pruv_fs::*;
 use std::fs;
-use std::path::PathBuf;
-
-fn folder(name: &str) -> (PathBuf, impl Fn(&str) -> String) {
-    let dir = std::env::temp_dir().join(format!("pruv_fs_{name}_{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir(&dir).unwrap();
-    let base = dir.clone();
-    (dir, move |name: &str| {
-        base.join(name).to_str().unwrap().to_owned()
-    })
-}
 
 fn info(path: &str) -> Info {
     let mut err = -1;

@@ -190,3 +190,12 @@ try {
 assert.equal(copy(true, -1, 'odd'), invalid);
 assert.deepEqual(fs.readdirSync(path.join(parentOf(dest), 'odd')), ['summary.json']);
 console.log('Session copy, cancellation, collision and rollback checks passed');
+
+// The probe binary wrote the text pruv_text gives for each bit pattern.
+const numbers = fs.readFileSync('numbers.txt', 'utf8').trimEnd().split('\n');
+assert.equal(numbers.length, 40000);
+for (const line of numbers) {
+  const [bits, text] = line.split(' ');
+  assert.equal(text, String(Buffer.from(bits, 'hex').readDoubleBE()), bits);
+}
+console.log('Number text matches String(x)');

@@ -1,6 +1,6 @@
 // Operations a Node port needs: read a file only inside a folder, move a folder,
-// take a URL apart, write a package whose header comes last, restore a file time
-// and fold a name. tests/iod/fs.py builds and runs this file.
+// take a URL apart, write a package whose header comes last, restore a file time,
+// fold a name and print a number. tests/iod/fs.py builds and runs this file.
 trusted rust type ReadFile = "::std::fs::File";
 trusted rust struct Info {
   kind: i64, size: i64, mtime_ms: f64,
@@ -25,6 +25,8 @@ trusted rust fn write_at(inout f: WriteFile, offset: i64, data: [u8], inout err:
 trusted rust fn close_write(take f: WriteFile, inout err: i64) -> () ! fs ensures true = "::pruv_fs::close_write";
 trusted rust fn set_mtime(path: str, ms: i64, inout err: i64) -> () ! fs ensures true = "::pruv_fs::set_mtime";
 trusted rust fn nfkd(text: str) -> String ! alloc ensures true = "::pruv_text::nfkd";
+trusted rust fn js_number_to_string(x: f64) -> String ! alloc
+  ensures 0 < len(result) && len(result) <= 25 = "::pruv_text::js_number_to_string";
 
 trusted rust struct UrlSpans {
   href: String, scheme_end: i64, user_start: i64, user_end: i64,
@@ -153,3 +155,5 @@ pub fn write_package(path: str, placeholder: [u8], body: [u8], header: [u8], ms:
 }
 
 pub fn decomposed(name: str) -> String ! alloc { return nfkd(name); }
+
+pub fn number_text(x: f64) -> String ! alloc { return js_number_to_string(x); }

@@ -1,4 +1,4 @@
-// spec: R-6d-8q R-6d-8r R-6d-13b accept
+// spec: R-6d-8q R-6d-8r R-6d-13b R-6d-13c accept
 trusted rust type WriteFile = "::pruv_fs::WriteFile";
 trusted rust fn write_at(inout f: WriteFile, offset: i64, data: [u8], inout err: i64) -> () ! fs
   requires offset >= 0
@@ -14,5 +14,13 @@ pub fn restore_time(path: str, ms: i64) -> i64 ! fs {
   let mut err: i64 = 0;
   set_mtime(path, ms, inout err);
   return err;
+}
+trusted rust fn js_number_to_string(x: f64) -> String ! alloc
+  ensures 0 < len(result) && len(result) <= 25 = "::pruv_text::js_number_to_string";
+pub fn number_length(x: f64) -> i64 ! alloc {
+  let text: String = js_number_to_string(x);
+  let n: i64 = len(text);
+  assert 0 < n && n <= 25;
+  return n;
 }
 pub fn folded(name: str) -> String ! alloc { return nfkd(name); }

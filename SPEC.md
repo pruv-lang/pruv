@@ -1790,6 +1790,21 @@ trusted rust fn nfkd(text: str) -> String ! alloc ensures true = "::pruv_text::n
 - R-6d-13b `nfkd` — Normalization Form KD, as JavaScript `normalize('NFKD')`, with the Unicode tables of
   `unicode-normalization = "=0.1.25"` (Unicode 17.0). NFC is the built-in `s.nfc()`.
 
+### JavaScript number text (Rust backend)
+
+Also from [pruv_text](bridge/text/src/lib.rs):
+
+```pruv
+trusted rust fn js_number_to_string(x: f64) -> String ! alloc
+  ensures 0 < len(result) && len(result) <= 25 = "::pruv_text::js_number_to_string";
+```
+
+- R-6d-13c `js_number_to_string` — The text of JavaScript `String(x)` (ECMAScript Number::toString,
+  radix 10), from `ryu-js = "=1.0.4"`: an exponent from 1e21 up and below 1e-6 (`1e+21`, `1e-7`),
+  `0` for both zeros, `NaN`, `Infinity` and `-Infinity`. `string_push_f64` never uses an exponent
+  (R-6z1-8). Tests: [the edge values](bridge/text/src/lib.rs),
+  [random bit patterns against Node](tests/iod/fs.py).
+
 ### Raw DEFLATE and local time (Rust backend)
 
 [pruv_host](bridge/host/src/lib.rs) provides raw DEFLATE and local time operations. Register the crate with
