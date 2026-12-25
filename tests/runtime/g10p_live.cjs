@@ -29,6 +29,53 @@ async function waiting(s, stop, polls = 1) {
   return {result};
 }
 
+async function parallelReaders(dir) {
+  const gates = ['left', 'right'].map(name => path.join(dir, name));
+  const [a, b] = gates.map((file, i) => perl(
+    'until (-e "' + file + '") { select undef,undef,undef,0.01; } print "' + (i ? 'B' : 'A') + '";'));
+  // Failed submission and a failed borrow both leave the state available.
+  assert.throws(() => m.parallelNext(a, flag(), {}));
+  await assert.rejects(m.parallelUsed(a), /requires/);
+  const target = m.liveWaits() + 2;
+  const left = m.parallelNext(a, flag());
+  const right = m.parallelNext(b, flag());
+  await until(() => m.liveWaits() >= target, 'parallel readers did not both enter poll');
+  assert.throws(() => m.parallelNext(a, flag()), /state busy/);
+  fs.writeFileSync(gates[1], '');
+  assert.equal(await right, 1);
+  assert.equal(m.liveByte(b, 1), 66);
+  assert.throws(() => m.parallelNext(a, flag()), /state busy/);
+  fs.writeFileSync(gates[0], '');
+  assert.equal(await left, 1);
+  assert.equal(m.liveByte(a, 1), 65);
+  assert.equal(await m.parallelUsed(a), 2);
+  assert.equal(await m.parallelDrop(b), 2);
+  assert.throws(() => m.parallelUsed(b), /state consumed/);
+
+  // Force a real pool queue without relying on libuv or timing.
+  m.gateArm();
+  const jobs = Array.from({length:64}, () => m.holdPool());
+  try {
+    m.gateWaitStarted(64);
+    const delivery = new AbortController();
+    const pending = m.parallelNext(a, flag(), delivery.signal);
+    assert.throws(() => m.liveByte(a, 1), /state busy/);
+    delivery.abort();
+    await assert.rejects(pending, {name:'AbortError'});
+    assert.equal(m.liveByte(a, 1), 65);
+  } finally { m.gateRelease(); }
+  await Promise.all(jobs);
+  assert.equal(await m.parallelNext(a, flag()), 0);
+  assert.equal(await m.finish(a), 0);
+  const c = open('printf C');
+  const filled = await m.parallelInto(c, flag(), 8);
+  assert.equal(filled.out.toString(), 'C');
+  assert.equal(await m.parallelUsed(c), 2);
+  assert.equal(await m.parallelNext(c, flag()), 0);
+  assert.equal(await m.finish(c), 0);
+  console.log('parallel poll, busy, queued delivery abort and state reuse passed');
+}
+
 async function run(dir) {
   if (process.platform === 'win32') {
     assert.equal(await m.spawnError('cmd.exe', Buffer.alloc(0)), 2);
@@ -38,6 +85,7 @@ async function run(dir) {
   assert.equal(await m.spawnError(path.join(dir, 'missing'), Buffer.alloc(0)), 2);
   assert.equal(await m.spawnError('/usr/bin/true', Buffer.from([255])), 0);
   console.log('spawn errors and raw bytes passed');
+  await parallelReaders(dir);
 
   const ready = name => path.join(dir, name);
   const go = ready('go');
@@ -48,8 +96,20 @@ async function run(dir) {
   const stop = flag();
   const blocked = await waiting(s, stop);
   assert.throws(() => read(s), /state busy/);
+  // Without a lane the next state stays queued behind the blocked export.
+  const queued = open('printf Q');
+  const skip = new AbortController();
+  const skipped = m.next(queued, flag(), skip.signal);
+  assert.throws(() => m.liveByte(queued, 1), /state busy/);
+  skip.abort();
+  await assert.rejects(skipped, {name:'AbortError'});
+  assert.equal(m.liveByte(queued, 1), 42);
   stop.cancel();
   assert.equal(await blocked.result, -1);
+  assert.equal(await read(queued), 1);
+  assert.equal(m.liveByte(queued, 1), 81);
+  assert.equal(await read(queued), 0);
+  assert.equal(await m.finish(queued), 0);
   const resumed = await waiting(s, flag());
   fs.writeFileSync(go, '');
   assert.equal(await resumed.result, 5);
@@ -114,7 +174,7 @@ async function run(dir) {
   const filled = await m.firstInto(flag(), '/bin/sh', Buffer.from('printf hey'), 8);
   assert.equal(filled.used, 1);
   assert.equal(filled.out.toString(), 'h');
-  for (const mode of ['exited', 'gc', 'teardown', 'reading', 'stateless']) {
+  for (const mode of ['exited', 'gc', 'teardown', 'reading', 'stateless', 'parallel', 'buffered', 'statelessInto']) {
     const file = ready(mode);
     const script = mode === 'exited'
       ? `exec perl -e '
@@ -126,18 +186,20 @@ async function run(dir) {
           sleep 15'`
       : `sleep 15 & echo "$$ $!" > "${file}"; wait; echo done > "${file}.done"`;
     let state, worker;
-    if (['teardown', 'reading', 'stateless'].includes(mode)) {
-      worker = new Worker(__filename, {workerData: {addon, script, mode}});
+    const files = ['parallel', 'buffered'].includes(mode) ? [file, file + '-second'] : [file];
+    if (mode !== 'exited' && mode !== 'gc') {
+      const scripts = files.map(name => script.replaceAll(file, name));
+      worker = new Worker(__filename, {workerData: {addon, scripts, mode}});
       await new Promise((resolve, reject) => worker.once('message', resolve).once('error', reject));
     } else {
       state = open(script);
     }
-    await until(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes(' '), 'missing PIDs');
-    const pids = fs.readFileSync(file, 'utf8').trim().split(' ').map(Number);
-    assert(pids.length === 2 && pids.every(pid => pid > 1));
+    await until(() => files.every(f => fs.existsSync(f) && fs.readFileSync(f, 'utf8').includes(' ')), 'missing PIDs');
+    const pids = files.flatMap(f => fs.readFileSync(f, 'utf8').trim().split(' ').map(Number));
+    assert(pids.length === 2 * files.length && pids.every(pid => pid > 1));
     if (worker) {
       await worker.terminate();
-      assert(!fs.existsSync(file + '.done'), 'worker waited for natural exit');
+      assert(files.every(f => !fs.existsSync(f + '.done')), 'worker waited for natural exit');
     } else if (mode === 'exited') {
       assert.equal(await m.finish(state), 29);
     } else {
@@ -149,16 +211,23 @@ async function run(dir) {
   }
 }
 if (!isMainThread) {
-  if (workerData.mode === 'stateless') {
-    const target = m.liveWaits() + 1;
-    m.first(flag(), '/bin/sh', Buffer.from(workerData.script));
-    until(() => m.liveWaits() >= target, 'reader did not enter poll').then(() => parentPort.postMessage('stateless'));
-  } else if (workerData.mode === 'reading') {
-    global.state = open(workerData.script);
-    waiting(global.state, flag()).then(() => parentPort.postMessage('reading'));
-  } else {
-    global.state = open(workerData.script);
+  const {mode, scripts} = workerData;
+  if (mode === 'teardown') {
+    global.state = open(scripts[0]);
     parentPort.postMessage('ready');
+  } else {
+    const target = m.liveWaits() + scripts.length;
+    if (mode === 'stateless') m.first(flag(), '/bin/sh', Buffer.from(scripts[0]));
+    else if (mode === 'statelessInto') m.firstInto(flag(), '/bin/sh', Buffer.from(scripts[0]), 8);
+    else {
+      global.states = scripts.map(open);
+      for (const state of global.states) {
+        if (mode === 'reading') read(state);
+        else if (mode === 'buffered') m.parallelInto(state, flag(), 8);
+        else m.parallelNext(state, flag());
+      }
+    }
+    until(() => m.liveWaits() >= target, 'reader did not enter poll').then(() => parentPort.postMessage(mode));
   }
   setInterval(() => {}, 1000);
 } else {

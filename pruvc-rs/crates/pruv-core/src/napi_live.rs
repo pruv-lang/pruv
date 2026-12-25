@@ -2,8 +2,8 @@
 // Retain the JS-side owner until completion, including failed and skipped calls.
 pub(super) fn live<H, T, J, F>(
     env: Env,
-    entry: &'static str,
-    flag: Arc<::pruv_fs::Cancel>,
+    key: Option<exec::Key>,
+    cancel: Option<Box<dyn Fn()>>,
     discard: fn(&mut H),
     signal: Option<Object<'_>>,
     hold: H,
@@ -20,11 +20,11 @@ where
     let worker = owner.clone();
     exec::submit(
         env,
-        Some(exec::Key::Int(entry, 0)),
+        key,
         signal,
         (owner, deliver, discard),
         exec::Teardown {
-            cancel: Some(Box::new(move || flag.cancel())),
+            cancel,
             discard: |(owner, _, discard)| {
                 discard(&mut owner.lock().unwrap_or_else(|e| e.into_inner()));
             },

@@ -10157,7 +10157,7 @@ tests](bridge/fs/tests/cancel.rs).
 A separate optional final signal still controls delivery as in
 R-7-9c. Passing the same signal twice requests both behaviors, including AbortError
 on cancelled delivery. State reservations, FIFO order and failure rules follow R-7-9d.
-FIFO order covers only entries that also declare `proc`. An fs-only state entry leases its state when called, so calls on different states run at the same time and a second call on the same state is refused as busy.
+By default, FIFO order covers only entries that also declare `proc`. An fs-only state entry leases its state when called, so calls on different states run at the same time and a second call on the same state is refused as busy.
 Each call releases its derived listeners on completion, rejection or skipped submission.
 Later aborts have no effect. Tests cover [workers and state](tests/spec/r7_9e_cancel.pruv),
 [sync rejection](tests/spec/r7_9e_sync.pruv), [settlement](tests/napi/check_async.cjs) and
@@ -10181,6 +10181,11 @@ Tests [selection](tests/spec/r7_9a_select.pruv), [JS name](tests/spec/r7_9a_name
 
 R-7-9i [Worker lanes](tests/spec/r7_9i_lanes.pruv) are local to a Node environment.
 With `--emit napi`, `--napi-parallel NAME` removes the per-entry FIFO of a proc worker.
+It permits one native state as the first parameter, borrowed, `inout` or taken
+under R-7-9d. A borrowed cooperative Cancel may immediately follow the state.
+The entry leases the state before queueing. A busy state throws `state busy`
+synchronously. Calls on distinct states can run concurrently on the R-7-9j pool.
+Aborting delivery while queued returns the state unchanged.
 `--napi-key NAME=PARAM[@GROUP]` serializes worker calls with equal converted keys
 within the named group. Omitting GROUP gives the entry a private group. Names
 follow `--napi-sync`. Keys are exact UTF-8 strings or i64 values. Normalize path
@@ -10191,7 +10196,8 @@ AbortSignal aborting while queued rejects immediately with AbortError and
 skips execution. Running calls finish before delivery is rejected. The first
 cooperative Cancel keeps its ordinary R-7-9e meaning, with R-6l-11, R-6l-12
 and `proc_live_read` waking directly on cancellation. Identical flags are idempotent. Conflicting modes,
-mixed group key types, missing entries or parameters, non-workers, native state,
+mixed group key types, missing entries or parameters, non-workers, native state
+inputs to `--napi-key`, native states outside the first parameter,
 other handle inputs and Process results are `codegen/napi_glue` errors.
 Without `--emit napi` these flags are a usage error (exit 2).
 
@@ -10200,7 +10206,7 @@ R-7-9g A `--napi-state` record may own R-6d-12 resources. The Rust value must be
 and completion of a consuming lease release any remaining resources. Finalization
 runs on the JS thread. For a LiveProcess, destruction kills the group and
 reaps the leader without TERM grace. A cooperative proc entry that can call
-`proc_live_read`, with or without a native state, keeps its per-export FIFO on
+`proc_live_read`, with or without a native state, by default keeps its per-export FIFO on
 the R-7-9j pool so environment teardown can cancel a blocked read before
 releasing the lease. There an optional delivery AbortSignal aborting while queued
 rejects at once and returns the state, instead of waiting for its turn.

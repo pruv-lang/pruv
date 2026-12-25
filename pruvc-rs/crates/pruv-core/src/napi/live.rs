@@ -1,6 +1,7 @@
 use super::*;
 use crate::ast::Expr;
 use crate::foreign_shim::{walk_stmts, Node};
+use crate::napi_exec::Lane;
 
 // Follow helper calls too, without changing how unrelated state entries run.
 pub(super) fn readers(program: &Program) -> HashSet<String> {
@@ -30,30 +31,46 @@ pub(super) fn readers(program: &Program) -> HashSet<String> {
 }
 
 impl Emitter<'_> {
-    pub(super) fn cooperative_submit(
-        &mut self,
-        serial: bool,
-        (state, output): (bool, bool),
-        name: &str,
-    ) -> (String, &'static str) {
-        if !serial {
-            return ("pruv_async::start(env, ".into(), "");
-        }
-        if self.live_readers.contains(name) {
+    pub(super) fn state_submit(&mut self, selected: Option<&Lane>) -> (String, &'static str) {
+        if let Some(lane) = selected {
             self.emitted.insert("#live".into());
-            // A private key per export retains the ordinary serial entry's FIFO.
-            // Node waits for libuv tasks before invoking environment cleanup hooks.
-            let watch = match (state, output) {
-                (true, _) => "hold.1",
-                (false, true) => "hold.0",
-                (false, false) => "hold",
-            };
-            return (format!("pruv_async::live(env, \"live:{name}\", watch.flag.clone(), |hold| {watch}.discard(), "), "");
+            let submit = format!("pruv_async::live(env, {}, None, |_| {{}}, ", lane.key());
+            return (submit, "");
         }
         self.emitted.insert("#proc_state".into());
         (
             "pruv_async::serial(env, &QUEUE, |env| advance(&QUEUE, env), ".into(),
             "        thread_local! { static QUEUE: Queue = Default::default(); }\n",
         )
+    }
+
+    pub(super) fn cooperative_submit(
+        &mut self,
+        serial: bool,
+        (state, output): (bool, bool),
+        name: &str,
+        selected: Option<&Lane>,
+    ) -> (String, &'static str) {
+        if !serial {
+            return ("pruv_async::start(env, ".into(), "");
+        }
+        let key = match selected {
+            Some(lane) => lane.key(),
+            // A private key per export retains the ordinary serial entry's FIFO.
+            None if self.live_readers.contains(name) => {
+                format!("Some(pruv_exec::Key::Int(\"live:{name}\", 0))")
+            }
+            None => return self.state_submit(None),
+        };
+        self.emitted.insert("#live".into());
+        // Node waits for libuv tasks before invoking environment cleanup hooks.
+        let watch = match (state, output) {
+            (true, _) => "hold.1",
+            (false, true) => "hold.0",
+            (false, false) => "hold",
+        };
+        let cancel = "Some(Box::new({ let flag = watch.flag.clone(); move || flag.cancel() }))";
+        let submit = format!("pruv_async::live(env, {key}, {cancel}, |hold| {watch}.discard(), ");
+        (submit, "")
     }
 }

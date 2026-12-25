@@ -2346,6 +2346,8 @@ must_reject|tests/must_reject/r7_11_watch_open.pruv	1 case: obl=0 1	default=c0f6
 must_reject|tests/must_reject/r7_9d_proc_inout_position.pruv	1 case: obl=0 1	default=ee33c5006913
 must_reject|tests/must_reject/r7_9e_state_net.pruv	1 case: obl=0 1	default=ac8f4735bfcb
 must_reject|tests/must_reject/r7_9i_lane_key.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/r7_9i_state_key.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/r7_9i_state_position.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/r7_9k_inout_units.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/ref_sort_binder.pruv	1 case: obl=0 1	default=46f9c8259731
 must_reject|tests/must_reject/ref_sort_callback.pruv	1 case: obl=0 1	default=25d278cc59de

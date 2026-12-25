@@ -1173,7 +1173,7 @@ impl Emitter<'_> {
         if worker {
             let ts = m.promise_ts();
             params.insert(0, "env: napi::Env".into());
-            if let Some(selected) = selected {
+            if let Some(selected) = selected.filter(|_| lease.is_none()) {
                 let key = selected.key();
                 let (hold, deliver, result, ts, signal, cancel, discard) = if cooperative {
                     params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
@@ -1232,8 +1232,12 @@ impl Emitter<'_> {
             }
             if cooperative {
                 params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
-                let (submit, queue) =
-                    self.cooperative_submit(serial, (lease.is_some(), output.is_some()), name);
+                let (submit, queue) = self.cooperative_submit(
+                    serial,
+                    (lease.is_some(), output.is_some()),
+                    name,
+                    selected,
+                );
                 let (hold, deliver, result, ts) =
                     buffer::deliver(output.as_ref(), lease, &m.js, ts);
                 return Ok(format!(
@@ -1253,7 +1257,7 @@ impl Emitter<'_> {
                 return Err("inout [u8] output (R-7-9h requires a Cancel entry)".into());
             }
             if let Some(access) = lease {
-                self.emitted.insert("#proc_state".into());
+                let (submit, queue) = self.state_submit(selected);
                 params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
                 let (deliver, result) = if access == Access::Take {
                     ("pruv_async::keep", m.js.as_str())
@@ -1266,8 +1270,7 @@ impl Emitter<'_> {
                 return Ok(format!(
                     r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
-{bindings}        thread_local! {{ static QUEUE: Queue = Default::default(); }}
-        pruv_async::serial(env, &QUEUE, |env| advance(&QUEUE, env), signal, a0, move |a0| {{
+{bindings}{queue}        {submit}signal, a0, move |a0| {{
             {scope}let answer = checked(|| {call})?{unwrap};
             Ok({})
         }}, {deliver})

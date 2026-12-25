@@ -6437,6 +6437,8 @@
 {"backend": null, "compiler": "rs", "flags": ["--emit", "exe"], "group": "g8_frontend", "mode": "exe", "only_compiler": "rs", "sample": "tests/g8/frontend/root_calls/root.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--emit", "exe"], "group": "g8_frontend", "mode": "exe", "only_compiler": "rs", "sample": "tests/g8/frontend/wrappers/root.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--emit", "napi", "--napi-key", "worker=value"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/r7_9i_lane_key.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--emit", "napi", "--napi-state", "S", "--napi-key", "worker=key"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/r7_9i_state_key.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--emit", "napi", "--napi-state", "S", "--napi-parallel", "worker"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/r7_9i_state_position.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--emit", "napi", "--rust-extern", "pruv_fs=adapter", "--napi-state", "Progress"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/r7_9e_state_net.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--emit", "napi", "--rust-extern", "pruv_fs=adapter", "--napi-state", "Progress"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_cancel_state.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--emit", "napi", "--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10p_exec_alias.pruv"}

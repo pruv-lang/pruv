@@ -2429,6 +2429,8 @@ must_reject|must_reject/r7_11_watch_open.pruv	2 cases: exit 2	llvm=bdda91ca5b32	
 must_reject|must_reject/r7_9d_proc_inout_position.pruv	2 cases: exit 2	llvm=7eeb40312795	rust=7eeb40312795
 must_reject|must_reject/r7_9e_state_net.pruv	2 cases: exit 2	llvm=5ad29f14f632	rust=5ad29f14f632
 must_reject|must_reject/r7_9i_lane_key.pruv	2 cases: exit 2	llvm=20d48c5a48be	rust=89aa62471b1d
+must_reject|must_reject/r7_9i_state_key.pruv	2 cases: exit 2	llvm=156d3075529f	rust=f77847e73452
+must_reject|must_reject/r7_9i_state_position.pruv	2 cases: exit 2	llvm=db47ef14116a	rust=213b15add3dc
 must_reject|must_reject/r7_9k_inout_units.pruv	2 cases: exit 2	llvm=9ba2541815d6	rust=773f4714bdc0
 must_reject|must_reject/ref_sort_binder.pruv	2 cases: exit 2	llvm=52b27a3b80e3	rust=52b27a3b80e3
 must_reject|must_reject/ref_sort_callback.pruv	2 cases: exit 2	llvm=c9099a552cf1	rust=c9099a552cf1
