@@ -1,6 +1,9 @@
 # Build and test the Rust compiler (pruvc-rs) on macOS, Linux and Windows.
 #
-# Per-OS setup
+# This file decides what runs; the build and the test shards of one OS are in ci-os.yml. Jobs that never got a runner
+# are started again by ci-rerun.yml.
+#
+# Per-OS setup (.github/actions/toolchain, .github/actions/z3-cache)
 # - LLVM 22: llvm-sys (=221.1.2, force-static) needs llvm-config and the static LLVM libraries.
 #     macOS   = Homebrew llvm@22 (same location as the README build instructions)
 #     Linux   = llvm-22-dev and clang-22 from apt.llvm.org
@@ -24,7 +27,7 @@
 name: ci
 
 # When it runs (keeps the development loop fast; macOS is checked locally on every change)
-# - push to main: Linux only.
+# - push to main: Linux only, and nothing when a pull request run already passed on Linux with the same tree.
 # - nightly schedule, manual dispatch, ci/** branches and pull requests: all three OSes.
 # - nightly schedule and manual dispatch also run the proof-cache verdict check (tests/pcache_check.py) and the
 #   second-solver cross-check (tests/cvc5_check.py) on Linux.
@@ -32,7 +35,7 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "0 18 * * *"
-  # Documentation-only changes do not rebuild the compiler (a full run takes about 18 minutes per OS).
+  # Documentation-only changes do not rebuild the compiler.
   # A SPEC.md-only push still gets the rule-ID trace: spec-trace.yml runs tests/spec_trace.py --no-run.
   push:
     branches: [main, "ci/**"]
@@ -43,291 +46,105 @@ on:
 concurrency:
   # one group per trigger: a push must not cancel a manual or nightly three-OS run
   group: ci-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
-
-env:
-  PRUV_JOBS: "1"
-  PYTHONUTF8: "1"
-  PYTHONIOENCODING: "utf-8"
-  CARGO_TERM_COLOR: always
-  LLVM_VERSION: "22.1.8"
+  # a rerun of an older run must not cancel the run of a newer commit
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 permissions:
   contents: read
 
 jobs:
-  build-test:
-    name: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON((github.event_name == 'push' && github.ref == 'refs/heads/main') && '["ubuntu-24.04"]' || '["macos-latest", "ubuntu-24.04", "windows-latest"]') }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 240 || 120 }}
-    defaults:
-      run:
-        shell: bash
+  # Names the tree under test and, on a push to main, looks for a pull request run of this repository that passed the
+  # Linux job on exactly that tree (the last job below leaves an artifact named after the tree).
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+      tested: ${{ steps.tree.outputs.tested }}
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.9"
-
-      # ---------- LLVM 22 ----------
-      - name: Install LLVM 22 (macOS)
-        if: runner.os == 'macOS'
+      # Any failure here, such as a GitHub API error, leaves `tested` unset, so the tests run.
+      - id: tree
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOOK_UP: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
-          brew install llvm@22 zstd
-          echo "LLVM_SYS_221_PREFIX=$(brew --prefix llvm@22)" >> "$GITHUB_ENV"
-
-      - name: Install LLVM 22 (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
-          echo "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" | sudo tee /etc/apt/sources.list.d/llvm-22.list
-          sudo apt-get update -q
-          sudo apt-get install -y -q llvm-22-dev libpolly-22-dev clang-22 lld-22 libzstd-dev zlib1g-dev libxml2-dev
-          echo "LLVM_SYS_221_PREFIX=/usr/lib/llvm-22" >> "$GITHUB_ENV"
-          # The tests look up clang, opt and llvm-nm on PATH (they must read LLVM 22 IR).
-          echo "/usr/lib/llvm-22/bin" >> "$GITHUB_PATH"
-
-      - name: Cache LLVM 22 (Windows)
-        if: runner.os == 'Windows'
-        id: llvm-cache
-        uses: actions/cache@v4
-        with:
-          path: C:\llvm
-          key: llvm-${{ env.LLVM_VERSION }}-x86_64-pc-windows-msvc
-
-      - name: Download LLVM 22 (Windows)
-        if: runner.os == 'Windows' && steps.llvm-cache.outputs.cache-hit != 'true'
-        run: |
-          name="clang+llvm-${LLVM_VERSION}-x86_64-pc-windows-msvc"
-          curl -sSfL -o llvm.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/${name}.tar.xz"
-          mkdir -p /c/llvm
-          tar -xf llvm.tar.xz -C /c/llvm --strip-components=1
-          rm llvm.tar.xz
-
-      # The official Windows LLVM lists libxml2 (xml2s.lib) in `llvm-config --system-libs`, but the archive does not
-      # ship it. Only LLVM's Windows manifest code uses libxml2 and pruvc never calls it, so the linker pulls no
-      # libxml2 symbol: an empty placeholder library is enough to satisfy the `xml2s.lib` input.
-      - name: LLVM 22 paths and xml2s.lib placeholder (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          echo "LLVM_SYS_221_PREFIX=C:\\llvm" >> "$GITHUB_ENV"
-          echo "C:\\llvm\\bin" >> "$GITHUB_PATH"
-          mkdir -p /c/xml2stub
-          echo 'int pruv_xml2_placeholder;' > /c/xml2stub/stub.c
-          /c/llvm/bin/clang-cl.exe -c /c/xml2stub/stub.c -Fo"C:\\xml2stub\\stub.obj"
-          /c/llvm/bin/llvm-lib.exe -out:"C:\\xml2stub\\xml2s.lib" "C:\\xml2stub\\stub.obj"
-          # The official Windows LLVM is built with the static C runtime (/MT). Build Rust and vendored z3 with
-          # the same runtime (crt-static), otherwise link.exe stops with LNK2038 RuntimeLibrary mismatch.
-          # With crt-static, llvm-sys asks for its system libraries (psapi, shell32, ...) as static libraries,
-          # and rustc only finds those on -L paths, so pass the Windows SDK library folder explicitly.
-          sdk=$(ls -d "/c/Program Files (x86)/Windows Kits/10/Lib/"10.* | sort -V | tail -1)
-          # RUSTFLAGS is split on spaces, so reach "Program Files (x86)" through a junction without spaces.
-          pwsh -NoProfile -Command "New-Item -ItemType Junction -Path 'C:\winsdk' -Target '$(cygpath -w "$sdk/um/x64")' | Out-Null"
-          ls /c/winsdk/psapi.lib
-          echo "RUSTFLAGS=-L native=C:\\xml2stub -L native=C:\\winsdk -C target-feature=+crt-static" >> "$GITHUB_ENV"
-
-      # ---------- Build ----------
-      # ---------- z3 object cache (separate from the cargo cache) ----------
-      # rust-cache drops the whole target dir whenever Cargo.lock or the toolchain changes, and then vendored z3
-      # (the slowest part of a cold build) is rebuilt. sccache wraps only the C/C++ compiler that z3-src's cmake
-      # runs (no RUSTC_WRAPPER), and its object dir is cached under its own key: OS, arch, C++ compiler, z3-src
-      # version and build options. Windows is left out: cmake's default Visual Studio generator ignores
-      # compiler launchers.
-      - name: z3 cache key
-        if: runner.os != 'Windows'
-        id: z3key
-        run: |
-          z3src=$(grep -A1 '^name = "z3-src"' pruvc-rs/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
-          cxx=$(c++ --version | head -1 | tr -c 'A-Za-z0-9.\n' '_')
-          echo "key=z3-${RUNNER_OS}-${RUNNER_ARCH}-${cxx}-z3src${z3src}-release-static" >> "$GITHUB_OUTPUT"
-          echo "SCCACHE_DIR=$RUNNER_TEMP/z3-sccache" >> "$GITHUB_ENV"
-          echo "CMAKE_C_COMPILER_LAUNCHER=sccache" >> "$GITHUB_ENV"
-          echo "CMAKE_CXX_COMPILER_LAUNCHER=sccache" >> "$GITHUB_ENV"
-      - name: Install sccache (z3 objects only)
-        if: runner.os != 'Windows'
-        uses: mozilla-actions/sccache-action@v0.0.11
-      - name: Restore z3 cache
-        if: runner.os != 'Windows'
-        id: z3cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/z3-sccache
-          key: ${{ steps.z3key.outputs.key }}
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: pruvc-rs
-          # Keep the expensive z3/LLVM build even when a later test step fails.
-          cache-on-failure: true
-
-      - name: Tool versions
-        run: |
-          rustc -vV
-          "$LLVM_SYS_221_PREFIX/bin/llvm-config" --version
-          python --version
-
-      - name: Build (cargo build --release --locked)
-        working-directory: pruvc-rs
-        run: cargo build --release --locked
-
-      # Save once per key, and only when this run really compiled z3 (a rust-cache hit compiles nothing,
-      # and an empty dir saved under the key would block the real one).
-      - name: Check z3 objects
-        if: runner.os != 'Windows' && steps.z3cache.outputs.cache-hit != 'true'
-        id: z3objs
-        run: |
-          n=$(find "$SCCACHE_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
-          echo "z3 sccache files: $n"
-          if [ "$n" -gt 100 ]; then echo "save=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Save z3 cache
-        if: steps.z3objs.outputs.save == 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/z3-sccache
-          key: ${{ steps.z3key.outputs.key }}
-
-      - name: cargo test
-        working-directory: pruvc-rs
-        run: cargo test --release --locked --workspace
-
-      - name: Parallel proof and cache determinism
-        run: python tests/g4b/check_jobs.py examples/bsearch.pruv tests/runtime/lg31_push_frame.pruv
-
-      - name: Compiler quality regression guards
-        if: runner.os == 'Linux'
-        run: |
-          (cd pruvc-rs && rustup component add clippy rustfmt)
-          (cd pruvc-rs && cargo fmt --all --check)
-          python3 tools/quality/check.py
-
-      # ---------- Tests: macOS and Linux (everything) ----------
-      # codegen_boundaries builds tests/runtime/wasm32_rt_sizes.pruv for wasm32 and runs it in Node.
-      - name: wasm32 target for the codegen_boundaries wasm32 run
-        if: runner.os != 'Windows'
-        run: rustup target add wasm32-unknown-unknown
-      - name: run_all, both backends (compared with the saved row list)
-        if: runner.os != 'Windows'
-        run: python tests/run_all.py --compiler rs --backend both --compare-rows tests/run_all_rows.txt
-
-      - name: m3_all, golden-file checks (--quick)
-        if: runner.os != 'Windows'
-        run: python tests/m3_all.py --quick --log-dir m3-logs
-
-      # Nightly and manual runs only: must_reject, examples and the engineimport root compiled with no cache, into an
-      # empty cache and from that cache; any verdict difference fails (plus key-sensitivity mutants).
-      - name: Proof cache never changes a verdict (nightly, Linux)
-        if: runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        run: python tests/pcache_check.py
-
-      # Nightly and manual runs only: a seeded sample of the queries z3 proved (and refuted) on the same corpus is
-      # re-solved by a second solver (cvc5, pinned release binary checked by SHA-256); a disagreement fails. The corpus is
-      # also compiled with PRUV_JOBS=4 and any z3 sat/unsat flip against the serial pass fails.
-      - name: Second solver agrees with z3 (nightly, Linux)
-        if: runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        run: |
-          curl -sSfL -o "$RUNNER_TEMP/cvc5.zip" https://github.com/cvc5/cvc5/releases/download/cvc5-1.5.0/cvc5-Linux-x86_64-static.zip
-          echo "1627d6a1debbb64d1f7ae3659233d8e14e1ac53db22c1f4e5663da8972ddd6a6  $RUNNER_TEMP/cvc5.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/cvc5.zip" -d "$RUNNER_TEMP"
-          python tests/cvc5_check.py --cvc5 "$RUNNER_TEMP/cvc5-Linux-x86_64-static/bin/cvc5" --sat --jobs-compare 4
-
-      # The Windows ABI job (windows-abi.yml) runs the committed out/*.win.ll; fail when they no longer match the compiler.
-      - name: Windows ABI inputs are up to date (prepare.py --check)
-        if: runner.os != 'Windows'
-        run: python tests/abi/winci/prepare.py --check --skip-run
-
-      # ---------- Tests: Windows (portable Rust drivers and compiler-only checks) ----------
-      # Linux runs these groups and all runtime rows above. Windows can run
-      # the portable Rust drivers locally without a remote host or LLVM linking.
-      - name: Process and async groups (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          for group in g10_proc_frontend g10_proc_proof g10_async_frontend g10_async_proof; do
-            python tests/run_all.py --only "$group" --backend both
+          api="repos/$GITHUB_REPOSITORY"
+          tree=$(gh api "$api/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          if [ "$LOOK_UP" != true ]; then exit 0; fi
+          for run in $(gh api "$api/actions/artifacts?name=tested-tree-$tree" --jq '.artifacts[].workflow_run
+              | select(.head_repository_id == .repository_id) | .id'); do
+            from=$(gh api "$api/actions/runs/$run" --jq '.event + " " + (.path | split("@")[0])')
+            result=$(gh api --paginate "$api/actions/runs/$run/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "ubuntu-24.04") | .conclusion')
+            if [ "$from $result" = "pull_request .github/workflows/ci.yml success" ]; then
+              echo "tree $tree passed in https://github.com/$GITHUB_REPOSITORY/actions/runs/$run" >> "$GITHUB_STEP_SUMMARY"
+              echo "tested=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           done
-          python - <<'PY'
-          import re, runpy, subprocess, sys
-          for group in ("g10_proc", "g10_async"):
-              for name, _ in runpy.run_path(f"tests/{group}/windows.py")["PORTABLE"]:
-                  # Exercise the full flags matrix for each portable driver.
-                  result = subprocess.run([sys.executable, "tests/run_all.py", "--only", "runtime", "--backend", "rust",
-                                           "--sample-prefix", f"tests/runtime/{name}.pruv"], stdout=subprocess.PIPE, text=True)
-                  print(result.stdout, flush=True)
-                  result.check_returncode()
-                  if not re.search(r"^TOTAL [1-9][0-9]*/", result.stdout, re.M):
-                      sys.exit(f"No Rust runtime rows for {name}")
-          PY
 
-      - name: Opaque SQLite handles, Node-API request bytes and trusted host calls
+  linux:
+    needs: gate
+    if: needs.gate.outputs.tested != 'true'
+    uses: ./.github/workflows/ci-os.yml
+    with:
+      os: ubuntu-24.04
+      shards: >-
+        [{"name": "runtime-rust", "parts": "run-rust"},
+         {"name": "runtime-llvm", "parts": "run-llvm"},
+         {"name": "run-all-rest", "parts": "run-rest"},
+         {"name": "trace", "parts": "trace-default trace-infer"},
+         {"name": "m3-rest", "parts": "m3-rest"},
+         {"name": "engineimport", "parts": "engineimport"},
+         {"name": "host", "parts": "host"}
+         ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ', {"name": "nightly", "parts": "nightly"}' || '' }}]
+
+  # GitHub runs at most five macOS jobs at a time, so macOS has fewer, longer shards.
+  macos:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    uses: ./.github/workflows/ci-os.yml
+    with:
+      os: macos-latest
+      shards: >-
+        [{"name": "runtime-rust", "parts": "run-rust"},
+         {"name": "runtime-llvm", "parts": "run-llvm"},
+         {"name": "m3", "parts": "trace-default trace-infer m3-rest"},
+         {"name": "rest", "parts": "run-rest engineimport host"}]
+
+  windows:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    uses: ./.github/workflows/ci-os.yml
+    with:
+      os: windows-latest
+      shards: >-
+        [{"name": "trace", "parts": "trace-default"},
+         {"name": "trace-infer", "parts": "trace-infer"},
+         {"name": "engineimport", "parts": "engineimport"},
+         {"name": "rest", "parts": "m3-rest reject proc host"}]
+
+  # The required check: green only when every Linux job passed, or when a push to main has an already tested tree.
+  linux-passed:
+    name: ubuntu-24.04
+    needs: [gate, linux]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every Linux job passed
         run: |
-          compiler=pruvc-rs/target/release/pruvc
-          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
-          python tests/iod/check.py "$compiler"
-          python tests/iod/host.py "$compiler"
-          python tests/iod/stream.py "$compiler"
-
-      - name: Multi-module Node-API addon
-        run: |
-          compiler=pruvc-rs/target/release/pruvc
-          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
-          python tests/napi/multi/check.py "$compiler"
-          python tests/napi/watch.py "$compiler"
-
-      # The engine-import parser bundle: pack it, then build an unpacked copy (core for the host and
-      # wasm32, both Node-API addons) with only the compiler.
-      - name: engineimport bundle from a clean copy
-        run: |
-          compiler=pruvc-rs/target/release/pruvc
-          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
-          rustup target add wasm32-unknown-unknown
-          python pkgs/engineimport/bundle.py --out "$RUNNER_TEMP/engineimport" --check "$compiler" --node
-
-      - run: cargo test --locked --release --manifest-path bridge/collate/Cargo.toml
-
-      - name: Streaming crypto (all platforms)
-        run: cargo test --locked --release --manifest-path bridge/crypto/Cargo.toml -p pruv_crypto
-
-      - name: Host zlib streams, randomness and clocks (all platforms)
-        run: cargo test --locked --release --manifest-path bridge/host/Cargo.toml -p pruv_host -- --include-ignored
-
-      - name: Node-API tasks, process handles and tree cleanup (Linux and Windows)
-        if: runner.os != 'macOS'
-        run: |
-          compiler=pruvc-rs/target/release/pruvc
-          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
-          python tests/napi/check.py "$compiler" --node
-
-      - name: run_all must_reject (Windows)
-        if: runner.os == 'Windows'
-        run: python tests/run_all.py --compiler rs --only must_reject
-
-      - name: m3_all compiler checks and static library linking (Windows, --quick)
-        if: runner.os == 'Windows'
-        run: python tests/m3_all.py --quick --only parse,check,trace,trace_infer,llvm,rust,abi_staticlib --log-dir m3-logs
-
-      # Pin the path oracle, including its Win32 namespace rules.
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 26.4.0
-      - name: Filesystem identity and path semantics (all platforms)
-        run: |
-          compiler=pruvc-rs/target/release/pruvc
-          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
-          cargo test --locked --release --manifest-path bridge/fs/Cargo.toml
-          cargo test --locked --release --manifest-path bridge/regex/Cargo.toml
-          python tests/iod/fs.py "$compiler"
-
-      - name: Recursive directory watches (all platforms)
-        run: cargo test --locked --features fault --manifest-path bridge/watch/Cargo.toml
-
-      - name: Upload m3_all logs
-        if: always()
+          echo "gate: ${{ needs.gate.result }}, already tested: ${{ needs.gate.outputs.tested }}, linux: ${{ needs.linux.result }}"
+          test "${{ needs.gate.result }}" = success
+          test "${{ needs.linux.result }}" = success || test "${{ needs.gate.outputs.tested }}" = true
+          echo "$GITHUB_SHA" > tested-commit.txt
+      - name: Record the tested tree
+        if: github.event_name == 'pull_request' && needs.gate.outputs.tree != ''
         uses: actions/upload-artifact@v4
         with:
-          name: m3-logs-${{ matrix.os }}
-          path: m3-logs
-          if-no-files-found: ignore
+          name: tested-tree-${{ needs.gate.outputs.tree }}
+          path: tested-commit.txt
+          overwrite: true

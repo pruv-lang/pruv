@@ -1,0 +1,53 @@
+name: z3 object and cargo caches
+description: Restore the vendored z3 objects (macOS, Linux) and the cargo dependencies of pruvc-rs.
+inputs:
+  save-cargo:
+    description: Save the cargo cache at the end of this job (one job per OS does).
+    default: "false"
+outputs:
+  z3-key:
+    description: Key of the z3 object cache (empty on Windows).
+    value: ${{ steps.z3key.outputs.key }}
+  z3-hit:
+    description: Whether the z3 object cache was found.
+    value: ${{ steps.z3cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    # ---------- z3 object cache (separate from the cargo cache) ----------
+    # rust-cache drops the whole target dir whenever Cargo.lock or the toolchain changes, and then vendored z3
+    # (the slowest part of a cold build) is rebuilt. sccache wraps only the C/C++ compiler that z3-src's cmake
+    # runs (no RUSTC_WRAPPER), and its object dir is cached under its own key: OS, arch, C++ compiler, z3-src
+    # version and build options. Windows is left out: cmake's default Visual Studio generator ignores
+    # compiler launchers.
+    - name: z3 cache key
+      if: runner.os != 'Windows'
+      id: z3key
+      shell: bash
+      run: |
+        z3src=$(grep -A1 '^name = "z3-src"' pruvc-rs/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+        cxx=$(c++ --version | head -1 | tr -c 'A-Za-z0-9.\n' '_')
+        echo "key=z3-${RUNNER_OS}-${RUNNER_ARCH}-${cxx}-z3src${z3src}-release-static" >> "$GITHUB_OUTPUT"
+        echo "SCCACHE_DIR=$RUNNER_TEMP/z3-sccache" >> "$GITHUB_ENV"
+        echo "CMAKE_C_COMPILER_LAUNCHER=sccache" >> "$GITHUB_ENV"
+        echo "CMAKE_CXX_COMPILER_LAUNCHER=sccache" >> "$GITHUB_ENV"
+    - name: Install sccache (z3 objects only)
+      if: runner.os != 'Windows'
+      uses: mozilla-actions/sccache-action@v0.0.11
+    - name: Restore z3 cache
+      if: runner.os != 'Windows'
+      id: z3cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/z3-sccache
+        key: ${{ steps.z3key.outputs.key }}
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: pruvc-rs
+        # One cache per OS for all jobs. Raise the number when a flag cargo does not track (such as CL) changes z3.
+        prefix-key: v2-rust
+        shared-key: pruvc
+        save-if: ${{ inputs.save-cargo }}
+        # Keep the expensive z3/LLVM build even when a later test step fails.
+        cache-on-failure: true
