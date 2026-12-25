@@ -17,8 +17,9 @@ async function checkBlockedDeadline() {
   // A sealed 4097-byte pipe always needs a second read after the 4 KiB frame.
   const before = api.loopReads()
   const pending = api.execShort(process.execPath, ['-e', 'process.stdout.write("x".repeat(4097))'])
+  const blocked = process.platform === 'win32' ? 3250 : 600 // Longer than the execShort deadline (check.py).
   await new Promise(resolve => setTimeout(() => {
-    const end = performance.now() + 600
+    const end = performance.now() + blocked
     while (performance.now() < end) {} // Deliberately delay the timer and poll phases.
     resolve()
   }, 1))
