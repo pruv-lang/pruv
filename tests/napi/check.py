@@ -437,6 +437,9 @@ def check_command_strings(work, compile_entry):
     src = work / "commands.pruv"
     out = work / "src/commands.rs"
     entry = (HERE / "multi/exec.pruv").read_text(encoding="utf-8")
+    # Windows measures the deadline on a worker thread, so it must cover a cold node start on a busy
+    # machine. columns.cjs blocks the event loop for longer than this value.
+    short_ms = 3000 if sys.platform == "win32" else 350
     src.write_text(entry + """
 pub struct Session { id: i64 }
 pub fn new_session() -> Session { return Session { id: 1 }; }
@@ -461,7 +464,7 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
 }
 """ + entry.replace("exec_file(", "exec_sync(")
         + entry.replace("exec_file(", "exec_flood(").replace("10000, 2097152", "100, 1073741824")
-        + entry.replace("exec_file(", "exec_short(").replace("10000, 2097152", "350, 8192")
+        + entry.replace("exec_file(", "exec_short(").replace("10000, 2097152", f"{short_ms}, 8192")
         + entry.replace("exec_file(", "exec_serial(session: Session, ")
         + entry.replace("exec_file(", "exec_cancel(flag: Stop, "), encoding="utf-8")
     result = compile_entry(src, "--napi-external-string", "--napi-sync", "exec_sync",
