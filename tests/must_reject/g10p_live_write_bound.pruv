@@ -1,0 +1,5 @@
+fn write(inout p: LiveProcess, data: [u8], start: i64) -> i64 ! proc
+  requires 0 <= start && start <= len(data) + 1
+{
+  return proc_live_write(inout p, data, start);
+}

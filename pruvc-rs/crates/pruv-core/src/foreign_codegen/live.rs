@@ -13,10 +13,15 @@ pub(crate) fn capture_runtime(prog: &Program) -> Option<String> {
         .replace(
             "//@live",
             if live {
-                include_str!("../proc_live.rs")
+                format!(
+                    "const STDERR_MAX: i64 = {};\n{}",
+                    crate::foreign::LIVE_STDERR_MAX,
+                    include_str!("../proc_live.rs")
+                )
             } else {
-                ""
-            },
+                String::new()
+            }
+            .as_str(),
         )
         .replace(
             "//@exec",
@@ -54,17 +59,17 @@ impl ForeignGen {
         match op {
             "proc_live_spawn" => self.fn_text(
                 name,
-                "program: &str, args: &[&[u8]], raw: bool, cwd: &str, names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, inherit: bool, err: &mut i64",
+                "program: &str, args: &[&[u8]], raw: bool, cwd: &str, names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, inherit: bool, keep_stdin_open: bool, stderr_cap: i64, err: &mut i64",
                 Some("::std::option::Option<LiveProcess>"),
-                &["pruv_exec_capture::spawn_live(program, args, raw, cwd, names, values, inherit, err)".into()],
+                &["pruv_exec_capture::spawn_live(program, args, raw, cwd, names, values, inherit, keep_stdin_open, stderr_cap, err)".into()],
             ),
             "proc_live_read" => {
                 let mut body = self.proved_line(
-                    "0 <= start && start < buf.len() as i64",
-                    "0 <= start && start < len(buf)",
+                    "0 <= start && start <= buf.len() as i64",
+                    "0 <= start && start <= len(buf)",
                 );
                 let dst = if self.proved {
-                    // R-6l-13 proves the suffix is nonempty at every call.
+                    // R-6l-13 proves start is inside buf or at its end.
                     "unsafe { buf.get_unchecked_mut(start as usize..) }"
                 } else {
                     "&mut buf[start as usize..]"
@@ -88,9 +93,38 @@ impl ForeignGen {
                     "(0..=(1i64 << 40)).contains(&ms)",
                     "0 <= kill_after_ms <= 2^40",
                 );
-                body.push("p.end(ms)".into());
-                self.fn_text(name, "p: LiveProcess, ms: i64", Some("::std::result::Result<i64, i64>"), &body)
+                body.extend(self.proved_line(
+                    "tail.len() as u64 <= (1u64 << 40) - (1u64 << 20)",
+                    "len(tail) <= 2^40 - 2^20",
+                ));
+                body.push("p.end(ms, tail)".into());
+                self.fn_text(name, "p: LiveProcess, ms: i64, tail: &mut ::std::vec::Vec<u8>", Some("::std::result::Result<i64, i64>"), &body)
             }
+            "proc_live_write" => {
+                let mut body = self.proved_line(
+                    "0 <= start && start <= data.len() as i64",
+                    "0 <= start && start <= len(data)",
+                );
+                let src = if self.proved {
+                    // R-6l-13 proves start is inside data at every call.
+                    "unsafe { data.get_unchecked(start as usize..) }"
+                } else {
+                    "&data[start as usize..]"
+                };
+                body.push(format!("p.write({src})"));
+                self.fn_text(
+                    name,
+                    "p: &mut LiveProcess, data: &[u8], start: i64",
+                    Some("i64"),
+                    &body,
+                )
+            }
+            "proc_live_close_stdin" => self.fn_text(
+                name,
+                "p: &mut LiveProcess",
+                None,
+                &["p.close_stdin()".into()],
+            ),
             _ => unreachable!(),
         }
     }

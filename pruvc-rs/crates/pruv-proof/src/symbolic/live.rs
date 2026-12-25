@@ -1,5 +1,7 @@
 use super::*;
 
+use pruv_core::foreign::LIVE_STDERR_MAX as MAX_TAIL;
+
 impl FnVerifier<'_> {
     pub(super) fn live_call(
         &mut self,
@@ -16,6 +18,10 @@ impl FnVerifier<'_> {
         let n = call.name.as_str();
         let z = self.z.clone();
         let what = format!("precondition of {n} (catalog)");
+        // Closing stdin has no result and no precondition.
+        if n == "proc_live_close_stdin" {
+            return Ok(Val::Unit);
+        }
         let rt = rty.ok_or("missing live process result type")?;
         let res = self.try_fresh(n, &rt)?;
         if let Some(w) = self.wf_of_val(&rt, &res)? {
@@ -23,6 +29,15 @@ impl FnVerifier<'_> {
         }
         let (idx, value) = match n {
             "proc_live_spawn" => {
+                let cap = args[8].try_ast()?;
+                self.proc_need(
+                    st,
+                    g,
+                    e,
+                    code,
+                    &what,
+                    z.and(&[cap.ge_i(0), cap.le_i(MAX_TAIL)]),
+                );
                 let (term, ty) = dt_arg(&res)?;
                 let some = self.model.opt(Some(ty))?.is_some.apply1(term);
                 let err = z.fresh_int_const("live_spawn_error");
@@ -31,17 +46,33 @@ impl FnVerifier<'_> {
                     g,
                     z.and(&[err.ge_i(0), err.le_i(2), some.eq(&err.eq(&z.int(0)))]),
                 );
-                (7, Val::Int(err))
+                (9, Val::Int(err))
             }
-            "proc_live_end" => {
-                let ms = args[1].try_ast()?;
+            "proc_live_write" => {
+                let len = args[1].try_arr()?.n.clone();
+                let start = args[2].try_ast()?;
                 self.proc_need(
                     st,
                     g,
                     e,
                     code,
                     &what,
-                    z.and(&[ms.ge_i(0), ms.le_i(MAX_LEN)]),
+                    z.and(&[start.ge_i(0), start.le(&len)]),
+                );
+                let got = res.try_ast()?;
+                self.assume(st, g, z.and(&[got.ge_i(-2), start.add(got).le(&len)]));
+                return Ok(res);
+            }
+            "proc_live_end" => {
+                let ms = args[1].try_ast()?;
+                let old = args[2].try_arr()?;
+                self.proc_need(
+                    st,
+                    g,
+                    e,
+                    code,
+                    &what,
+                    z.and(&[ms.ge_i(0), ms.le_i(MAX_LEN), old.n.le_i(MAX_LEN - MAX_TAIL)]),
                 );
                 let (term, ty) = dt_arg(&res)?;
                 let result = self.model.res(Some(ty))?;
@@ -55,7 +86,25 @@ impl FnVerifier<'_> {
                         .not()
                         .implies(&z.and(&[err.ge_i(5), err.le_i(6)])),
                 );
-                return Ok(res);
+                let bytes = Ty::from_name("array_u8");
+                let tail = self.try_fresh("live_tail", &bytes)?;
+                if let Some(w) = self.wf_of_val(&bytes, &tail)? {
+                    self.assume(st, g, w);
+                }
+                let new = tail.try_arr()?;
+                let k = z.fresh_int_const("live_tail_prefix");
+                let prefix = z.and(&[k.ge_i(0), k.lt(&old.n)]);
+                let same = new.a.select(&k).eq(&old.a.select(&k));
+                self.assume(
+                    st,
+                    g,
+                    z.and(&[
+                        new.n.ge(&old.n),
+                        new.n.le(&old.n.add(&z.int(MAX_TAIL))),
+                        z.forall(std::slice::from_ref(&k), &prefix.implies(&same), &[]),
+                    ]),
+                );
+                (2, tail)
             }
             "proc_live_read" => {
                 let old = args[1].try_arr()?;
@@ -66,7 +115,7 @@ impl FnVerifier<'_> {
                     e,
                     code,
                     &what,
-                    z.and(&[start.ge_i(0), start.lt(&old.n)]),
+                    z.and(&[start.ge_i(0), start.le(&old.n)]),
                 );
                 let ty = Ty::from_name("array_u8");
                 let buf = self.try_fresh("live_buf", &ty)?;
@@ -82,7 +131,7 @@ impl FnVerifier<'_> {
                     st,
                     g,
                     z.and(&[
-                        got.ge_i(-3),
+                        got.ge_i(-4),
                         start.add(got).le(&old.n),
                         new.n.eq(&old.n),
                         z.forall(std::slice::from_ref(&k), &prefix.implies(&same), &[]),

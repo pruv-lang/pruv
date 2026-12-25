@@ -34,7 +34,7 @@ pub(super) fn register(prog: &mut Program) {
                 }
                 Node::Expr(Expr::Call(c)) => {
                     exec |= crate::foreign::exec_shape(&c.name).is_some();
-                    live |= c.name.starts_with("proc_live_") && crate::foreign::is_capture(&c.name);
+                    live |= crate::foreign::is_live(&c.name);
                     &c.targs
                 }
                 Node::Expr(Expr::Ctor(c)) => &c.targs,
