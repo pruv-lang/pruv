@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--rust-extern","pruv_fs=adapter"],"stage":"verify","code":"call_requires"}

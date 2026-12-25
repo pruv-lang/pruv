@@ -6115,7 +6115,7 @@ whatever a descendant holds (R-6l-5).
   the group before reaping. Drop and an already exited leader skip grace, and
   Windows always does.
   See [state and proof](tests/spec/r6l_13_live.pruv),
-  [read bound](tests/must_reject/g10p_live_bound.pruv) and
+  [read start](tests/spec/r6l_13_live_start.pruv), [read bound](tests/must_reject/g10p_live_bound.pruv) and
   [execution](tests/runtime/g10p_live.cjs).
 - R-6l-1 A `proc_read` whose `max` is not proved to be in `1..=2^40` is `verify/call_requires`. Tests:
   [accept](tests/spec/r6l_1_read_max_ok.pruv), [reject](tests/spec/r6l_1_read_max_zero.pruv).
