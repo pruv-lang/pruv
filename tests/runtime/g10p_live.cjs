@@ -141,6 +141,154 @@ ${pause(exit)}os._exit(29)`);
   console.log('KILL failure and ending a blocked writer passed');
 }
 
+// Every byte sent arrives once and in order: the child checks the pattern.
+const pattern = n => Buffer.from(Array.from({length: n}, (_, i) => i % 251));
+
+async function sendAll(s, data) {
+  let at = 0, waits = 0;
+  while (at < data.length) {
+    const sent = await m.send(s, data, at);
+    assert(sent >= 0, 'write failed: ' + sent);
+    at += sent;
+    if (at === data.length) break;
+    // A short write: the read reports room for more.
+    assert.equal(await read(s), -4);
+    waits++;
+  }
+  return waits;
+}
+
+// The next `length` bytes of stdout, which follow the `before` bytes already read.
+async function readText(s, length, before = 0) {
+  let got = 0;
+  while (got < length) {
+    const n = await read(s);
+    assert(n > 0, 'read ended early: ' + n);
+    got += n;
+  }
+  assert.equal(got, length);
+  return Buffer.from(Array.from({length}, (_, i) => m.liveByte(s, 1 + before + i))).toString();
+}
+
+const openPipe = script => m.openPipe(shell, Buffer.from(script));
+const script = (unix, windows) => win ? 'import os,subprocess,sys,time\n' + windows : "exec perl -e 'alarm 20; $|=1; " + unix + "'";
+
+async function duplex(ready) {
+  // Lines go both ways while the child runs, and EOF ends it.
+  const echo = openPipe(script(
+    'while (sysread(STDIN, my $b, 4096)) { syswrite(STDOUT, $b) } exit 6',
+    `while True:
+    b = os.read(0, 4096)
+    if not b: break
+    os.write(1, b)
+os._exit(6)`));
+  assert.equal(await m.send(echo, Buffer.from('ping'), 0), 4);
+  assert.equal(await readText(echo, 4), 'ping');
+  assert.equal(await m.hangUp(echo), 0);
+  assert.equal(await m.send(echo, Buffer.from('late'), 0), -1);
+  assert.equal(await read(echo), 0);
+  assert.equal(await m.finish(echo), 6);
+  console.log('duplex lines and stdin EOF passed');
+
+  // A child that does not read: writes are partial, then zero, and stdout goes on.
+  const go = ready('reader');
+  const big = pattern(3 * 1048576);
+  const slow = openPipe(script(
+    `until (-e "${go}") { select undef,undef,undef,0.01; } print "up";
+     my ($n, $ok) = (0, 1);
+     while (sysread(STDIN, my $b, 65536)) {
+       for my $c (unpack("C*", $b)) { $ok = 0 if $c != $n % 251; $n++ } }
+     print "$n $ok"; exit 0`,
+    `${pause(go)}os.write(1, b'up')
+n, ok = 0, 1
+while True:
+    b = os.read(0, 65536)
+    if not b: break
+    ok &= b == bytes((n + i) % 251 for i in range(len(b)))
+    n += len(b)
+os.write(1, ('%d %d' % (n, ok)).encode())
+os._exit(0)`));
+  const first = await m.send(slow, big, 0);
+  assert(first > 0 && first < big.length, 'first write took ' + first);
+  let taken = first;
+  for (let n = 1; n > 0 && taken < big.length; taken += n) n = await m.send(slow, big, taken);
+  assert(taken < 1048576, 'an unread pipe took ' + taken);
+  fs.writeFileSync(go, '');
+  // With no room for stdout, 'up' stays in the pipe and the read reports stdin.
+  const stop = flag();
+  assert.equal(await m.waitRoom(slow, stop), -4);
+  assert.equal(await readText(slow, 2), 'up');
+  const waits = await sendAll(slow, big.subarray(taken));
+  assert(waits > 0);
+  assert.equal(await m.hangUp(slow), 0);
+  const want = big.length + ' 1';
+  assert.equal(await readText(slow, want.length, 2), want);
+  assert.equal(await read(slow), 0);
+  assert.equal(await m.finish(slow), 0);
+  console.log('partial writes, -4 and ordered delivery passed');
+
+  // A child that is gone: the write fails and the host lives.
+  const gone = openPipe(script('exit 9', 'os._exit(9)'));
+  assert.equal(await read(gone), 0);
+  assert.equal(await m.send(gone, big, 0), -1);
+  assert.equal(await m.send(gone, big, 0), -1);
+  assert.equal(await m.finish(gone), 9);
+  console.log('write after the child exited passed');
+
+  // The tail keeps the last 16 KiB, and nobody has to read for the child to finish.
+  const wrote = ready('wrote');
+  const noisy = openPipe(script(
+    `for my $i (0..255) { print STDERR pack("C*", map { ($i * 4096 + $_) % 251 } 0..4095) }
+     open F, ">", "${wrote}" or die; close F; exit 3`,
+    `for i in range(256): os.write(2, bytes((i * 4096 + j) % 251 for j in range(4096)))
+open(${JSON.stringify(wrote)}, 'w').close()
+os._exit(3)`));
+  await until(() => fs.existsSync(wrote), 'the child waited on stderr');
+  assert.equal(await read(noisy), 0);
+  assert.equal(await m.finish(noisy), 3);
+  assert.equal(m.logLen(noisy), 16384);
+  const tail = pattern(1048576).subarray(-16384);
+  for (const i of [0, 1, 4095, 4096, 8191, 16382, 16383]) assert.equal(m.logByte(noisy, i), tail[i]);
+  console.log('stderr tail passed');
+
+  // A descendant holding stdin, stdout and stderr stalls neither read, write nor end.
+  const held = openPipe(script(
+    'print STDERR "note"; if (fork) { exit 31; } sleep 15',
+    `os.write(2, b'note')
+subprocess.Popen([sys.executable,'-c','import time;time.sleep(15)'],close_fds=False)
+os._exit(31)`));
+  assert.equal(await read(held), -3);
+  assert(await m.send(held, big, 0) > 0);
+  assert(await m.send(held, big, 0) >= 0);
+  let started = Date.now();
+  assert.equal(await m.finish(held), 31);
+  assert(Date.now() - started < 5000, 'end waited for a descendant');
+  assert.equal(m.logLen(held), 4);
+
+  // With no room for stdout, the exit of the leader is still reported.
+  const left = openPipe(script('print "x"; exit 8', "os.write(1, b'x')\nos._exit(8)"));
+  assert.equal(await m.waitRoom(left, flag()), -3);
+  assert.equal(await readText(left, 1), 'x');
+  assert.equal(await read(left), 0);
+  assert.equal(await m.finish(left), 8);
+  console.log('descendant holding the pipes passed');
+
+  if (!win) {
+    // Outside the group nothing kills it: end stops its own reader.
+    const out = ready('escaped');
+    const escaped = openPipe(script(
+      `use POSIX; print STDERR "gone"; if (fork) { until (-s "${out}") { select undef,undef,undef,0.01; } exit 32; }
+       setsid(); open F, ">", "${out}" or die; print F $$; close F; close STDOUT; sleep 15`, ''));
+    assert.equal(await read(escaped), 0);
+    started = Date.now();
+    assert.equal(await m.finish(escaped), 32);
+    assert(Date.now() - started < 5000, 'end waited for an escaped descendant');
+    assert.equal(m.logLen(escaped), 4);
+    process.kill(Number(fs.readFileSync(out, 'utf8')), 'SIGKILL');
+    console.log('escaped descendant holding stderr passed');
+  }
+}
+
 async function run(dir) {
   assert.equal(await m.spawnError(shell, Buffer.from([0])), 1);
   assert.equal(await m.spawnError(path.join(dir, 'missing'), Buffer.alloc(0)), 2);
@@ -181,6 +329,7 @@ async function run(dir) {
   assert.equal(await m.finish(s), -100);
   console.log('pre-cancel, wake, resume and single consumption passed');
   await (win ? windowsExit : unixExit)(ready, pre);
+  await duplex(ready);
 
   assert.equal(await m.first(flag(), shell, Buffer.from(say('hey'))), 3);
   const filled = await m.firstInto(flag(), shell, Buffer.from(say('hey')), 8);

@@ -4,7 +4,7 @@ pub fn spawn_error(file: str, arg: [u8]) -> i64 ! proc, alloc {
   vec_push::<ref [u8]>(inout args, arg);
   let mut err: i64 = 0;
   let child: Option<LiveProcess> = proc_live_spawn(file, args, true, "", proc_args_new(),
-    proc_args_new(), false, inout err);
+    proc_args_new(), false, false, 0, inout err);
   assert is_some(child) == (err == 0);
   return err;
 }

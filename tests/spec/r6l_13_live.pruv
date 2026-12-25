@@ -1,7 +1,8 @@
 // spec: R-6l-13 accept
 pub trusted rust type Stop = "::pruv_fs::Cancel";
-pub struct S { child: Option<LiveProcess>, line: [u8], used: i64 }
-pub fn open_live(file: str, script: [u8]) -> S ! proc, alloc
+pub struct S { child: Option<LiveProcess>, line: [u8], used: i64, log: [u8] }
+fn open_with(file: str, script: [u8], keep_stdin_open: bool, stderr_cap: i64) -> S ! proc, alloc
+  requires 0 <= stderr_cap && stderr_cap <= 1048576
   ensures result.used == 1 && len(result.line) == 4096
 {
   let mut args: Vec<ref [u8]> = vec_new::<ref [u8]>();
@@ -9,16 +10,58 @@ pub fn open_live(file: str, script: [u8]) -> S ! proc, alloc
   vec_push::<ref [u8]>(inout args, script);
   let mut err: i64 = 0;
   let child: Option<LiveProcess> = proc_live_spawn(file, args, false, "", proc_args_new(),
-    proc_args_new(), true, inout err);
+    proc_args_new(), true, keep_stdin_open, stderr_cap, inout err);
   assert 0 <= err && err <= 2;
   assert is_some(child) == (err == 0);
   let line: [u8] = alloc(4096, 42);
-  return S { child: move child, line: move line, used: 1 };
+  let log: [u8] = alloc(0, 0);
+  return S { child: move child, line: move line, used: 1, log: move log };
 }
+pub fn open_live(file: str, script: [u8]) -> S ! proc, alloc
+  ensures result.used == 1 && len(result.line) == 4096
+{
+  return open_with(file, script, false, 0);
+}
+// Stdin is a pipe and the last 16 KiB of stderr are kept.
+pub fn open_pipe(file: str, script: [u8]) -> S ! proc, alloc
+  ensures result.used == 1 && len(result.line) == 4096
+{
+  return open_with(file, script, true, 16384);
+}
+// The bytes taken from data[start..], -1 once stdin is closed.
+pub fn send(inout s: S, data: [u8], start: i64) -> i64 ! proc
+  requires 0 <= start && start <= len(data)
+  ensures -2 <= result && start + result <= len(data)
+{
+  let mut sent: i64 = -1;
+  if let Some(p) = inout s.child {
+    sent = proc_live_write(inout p, data, start);
+  }
+  return sent;
+}
+pub fn hang_up(inout s: S) -> i64 ! proc
+  ensures result == 0
+{
+  if let Some(p) = inout s.child { proc_live_close_stdin(inout p); }
+  return 0;
+}
+// A handle held in a field is lent in place.
+struct Conn { p: LiveProcess }
+fn send_last(inout c: Conn, data: [u8]) -> i64 ! proc
+  ensures -2 <= result && result <= len(data)
+{
+  let sent: i64 = proc_live_write(inout c.p, data, 0);
+  proc_live_close_stdin(inout c.p);
+  return sent;
+}
+pub fn log_len(s: S) -> i64 { return len(s.log); }
+pub fn log_byte(s: S, i: i64) -> i64
+  requires 0 <= i && i < len(s.log)
+{ return s.log[i]; }
 pub fn next(inout s: S, flag: Stop) -> i64 ! proc
   requires 0 <= s.used && s.used < len(s.line)
   ensures len(s.line) == len(old(s.line))
-  ensures -3 <= result && old(s.used) + result <= len(s.line)
+  ensures -4 <= result && old(s.used) + result <= len(s.line)
   ensures forall k in 0..old(s.used): s.line[k] == old(s.line)[k]
 {
   let from: i64 = s.used;
@@ -29,12 +72,28 @@ pub fn next(inout s: S, flag: Stop) -> i64 ! proc
   if got > 0 { s.used = from + got; }
   return got;
 }
+// With no room for stdout, read takes nothing and waits for stdin or the exit.
+pub fn wait_room(inout s: S, flag: Stop) -> i64 ! proc
+  ensures len(s.line) == len(old(s.line))
+  ensures -4 <= result && result <= 0
+{
+  let end: i64 = len(s.line);
+  let mut got: i64 = -2;
+  if let Some(p) = inout s.child {
+    got = proc_live_read(inout p, inout s.line, end, flag);
+  }
+  return got;
+}
 pub fn live_byte(s: S, i: i64) -> i64
   requires 0 <= i && i < len(s.line)
 { return s.line[i]; }
-pub fn finish(inout s: S) -> i64 ! proc {
+pub fn finish(inout s: S) -> i64 ! proc, alloc {
   let Some(p) = replace(inout s.child, None::<LiveProcess>) else { return -100; };
-  match proc_live_end(move p, 3000) {
+  let mut log: [u8] = alloc(0, 0);
+  let ended: Result<i64> = proc_live_end(move p, 3000, inout log);
+  assert len(log) <= 1048576;
+  s.log = move log;
+  match ended {
     Ok(code) => { return code; }
     Err(e) => { assert e == 5 || e == 6; return -100 - e; }
   }

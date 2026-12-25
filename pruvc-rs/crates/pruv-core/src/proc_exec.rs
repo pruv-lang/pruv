@@ -10,56 +10,6 @@
         err_tail: bool,
     }
 
-    // Grow geometrically, but never double a nearly full buffer past its limit.
-    fn reserve_bounded(dst: &mut Vec<u8>, needed: usize, left: usize) {
-        if dst.capacity() - dst.len() < needed {
-            let growth = dst.len().max(needed).min(left);
-            dst.reserve_exact(growth);
-        }
-    }
-
-    struct Ring {
-        start: usize,
-        cap: usize,
-        next: usize,
-    }
-    impl Ring {
-        fn new(start: usize, cap: i64) -> Self {
-            Self {
-                start,
-                cap: cap as usize,
-                next: 0,
-            }
-        }
-        fn append(&mut self, dst: &mut Vec<u8>, bytes: &[u8], tail: bool) {
-            if self.cap == 0 {
-                return;
-            }
-            let left = self.cap - (dst.len() - self.start);
-            let n = bytes.len().min(left);
-            reserve_bounded(dst, n, left);
-            dst.extend_from_slice(&bytes[..n]);
-            if !tail || n == bytes.len() {
-                return;
-            }
-            let ring = &mut dst[self.start..];
-            let rest = &bytes[n..];
-            if rest.len() >= self.cap {
-                ring.copy_from_slice(&rest[rest.len() - self.cap..]);
-                self.next = 0;
-            } else {
-                let k = rest.len().min(self.cap - self.next);
-                ring[self.next..self.next + k].copy_from_slice(&rest[..k]);
-                ring[..rest.len() - k].copy_from_slice(&rest[k..]);
-                self.next = (self.next + rest.len()) % self.cap;
-            }
-        }
-        fn finish(&self, dst: &mut [u8]) {
-            if self.next != 0 {
-                dst[self.start..].rotate_left(self.next);
-            }
-        }
-    }
     impl CaptureSink for Sink<'_> {
         #[cfg(unix)]
         fn direct(&mut self) -> Option<(&mut Vec<u8>, &mut usize, &mut i64)> {

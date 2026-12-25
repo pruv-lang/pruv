@@ -10636,7 +10636,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let exec = crate::foreign::exec_shape(&x.name).is_some();
         for (p, xa) in cat.params.iter().zip(x.args.iter()) {
             if let Expr::InoutArg(arg) = xa {
-                args.push(self.catalog_inout(&arg.expr, &p.ty, exec)?);
+                let grows = exec || (x.name.as_str(), args.len()) == crate::foreign::LIVE_TAIL;
+                args.push(self.catalog_inout(&arg.expr, &p.ty, grows)?);
                 continue;
             }
             if x.name == "map_get"

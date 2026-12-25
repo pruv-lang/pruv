@@ -1,5 +1,5 @@
-fn close(take p: LiveProcess, ms: i64) -> Result<i64> ! proc
-  requires 0 <= ms
+fn close(take p: LiveProcess, ms: i64, inout tail: [u8]) -> Result<i64> ! proc, alloc
+  requires 0 <= ms && len(tail) == 0
 {
-  return proc_live_end(move p, ms);
+  return proc_live_end(move p, ms, inout tail);
 }

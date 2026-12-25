@@ -6109,17 +6109,27 @@ whatever a descendant holds (R-6l-5).
   operation supplies the declaration. The Rust backend supports it in records,
   options, vector slots, map values and R-7-9g native state. LLVM rejects it.
   `proc_live_spawn` starts a new session (a group and a Job on Windows, R-6l-14)
-  with null stdin and stderr and piped stdout. It returns Some exactly when err is 0. Invalid input
+  with piped stdout. `keep_stdin_open` makes stdin a pipe, `stderr_cap` above 0
+  (at most 1048576) makes stderr a pipe whose last stderr_cap bytes are kept;
+  otherwise both are null. It returns Some exactly when err is 0. Invalid input
   gives 1, spawn failure gives 2.
-  `proc_live_read` requires `0 <= start && start < len(buf)`. It preserves the
-  length and bytes before start and ensures `-3 <= result && start + result <= len(buf)`.
+  `proc_live_read` requires `0 <= start && start <= len(buf)`. It preserves the
+  length and bytes before start and ensures `-4 <= result && start + result <= len(buf)`.
   A positive count comes from one read, 0 requires both EOF and leader exit,
   -1 means cancellation, -2 means a read or wait error and -3 means that the
   leader has exited while something else still holds stdout open. -3 is returned
   at most once, by a read that would otherwise wait; later reads wait for bytes
   or EOF. -3 is not the end of the
-  stream: a caller that wants all output reads again. Cancellation leaves the handle usable. `proc_live_end` consumes it, requires 0 through 2^40 ms
-  inclusive and returns Ok(exit code or negative signal), Err(5) for wait
+  stream: a caller that wants all output reads again. -4 means that stdin may
+  take more bytes after a short write. With `start == len(buf)` read takes nothing
+  from stdout and waits for the other results; -3 then means that the leader has
+  exited and stdout has not been read to its end. Cancellation leaves the handle usable.
+  `proc_live_write` requires `0 <= start && start <= len(data)`, never waits for
+  the child and ensures `-2 <= result && start + result <= len(data)`: the bytes
+  taken, -1 when stdin is not open, -2 on failure. `proc_live_close_stdin` ends
+  the child's stdin after the taken bytes. `proc_live_end` consumes it, requires 0 through 2^40 ms
+  inclusive, appends the stderr tail (at most 1048576 bytes) to `inout tail: [u8]`,
+  whose length is at most 2^40 - 1048576, and returns Ok(exit code or negative signal), Err(5) for wait
   failure or Err(6) for kill failure. It drains during TERM grace, then kills
   the group before reaping. Drop and an already exited leader skip grace, and
   Windows always does.

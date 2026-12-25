@@ -677,10 +677,11 @@ must_reject|must_reject/g10p_live_bound.pruv	2 cases: exit 2	llvm=c97b058f099a	r
 must_reject|must_reject/g10p_live_effect.pruv	2 cases: exit 2	llvm=c97b058f099a	rust=c97b058f099a
 must_reject|must_reject/g10p_live_flag.pruv	2 cases: exit 2	llvm=ed0c37d3c14c	rust=ed0c37d3c14c
 must_reject|must_reject/g10p_live_grace.pruv	2 cases: exit 2	llvm=75f73352c5a9	rust=75f73352c5a9
-must_reject|must_reject/g10p_live_llvm.pruv	2 cases: exit 2	llvm=f62eb78d42f5	rust=66a0d524b9cf
+must_reject|must_reject/g10p_live_llvm.pruv	2 cases: exit 2	llvm=f62eb78d42f5	rust=ee607c2d19af
 must_reject|must_reject/g10p_live_moved.pruv	2 cases: exit 2	llvm=0c267931fba0	rust=0c267931fba0
 must_reject|must_reject/g10p_live_overwrite.pruv	2 cases: exit 2	llvm=e4fa33465d1f	rust=e4fa33465d1f
 must_reject|must_reject/g10p_live_reserved.pruv	2 cases: exit 2	llvm=091be034a259	rust=091be034a259
+must_reject|must_reject/g10p_live_write_bound.pruv	2 cases: exit 2	llvm=bcc1b1434edb	rust=bcc1b1434edb
 must_reject|must_reject/g10p_loop_local.pruv	2 cases: exit 2	llvm=ab66171f0076	rust=ab66171f0076
 must_reject|must_reject/g10p_loop_outer.pruv	2 cases: exit 2	llvm=e005babae533	rust=e005babae533
 must_reject|must_reject/g10p_main_signature.pruv	2 cases: exit 2	llvm=5595024f082f	rust=5595024f082f
@@ -3063,8 +3064,8 @@ runtime|runtime/g10n_r17_copy_contract [--no-verify --foreign-checks all]	2 case
 runtime|runtime/g10n_r17_copy_contract [--no-verify]	2 cases: exit 2	llvm=f8d22f4e5786	rust=362dde8fffce
 runtime|runtime/g10n_r17_copy_contract [--trust-callers]	2 cases: exit 2	llvm=c609fba8fa92	rust=cdc5801b5f74
 runtime|runtime/g10n_r17_copy_contract [default]	2 cases: exit 2	llvm=cc4aed30e71f	rust=76f94a54dbfa
-runtime|runtime/g10p_live [--foreign-checks all]	2 cases: exit 2	llvm=f62eb78d42f5	rust=70d3b0367d09
-runtime|runtime/g10p_live [default]	2 cases: exit 2	llvm=f62eb78d42f5	rust=7b33b074e98c
+runtime|runtime/g10p_live [--foreign-checks all]	2 cases: exit 2	llvm=f62eb78d42f5	rust=5514b6a02f7c
+runtime|runtime/g10p_live [default]	2 cases: exit 2	llvm=f62eb78d42f5	rust=b8a4b2c5acca
 runtime|runtime/g10p_pid	2 cases: exit 2	llvm=f0cf146f8858	rust=156d230c98da
 runtime|runtime/g10p_r01_args [--foreign-checks all]	2 cases: exit 2	llvm=50e0d24a28c4	rust=2bfa189d1ce7
 runtime|runtime/g10p_r01_args [--foreign-checks off]	2 cases: exit 2	llvm=d890d9b591a2	rust=75349c369ddb
@@ -3155,10 +3156,10 @@ runtime|runtime/g10p_r24_env_quiet [--foreign-checks all]	2 cases: exit 2	llvm=d
 runtime|runtime/g10p_r24_env_quiet [--no-verify]	2 cases: exit 2	llvm=1beb7ee9e99e	rust=a2c4dd073b66
 runtime|runtime/g10p_r24_env_quiet [default]	2 cases: exit 2	llvm=8d34192f1d59	rust=db097e407239
 runtime|runtime/g10p_r25_isolation	2 cases: exit 2	llvm=6ff5fda9c991	rust=c4d4e0942a46
-runtime|runtime/g10p_reuse	2 cases: exit 2	llvm=2ea08b062db4	rust=916c91ad465c
-runtime|runtime/g10p_run [--foreign-checks all]	2 cases: exit 2	llvm=d11fe5e9bf41	rust=70738de6e1dd
-runtime|runtime/g10p_run [--no-verify]	2 cases: exit 2	llvm=ea32e063c7fb	rust=ed70f3866663
-runtime|runtime/g10p_run [default]	2 cases: exit 2	llvm=250accc18417	rust=688b1f8d025d
+runtime|runtime/g10p_reuse	2 cases: exit 2	llvm=b50fd910455c	rust=cef786cdbc0a
+runtime|runtime/g10p_run [--foreign-checks all]	2 cases: exit 2	llvm=ed6f1d155fb4	rust=937e13c69c7d
+runtime|runtime/g10p_run [--no-verify]	2 cases: exit 2	llvm=edd6e62cbe6d	rust=e937ddb910c3
+runtime|runtime/g10p_run [default]	2 cases: exit 2	llvm=4a4c92d47701	rust=04288e6250b2
 runtime|runtime/g10p_sdl18_orphan [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=ca712dd48674	rust=9bf50e0501c6
 runtime|runtime/g10p_sdl18_orphan [default]	2 cases: exit 2	llvm=ccd3cc7c26eb	rust=202e9daf4a81
 runtime|runtime/g10p_tree [--foreign-checks all]	2 cases: exit 2	llvm=b1386abb2399	rust=34c9115893f2

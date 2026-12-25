@@ -1,4 +1,5 @@
 // The Unix leader remains waitable until the last signal to its process group.
+use self::tail::Tail;
 #[cfg(unix)]
 use self::polling::Fd;
 #[cfg(unix)]
@@ -18,6 +19,13 @@ pub struct LiveProcess {
     observed: bool,
     // A read has returned -3; the exit of the leader is not watched again.
     told: bool,
+    // A write took less than it was given. A read that would otherwise wait
+    // returns -4 once when stdin takes bytes again.
+    short: bool,
+    // Unix keeps stdin in `child`.
+    #[cfg(windows)]
+    input: Option<input::Input>,
+    tail: Option<Tail>,
 }
 
 pub(super) fn spawn_live(
@@ -28,6 +36,8 @@ pub(super) fn spawn_live(
     names: &pruv_ProcessArgs,
     values: &pruv_ProcessArgs,
     inherit: bool,
+    keep_stdin_open: bool,
+    stderr_cap: i64,
     err: &mut i64,
 ) -> Option<LiveProcess> {
     *err = 2;
@@ -35,15 +45,22 @@ pub(super) fn spawn_live(
         *err = 1;
         return None;
     };
-    how.pipes = [false, true, false];
+    if !(0..=STDERR_MAX).contains(&stderr_cap) {
+        *err = 1;
+        return None;
+    }
+    how.pipes = [keep_stdin_open, true, stderr_cap > 0];
     #[cfg(unix)]
     pruv_proc_sigpipe();
     #[cfg_attr(unix, allow(unused_mut))]
     let (mut child, tree) = pruv_tree::spawn(&cmd, &how).ok()?;
-    *err = 0;
-    Some(LiveProcess {
+    let stderr = child.stderr.take();
+    // Dropping the handle on a failure below ends the child.
+    let mut live = LiveProcess {
         #[cfg(windows)]
         stdout: child.stdout.take().map(Into::into),
+        #[cfg(windows)]
+        input: None,
         child,
         tree: Some(tree),
         #[cfg(unix)]
@@ -51,7 +68,295 @@ pub(super) fn spawn_live(
         #[cfg(unix)]
         observed: false,
         told: false,
-    })
+        short: false,
+        tail: None,
+    };
+    #[cfg(unix)]
+    if let Some(fd) = live.child.stdin.as_ref().map(AsRawFd::as_raw_fd) {
+        // A write never waits. This end has its own file description.
+        const NONBLOCK: i32 = if cfg!(target_os = "macos") { 4 } else { 0o4000 };
+        let flags = unsafe { polling::fcntl(fd, 3) };
+        if flags < 0 || unsafe { polling::fcntl(fd, 4, flags | NONBLOCK) } < 0 {
+            return None;
+        }
+    }
+    #[cfg(windows)]
+    if let Some(pipe) = live.child.stdin.take() {
+        live.input = Some(input::Input::new(pipe.into())?);
+    }
+    if let Some(pipe) = stderr {
+        live.tail = Some(Tail::start(pipe, stderr_cap as usize)?);
+    }
+    *err = 0;
+    Some(live)
+}
+
+// A thread of its own is the only reader of the stderr pipe, so a child never
+// waits on stderr, whether or not the caller is reading.
+mod tail {
+    use super::*;
+
+    // Bytes still taken after the group is dead, so that a writer outside it
+    // cannot hold the end of the process.
+    const LAST: usize = 1 << 20;
+
+    #[cfg(windows)]
+    struct Stop {
+        event: OwnedHandle,
+        on: ::std::sync::atomic::AtomicBool,
+    }
+
+    pub(super) struct Tail {
+        #[cfg(unix)]
+        stop: Option<::std::io::PipeWriter>,
+        #[cfg(windows)]
+        stop: ::std::sync::Arc<Stop>,
+        thread: Option<::std::thread::JoinHandle<Vec<u8>>>,
+    }
+
+    impl Tail {
+        #[cfg(unix)]
+        pub(super) fn start(mut pipe: ::std::process::ChildStderr, cap: usize) -> Option<Self> {
+            use ::std::io::Read;
+            let (stopped, stop) = pruv_tree::between_pipes(::std::io::pipe).ok()?;
+            let thread = ::std::thread::Builder::new()
+                .stack_size(1 << 16)
+                .spawn(move || {
+                    let (mut kept, mut ring) = (Vec::new(), Ring::new(0, cap as i64));
+                    let mut buf = [0u8; 8192];
+                    let fd = input(pipe.as_raw_fd());
+                    let mut fds = [fd, input(stopped.as_raw_fd())];
+                    let mut left = LAST;
+                    while left > 0 {
+                        let ready = if fds[1].revents == 0 {
+                            polling::wait(&mut fds, None)
+                        } else {
+                            polling::peek(&mut [fd])
+                        };
+                        if ready != Ok(true) {
+                            break;
+                        }
+                        // Stopped: take what the group wrote before it died.
+                        if fds[1].revents != 0 && polling::peek(&mut [fd]) != Ok(true) {
+                            break;
+                        }
+                        match pipe.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                ring.append(&mut kept, &buf[..n], true);
+                                if fds[1].revents != 0 {
+                                    left = left.saturating_sub(n);
+                                }
+                            }
+                            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                            Err(_) => break,
+                        }
+                    }
+                    ring.finish(&mut kept);
+                    kept
+                })
+                .ok()?;
+            Some(Self { stop: Some(stop), thread: Some(thread) })
+        }
+
+        #[cfg(windows)]
+        pub(super) fn start(pipe: ::std::process::ChildStderr, cap: usize) -> Option<Self> {
+            use ::std::sync::atomic::Ordering;
+            let stop = ::std::sync::Arc::new(Stop {
+                event: overlapped::pipe_event()?,
+                on: false.into(),
+            });
+            let watched = stop.clone();
+            let thread = ::std::thread::Builder::new()
+                .stack_size(1 << 16)
+                .spawn(move || {
+                    let (mut kept, mut ring) = (Vec::new(), Ring::new(0, cap as i64));
+                    let mut buf = [0u8; 8192];
+                    let handles = [watched.event.as_raw_handle()];
+                    let mut left = LAST;
+                    while left > 0 {
+                        let (code, n, stopped) = apc::read(pipe.as_raw_handle(), &mut buf, &handles);
+                        ring.append(&mut kept, &buf[..n as usize], true);
+                        if n == 0 && (stopped.is_some() || code != 0) {
+                            break;
+                        }
+                        if watched.on.load(Ordering::Acquire) {
+                            left = left.saturating_sub(n as usize);
+                        }
+                    }
+                    ring.finish(&mut kept);
+                    kept
+                })
+                .ok()?;
+            Some(Self { stop, thread: Some(thread) })
+        }
+
+        // Call after the group is dead: the last bytes are in the pipe then.
+        pub(super) fn finish(&mut self) -> Vec<u8> {
+            // A byte, not only the close: a fork elsewhere may still hold the writer.
+            #[cfg(unix)]
+            if let Some(mut stop) = self.stop.take() {
+                let _ = ::std::io::Write::write_all(&mut stop, &[0]);
+            }
+            #[cfg(windows)]
+            {
+                #[link(name = "kernel32")]
+                unsafe extern "system" {
+                    fn SetEvent(event: RawHandle) -> i32;
+                }
+                self.stop.on.store(true, ::std::sync::atomic::Ordering::Release);
+                unsafe { SetEvent(self.stop.event.as_raw_handle()) };
+            }
+            self.thread.take().and_then(|thread| thread.join().ok()).unwrap_or_default()
+        }
+    }
+
+    impl Drop for Tail {
+        fn drop(&mut self) {
+            let _ = self.finish();
+        }
+    }
+}
+
+#[cfg(windows)]
+mod input {
+    use super::overlapped::{pipe_closed, Overlapped};
+    use ::std::{
+        cell::UnsafeCell,
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+        ptr::NonNull,
+    };
+
+    const BUFFER: usize = 65536;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateIoCompletionPort(file: RawHandle, port: RawHandle, key: usize, threads: u32) -> RawHandle;
+        fn GetQueuedCompletionStatus(
+            port: RawHandle,
+            bytes: *mut u32,
+            key: *mut usize,
+            op: *mut *mut Overlapped,
+            ms: u32,
+        ) -> i32;
+        fn WriteFile(h: RawHandle, buf: *const u8, n: u32, done: *mut u32, op: *mut Overlapped) -> i32;
+        fn CancelIoEx(h: RawHandle, op: *mut Overlapped) -> i32;
+    }
+
+    // Windows has no wait for room in a pipe, so the handle keeps a copy of
+    // what it took and writes it with one overlapped operation at a time.
+    //
+    // The operation outlives the thread that started it only when the pipe is
+    // bound to a completion port and the operation names no event. It ends with
+    // one packet in the port, and the pipe handle signals then.
+    pub(super) struct Input {
+        pipe: OwnedHandle,
+        port: OwnedHandle,
+        // Both are the kernel's while `active`.
+        op: NonNull<UnsafeCell<Overlapped>>,
+        buf: Vec<u8>,
+        active: bool,
+        pub(super) closing: bool,
+    }
+
+    // The operation is reached only through this value.
+    unsafe impl Send for Input {}
+
+    impl Input {
+        pub(super) fn new(pipe: OwnedHandle) -> Option<Self> {
+            let port = unsafe {
+                CreateIoCompletionPort(pipe.as_raw_handle(), ::std::ptr::null_mut(), 0, 1)
+            };
+            if port.is_null() {
+                return None;
+            }
+            Some(Self {
+                pipe,
+                port: unsafe { OwnedHandle::from_raw_handle(port) },
+                op: NonNull::from(Box::leak(Box::default())),
+                buf: vec![0; BUFFER],
+                active: false,
+                closing: false,
+            })
+        }
+
+        // Signalled when the write in flight is over.
+        pub(super) fn event(&self) -> RawHandle {
+            self.pipe.as_raw_handle()
+        }
+
+        fn op(&self) -> *mut Overlapped {
+            unsafe { self.op.as_ref() }.get()
+        }
+
+        // Takes the packet of the write in flight, waiting up to `ms`. Some
+        // holds false when the write failed; the thread's last error says why.
+        fn packet(&mut self, ms: u32) -> Option<bool> {
+            let (mut bytes, mut key, mut op) = (0, 0, ::std::ptr::null_mut());
+            let ok = unsafe {
+                GetQueuedCompletionStatus(self.port.as_raw_handle(), &mut bytes, &mut key, &mut op, ms)
+            };
+            (!op.is_null()).then(|| {
+                self.active = false;
+                ok != 0
+            })
+        }
+
+        // -1 when the child closed stdin, else -2.
+        fn failure() -> i64 {
+            if pipe_closed(::std::io::Error::last_os_error().raw_os_error()) {
+                -1
+            } else {
+                -2
+            }
+        }
+
+        // True when no write is in flight.
+        pub(super) fn idle(&mut self) -> Result<bool, i64> {
+            if !self.active {
+                return Ok(true);
+            }
+            match self.packet(0) {
+                None => Ok(false),
+                Some(true) => Ok(true),
+                Some(false) => Err(Self::failure()),
+            }
+        }
+
+        // Call when idle. Takes at most one buffer of `data`.
+        pub(super) fn send(&mut self, data: &[u8]) -> Result<usize, i64> {
+            let n = data.len().min(BUFFER);
+            if n == 0 {
+                return Ok(0);
+            }
+            self.buf[..n].copy_from_slice(&data[..n]);
+            let op = self.op();
+            let ok = unsafe {
+                op.write(Overlapped::default());
+                WriteFile(self.pipe.as_raw_handle(), self.buf.as_ptr(), n as u32, ::std::ptr::null_mut(), op)
+            };
+            // ERROR_IO_PENDING
+            if ok == 0 && ::std::io::Error::last_os_error().raw_os_error() != Some(997) {
+                return Err(Self::failure());
+            }
+            self.active = true;
+            Ok(n)
+        }
+    }
+
+    impl Drop for Input {
+        fn drop(&mut self) {
+            if self.active {
+                unsafe { CancelIoEx(self.pipe.as_raw_handle(), self.op()) };
+                // The buffer and the operation are free once the packet is out.
+                if self.packet(u32::MAX).is_none() {
+                    ::std::mem::forget(::std::mem::take(&mut self.buf));
+                    return;
+                }
+            }
+            drop(unsafe { Box::from_raw(self.op.as_ptr()) });
+        }
+    }
 }
 
 // A read completes through an APC, as std reads a child's pipe. Completion through
@@ -123,21 +428,57 @@ mod apc {
 
 #[cfg(windows)]
 impl LiveProcess {
+    // Lets go of a closing stdin once its last write is over.
+    fn settle_close(&mut self) {
+        if let Some(input) = &mut self.input {
+            if input.closing && !matches!(input.idle(), Ok(false)) {
+                self.input = None;
+            }
+        }
+    }
+
+    // What a wait watches for stdin: the end of the write in flight.
+    fn room(&self) -> Option<RawHandle> {
+        let input = self.input.as_ref().filter(|input| self.short || input.closing)?;
+        Some(input.event())
+    }
+
+    // The write in flight is over: -4 for a short write, nothing for a close.
+    fn took(&mut self) -> Option<i64> {
+        if self.input.as_ref().is_some_and(|input| input.closing) {
+            self.input = None;
+        }
+        ::std::mem::take(&mut self.short).then_some(-4)
+    }
+
     pub(super) fn read(&mut self, buf: &mut [u8], wake: RawHandle) -> i64 {
-        while let Some(pipe) = &self.stdout {
-            let handles = [wake, self.child.as_raw_handle()];
-            let watched = &handles[..2 - usize::from(self.told)];
-            let (code, n, stopped) = apc::read(pipe.as_raw_handle(), buf, watched);
+        loop {
+            self.settle_close();
+            let room = self.room();
+            let Some(pipe) = &self.stdout else { break };
+            if buf.is_empty() {
+                break;
+            }
+            let child = (!self.told).then(|| self.child.as_raw_handle());
+            let mut handles = [wake; 3];
+            let mut count = 1;
+            for handle in [child, room].into_iter().flatten() {
+                handles[count] = handle;
+                count += 1;
+            }
+            let (code, n, stopped) = apc::read(pipe.as_raw_handle(), buf, &handles[..count]);
             // Bytes that arrived before a cancellation are already out of the pipe.
             if n != 0 {
                 return i64::from(n);
             }
-            let (woken, exited) = (stopped == Some(0), stopped == Some(1));
+            let woken = stopped == Some(0);
+            let exited = child.is_some() && stopped == Some(1);
+            let took = room.is_some() && stopped == Some(count - 1);
             match code {
                 0 => {}
                 // Every writer has closed the pipe.
                 109 | 232 | 233 => self.stdout = None,
-                _ if !woken && !exited => return -2,
+                _ if !woken && !exited && !took => return -2,
                 _ => {}
             }
             if woken {
@@ -148,12 +489,71 @@ impl LiveProcess {
                 self.told = true;
                 return -3;
             }
+            if took && self.stdout.is_some() {
+                if let Some(code) = self.took() {
+                    return code;
+                }
+            }
         }
-        match wait_handles(&[wake, self.child.as_raw_handle()], None, 5) {
-            Ok(0) => -1,
-            Ok(_) => 0,
-            Err(_) => -2,
+        loop {
+            self.settle_close();
+            let room = self.room();
+            // With stdout still open (no room for its bytes) the exit of the
+            // leader is reported once, as -3.
+            let open = self.stdout.is_some();
+            let child = (!(open && self.told)).then(|| self.child.as_raw_handle());
+            let mut handles = [wake; 3];
+            let mut count = 1;
+            for handle in [child, room].into_iter().flatten() {
+                handles[count] = handle;
+                count += 1;
+            }
+            match wait_handles(&handles[..count], None, 5) {
+                Ok(0) => return -1,
+                Ok(1) if child.is_some() => {
+                    self.told |= open;
+                    return if open { -3 } else { 0 };
+                }
+                Ok(_) => {
+                    if let Some(code) = self.took() {
+                        return code;
+                    }
+                }
+                Err(_) => return -2,
+            }
         }
+    }
+
+    pub(super) fn write(&mut self, data: &[u8]) -> i64 {
+        let Some(input) = self.input.as_mut().filter(|input| !input.closing) else {
+            return -1;
+        };
+        let taken = match input.idle() {
+            Ok(true) => input.send(data),
+            Ok(false) => Ok(0),
+            Err(code) => Err(code),
+        };
+        match taken {
+            Ok(n) => {
+                if !data.is_empty() {
+                    self.short = n < data.len();
+                }
+                n as i64
+            }
+            Err(code) => {
+                self.short = false;
+                self.input = None;
+                code
+            }
+        }
+    }
+
+    pub(super) fn close_stdin(&mut self) {
+        self.short = false;
+        if let Some(input) = &mut self.input {
+            input.closing = true;
+        }
+        self.settle_close();
     }
 }
 
@@ -168,6 +568,48 @@ fn input(fd: i32) -> Fd {
 
 #[cfg(unix)]
 impl LiveProcess {
+    // What a wait watches for stdin after a short write: room (POLLOUT).
+    fn room(&self) -> Fd {
+        let stdin = self.child.stdin.as_ref().filter(|_| self.short);
+        Fd {
+            fd: stdin.map_or(-1, AsRawFd::as_raw_fd),
+            events: 4,
+            revents: 0,
+        }
+    }
+
+    pub(super) fn write(&mut self, data: &[u8]) -> i64 {
+        use ::std::io::Write;
+        let Some(pipe) = &mut self.child.stdin else {
+            return -1;
+        };
+        loop {
+            match pipe.write(data) {
+                Ok(n) => {
+                    if !data.is_empty() {
+                        self.short = n < data.len();
+                    }
+                    return n as i64;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    self.short = true;
+                    return 0;
+                }
+                Err(e) => {
+                    self.short = false;
+                    self.child.stdin = None;
+                    return if e.kind() == io::ErrorKind::BrokenPipe { -1 } else { -2 };
+                }
+            }
+        }
+    }
+
+    pub(super) fn close_stdin(&mut self) {
+        self.short = false;
+        self.child.stdin = None;
+    }
+
     fn watch(&mut self) -> Result<Option<Fd>, i64> {
         if !self.observed {
             self.observed = self.exit.start(self.child.id())?;
@@ -234,6 +676,8 @@ impl LiveProcess {
     pub(super) fn read(&mut self, buf: &mut [u8], wake: i32) -> i64 {
         use ::std::io::Read;
         while let Some(fd) = self.child.stdout.as_ref().map(AsRawFd::as_raw_fd) {
+            // With no room for its bytes stdout is not looked at.
+            let fd = if buf.is_empty() { -1 } else { fd };
             // The exit of the leader is watched until it has been reported once.
             let exit = if self.told {
                 None
@@ -241,13 +685,18 @@ impl LiveProcess {
                 match self.watch() {
                     Ok(exit) => exit,
                     // No watch (out of descriptors): what is ready is still read.
-                    Err(_) if polling::peek(&mut [input(fd), input(wake)]) == Ok(true) => None,
+                    Err(_) if polling::peek(&mut [input(fd), input(wake), self.room()]) == Ok(true) => None,
                     Err(_) => return -2,
                 }
             };
             // A seen exit is reported when nothing is ready to read.
             let report = !self.told && self.observed;
-            let mut fds = [input(fd), input(wake), exit.unwrap_or(input(-1))];
+            let mut fds = [
+                input(fd),
+                input(wake),
+                exit.unwrap_or(input(-1)),
+                self.room(),
+            ];
             let ready = if report {
                 polling::peek(&mut fds)
             } else {
@@ -265,7 +714,11 @@ impl LiveProcess {
                 return -1;
             }
             if fds[0].revents == 0 {
-                // Only the exit is ready. The next round looks at stdout again,
+                if fds[2].revents == 0 {
+                    self.short = false;
+                    return -4;
+                }
+                // The exit is ready. The next round looks at stdout again,
                 // so what the leader wrote or closed before exiting comes first.
                 if self.observe_exit(fds[2]).is_err() {
                     return -2;
@@ -286,12 +739,16 @@ impl LiveProcess {
             Ok(None) => return 0,
             Err(_) => return -2,
         };
-        let mut fds = [exit, input(wake)];
+        let mut fds = [exit, input(wake), self.room()];
         if polling::wait(&mut fds, None).is_err() {
             return -2;
         }
         if fds[1].revents != 0 {
             return -1;
+        }
+        if fds[0].revents == 0 {
+            self.short = false;
+            return -4;
         }
         self.observe_exit(fds[0]).map_or(-2, |()| 0)
     }
@@ -348,12 +805,22 @@ impl LiveProcess {
     }
 
     // Windows has no TERM, so the grace period does not apply.
-    pub(super) fn end(mut self, _ms: i64) -> Result<i64, i64> {
+    pub(super) fn end(mut self, _ms: i64, err: &mut Vec<u8>) -> Result<i64, i64> {
         #[cfg(unix)]
         let outcome = self.terminate(_ms);
         #[cfg(windows)]
         let outcome = Ok(());
-        let code = self.reap()?;
+        let code = self.reap();
+        // The group is dead or past help: what it wrote to stderr is in.
+        if let Some(mut tail) = self.tail.take() {
+            let mut kept = tail.finish();
+            if err.is_empty() && err.capacity() == 0 {
+                *err = kept;
+            } else {
+                err.append(&mut kept);
+            }
+        }
+        let code = code?;
         outcome.map(|()| code)
     }
 }

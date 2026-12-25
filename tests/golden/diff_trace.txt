@@ -593,11 +593,12 @@ must_reject|tests/must_reject/g10p_indirect_par.pruv	1 case: obl=0 1	default=bc9
 must_reject|tests/must_reject/g10p_live_bound.pruv	1 case: obl=0 1	default=c42f798eaaef
 must_reject|tests/must_reject/g10p_live_effect.pruv	1 case: obl=0 1	default=c42f798eaaef
 must_reject|tests/must_reject/g10p_live_flag.pruv	1 case: obl=0 1	default=9a12b0643f3e
-must_reject|tests/must_reject/g10p_live_grace.pruv	1 case: obl=1 1	default=49d8f17b176a
+must_reject|tests/must_reject/g10p_live_grace.pruv	1 case: obl=1 1	default=1f519b6485ac
 must_reject|tests/must_reject/g10p_live_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/g10p_live_moved.pruv	1 case: obl=0 1	default=25c5de9898a9
 must_reject|tests/must_reject/g10p_live_overwrite.pruv	1 case: obl=0 1	default=f15fcdbf01a8
 must_reject|tests/must_reject/g10p_live_reserved.pruv	1 case: obl=0 1	default=9f5f8cd55aaf
+must_reject|tests/must_reject/g10p_live_write_bound.pruv	1 case: obl=1 1	default=a267dad2133e
 must_reject|tests/must_reject/g10p_loop_local.pruv	1 case: obl=0 1	default=94700f9ec9ee
 must_reject|tests/must_reject/g10p_loop_outer.pruv	1 case: obl=0 1	default=f983218f8e7a
 must_reject|tests/must_reject/g10p_main_signature.pruv	1 case: obl=0 1	default=6b41a5e15365
@@ -2835,7 +2836,7 @@ runtime|tests/runtime/g10n_r16_requires_catch.pruv	1 case: obl=30 1	default=22d2
 runtime|tests/runtime/g10n_r17_copy_contract.pruv	1 case: obl=18 1	default=01f9b09e0473
 runtime|tests/runtime/g10p_exec.pruv	1 case: obl=0 1	default=fe3a9541bd55
 runtime|tests/runtime/g10p_exec_tail.pruv	1 case: obl=0 1	default=3c3024e7c90f
-runtime|tests/runtime/g10p_live.pruv	1 case: obl=4 1	default=4d3786d7e8ba
+runtime|tests/runtime/g10p_live.pruv	1 case: obl=5 1	default=f74ccc442440
 runtime|tests/runtime/g10p_pid.pruv	1 case: obl=1 1	default=c12ef58efe15
 runtime|tests/runtime/g10p_r01_args.pruv	1 case: obl=25 1	default=1d1816b0922c
 runtime|tests/runtime/g10p_r02_cwd.pruv	1 case: obl=17 1	default=24e647786efa
