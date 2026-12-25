@@ -6175,12 +6175,16 @@ whatever a descendant holds (R-6l-5).
   It appends to two distinct resizable byte arrays and returns an ExecStatus.
   A pre-cancelled call spawns nothing. Cancellation wakes the OS wait. Deadline,
   cancellation and stdout overflow end the process group or Job. A normal exit
-  starts a bounded grace period for inherited pipes. See [proof](tests/spec/r6l_11_exec.pruv),
+  starts a bounded grace period for inherited pipes. A grace of 0 waits for no
+  descendant and still reads what the leader wrote: Windows ends the Job at the
+  leader's exit and reads to end of file, and Unix reads until the pipes hold
+  nothing. See [proof](tests/spec/r6l_11_exec.pruv),
   [bad list](tests/spec/r6l_11_exec_views.pruv) and [execution](tests/runtime/g10p_exec.pruv).
 - R-6l-12 [proc_exec_tail](docs/G10_PROC_SPEC.md#bounded-byte-capture) drains stdout with
   null stdin, keeping a head and a nonoverlapping tail. ExecStatus.out_total counts all
   stdout bytes read. Dropping bytes sets overflow and capture continues. Stderr keeps
-  its tail. Unix sends KILL to the group before reaping even on normal exit. See
+  its tail. Unix sends KILL to the group before reaping even on normal exit, and
+  at the leader's exit when the grace of R-6l-11 is 0. See
   [proof](tests/spec/r6l_12_exec.pruv), [combined bound](tests/spec/r6l_12_exec_bound.pruv),
   [alias](tests/must_reject/g10p_exec_tail_alias.pruv), [execution](tests/runtime/g10p_exec_tail.pruv)
   and [platform checks](tests/napi/lanes.cjs).
