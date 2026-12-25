@@ -47,4 +47,4 @@ jobs:
         if: steps.caches.outputs.cargo-hit != 'true'
         shell: bash
         working-directory: pruvc-rs
-        run: cargo test --release --locked --workspace --no-run
+        run: cargo test --profile fast-release --locked --workspace --no-run

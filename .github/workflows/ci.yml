@@ -9,7 +9,7 @@
 #     Linux   = llvm-22-dev and clang-22 from apt.llvm.org
 #     Windows = official release archive clang+llvm-*-x86_64-pc-windows-msvc (has llvm-config and static .lib; cached)
 # - z3 is vendored (z3-src), so every OS builds it from source. That is slow, so the cargo cache (rust-cache) is used,
-#   and on macOS/Linux its C++ objects also sit in a separate sccache cache (see "z3 object cache").
+#   and z3 also has a cache of its own that other dependencies do not touch (see "z3 object cache").
 # - The Python compiler pruvc/ is frozen and is not built or run here; CI tests Rust only.
 #   The test harness is plain Python 3.9 with no packages (no .venv, no z3-solver): the default (rs) mode of every
 #   harness script imports neither z3 nor pruvc/. The frozen py-vs-rs comparisons (--vs-py, --compiler py) are not run in CI.
@@ -101,7 +101,7 @@ jobs:
          {"name": "trace", "parts": "trace-default trace-infer"},
          {"name": "m3-rest", "parts": "m3-rest"},
          {"name": "engineimport", "parts": "engineimport"},
-         {"name": "host", "parts": "host"}
+         {"name": "host", "parts": "host napi"}
          ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ', {"name": "nightly", "parts": "nightly"}' || '' }}]
 
   # GitHub runs at most five macOS jobs at a time, so macOS has fewer, longer shards.
@@ -125,7 +125,9 @@ jobs:
         [{"name": "trace", "parts": "trace-default"},
          {"name": "trace-infer", "parts": "trace-infer"},
          {"name": "engineimport", "parts": "engineimport"},
-         {"name": "rest", "parts": "m3-rest reject proc host"}]
+         {"name": "rest", "parts": "m3-rest reject proc"},
+         {"name": "host", "parts": "host"},
+         {"name": "napi", "parts": "napi"}]
 
   # The required check: green only when every Linux job passed, or when a push to main has an already tested tree.
   linux-passed:

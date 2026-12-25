@@ -21,8 +21,8 @@ runs:
     # rust-cache drops the whole target dir whenever Cargo.lock or the toolchain changes, and then vendored z3
     # (the slowest part of a cold build) is rebuilt. sccache wraps only the C/C++ compiler that z3-src's cmake
     # runs (no RUSTC_WRAPPER), and its object dir is cached under its own key: OS, arch, C++ compiler, z3-src
-    # version and build options. Windows is left out: cmake's default Visual Studio generator ignores
-    # compiler launchers.
+    # version and build options. On Windows cmake's Visual Studio generator ignores compiler launchers, so the
+    # built library itself is cached (tools/ci/z3_windows.sh), and saved at once by the job that built it.
     - name: z3 cache key
       if: runner.os != 'Windows'
       id: z3key
@@ -45,12 +45,42 @@ runs:
         path: ${{ runner.temp }}/z3-sccache
         key: ${{ steps.z3key.outputs.key }}
 
+    - name: z3 library key (Windows)
+      if: runner.os == 'Windows'
+      id: z3win
+      shell: bash
+      run: |
+        z3src=$(grep -A1 '^name = "z3-src"' pruvc-rs/Cargo.lock | tr -d '\r' | sed -n 's/^version = "\(.*\)"/\1/p')
+        # Newer MSVC linkers accept a library of an older one, so the runner image generation is enough.
+        echo "key=z3-lib-${ImageOS}-${RUNNER_ARCH}-z3src${z3src}-${{ hashFiles('tools/ci/z3_windows.sh', 'pruvc-rs/.cargo/config.toml') }}" >> "$GITHUB_OUTPUT"
+    - name: Restore the z3 library (Windows)
+      if: runner.os == 'Windows'
+      id: z3lib
+      uses: actions/cache/restore@v4
+      with:
+        path: C:\z3
+        key: ${{ steps.z3win.outputs.key }}
+    - name: Build the z3 library (Windows)
+      if: runner.os == 'Windows' && steps.z3lib.outputs.cache-hit != 'true'
+      shell: bash
+      run: tools/ci/z3_windows.sh build C:/z3
+    - name: Save the z3 library (Windows)
+      if: runner.os == 'Windows' && steps.z3lib.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: C:\z3
+        key: ${{ steps.z3win.outputs.key }}
+    - name: Link the z3 library (Windows)
+      if: runner.os == 'Windows'
+      shell: bash
+      run: tools/ci/z3_windows.sh use C:/z3
+
     - uses: Swatinem/rust-cache@v2
       id: cargo
       with:
         workspaces: pruvc-rs
         # One cache per OS for all jobs. Raise the number when a flag cargo does not track (such as CL) changes z3.
-        prefix-key: v2-rust
+        prefix-key: v3-rust
         shared-key: pruvc
         save-if: ${{ inputs.save-cargo }}
         # Not cache-on-failure: a run cancelled in the middle of the build would save a partial target dir under the

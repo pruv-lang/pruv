@@ -85,8 +85,8 @@ fn main() {
 }
 
 /// M3_C4_SPEC §2 version lock: the linked Z3 must be 5.3.3.0, either the vendored z3-src 503.3.0 build
-/// (public builds and CI) or the same source prebuilt once by tools/build_local_z3.sh and selected on a
-/// developer machine by a `[target.<triple>.z3]` build-script override in ~/.cargo/config.toml.
+/// (public builds and CI) or the same source prebuilt once and selected by a `[target.<triple>.z3]` build-script
+/// override in ~/.cargo/config.toml: tools/build_local_z3.sh on a developer machine, tools/ci/z3_windows.sh in Windows CI.
 /// z3-sys (`links = "z3"`) passes its version as DEP_Z3_VERSION_*; the override also passes `prebuilt`,
 /// whose header, stamp and archive hash are checked here so a different or replaced library fails the build.
 fn lock_z3_version(h: &mut Sha256) {
@@ -117,11 +117,11 @@ fn lock_z3_version(h: &mut Sha256) {
     let dir = PathBuf::from(dir);
     let header = dir.join("include/z3_version.h");
     let stamp_path = dir.join("PRUV_Z3_STAMP");
-    let lib = ["lib", "lib64"]
+    let lib = ["lib/libz3.a", "lib64/libz3.a", "lib/libz3-static.lib"]
         .iter()
-        .map(|d| dir.join(d).join("libz3.a"))
+        .map(|f| dir.join(f))
         .find(|p| p.exists());
-    let lib = lib.unwrap_or_else(|| panic!("prebuilt Z3 at {} has no lib/libz3.a", dir.display()));
+    let lib = lib.unwrap_or_else(|| panic!("prebuilt Z3 at {} has no library", dir.display()));
     for p in [&header, &stamp_path, &lib] {
         println!("cargo:rerun-if-changed={}", p.display());
     }
@@ -148,7 +148,7 @@ fn lock_z3_version(h: &mut Sha256) {
         "prebuilt Z3 stamp {} is not z3-src 503.3.0 / Z3 5.3.3.0; rebuild with tools/build_local_z3.sh",
         stamp_path.display()
     );
-    let sha: String = Sha256::digest(fs::read(&lib).expect("read libz3.a"))
+    let sha: String = Sha256::digest(fs::read(&lib).expect("read the Z3 library"))
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
