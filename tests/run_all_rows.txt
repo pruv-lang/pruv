@@ -6894,7 +6894,6 @@
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_short.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_twice.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/fs_access_missing_effect.pruv"}
-{"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/opened_path_no_fs.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_count.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_position.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_fs=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/streamprim_read.pruv"}

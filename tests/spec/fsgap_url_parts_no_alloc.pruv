@@ -1,0 +1,6 @@
+// spec: R-6d-13 reject
+trusted rust fn url_parts(text: str) -> String ! alloc ensures true = "::pruv_text::url_parts";
+pub fn fields(text: str) -> i64 {
+  let parts: String = url_parts(text);
+  return len(parts);
+}

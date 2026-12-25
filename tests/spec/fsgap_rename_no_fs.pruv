@@ -1,0 +1,7 @@
+// spec: R-6d-8p reject
+trusted rust fn rename(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename";
+pub fn move_entry(src: str, dst: str) -> i64 {
+  let mut err: i64 = 0;
+  rename(src, dst, inout err);
+  return err;
+}

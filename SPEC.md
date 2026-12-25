@@ -1705,7 +1705,7 @@ copies. A later removal requires a non-link directory, checks the canonical dest
 parent against the source and refuses a copy that equals or contains the source.
 A missing copy counts as removed.
 
-Tests cover [the required effect](tests/spec/fsmeta_no_fs.pruv), [its use by opened_path](tests/must_reject/opened_path_no_fs.pruv),
+Tests cover [the required effect](tests/spec/fsmeta_no_fs.pruv), [its use by opened_path](tests/spec/opened_path_no_fs.pruv),
 [opened paths and renames on each platform](bridge/fs/tests/opened.rs), [the Pruv callers](tests/iod/fsgap.pruv), [replacement while open](bridge/fs/tests/metadata.rs)
 and [both emit modes](tests/iod/fs.py) with a [generated Node comparison](tests/iod/fs.cjs).
 
