@@ -98,7 +98,7 @@ fn found(_child: &str, dir: &std::path::Path) {
     assert_eq!(status, 5, "the child lost the blocked signal");
 }
 
-// `tool-1.2` names tool-1.2.exe, and a `\\?\` current folder is the folder it names.
+// `tool-1.2` names tool-1.2.exe, and a `\\?\` folder or program is what it names without the prefix.
 #[cfg(windows)]
 fn found(child: &str, dir: &std::path::Path) {
     std::fs::copy(child, dir.join("tool-1.2.exe")).unwrap();
@@ -108,6 +108,11 @@ fn found(child: &str, dir: &std::path::Path) {
     assert_eq!(status, 0, "dotted name in a verbatim folder");
     let folder = std::fs::read(dir.join("mark")).expect("the child ran in another folder");
     assert!(!folder.starts_with(br"\\?\"), "the child's folder kept the verbatim prefix");
+    let program = verbatim.join("tool-1.2");
+    let status = sol::start(program.to_str().unwrap(), "exefile", "exe", dir.to_str().unwrap(), "");
+    assert_eq!(status, 0, "a verbatim program path");
+    let exe = std::fs::read(dir.join("exe")).expect("the child did not report its program");
+    assert!(!exe.starts_with(br"\\?\"), "the child's program kept the verbatim prefix");
 }
 
 fn main() {

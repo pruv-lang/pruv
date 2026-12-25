@@ -534,7 +534,7 @@ mod pruv_tree {
 #[allow(dead_code)]
 mod pruv_tree {
     use super::PruvProcStart;
-    use ::std::{collections::BTreeMap, ffi::{c_void, OsStr, OsString}, fs::File, io, mem::size_of,
+    use ::std::{collections::BTreeMap, ffi::{c_void, OsStr, OsString}, io, mem::size_of,
         path::{Path, PathBuf},
         process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus},
         ptr::{null, null_mut}, sync::{atomic::{AtomicU64, Ordering}, Mutex}};
@@ -748,16 +748,22 @@ mod pruv_tree {
         pub(super) fn kill(&mut self) -> io::Result<()> {
             if unsafe { TerminateProcess(self.process.as_raw_handle(), 1) } != 0 { return Ok(()); }
             let e = io::Error::last_os_error();
-            // A process that already exited refuses another end.
-            if e.raw_os_error() == Some(ERROR_ACCESS_DENIED) && matches!(self.exit_status(0), Ok(Some(_))) {
+            // As std: a process that is ending refuses another end, at times
+            // before its handle is signalled.
+            if e.raw_os_error() == Some(ERROR_ACCESS_DENIED) && self.exit_status(0).is_ok() {
                 return Ok(());
             }
             Err(e)
         }
     }
 
+    // NUL terminated, in one allocation: UTF-16 never has more units than the
+    // text has bytes.
     pub(super) fn wide(text: &OsStr) -> Vec<u16> {
-        text.encode_wide().chain([0]).collect()
+        let mut out = Vec::with_capacity(text.len() + 1);
+        out.extend(text.encode_wide());
+        out.push(0);
+        out
     }
 
     // std's quoting rule. `quoted` wraps the argument in quotes.
@@ -782,7 +788,9 @@ mod pruv_tree {
     // The program is always quoted. An argument is quoted when `always`, or when
     // it is empty or holds a space or tab; a `raw` argument joins as written.
     pub(super) fn command_line(cmd: &Command, always: bool, raw: bool) -> io::Result<Vec<u16>> {
-        let mut line = Vec::new();
+        // Room for quotes and a space around each; only escapes can outgrow it.
+        let size = cmd.get_args().fold(cmd.get_program().len() + 3, |n, arg| n + arg.len() + 3);
+        let mut line = Vec::with_capacity(size);
         quote(&mut line, cmd.get_program(), true);
         for arg in cmd.get_args() {
             line.push(32);
@@ -830,10 +838,14 @@ mod pruv_tree {
 
     pub(super) fn folder(cmd: &Command) -> io::Result<Option<Vec<u16>>> {
         let Some(path) = cmd.get_current_dir() else { return Ok(None) };
-        let mut path = wide(path.as_os_str());
+        let path = wide(path.as_os_str());
         if path[..path.len() - 1].contains(&0) { return Err(io::ErrorKind::InvalidInput.into()); }
-        // As std: a current folder has no `\\?\` form, so the prefix is dropped
-        // where the rest names the same place.
+        Ok(Some(plain(path)))
+    }
+
+    // As std: a current folder has no `\\?\` form, so the prefix of a NUL
+    // terminated path is dropped where the rest names the same place.
+    fn plain(mut path: Vec<u16>) -> Vec<u16> {
         if path.starts_with(&[92, 92, 63, 92]) {
             // `\\?\UNC\server` is `\\server`: its `C` becomes the first backslash.
             let unc = path[4..].starts_with(&[85, 78, 67, 92]);
@@ -845,7 +857,7 @@ mod pruv_tree {
                 path[start] = 67;
             }
         }
-        Ok(Some(path))
+        path
     }
 
     // Whether Windows reads the NUL terminated path back as it is written.
@@ -855,7 +867,13 @@ mod pruv_tree {
         n != 0 && n as usize + 1 == path.len() && full == path
     }
 
-    pub(super) fn application(cmd: &Command) -> io::Result<Vec<u16>> {
+    // As std, a name short enough for the classic limit loses its `\\?\` prefix.
+    fn named(path: &OsStr) -> Vec<u16> {
+        let path = wide(path);
+        if path.len() <= 260 { plain(path) } else { path }
+    }
+
+    pub(super) fn application(cmd: &Command, keep_suffix: bool) -> io::Result<Vec<u16>> {
         fn directory(get: unsafe extern "system" fn(*mut u16, u32) -> u32) -> Option<PathBuf> {
             let mut buf = vec![0u16; 260];
             loop {
@@ -872,16 +890,20 @@ mod pruv_tree {
         if program.as_encoded_bytes().ends_with(b"/") || program.as_encoded_bytes().ends_with(b"\\") {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        // As std. An explicit path bypasses search: one that does not end in .exe
-        // is tried with it first, then as written.
+        // An explicit path bypasses search. As std, one that does not end in .exe
+        // is tried with it first, then as written; a terminal (`keep_suffix`)
+        // tries it only for a name with no suffix.
         if file != program {
             let bytes = program.as_encoded_bytes();
-            if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".exe") {
-                return Ok(wide(program));
-            }
+            let complete = if keep_suffix {
+                file.as_encoded_bytes().contains(&b'.')
+            } else {
+                bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".exe")
+            };
+            if complete { return Ok(named(program)); }
             let mut name = program.to_owned();
             name.push(".exe");
-            return Ok(wide(if Path::new(&name).is_file() { &name } else { program }));
+            return Ok(named(if Path::new(&name).is_file() { &name } else { program }));
         }
         let mut name = program.to_owned();
         if !file.as_encoded_bytes().contains(&b'.') { name.push(".exe"); }
@@ -892,7 +914,7 @@ mod pruv_tree {
         // implicit current-directory search and limits the module token length.
         let candidate = |dir: PathBuf| {
             let path = dir.join(&name);
-            path.is_file().then(|| wide(path.as_os_str()))
+            path.is_file().then(|| named(path.as_os_str()))
         };
         let search = |paths: &OsStr| ::std::env::split_paths(paths)
             .filter(|dir| !dir.as_os_str().is_empty()).find_map(candidate);
@@ -926,8 +948,15 @@ mod pruv_tree {
         let mut size = 0;
         unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size) };
         if size == 0 { return Err(io::Error::last_os_error()); }
-        let mut storage = vec![0usize; size.div_ceil(size_of::<usize>())];
-        let list = storage.as_mut_ptr().cast();
+        // One attribute fits on the stack; a larger list goes to the heap.
+        let mut small = [0usize; 16];
+        let mut large = Vec::new();
+        let list = if size <= size_of_val(&small) {
+            small.as_mut_ptr()
+        } else {
+            large.resize(size.div_ceil(size_of::<usize>()), 0usize);
+            large.as_mut_ptr()
+        }.cast();
         let mut startup: Startup = unsafe { ::std::mem::zeroed() };
         startup.cb = size_of::<Startup>() as u32;
         startup.flags = STARTF_USESTDHANDLES;
@@ -986,11 +1015,24 @@ mod pruv_tree {
         Ok((child, parent))
     }
 
+    // The null device, opened by a constant name so that nothing is allocated.
+    fn null_device(read: bool) -> io::Result<OwnedHandle> {
+        const NAME: [u16; 4] = [78, 85, 76, 0];
+        const SHARE_READ_WRITE: u32 = 3;
+        const OPEN_EXISTING: u32 = 3;
+        const GENERIC_READ: u32 = 0x8000_0000;
+        const GENERIC_WRITE: u32 = 0x4000_0000;
+        opened(unsafe {
+            CreateFileW(NAME.as_ptr(), if read { GENERIC_READ } else { GENERIC_WRITE }, SHARE_READ_WRITE,
+                null_mut(), OPEN_EXISTING, 0, null_mut())
+        })
+    }
+
     // The child inherits the three listed handles and no other one.
     fn start_child(cmd: &Command, how: &PruvProcStart, flags: u32) -> io::Result<(Child, OwnedHandle)> {
         const HANDLE_FLAG_INHERIT: u32 = 1;
         const HANDLE_LIST: usize = 0x0002_0002;
-        let app = application(cmd)?;
+        let app = application(cmd, false)?;
         let mut theirs: [Option<OwnedHandle>; 3] = [None, None, None];
         let mut ours: [Option<OwnedHandle>; 3] = [None, None, None];
         let mut handles = [null_mut(); 3];
@@ -1000,7 +1042,7 @@ mod pruv_tree {
                 ours[i] = Some(parent);
                 child
             } else {
-                File::options().read(i == 0).write(i != 0).open("NUL")?.into()
+                null_device(i == 0)?
             };
             handles[i] = end.as_raw_handle();
             theirs[i] = Some(end);

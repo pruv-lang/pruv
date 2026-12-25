@@ -579,7 +579,7 @@ mod pruv_interactive {
             })
         }
         pub(super) fn pty(cmd: &mut Command, (cols, rows): (u16, u16)) -> io::Result<Session> {
-            let app = pruv_tree::application(cmd)?;
+            let app = pruv_tree::application(cmd, true)?;
             let cwd = pruv_tree::folder(cmd)?;
             let line = pruv_tree::command_line(cmd, true, false)?;
             // The terminal's environment is the listed variables alone.

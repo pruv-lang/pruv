@@ -446,6 +446,10 @@ fn main() {
             let path = args.get(2).cloned().unwrap_or_default();
             std::fs::write(&path, os_bytes(std::env::current_dir().unwrap().as_os_str())).unwrap();
         }
+        "exefile" => {
+            let path = args.get(2).cloned().unwrap_or_default();
+            std::fs::write(&path, os_bytes(std::env::current_exe().unwrap().as_os_str())).unwrap();
+        }
         "exit_mark" => {
             let path = args.get(3).cloned().unwrap_or_default();
             std::fs::write(path, std::process::id().to_string()).unwrap();
