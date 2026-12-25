@@ -6021,6 +6021,11 @@ whatever a descendant holds (R-6l-5).
   Nonzero or signal exit gives 9. Success returns stdout decoded as UTF-8 with replacement, with error 8 if
   decoding would exceed the String length bound. Tests [accept](tests/spec/r6l_7_run.pruv),
   [reject](tests/spec/r6l_7_run_error.pruv), [runtime](tests/runtime/g10p_run.pruv).
+- R-6l-7a The deadline clock. Process deadlines (`proc_run`, `proc_exec`, `proc_capture`, reads and writes with a
+  timeout), loop timers, `ev_wait` timeouts and the `Loop` reading `ev_now_ms` do not count time the system spends
+  asleep, on any platform: an operation the machine slept through keeps the time it had left. Windows reads unbiased
+  interrupt time, because std's `Instant` counts sleep there. `monotonic_ns` (R-6d-11) is a host measurement, not a
+  deadline, and follows the platform's `Instant`.
 - R-6l-8 Detached spawn validates inputs like `proc_spawn` and has the same errors. Both public buffers
   start empty with EOF flags false. Stdin is closed even on success. Both reads immediately reach EOF.
   These process operations have no preconditions. OS observations are fresh, including the bounded pid.
@@ -6106,10 +6111,12 @@ whatever a descendant holds (R-6l-5).
   with null stdin and stderr and piped stdout. It returns Some exactly when err is 0. Invalid input
   gives 1, spawn failure gives 2.
   `proc_live_read` requires `0 <= start && start < len(buf)`. It preserves the
-  length and bytes before start and ensures `-2 <= result && start + result <= len(buf)`.
+  length and bytes before start and ensures `-3 <= result && start + result <= len(buf)`.
   A positive count comes from one read, 0 requires both EOF and leader exit,
-  -1 means cancellation and -2 means a read or wait error. Cancellation leaves
-  the handle usable. `proc_live_end` consumes it, requires 0 through 2^40 ms
+  -1 means cancellation, -2 means a read or wait error and -3 means that the
+  leader has exited while something else still holds stdout open. -3 is returned
+  at most once, by a read that would otherwise wait; later reads wait for bytes
+  or EOF. Cancellation leaves the handle usable. `proc_live_end` consumes it, requires 0 through 2^40 ms
   inclusive and returns Ok(exit code or negative signal), Err(5) for wait
   failure or Err(6) for kill failure. It drains during TERM grace, then kills
   the group before reaping. Drop and an already exited leader skip grace, and
@@ -7931,7 +7938,7 @@ fn pair(n: i64) -> i64
   [measure may be negative](tests/must_reject/sdl5_loop_neg.pruv).
 - R-6r-4a **Loop ended by a deadline.** Hand Rust loops on a
   transport step until a line arrives or the overall deadline passes; Pruv needs `decreases` (R-6r-4). A `Loop` value
-  stores one monotonic (`Instant`-based, `0..2^62`) millisecond reading: `ev_new` takes it, `ev_wait_until` and
+  stores one monotonic (deadline clock of R-6l-7a, `0..2^62`) millisecond reading: `ev_new` takes it, `ev_wait_until` and
   `ev_refresh` refresh it, and every other update keeps it. `ev_now_ms(l) -> i64` reads the stored value (an observer
   of `l`, so two reads of the same `l` agree, as the other `ev_*` observers do; no `old` is needed).
   `ev_wait_until(take l: Loop, d: i64) -> Loop`

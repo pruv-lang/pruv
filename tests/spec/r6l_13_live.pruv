@@ -18,7 +18,7 @@ pub fn open_live(file: str, script: [u8]) -> S ! proc, alloc
 pub fn next(inout s: S, flag: Stop) -> i64 ! proc
   requires 0 <= s.used && s.used < len(s.line)
   ensures len(s.line) == len(old(s.line))
-  ensures -2 <= result && old(s.used) + result <= len(s.line)
+  ensures -3 <= result && old(s.used) + result <= len(s.line)
   ensures forall k in 0..old(s.used): s.line[k] == old(s.line)[k]
 {
   let from: i64 = s.used;

@@ -82,7 +82,7 @@ impl FnVerifier<'_> {
                     st,
                     g,
                     z.and(&[
-                        got.ge_i(-2),
+                        got.ge_i(-3),
                         start.add(got).le(&old.n),
                         new.n.eq(&old.n),
                         z.forall(std::slice::from_ref(&k), &prefix.implies(&same), &[]),

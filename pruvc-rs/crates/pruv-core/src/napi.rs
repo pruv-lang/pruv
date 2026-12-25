@@ -3314,7 +3314,7 @@ const CLOSE_DIRECT: &str = r#"
 fn pruv_close_direct(mut child: pruv_tree::Child) -> ::std::result::Result<i64, i64> {
     if let Ok(Some(status)) = child.try_wait() { return Ok(pruv_proc_status(status)); }
     let failed = child.kill().is_err();
-    let start = ::std::time::Instant::now();
+    let start = pruv_clock::Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(pruv_proc_status(status)),

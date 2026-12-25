@@ -4,18 +4,20 @@ use self::polling::Fd;
 #[cfg(unix)]
 use ::std::os::fd::AsRawFd;
 #[cfg(windows)]
-use ::std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle, RawHandle};
+use ::std::os::windows::io::{AsRawHandle, OwnedHandle, RawHandle};
 
 pub struct LiveProcess {
     child: pruv_tree::Child,
     tree: Option<pruv_tree::Tree>,
-    // The pipe and the event of its reads. No read is pending between calls.
+    // No read is pending between calls.
     #[cfg(windows)]
-    stdout: Option<(OwnedHandle, OwnedHandle)>,
+    stdout: Option<OwnedHandle>,
     #[cfg(unix)]
     exit: ExitWatch,
     #[cfg(unix)]
     observed: bool,
+    // A read has returned -3; the exit of the leader is not watched again.
+    told: bool,
 }
 
 pub(super) fn spawn_live(
@@ -36,66 +38,115 @@ pub(super) fn spawn_live(
     how.pipes = [false, true, false];
     #[cfg(unix)]
     pruv_proc_sigpipe();
-    #[cfg(windows)]
-    let event = overlapped::pipe_event()?;
     #[cfg_attr(unix, allow(unused_mut))]
     let (mut child, tree) = pruv_tree::spawn(&cmd, &how).ok()?;
     *err = 0;
     Some(LiveProcess {
         #[cfg(windows)]
-        stdout: child.stdout.take().map(|pipe| (pipe.into(), event)),
+        stdout: child.stdout.take().map(Into::into),
         child,
         tree: Some(tree),
         #[cfg(unix)]
         exit: ExitWatch::default(),
         #[cfg(unix)]
         observed: false,
+        told: false,
     })
+}
+
+// A read completes through an APC, as std reads a child's pipe. Completion through
+// an event costs a child that writes many small pieces about 40% more time.
+#[cfg(windows)]
+mod apc {
+    use ::std::{io, os::windows::io::RawHandle};
+
+    const WAIT_IO_COMPLETION: u32 = 0xc0;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Op {
+        internal: usize,
+        high: usize,
+        offset: [u32; 2],
+        event: usize,
+        // Error code and byte count, set when the read is over.
+        done: Option<(u32, u32)>,
+    }
+
+    type Completion = unsafe extern "system" fn(u32, u32, *mut Op);
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn ReadFileEx(h: RawHandle, buf: *mut u8, n: u32, op: *mut Op, done: Completion) -> i32;
+        fn WaitForMultipleObjectsEx(n: u32, h: *const RawHandle, all: i32, ms: u32, alert: i32) -> u32;
+        fn SleepEx(ms: u32, alert: i32) -> u32;
+        fn CancelIoEx(h: RawHandle, op: *mut Op) -> i32;
+    }
+
+    unsafe extern "system" fn completed(code: u32, n: u32, op: *mut Op) {
+        unsafe { (*op).done = Some((code, n)) };
+    }
+
+    /// One read of `h`, cancelled when a handle of `stop` signals first. Returns the
+    /// error code, the bytes read and the index of that handle.
+    pub(super) fn read(h: RawHandle, buf: &mut [u8], stop: &[RawHandle]) -> (u32, u32, Option<usize>) {
+        let mut op = Op::default();
+        // The kernel writes through this pointer until `done` is set. Every path
+        // below that started a read waits for that before `op` and `buf` are released.
+        let at: *mut Op = &mut op;
+        let len = buf.len().min(u32::MAX as usize) as u32;
+        if unsafe { ReadFileEx(h, buf.as_mut_ptr(), len, at, completed) } == 0 {
+            let code = io::Error::last_os_error().raw_os_error().unwrap_or(-1);
+            return (code as u32, 0, None);
+        }
+        let mut stopped = None;
+        // Bytes that are already there are delivered before any handle is looked at.
+        unsafe { SleepEx(0, 1) };
+        loop {
+            if let Some((code, n)) = unsafe { (*at).done } {
+                return (code, n, stopped);
+            }
+            if stopped.is_some() {
+                unsafe { SleepEx(u32::MAX, 1) };
+                continue;
+            }
+            let count = stop.len() as u32;
+            let signalled = unsafe { WaitForMultipleObjectsEx(count, stop.as_ptr(), 0, u32::MAX, 1) };
+            if signalled != WAIT_IO_COMPLETION {
+                // A failed wait gives an index outside `stop`.
+                stopped = Some(signalled as usize);
+                unsafe { CancelIoEx(h, at) };
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
 impl LiveProcess {
     pub(super) fn read(&mut self, buf: &mut [u8], wake: RawHandle) -> i64 {
-        use overlapped::{Overlapped, Pipe};
-        while let Some((handle, event)) = &self.stdout {
-            let op = ::std::cell::UnsafeCell::new(Overlapped::default());
-            // Dropping the guard cancels a pending read before op and buf are released.
-            let mut pipe = Pipe {
-                handle: handle.as_handle(),
-                event: event.as_handle(),
-                op: &op,
-                active: false,
-                write: false,
-            };
-            let mut woken = false;
-            let size = buf.len().min(u32::MAX as usize);
-            let done = match unsafe { pipe.post(buf.as_mut_ptr(), size) } {
-                Err(_) => return -2,
-                Ok(false) => Ok(None),
-                Ok(true) => match pipe.complete() {
-                    Err(_) if pipe.active => {
-                        match wait_handles(&[wake, event.as_raw_handle()], None, 3) {
-                            Ok(1) => pipe.complete(),
-                            Ok(_) => {
-                                woken = true;
-                                pipe.cancel()
-                            }
-                            Err(_) => pipe.cancel(),
-                        }
-                    }
-                    done => done,
-                },
-            };
-            drop(pipe);
-            match done {
-                // Bytes that arrived before the cancellation are already out of the pipe.
-                Ok(Some(n)) if n != 0 => return n as i64,
-                Ok(None) => self.stdout = None,
-                Err(_) if !woken => return -2,
+        while let Some(pipe) = &self.stdout {
+            let handles = [wake, self.child.as_raw_handle()];
+            let watched = &handles[..2 - usize::from(self.told)];
+            let (code, n, stopped) = apc::read(pipe.as_raw_handle(), buf, watched);
+            // Bytes that arrived before a cancellation are already out of the pipe.
+            if n != 0 {
+                return i64::from(n);
+            }
+            let (woken, exited) = (stopped == Some(0), stopped == Some(1));
+            match code {
+                0 => {}
+                // Every writer has closed the pipe.
+                109 | 232 | 233 => self.stdout = None,
+                _ if !woken && !exited => return -2,
                 _ => {}
             }
             if woken {
                 return -1;
+            }
+            // The leader exited and something else still holds stdout open.
+            if exited && self.stdout.is_some() {
+                self.told = true;
+                return -3;
             }
         }
         match wait_handles(&[wake, self.child.as_raw_handle()], None, 5) {
@@ -169,19 +220,49 @@ impl LiveProcess {
 
     pub(super) fn read(&mut self, buf: &mut [u8], wake: i32) -> i64 {
         use ::std::io::Read;
-        while let Some(pipe) = &mut self.child.stdout {
-            let mut fds = [input(pipe.as_raw_fd()), input(wake)];
-            if polling::wait(&mut fds, None).is_err() {
-                return -2;
+        while let Some(fd) = self.child.stdout.as_ref().map(AsRawFd::as_raw_fd) {
+            // The exit of the leader is watched until it has been reported once.
+            let exit = if self.told {
+                None
+            } else {
+                match self.watch() {
+                    Ok(exit) => exit,
+                    Err(_) => return -2,
+                }
+            };
+            // A seen exit is reported when nothing is ready to read.
+            let report = !self.told && self.observed;
+            let mut fds = [input(fd), input(wake), exit.unwrap_or(input(-1))];
+            let ready = if report {
+                polling::peek(&mut fds)
+            } else {
+                polling::wait(&mut fds, None)
+            };
+            match ready {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.told = true;
+                    return -3;
+                }
+                Err(_) => return -2,
             }
             if fds[1].revents != 0 {
                 return -1;
             }
-            match pipe.read(buf) {
-                Ok(0) => self.child.stdout = None,
-                Ok(n) => return n as i64,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => return -2,
+            if fds[0].revents == 0 {
+                // Only the exit is ready. The next round looks at stdout again,
+                // so what the leader wrote or closed before exiting comes first.
+                if self.observe_exit(fds[2]).is_err() {
+                    return -2;
+                }
+                continue;
+            }
+            let pipe = self.child.stdout.as_mut();
+            match pipe.map(|pipe| pipe.read(buf)) {
+                Some(Ok(0)) => self.child.stdout = None,
+                Some(Ok(n)) => return n as i64,
+                Some(Err(e)) if e.kind() == io::ErrorKind::Interrupted => continue,
+                _ => return -2,
             }
         }
         // EOF closes only the stream. Cancellation leaves the watcher installed.

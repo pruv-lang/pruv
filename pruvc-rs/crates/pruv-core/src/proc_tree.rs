@@ -29,6 +29,65 @@ fn pruv_proc_launch(cmd: &::std::process::Command, detached: bool)
     }
 }
 
+// The clock of deadlines, timers and Loop readings. Time the system spends
+// asleep does not count. std's Instant is such a clock on macOS and Linux and
+// is not on Windows, where it would expire every deadline on wake.
+#[allow(dead_code)]
+mod pruv_clock {
+    #[cfg(not(windows))]
+    pub(crate) use ::std::time::Instant;
+    #[cfg(windows)]
+    pub(crate) use self::awake::Instant;
+
+    #[cfg(windows)]
+    mod awake {
+        use ::std::{ops::{Add, Sub}, time::Duration};
+
+        #[link(name = "api-ms-win-core-realtime-l1-1-1", kind = "raw-dylib")]
+        unsafe extern "system" {
+            fn QueryUnbiasedInterruptTimePrecise(time: *mut u64);
+        }
+
+        // 100 ns units of unbiased interrupt time.
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+        pub(crate) struct Instant(u64);
+
+        impl Instant {
+            pub(crate) fn now() -> Self {
+                let mut time = 0;
+                unsafe { QueryUnbiasedInterruptTimePrecise(&mut time) };
+                Self(time)
+            }
+            pub(crate) fn checked_duration_since(self, earlier: Self) -> Option<Duration> {
+                let ticks = self.0.checked_sub(earlier.0)?;
+                Some(Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100))
+            }
+            pub(crate) fn saturating_duration_since(self, earlier: Self) -> Duration {
+                self.checked_duration_since(earlier).unwrap_or(Duration::ZERO)
+            }
+            pub(crate) fn elapsed(self) -> Duration {
+                Self::now().saturating_duration_since(self)
+            }
+        }
+
+        impl Add<Duration> for Instant {
+            type Output = Self;
+            fn add(self, more: Duration) -> Self {
+                let ticks = more.as_nanos().div_ceil(100).min(u64::MAX as u128) as u64;
+                Self(self.0.saturating_add(ticks))
+            }
+        }
+
+        // As for std's Instant, a later `earlier` gives zero.
+        impl Sub for Instant {
+            type Output = Duration;
+            fn sub(self, earlier: Self) -> Duration {
+                self.saturating_duration_since(earlier)
+            }
+        }
+    }
+}
+
 #[cfg(unix)]
 #[allow(dead_code)]
 mod pruv_tree {
