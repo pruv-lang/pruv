@@ -174,6 +174,202 @@ mod pruv_exec_capture {
         //@pipe
     }
 
+    // A read completes through an APC, as std reads a child's pipe. Completion through
+    // an event costs a child that writes many small pieces about 40% more time. The
+    // live read and the bounded capture both read this way.
+    #[cfg(windows)]
+    mod apc {
+        use super::overlapped::pipe_closed;
+        use ::std::{
+            cell::UnsafeCell,
+            io,
+            os::windows::io::{AsRawHandle, OwnedHandle, RawHandle},
+            ptr::null_mut,
+        };
+
+        const WAIT_IO_COMPLETION: u32 = 0xc0;
+        const WAIT_TIMEOUT: u32 = 0x102;
+        // A read this short means the writer is sending small pieces.
+        const SHORT_READ: usize = 4096;
+
+        #[repr(C)]
+        #[derive(Default)]
+        pub(super) struct Op {
+            internal: usize,
+            high: usize,
+            offset: [u32; 2],
+            event: usize,
+            // Error code and byte count, set when the read is over.
+            done: Option<(u32, u32)>,
+        }
+
+        type Completion = unsafe extern "system" fn(u32, u32, *mut Op);
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn ReadFileEx(h: RawHandle, buf: *mut u8, n: u32, op: *mut Op, done: Completion)
+            -> i32;
+            fn WaitForMultipleObjectsEx(
+                n: u32,
+                h: *const RawHandle,
+                all: i32,
+                ms: u32,
+                alert: i32,
+            ) -> u32;
+            fn SleepEx(ms: u32, alert: i32) -> u32;
+            fn CancelIoEx(h: RawHandle, op: *mut Op) -> i32;
+            fn PeekNamedPipe(
+                h: RawHandle,
+                buf: *mut u8,
+                n: u32,
+                read: *mut u32,
+                avail: *mut u32,
+                left: *mut u32,
+            ) -> i32;
+        }
+
+        unsafe extern "system" fn completed(code: u32, n: u32, op: *mut Op) {
+            unsafe { (*op).done = Some((code, n)) };
+        }
+
+        // Starts a read whose completion runs in an alertable wait of this thread.
+        // The kernel writes through `op` and `buf` until `done` is set.
+        unsafe fn start(h: RawHandle, buf: *mut u8, len: usize, op: *mut Op) -> Result<(), u32> {
+            let len = len.min(u32::MAX as usize) as u32;
+            unsafe { op.write(Op::default()) };
+            if unsafe { ReadFileEx(h, buf, len, op, completed) } == 0 {
+                let code = io::Error::last_os_error().raw_os_error().unwrap_or(-1);
+                return Err(code as u32);
+            }
+            Ok(())
+        }
+
+        /// Sleeps until one of `handles` signals, a completion has run or `ms` pass.
+        /// Returns the index of the handle, `None` without one.
+        pub(super) fn wait(handles: &[RawHandle], ms: u32) -> Result<Option<usize>, i64> {
+            let n = handles.len() as u32;
+            match unsafe { WaitForMultipleObjectsEx(n, handles.as_ptr(), 0, ms, 1) } {
+                index if index < n => Ok(Some(index as usize)),
+                WAIT_IO_COMPLETION | WAIT_TIMEOUT => Ok(None),
+                _ => Err(5),
+            }
+        }
+
+        /// Runs the completions that are queued, without waiting.
+        pub(super) fn deliver() {
+            unsafe { SleepEx(0, 1) };
+        }
+
+        // One end of a capture pipe with at most one read in flight.
+        pub(super) struct Pipe<'a> {
+            handle: OwnedHandle,
+            op: &'a UnsafeCell<Op>,
+            pub(super) active: bool,
+            last: usize,
+        }
+
+        impl<'a> Pipe<'a> {
+            pub(super) fn new(handle: OwnedHandle, op: &'a UnsafeCell<Op>) -> Self {
+                Self {
+                    handle,
+                    op,
+                    active: false,
+                    last: 0,
+                }
+            }
+
+            /// False when every writer has closed the pipe. `buf` stays untouched
+            /// and unmoved until `take` returns or the pipe is dropped.
+            pub(super) unsafe fn post(&mut self, buf: *mut u8, len: usize) -> Result<bool, i64> {
+                debug_assert!(!self.active && len != 0);
+                let h = self.handle.as_raw_handle();
+                // Each completed read costs both sides a wake. After a short one,
+                // one look at the pipe lets the writer's next pieces join this read.
+                if self.last < SHORT_READ {
+                    unsafe {
+                        PeekNamedPipe(h, null_mut(), 0, null_mut(), null_mut(), null_mut())
+                    };
+                }
+                match unsafe { start(h, buf, len, self.op.get()) } {
+                    Ok(()) => {
+                        self.active = true;
+                        Ok(true)
+                    }
+                    Err(code) if pipe_closed(Some(code as i32)) => Ok(false),
+                    Err(_) => Err(3),
+                }
+            }
+
+            pub(super) fn done(&self) -> bool {
+                self.active && unsafe { (*self.op.get()).done.is_some() }
+            }
+
+            /// The bytes of the read `done` reports, `None` at the end of the pipe.
+            pub(super) fn take(&mut self) -> Result<Option<usize>, i64> {
+                let Some((code, n)) = (unsafe { (*self.op.get()).done }) else {
+                    return Err(3);
+                };
+                self.active = false;
+                self.last = n as usize;
+                match code {
+                    0 => Ok(Some(n as usize)),
+                    code if pipe_closed(Some(code as i32)) => Ok(None),
+                    _ => Err(3),
+                }
+            }
+        }
+
+        impl Drop for Pipe<'_> {
+            fn drop(&mut self) {
+                if self.active {
+                    unsafe {
+                        CancelIoEx(self.handle.as_raw_handle(), self.op.get());
+                        while (*self.op.get()).done.is_none() {
+                            SleepEx(u32::MAX, 1);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// One read of `h`, cancelled when a handle of `stop` signals first. Returns the
+        /// error code, the bytes read and the index of that handle.
+        pub(super) fn read(
+            h: RawHandle,
+            buf: &mut [u8],
+            stop: &[RawHandle],
+        ) -> (u32, u32, Option<usize>) {
+            let mut op = Op::default();
+            // Every path below that started a read waits for `done` before `op` and
+            // `buf` are released.
+            let at: *mut Op = &mut op;
+            if let Err(code) = unsafe { start(h, buf.as_mut_ptr(), buf.len(), at) } {
+                return (code, 0, None);
+            }
+            let mut stopped = None;
+            // Bytes that are already there are delivered before any handle is looked at.
+            unsafe { SleepEx(0, 1) };
+            loop {
+                if let Some((code, n)) = unsafe { (*at).done } {
+                    return (code, n, stopped);
+                }
+                if stopped.is_some() {
+                    unsafe { SleepEx(u32::MAX, 1) };
+                    continue;
+                }
+                let count = stop.len() as u32;
+                // One line: tests/napi/lanes.py finds this wait by its text.
+                #[rustfmt::skip]
+                let signalled = unsafe { WaitForMultipleObjectsEx(count, stop.as_ptr(), 0, u32::MAX, 1) };
+                if signalled != WAIT_IO_COMPLETION {
+                    // A failed wait gives an index outside `stop`.
+                    stopped = Some(signalled as usize);
+                    unsafe { CancelIoEx(h, at) };
+                }
+            }
+        }
+    }
+
     fn kill_group(
         child: &mut pruv_tree::Child,
         tree: &pruv_tree::Tree,
