@@ -46,7 +46,8 @@ on:
 concurrency:
   # one group per trigger: a push must not cancel a manual or nightly three-OS run
   group: ci-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  # a rerun of an older run must not cancel the run of a newer commit
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 permissions:
   contents: read
@@ -64,7 +65,9 @@ jobs:
       tree: ${{ steps.tree.outputs.tree }}
       tested: ${{ steps.tree.outputs.tested }}
     steps:
+      # Any failure here, such as a GitHub API error, leaves `tested` unset, so the tests run.
       - id: tree
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           LOOK_UP: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -139,7 +142,7 @@ jobs:
           test "${{ needs.linux.result }}" = success || test "${{ needs.gate.outputs.tested }}" = true
           echo "$GITHUB_SHA" > tested-commit.txt
       - name: Record the tested tree
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && needs.gate.outputs.tree != ''
         uses: actions/upload-artifact@v4
         with:
           name: tested-tree-${{ needs.gate.outputs.tree }}
