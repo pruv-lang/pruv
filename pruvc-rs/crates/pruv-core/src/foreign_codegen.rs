@@ -126,8 +126,10 @@ fn idx_err() -> String {
 }
 
 mod live;
+mod net;
 mod windows_pipe;
 pub(crate) use live::capture_runtime;
+pub(crate) use net::{net_stop_prelude, net_stop_runtime};
 use windows_pipe::WINDOWS_PIPE;
 
 pub struct ForeignGen {
@@ -1649,6 +1651,49 @@ impl ForeignGen {
                 ));
                 Ok(self.fn_text(name, &format!("l: &{}", L), Some(S), &with(body, "pruv_r")))
             }
+            "net_accept_for" => {
+                let mut body = self.req_line("l.error == 0", "lok(l)");
+                body.extend(self.req_line(
+                    "timeout_ms >= -1 && timeout_ms <= 86400000",
+                    "-1 <= timeout_ms && timeout_ms <= 86400000",
+                ));
+                body.push(format!(
+                    "let pruv_r: {} = pruv_net_accept_for(l, timeout_ms, flag);",
+                    S
+                ));
+                body.extend(self.ens_line(
+                    "(if pruv_r.error == 0 { pruv_r.write_open } else { pruv_r.error >= 5 && pruv_r.error <= 7 }) && pruv_net_wf(&pruv_r) && pruv_r.buf.is_empty() && !pruv_r.eof",
+                    "ok(result) && open(result) || 5 <= err(result) && err(result) <= 7, empty buffer, EOF false",
+                ));
+                Ok(self.fn_text(
+                    name,
+                    &format!("l: &{}, timeout_ms: i64, flag: &::pruv_fs::Cancel", L),
+                    Some(S),
+                    &with(body, "pruv_r"),
+                ))
+            }
+            "net_connect_for" => {
+                let mut body =
+                    self.req_line("port >= 1 && port <= 65535", "1 <= port && port <= 65535");
+                body.extend(self.req_line(
+                    "timeout_ms >= -1 && timeout_ms <= 86400000",
+                    "-1 <= timeout_ms && timeout_ms <= 86400000",
+                ));
+                body.push(format!(
+                    "let pruv_r: {} = pruv_net_connect_for(host, port, timeout_ms, flag);",
+                    S
+                ));
+                body.extend(self.ens_line(
+                    "(if pruv_r.error == 0 { pruv_r.write_open } else { pruv_r.error == 1 || pruv_r.error == 2 || pruv_r.error == 6 || pruv_r.error == 7 }) && pruv_net_wf(&pruv_r) && pruv_r.buf.is_empty() && !pruv_r.eof",
+                    "ok(result) && open(result) || err(result) is 1, 2, 6 or 7, empty buffer, EOF false",
+                ));
+                Ok(self.fn_text(
+                    name,
+                    "host: &str, port: i64, timeout_ms: i64, flag: &::pruv_fs::Cancel",
+                    Some(S),
+                    &with(body, "pruv_r"),
+                ))
+            }
             "net_listener_close" => {
                 let mut body = vec![format!("let pruv_r: {} = pruv_net_lclose(l);", RES)];
                 body.extend(self.ens_line(
@@ -1682,8 +1727,8 @@ impl ForeignGen {
                     if text { "text.as_bytes()" } else { "data" }
                 ));
                 body.extend(self.ens_line(
-                    "(pruv_r.error == 0 || pruv_r.error == 4 || pruv_r.error == 6) && pruv_net_wf(&pruv_r)",
-                    "ok(result) || err(result) == 4 || err(result) == 6",
+                    "(pruv_r.error == 0 || pruv_r.error == 4 || pruv_r.error == 6 || pruv_r.error == 7) && pruv_net_wf(&pruv_r)",
+                    "ok(result) || err(result) == 4, 6 or 7",
                 ));
                 body.extend(self.ens_line(
                     &format!(
@@ -1750,8 +1795,8 @@ impl ForeignGen {
                 body.extend(snap_flags.iter().cloned());
                 body.push(format!("let pruv_r: {} = pruv_net_read(s, max);", S));
                 body.extend(self.ens_line(
-                    "(pruv_r.error == 0 || pruv_r.error == 3 || pruv_r.error == 6) && pruv_net_wf(&pruv_r)",
-                    "ok(result) || err(result) == 3 || err(result) == 6",
+                    "(pruv_r.error == 0 || pruv_r.error == 3 || pruv_r.error == 6 || pruv_r.error == 7) && pruv_net_wf(&pruv_r)",
+                    "ok(result) || err(result) == 3, 6 or 7",
                 ));
                 body.extend(self.ens_line(
                     "pruv_r.error != 0 || ((pruv_r.buf.len() as u64) <= (max as u64) && pruv_r.eof == pruv_r.buf.is_empty() && pruv_r.write_open == pruv_sw && (!pruv_se || pruv_r.buf.is_empty()))",
@@ -1769,8 +1814,8 @@ impl ForeignGen {
                 body.extend(snap_flags.iter().cloned());
                 body.push(format!("let pruv_r: {} = pruv_net_read_all(s);", S));
                 body.extend(self.ens_line(
-                    "(pruv_r.error == 0 && pruv_r.eof && pruv_r.write_open == pruv_sw) || ((pruv_r.error == 3 || pruv_r.error == 6) && pruv_net_wf(&pruv_r))",
-                    "ok(result) && eof(result) || err(result) == 3 || err(result) == 6",
+                    "(pruv_r.error == 0 && pruv_r.eof && pruv_r.write_open == pruv_sw) || ((pruv_r.error == 3 || pruv_r.error == 6 || pruv_r.error == 7) && pruv_net_wf(&pruv_r))",
+                    "ok(result) && eof(result) || err(result) == 3, 6 or 7",
                 ));
                 Ok(self.fn_text(name, &format!("s: {}", S), Some(S), &with(body, "pruv_r")))
             }
@@ -1789,8 +1834,8 @@ impl ForeignGen {
             "net_close" => {
                 let mut body = vec![format!("let pruv_r: {} = pruv_net_close(s);", RES)];
                 body.extend(self.ens_line(
-                    "match pruv_r { Ok(pruv_v) => pruv_v == 0, Err(pruv_e) => pruv_e >= 1 && pruv_e <= 6 }",
-                    "Ok(0) or Err carries an error code 1..6",
+                    "match pruv_r { Ok(pruv_v) => pruv_v == 0, Err(pruv_e) => pruv_e >= 1 && pruv_e <= 7 }",
+                    "Ok(0) or Err carries an error code 1..7",
                 ));
                 Ok(self.fn_text(name, &format!("s: {}", S), Some(RES), &with(body, "pruv_r")))
             }
@@ -1815,7 +1860,7 @@ impl ForeignGen {
             "net_error" => {
                 let mut body = vec!["let pruv_r: i64 = s.error;".to_string()];
                 body.extend(
-                    self.ens_line("0 <= pruv_r && pruv_r <= 6", "0 <= result && result <= 6"),
+                    self.ens_line("0 <= pruv_r && pruv_r <= 7", "0 <= result && result <= 7"),
                 );
                 Ok(self.fn_text(
                     name,

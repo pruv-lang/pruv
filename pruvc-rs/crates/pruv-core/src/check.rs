@@ -19635,7 +19635,9 @@ impl Checker {
             _ => {
                 for (i, (arg, p)) in e.args.iter_mut().zip(f.params.iter()).enumerate() {
                     let want = substitute(p, &m);
-                    if n == "string_byte" && i == 0 && cat.is_some() {
+                    if cat.is_some() && crate::foreign::cancel_arg(&n) == Some(i) {
+                        self.exec_arg(&n, arg, i, scope, c)?;
+                    } else if n == "string_byte" && i == 0 && cat.is_some() {
                         let got = self.expr(arg, scope, c)?;
                         if !got.is_owned_text() {
                             self.check_expected_type(arg, &want, None, got)?;

@@ -160,8 +160,10 @@ pub fn byte_views(name: &str) -> &'static [usize] {
 }
 
 pub fn cancel_arg(name: &str) -> Option<usize> {
-    if name == "proc_live_read" {
+    if name == "proc_live_read" || name == "net_connect_for" {
         Some(3)
+    } else if name == "net_accept_for" {
+        Some(2)
     } else {
         exec_shape(name).map(|s| s.flag)
     }

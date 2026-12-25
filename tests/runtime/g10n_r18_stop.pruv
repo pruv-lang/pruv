@@ -1,0 +1,123 @@
+// R-6m-2: connect and accept under a time limit and a ::pruv_fs::Cancel, and
+// a stop from another thread ending a blocked read, write or accept.
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+
+// Reads the stream until the server ends it, as a client of a long-lived
+// stream does. Returns the byte count, or minus the error that ended it.
+pub fn follow(stop: Stop, host: str, port: i64, connect_ms: i64) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+  requires -1 <= connect_ms && connect_ms <= 86400000
+  ensures result >= -7
+{
+  let mut s: Socket = net_connect_for(host, port, connect_ms, stop);
+  let mut total: i64 = 0;
+  let mut rounds: i64 = 1000000;
+  while rounds > 0 && net_ok(s) && !net_eof(s)
+    invariant 0 <= rounds && rounds <= 1000000
+    invariant 0 <= total && total <= (1000000 - rounds) * 65536
+    decreases rounds
+  {
+    s = net_read(move s, 65536);
+    if net_ok(s) { total = total + net_size(s); }
+    rounds = rounds - 1;
+  }
+  let e: i64 = net_error(s);
+  let r: Result<i64> = net_close(move s);
+  if e != 0 { return 0 - e; }
+  return total;
+}
+
+// Writes until the peer's full window blocks the call and something ends it.
+pub fn flood(stop: Stop, host: str, port: i64, chunk: [u8]) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+  ensures 0 <= result && result <= 7
+{
+  let mut s: Socket = net_connect_for(host, port, 5000, stop);
+  let mut rounds: i64 = 100000;
+  while rounds > 0 && net_ok(s) && net_write_open(s)
+    invariant 0 <= rounds
+    decreases rounds
+  {
+    s = net_write_bytes(move s, chunk);
+    rounds = rounds - 1;
+  }
+  let e: i64 = net_error(s);
+  let r: Result<i64> = net_close(move s);
+  return e;
+}
+
+// One read under net_set_timeout; a second operation sees the same error.
+pub fn quiet(stop: Stop, host: str, port: i64, limit_ms: i64) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+  requires 0 <= limit_ms && limit_ms <= 86400000
+  ensures 0 <= result && result <= 7
+{
+  let mut s: Socket = net_connect_for(host, port, -1, stop);
+  if net_ok(s) { s = net_set_timeout(move s, limit_ms); }
+  if net_ok(s) { s = net_read(move s, 16); }
+  let e: i64 = net_error(s);
+  let r: Result<i64> = net_close(move s);
+  return e;
+}
+
+fn greet(take input: Socket) -> i64 ! net, alloc
+  ensures 0 <= result && result <= 7
+{
+  let mut s: Socket = move input;
+  if net_ok(s) && net_write_open(s) { s = net_write_str(move s, "hi"); }
+  let e: i64 = net_error(s);
+  let r: Result<i64> = net_close(move s);
+  return e;
+}
+
+// A limited accept, then a plain one on the same listener, which must block
+// as before. Returns the two errors as first * 10 + second.
+pub fn accepts(stop: Stop, host: str, port: i64, first_ms: i64) -> i64 ! net, alloc
+  requires 0 <= port && port <= 65535
+  requires -1 <= first_ms && first_ms <= 86400000
+{
+  let l: Listener = net_listen(host, port);
+  if !net_listener_ok(l) {
+    let r0: Result<i64> = net_listener_close(move l);
+    return -1;
+  }
+  let first: Socket = net_accept_for(l, first_ms, stop);
+  let a: i64 = greet(move first);
+  let second: Socket = net_accept(l);
+  let b: i64 = greet(move second);
+  let r: Result<i64> = net_listener_close(move l);
+  return a * 10 + b;
+}
+
+// A limited socket handed to an event loop is read like any other socket.
+pub fn looped(stop: Stop, host: str, port: i64) -> i64 ! async, net, proc, alloc
+  requires 1 <= port && port <= 65535
+{
+  let mut s: Socket = net_connect_for(host, port, 5000, stop);
+  if !net_ok(s) {
+    let r0: Result<i64> = net_close(move s);
+    return -1;
+  }
+  s = net_set_timeout(move s, 20000);
+  let mut l: Loop = ev_new(1);
+  l = ev_add_socket(move l, move s);
+  let mut total: i64 = 0;
+  let mut rounds: i64 = 10000;
+  while rounds > 0 && ev_ok(l)
+    invariant 0 <= rounds && rounds <= 10000
+    invariant 0 <= total && total <= (10000 - rounds) * 65536
+    decreases rounds
+  {
+    l = ev_wait(move l, 5000);
+    if ev_ok(l) && ev_event_kind(l) == 1 {
+      l = ev_read(move l, 0, 65536);
+      let n: i64 = ev_size(l);
+      if 0 <= n && n <= 65536 { total = total + n; }
+      rounds = rounds - 1;
+    } else {
+      rounds = 0;
+    }
+  }
+  let r: Result<i64> = ev_close(move l);
+  return total;
+}

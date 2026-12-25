@@ -1,0 +1,12 @@
+{
+  "backends": ["rust"],
+  "pruv_fs": true,
+  "flags_matrix": [
+    [],
+    ["--foreign-checks", "all"],
+    ["--foreign-checks", "off"],
+    ["--no-verify"]
+  ],
+  "exit": 0,
+  "stdout_contains": "stopped"
+}

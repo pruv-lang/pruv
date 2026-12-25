@@ -54,7 +54,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 178] = [
+pub const CATALOG_NAMES: [&str; 180] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -203,8 +203,10 @@ pub const CATALOG_NAMES: [&str; 178] = [
     "ev_now_ms",
     "net_listen",
     "net_accept",
+    "net_accept_for",
     "net_listener_close",
     "net_connect",
+    "net_connect_for",
     "net_write_str",
     "net_write_bytes",
     "net_shutdown_write",
@@ -1623,6 +1625,31 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             requires: vec![],
             ensures: vec![],
             params: vec![p("l", listener_t(), false)],
+            ret: socket_t(),
+            effects: net_alloc(),
+            tparams: vec![],
+        },
+        "net_accept_for" => CatFn {
+            requires: vec![],
+            ensures: vec![],
+            params: vec![
+                p("l", listener_t(), false),
+                p("timeout_ms", GType::i64(), false),
+                p("flag", GType::new("Cancel", vec![]), false),
+            ],
+            ret: socket_t(),
+            effects: net_alloc(),
+            tparams: vec![],
+        },
+        "net_connect_for" => CatFn {
+            requires: vec![],
+            ensures: vec![],
+            params: vec![
+                p("host", GType::str(), false),
+                p("port", GType::i64(), false),
+                p("timeout_ms", GType::i64(), false),
+                p("flag", GType::new("Cancel", vec![]), false),
+            ],
             ret: socket_t(),
             effects: net_alloc(),
             tparams: vec![],
@@ -4473,6 +4500,19 @@ fn net_stmts(stmts: &[Stmt], out: &mut Cands) {
             }
         }
     }
+}
+
+/// A call of net_connect_for / net_accept_for, which need the Stop runtime.
+pub fn uses_net_stop(prog: &Program) -> bool {
+    let mut found = false;
+    for f in &prog.functions {
+        crate::foreign_shim::walk_stmts(&f.body, &mut |node| {
+            if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = node {
+                found |= c.name == "net_connect_for" || c.name == "net_accept_for";
+            }
+        });
+    }
+    found
 }
 
 /// The first use of Socket, Listener or a net_* operation -> (line, col): functions in order; the signature (a Loop parameter or result) before the body, whose first use is the smallest source position. A function that

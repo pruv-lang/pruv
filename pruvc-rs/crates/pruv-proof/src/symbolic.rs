@@ -2801,13 +2801,13 @@ impl<'a> FnVerifier<'a> {
         ])
     }
 
-    /// G10 net (verify.py `_wf_socket`, 4.2): 0 <= error <= 6; buffer length in 0..M with bytes in 0..255; an open write
+    /// G10 net (verify.py `_wf_socket`, 4.2): 0 <= error <= 7; buffer length in 0..M with bytes in 0..255; an open write
     /// side implies no error; an error means write side closed, empty buffer, EOF false.
     fn wf_sock(&self, p: &SockV) -> Ast {
         let z = &self.z;
         z.and(&[
             p.error.ge_i(0),
-            p.error.le_i(6),
+            p.error.le_i(7),
             p.buf.n.ge_i(0),
             p.buf.n.le_i(MAX_LEN),
             self.u8_dom(&p.buf),
@@ -9578,6 +9578,27 @@ impl<'a> FnVerifier<'a> {
                     z.and(&[port.ge_i(1), port.le_i(65535)]),
                 );
             }
+            "net_accept_for" => {
+                let l = arg(0)?.try_lis()?.clone();
+                self.proc_need(st, g, e, code, &what, l.error.raw_eq(&z.int(0)));
+                let ms = arg(1)?.try_ast()?.clone();
+                let limit = z.and(&[ms.ge_i(-1), ms.le_i(86400000)]);
+                self.proc_need(st, g, e, code, &what, limit);
+            }
+            "net_connect_for" => {
+                let port = arg(1)?.try_ast()?.clone();
+                self.proc_need(
+                    st,
+                    g,
+                    e,
+                    code,
+                    &what,
+                    z.and(&[port.ge_i(1), port.le_i(65535)]),
+                );
+                let ms = arg(2)?.try_ast()?.clone();
+                let limit = z.and(&[ms.ge_i(-1), ms.le_i(86400000)]);
+                self.proc_need(st, g, e, code, &what, limit);
+            }
             "net_write_str" | "net_write_bytes" | "net_shutdown_write" => {
                 let p = arg(0)?.try_sock()?.clone();
                 self.proc_need(
@@ -9633,7 +9654,7 @@ impl<'a> FnVerifier<'a> {
             } else {
                 arg(0)?.try_lis()?.error.clone()
             };
-            let top = if n == "net_close" { 6 } else { 2 };
+            let top = if n == "net_close" { 7 } else { 2 };
             let r = res.try_ast()?.clone();
             let f1 = perr.ne_i(0).implies(&r.eq(&self.prelude.err(&perr)));
             let f2 = perr
@@ -9684,16 +9705,38 @@ impl<'a> FnVerifier<'a> {
                         rp.eof.not(),
                     ])));
                 }
+                "net_accept_for" => {
+                    facts.push(ok.implies(&empty_fresh()));
+                    facts.push(fail.implies(&z.and(&[
+                        rp.error.ge_i(5),
+                        rp.error.le_i(7),
+                        rp.buf.n.raw_eq(&z.int(0)),
+                        rp.eof.not(),
+                    ])));
+                }
+                "net_connect_for" => {
+                    facts.push(ok.implies(&empty_fresh()));
+                    facts.push(fail.implies(&z.and(&[
+                        z.or(&[
+                            rp.error.raw_eq(&z.int(1)),
+                            rp.error.raw_eq(&z.int(2)),
+                            rp.error.raw_eq(&z.int(6)),
+                            rp.error.raw_eq(&z.int(7)),
+                        ]),
+                        rp.buf.n.raw_eq(&z.int(0)),
+                        rp.eof.not(),
+                    ])));
+                }
                 "net_write_str" | "net_write_bytes" => {
                     let p = arg(0)?.try_sock()?.clone();
                     facts.push(ok.implies(
                         &z.and(&[rp.write_open.eq(&p.write_open), self.net_keep_buf(&rp, &p)]),
                     ));
-                    facts.push(
-                        fail.implies(
-                            &z.or(&[rp.error.raw_eq(&z.int(4)), rp.error.raw_eq(&z.int(6))]),
-                        ),
-                    );
+                    facts.push(fail.implies(&z.or(&[
+                        rp.error.raw_eq(&z.int(4)),
+                        rp.error.raw_eq(&z.int(6)),
+                        rp.error.raw_eq(&z.int(7)),
+                    ])));
                 }
                 "net_shutdown_write" => {
                     let p = arg(0)?.try_sock()?.clone();
@@ -9719,22 +9762,22 @@ impl<'a> FnVerifier<'a> {
                             .implies(&sz.raw_eq(&z.int(0))),
                     );
                     facts.push(ok.implies(&rp.write_open.eq(&p.write_open)));
-                    facts.push(
-                        fail.implies(
-                            &z.or(&[rp.error.raw_eq(&z.int(3)), rp.error.raw_eq(&z.int(6))]),
-                        ),
-                    );
+                    facts.push(fail.implies(&z.or(&[
+                        rp.error.raw_eq(&z.int(3)),
+                        rp.error.raw_eq(&z.int(6)),
+                        rp.error.raw_eq(&z.int(7)),
+                    ])));
                 }
                 "net_read_all" => {
                     let p = arg(0)?.try_sock()?.clone();
                     facts.push(
                         ok.implies(&z.and(&[rp.eof.clone(), rp.write_open.eq(&p.write_open)])),
                     );
-                    facts.push(
-                        fail.implies(
-                            &z.or(&[rp.error.raw_eq(&z.int(3)), rp.error.raw_eq(&z.int(6))]),
-                        ),
-                    );
+                    facts.push(fail.implies(&z.or(&[
+                        rp.error.raw_eq(&z.int(3)),
+                        rp.error.raw_eq(&z.int(6)),
+                        rp.error.raw_eq(&z.int(7)),
+                    ])));
                 }
                 _ => return Err(format!("catalog: {}", n)),
             }
