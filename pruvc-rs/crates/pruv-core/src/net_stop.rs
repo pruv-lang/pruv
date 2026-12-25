@@ -225,7 +225,9 @@ mod pruv_net_stop {
         #[cfg(unix)]
         let (done, ended) = ::std::os::unix::net::UnixStream::pair().map_err(|_| 2i64)?;
         #[cfg(windows)]
-        ::pruv_fs::pin_code(resolve as *const ());
+        if !::pruv_fs::pin_code(resolve as *const ()) {
+            return Err(2);
+        }
         let thread = ::std::thread::Builder::new()
             .name("pruv-resolve".into())
             .spawn(move || {

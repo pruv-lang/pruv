@@ -6531,7 +6531,8 @@ multiplexing are not part of this slice.
   The returned socket keeps the flag: a blocked `net_read`, `net_read_all` or write ends with 7 when it is
   set, and `net_set_timeout` keeps its meaning. A socket handed to an event loop (§6n) leaves the flag behind,
   and plain `net_accept` and `net_connect` sockets have none.
-  A name lookup cannot be interrupted: after a stop or a time limit it finishes on its own thread.
+  A name lookup cannot be interrupted: after a stop or a time limit it finishes on its own thread, so repeated retries against a silent name server
+  keep one thread each until the system gives up.
   These two operations need the Rust backend; the LLVM backend rejects the program (`codegen/unsupported_type`)
   as it does every trusted rust type. Tests: [accept](tests/spec/r6m_2_stop_ok.pruv),
   [accept Node](tests/spec/r6m_2_stop_napi.pruv), [reject limit](tests/spec/r6m_2_limit_range.pruv),
