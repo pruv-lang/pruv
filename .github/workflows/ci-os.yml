@@ -1,0 +1,278 @@
+# All builds and tests of one OS, called by ci.yml. `build` compiles the release binaries once; every shard downloads
+# them and runs a part of the tests, so the parts run at the same time. `unit` compiles the cargo test binaries, which
+# no other job needs, next to `build` instead of after it.
+#
+# The `parts` of a shard name the steps it runs. A part must be in the list of every OS that can run it (ci.yml).
+name: ci-os
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      shards:
+        description: 'JSON list of {"name", "parts"}'
+        type: string
+        required: true
+
+env:
+  PRUV_JOBS: "1"
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/toolchain
+      - uses: ./.github/actions/z3-cache
+        id: caches
+
+      - name: Tool versions
+        run: |
+          rustc -vV
+          "$LLVM_SYS_221_PREFIX/bin/llvm-config" --version
+          python --version
+
+      - name: Build (cargo build --release --locked)
+        working-directory: pruvc-rs
+        run: cargo build --release --locked
+
+      # Save once per key, and only when this run really compiled z3 (a rust-cache hit compiles nothing,
+      # and an empty dir saved under the key would block the real one).
+      - name: Check z3 objects
+        if: runner.os != 'Windows' && steps.caches.outputs.z3-hit != 'true'
+        id: z3objs
+        run: |
+          n=$(find "$SCCACHE_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
+          echo "z3 sccache files: $n"
+          if [ "$n" -gt 100 ]; then echo "save=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Save z3 cache
+        if: steps.z3objs.outputs.save == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/z3-sccache
+          key: ${{ steps.caches.outputs.z3-key }}
+
+      # tar keeps the executable bits, which artifacts drop.
+      - name: Pack the binaries
+        run: |
+          exe=; if [[ "$RUNNER_OS" == Windows ]]; then exe=.exe; fi
+          cd pruvc-rs/target/release
+          tar -czf "$GITHUB_WORKSPACE/pruvc-bin.tar.gz" pruvc$exe pruvc-ir-tool$exe pruv-order$exe pruv-proof-spike$exe \
+            pruv-{parse,check,trace,llvm,rust}-dump$exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pruvc-bin-${{ inputs.os }}
+          path: pruvc-bin.tar.gz
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+
+  unit:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/toolchain
+      - uses: ./.github/actions/z3-cache
+        with:
+          save-cargo: "true"
+
+      - name: cargo test
+        working-directory: pruvc-rs
+        run: cargo test --release --locked --workspace
+
+      - name: Compiler quality regression guards
+        if: runner.os == 'Linux'
+        run: |
+          (cd pruvc-rs && rustup component add clippy rustfmt)
+          (cd pruvc-rs && cargo fmt --all --check)
+          python3 tools/quality/check.py
+
+  shard:
+    name: ${{ matrix.name }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.shards) }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/toolchain
+      - uses: actions/download-artifact@v4
+        with:
+          name: pruvc-bin-${{ inputs.os }}
+      - name: Unpack the binaries
+        run: |
+          mkdir -p pruvc-rs/target/release
+          tar -xzf pruvc-bin.tar.gz -C pruvc-rs/target/release
+          rm pruvc-bin.tar.gz
+
+      # ---------- run_all: runtime rows per backend, then every other group (a new group lands in run-rest) ----------
+      # Each part compares its rows with the saved list, so together the parts cover the whole list.
+      - name: run_all runtime rows, Rust backend
+        if: contains(matrix.parts, 'run-rust')
+        run: python tests/run_all.py --compiler rs --only runtime --backend rust --compare-rows tests/run_all_rows.txt
+      - name: run_all runtime rows, LLVM backend
+        if: contains(matrix.parts, 'run-llvm')
+        run: python tests/run_all.py --compiler rs --only runtime --backend llvm --compare-rows tests/run_all_rows.txt
+      # codegen_boundaries builds tests/runtime/wasm32_rt_sizes.pruv for wasm32 and runs it in Node.
+      - name: wasm32 target for the codegen_boundaries wasm32 run
+        if: contains(matrix.parts, 'run-rest')
+        run: rustup target add wasm32-unknown-unknown
+      - name: run_all, all other groups, both backends
+        if: contains(matrix.parts, 'run-rest')
+        run: python tests/run_all.py --compiler rs --skip runtime --backend both --compare-rows tests/run_all_rows.txt
+      - name: run_all must_reject
+        if: contains(matrix.parts, 'reject')
+        run: python tests/run_all.py --compiler rs --only must_reject
+
+      # ---------- m3_all: golden-file checks ----------
+      - name: m3_all verifier traces
+        if: contains(matrix.parts, 'trace-default')
+        run: python tests/m3_all.py --quick --jobs 4 --only trace --log-dir m3-logs
+      - name: m3_all verifier traces with --infer
+        if: contains(matrix.parts, 'trace-infer')
+        run: python tests/m3_all.py --quick --jobs 4 --only trace_infer --log-dir m3-logs
+      - name: m3_all, all other stages
+        if: contains(matrix.parts, 'm3-rest') && runner.os != 'Windows'
+        run: python tests/m3_all.py --quick --skip trace,trace_infer --log-dir m3-logs
+      - name: m3_all compiler checks and static library linking (Windows)
+        if: contains(matrix.parts, 'm3-rest') && runner.os == 'Windows'
+        run: python tests/m3_all.py --quick --only parse,check,llvm,rust,abi_staticlib --log-dir m3-logs
+
+      # ---------- Nightly and manual runs, Linux ----------
+      # Nightly and manual runs only: must_reject, examples and the engineimport root compiled with no cache, into an
+      # empty cache and from that cache; any verdict difference fails (plus key-sensitivity mutants).
+      - name: Proof cache never changes a verdict (nightly, Linux)
+        if: contains(matrix.parts, 'nightly')
+        run: python tests/pcache_check.py
+
+      # Nightly and manual runs only: a seeded sample of the queries z3 proved (and refuted) on the same corpus is
+      # re-solved by a second solver (cvc5, pinned release binary checked by SHA-256); a disagreement fails. The corpus is
+      # also compiled with PRUV_JOBS=4 and any z3 sat/unsat flip against the serial pass fails.
+      - name: Second solver agrees with z3 (nightly, Linux)
+        if: contains(matrix.parts, 'nightly')
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/cvc5.zip" https://github.com/cvc5/cvc5/releases/download/cvc5-1.5.0/cvc5-Linux-x86_64-static.zip
+          echo "1627d6a1debbb64d1f7ae3659233d8e14e1ac53db22c1f4e5663da8972ddd6a6  $RUNNER_TEMP/cvc5.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/cvc5.zip" -d "$RUNNER_TEMP"
+          python tests/cvc5_check.py --cvc5 "$RUNNER_TEMP/cvc5-Linux-x86_64-static/bin/cvc5" --sat --jobs-compare 4
+
+      # ---------- Host adapters, Node-API addons and process groups ----------
+      - name: Parallel proof and cache determinism
+        if: contains(matrix.parts, 'host')
+        run: python tests/g4b/check_jobs.py examples/bsearch.pruv tests/runtime/lg31_push_frame.pruv
+
+      # The Windows ABI job (windows-abi.yml) runs the committed out/*.win.ll; fail when they no longer match the compiler.
+      - name: Windows ABI inputs are up to date (prepare.py --check)
+        if: contains(matrix.parts, 'host') && runner.os != 'Windows'
+        run: python tests/abi/winci/prepare.py --check --skip-run
+
+      # Linux runs these groups and all runtime rows above. Windows can run
+      # the portable Rust drivers locally without a remote host or LLVM linking.
+      - name: Process and async groups (Windows)
+        if: contains(matrix.parts, 'proc')
+        run: |
+          for group in g10_proc_frontend g10_proc_proof g10_async_frontend g10_async_proof; do
+            python tests/run_all.py --only "$group" --backend both
+          done
+          python - <<'PY'
+          import re, runpy, subprocess, sys
+          for group in ("g10_proc", "g10_async"):
+              for name, _ in runpy.run_path(f"tests/{group}/windows.py")["PORTABLE"]:
+                  # Exercise the full flags matrix for each portable driver.
+                  result = subprocess.run([sys.executable, "tests/run_all.py", "--only", "runtime", "--backend", "rust",
+                                           "--sample-prefix", f"tests/runtime/{name}.pruv"], stdout=subprocess.PIPE, text=True)
+                  print(result.stdout, flush=True)
+                  result.check_returncode()
+                  if not re.search(r"^TOTAL [1-9][0-9]*/", result.stdout, re.M):
+                      sys.exit(f"No Rust runtime rows for {name}")
+          PY
+
+      - name: Opaque SQLite handles, Node-API request bytes and trusted host calls
+        if: contains(matrix.parts, 'host')
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/iod/check.py "$compiler"
+          python tests/iod/host.py "$compiler"
+          python tests/iod/stream.py "$compiler"
+
+      - name: Multi-module Node-API addon
+        if: contains(matrix.parts, 'host')
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/napi/multi/check.py "$compiler"
+          python tests/napi/watch.py "$compiler"
+
+      # The engine-import parser bundle: pack it, then build an unpacked copy (core for the host and
+      # wasm32, both Node-API addons) with only the compiler.
+      - name: engineimport bundle from a clean copy
+        if: contains(matrix.parts, 'engineimport')
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          rustup target add wasm32-unknown-unknown
+          # One proof at a time (PRUV_JOBS=1) would leave the other cores idle here: use them all.
+          env -u PRUV_JOBS python pkgs/engineimport/bundle.py --out "$RUNNER_TEMP/engineimport" --check "$compiler" --node
+
+      - if: contains(matrix.parts, 'host')
+        run: cargo test --locked --release --manifest-path bridge/collate/Cargo.toml
+
+      - name: Streaming crypto (all platforms)
+        if: contains(matrix.parts, 'host')
+        run: cargo test --locked --release --manifest-path bridge/crypto/Cargo.toml -p pruv_crypto
+
+      - name: Host zlib streams, randomness and clocks (all platforms)
+        if: contains(matrix.parts, 'host')
+        run: cargo test --locked --release --manifest-path bridge/host/Cargo.toml -p pruv_host -- --include-ignored
+
+      - name: Node-API tasks, process handles and tree cleanup (Linux and Windows)
+        if: contains(matrix.parts, 'host') && runner.os != 'macOS'
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/napi/check.py "$compiler" --node
+
+      # Pin the path oracle, including its Win32 namespace rules.
+      - if: contains(matrix.parts, 'host')
+        uses: actions/setup-node@v5
+        with:
+          node-version: 26.4.0
+      - name: Filesystem identity and path semantics (all platforms)
+        if: contains(matrix.parts, 'host')
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          cargo test --locked --release --manifest-path bridge/fs/Cargo.toml
+          cargo test --locked --release --manifest-path bridge/regex/Cargo.toml
+          python tests/iod/fs.py "$compiler"
+
+      - name: Recursive directory watches (all platforms)
+        if: contains(matrix.parts, 'host')
+        run: cargo test --locked --features fault --manifest-path bridge/watch/Cargo.toml
+
+      - name: Upload m3_all logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m3-logs-${{ inputs.os }}-${{ matrix.name }}
+          path: m3-logs
+          if-no-files-found: ignore
+          overwrite: true

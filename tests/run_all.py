@@ -119,6 +119,8 @@ Python runs tests/g3/verify_only.py because its code generator rejects generics.
 (tests/g3/reject/*.pruv + .json, mode "verify_reject") so a verifier that accepts too much fails the group.
 Rows have group "g3_proof" and backend null.
 
+--skip GROUP,...: leave these groups out (CI runs the runtime group in its own jobs); --compare-rows leaves them out too.
+
 --list-rows [FILE]: build the job list (both backends by default), run nothing, and write one JSON row per line
   (sort_keys, sorted) to FILE (stdout if omitted); exit code 0. A row is {"sample", "backend", "flags", "mode", "group", "compiler"[, "name"][, "dup"]};
 the row key is json.dumps(row, sort_keys=True). "group" is must_reject|examples|runtime (the --only value).
@@ -1874,7 +1876,9 @@ def runtime_jobs(backend):
     return jobs
 
 
-USAGE = ("usage: run_all.py [--only must_reject|examples|runtime|g3_proof|g6_frontend|g6_proof|g9_frontend|g9_proof|g4_frontend|g4b_frontend|g4b_proof|g4_proof|g5_frontend|g5_reject|g5_proof|g10_frontend|g10_proof|g10_proc_frontend|g10_proc_proof|g10_async_frontend|g10_async_proof|g10_net_frontend|g10_net_proof|g7_frontend|g7_proof|s5_frontend|s5_proof|g8_frontend|g8_proof|l3_frontend|l3_proof|l3_abi|spec_trace|vacuity|check_generated|codegen_boundaries|shim_edges] [--backend rust|llvm|both] "
+GROUPS = ("must_reject", "examples", "runtime", "g3_proof", "g6_frontend", "g6_proof", "g9_frontend",
+                        "g9_proof", "g4_frontend", "g4b_frontend", "g4b_proof", "g4_proof", "g5_frontend", "g5_reject", "g5_proof", "g10_frontend", "g10_proof", "g10_proc_frontend", "g10_proc_proof", "g10_async_frontend", "g10_async_proof", "g10_net_frontend", "g10_net_proof", "g7_frontend", "g7_proof", "s5_frontend", "s5_proof", "g8_frontend", "g8_proof", "l3_frontend", "l3_proof", "l3_abi", "spec_trace", "vacuity", "check_generated", "codegen_boundaries", "shim_edges")
+USAGE = ("usage: run_all.py [--only must_reject|examples|runtime|g3_proof|g6_frontend|g6_proof|g9_frontend|g9_proof|g4_frontend|g4b_frontend|g4b_proof|g4_proof|g5_frontend|g5_reject|g5_proof|g10_frontend|g10_proof|g10_proc_frontend|g10_proc_proof|g10_async_frontend|g10_async_proof|g10_net_frontend|g10_net_proof|g7_frontend|g7_proof|s5_frontend|s5_proof|g8_frontend|g8_proof|l3_frontend|l3_proof|l3_abi|spec_trace|vacuity|check_generated|codegen_boundaries|shim_edges] [--skip GROUP,...] [--backend rust|llvm|both] "
          "[--sample-prefix PATH] [--compiler py|rs] [--compiler-path PATH] [--ir-tool PATH] [--list-rows [FILE]] [--compare-rows FILE] "
          "[--cache-dir DIR] [--verdicts FILE]")
 
@@ -1981,10 +1985,19 @@ def main():
     if "--only" in sys.argv:
         i = sys.argv.index("--only")
         only = sys.argv[i + 1] if i + 1 < len(sys.argv) else None
-        if only not in ("must_reject", "examples", "runtime", "g3_proof", "g6_frontend", "g6_proof", "g9_frontend",
-                        "g9_proof", "g4_frontend", "g4b_frontend", "g4b_proof", "g4_proof", "g5_frontend", "g5_reject", "g5_proof", "g10_frontend", "g10_proof", "g10_proc_frontend", "g10_proc_proof", "g10_async_frontend", "g10_async_proof", "g10_net_frontend", "g10_net_proof", "g7_frontend", "g7_proof", "s5_frontend", "s5_proof", "g8_frontend", "g8_proof", "l3_frontend", "l3_proof", "l3_abi", "spec_trace", "vacuity", "check_generated", "codegen_boundaries", "shim_edges"):
+        if only not in GROUPS:
             print(USAGE)
             return 2
+    skip = ()
+    if "--skip" in sys.argv:
+        i = sys.argv.index("--skip")
+        skip = sys.argv[i + 1].split(",") if i + 1 < len(sys.argv) else [None]
+        if not all(g in GROUPS for g in skip):
+            print(USAGE)
+            return 2
+
+    def wanted(group):
+        return only in (None, group) and group not in skip
     # The unfiltered row inventory includes both backends.
     backend = "both" if list_rows else "rust"
     if "--backend" in sys.argv:
@@ -2005,81 +2018,81 @@ def main():
     passed = total = 0
     try:
         jobs = []
-        if only in (None, "must_reject"):
+        if wanted("must_reject"):
             jobs += must_reject_jobs()
-        if only in (None, "g3_proof"):
+        if wanted("g3_proof"):
             jobs += g3_proof_jobs()
-        if only in (None, "g6_frontend"):
+        if wanted("g6_frontend"):
             jobs += g6_frontend_jobs()
-        if only in (None, "g6_proof"):
+        if wanted("g6_proof"):
             jobs += g6_frontend_jobs("g6_proof", "proof", (("default", []),))
-        if only in (None, "g9_frontend"):
+        if wanted("g9_frontend"):
             jobs += g9_frontend_jobs()
-        if only in (None, "g9_proof"):
+        if wanted("g9_proof"):
             jobs += g9_proof_jobs()
-        if only in (None, "g4_frontend"):
+        if wanted("g4_frontend"):
             jobs += g4_frontend_jobs()
-        if only in (None, "g4b_frontend"):
+        if wanted("g4b_frontend"):
             jobs += g4b_frontend_jobs()
-        if only in (None, "g4b_proof"):
+        if wanted("g4b_proof"):
             jobs += g4b_proof_jobs()
-        if only in (None, "l3_abi"):
+        if wanted("l3_abi"):
             jobs += l3_abi_jobs()
-        if only in (None, "spec_trace"):
+        if wanted("spec_trace"):
             jobs += spec_trace_jobs()
-        if only in (None, "vacuity"):
+        if wanted("vacuity"):
             jobs += vacuity_jobs()
-        if only in (None, "check_generated"):
+        if wanted("check_generated"):
             jobs += check_generated_jobs()
-        if only in (None, "codegen_boundaries"):
+        if wanted("codegen_boundaries"):
             jobs += codegen_boundaries_jobs()
-        if only in (None, "shim_edges"):
+        if wanted("shim_edges"):
             jobs += shim_edges_jobs()
-        if only in (None, "g4_proof"):
+        if wanted("g4_proof"):
             jobs += g4_proof_jobs()
-        if only in (None, "g10_frontend"):
+        if wanted("g10_frontend"):
             jobs += g10_frontend_jobs()
-        if only in (None, "g10_proof"):
+        if wanted("g10_proof"):
             jobs += g10_frontend_jobs("g10_proof", "proof", (("default", []), ("infer", ["--infer"])))
-        if only in (None, "l3_frontend"):
+        if wanted("l3_frontend"):
             jobs += g10_frontend_jobs("l3_frontend", "frontend", base="l3")
-        if only in (None, "l3_proof"):
+        if wanted("l3_proof"):
             jobs += g10_frontend_jobs("l3_proof", "proof", base="l3",
                                       modes=(("default", []), ("infer", ["--infer"])))
-        if only in (None, "g10_proc_frontend"):
+        if wanted("g10_proc_frontend"):
             jobs += g10_proc_frontend_jobs()
-        if only in (None, "g10_proc_proof"):
+        if wanted("g10_proc_proof"):
             jobs += g10_proc_proof_jobs()
-        if only in (None, "g10_async_frontend"):
+        if wanted("g10_async_frontend"):
             jobs += g10_async_frontend_jobs()
-        if only in (None, "g10_net_frontend"):
+        if wanted("g10_net_frontend"):
             jobs += g10_net_frontend_jobs()
-        if only in (None, "g10_async_proof"):
+        if wanted("g10_async_proof"):
             jobs += g10_async_proof_jobs()
-        if only in (None, "g10_net_proof"):
+        if wanted("g10_net_proof"):
             jobs += g10_net_proof_jobs()
-        if only in (None, "g8_frontend"):
+        if wanted("g8_frontend"):
             jobs += g8_frontend_jobs()
-        if only in (None, "g8_proof"):
+        if wanted("g8_proof"):
             jobs += g8_proof_jobs()
-        if only in (None, "s5_frontend"):
+        if wanted("s5_frontend"):
             jobs += s5_frontend_jobs()
-        if only in (None, "s5_proof"):
+        if wanted("s5_proof"):
             jobs += s5_proof_jobs()
-        if only in (None, "g7_frontend"):
+        if wanted("g7_frontend"):
             jobs += g7_frontend_jobs()
-        if only in (None, "g7_proof"):
+        if wanted("g7_proof"):
             jobs += g7_proof_jobs()
-        if only in (None, "g5_frontend"):
+        if wanted("g5_frontend"):
             jobs += g5_frontend_jobs()
-        if only in (None, "g5_reject"):
+        if wanted("g5_reject"):
             jobs += g5_reject_jobs()
-        if only in (None, "g5_proof"):
+        if wanted("g5_proof"):
             jobs += g5_proof_jobs()
         for b in backends:
-            if only in (None, "examples"):
+            if wanted("examples"):
                 jobs += examples_jobs(b)
-            if only in (None, "runtime"):
+            if wanted("runtime"):
                 jobs += runtime_jobs(b)
         if sample_prefix is not None:
             jobs = [job for job in jobs if job.row and job.row.get("sample", "").startswith(sample_prefix)]
@@ -2125,12 +2138,12 @@ def main():
             for k in sorted(VERDICTS):
                 f.write(json.dumps([json.loads(k), sorted(VERDICTS[k])]) + "\n")
     if saved_rows is not None:
-        # scope comes from the arguments (--only/--backend), not from the rows that actually ran
+        # scope comes from the arguments (--only/--skip/--backend), not from the rows that actually ran
         scope = set()
         null_backend = ("must_reject", "g3_proof", "g6_frontend", "g6_proof", "g9_frontend", "g9_proof", "g4_frontend",
                         "g4b_frontend", "g4b_proof", "g4_proof", "g5_frontend", "g5_reject", "g5_proof", "g10_frontend", "g10_proof", "g10_proc_frontend", "g10_proc_proof", "g10_async_frontend", "g10_async_proof", "g10_net_frontend", "g10_net_proof", "g7_frontend", "g7_proof", "s5_frontend", "s5_proof", "g8_frontend", "l3_frontend", "l3_proof", "l3_abi", "spec_trace", "vacuity", "check_generated", "codegen_boundaries", "shim_edges")
         for g in null_backend + ("examples", "runtime", "g8_proof"):
-            if only in (None, g):
+            if wanted(g):
                 # g8_proof always runs both backends (whatever --backend says) plus one backend-free bundle row.
                 for b in ([None] if g in null_backend else ["rust", "llvm", None] if g == "g8_proof" else list(backends)):
                     scope.add((g, b))
