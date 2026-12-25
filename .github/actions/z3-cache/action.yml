@@ -49,5 +49,5 @@ runs:
         prefix-key: v2-rust
         shared-key: pruvc
         save-if: ${{ inputs.save-cargo }}
-        # Keep the expensive z3/LLVM build even when a later test step fails.
-        cache-on-failure: true
+        # Not cache-on-failure: a run cancelled in the middle of the build would save a partial target dir under the
+        # final key, and later runs would never replace it. The unit job sets CACHE_ON_FAILURE once everything is built.
