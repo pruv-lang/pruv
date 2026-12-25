@@ -273,6 +273,16 @@ async function unixExit(ready, pre) {
   assert.equal(await m.finish(orphan), 29);
   console.log('leader exit reported to a blocked read passed');
 
+  // A first read can find the leader still exiting. Without a descendant that
+  // must not be reported as -3.
+  for (let i = 0; i < 400; i++) {
+    const brief = open('exit 7');
+    await delay(i % 9);
+    assert.equal(await read(brief), 0, 'no descendant, round ' + i);
+    assert.equal(await m.finish(brief), 7);
+  }
+  console.log('no -3 without a descendant passed');
+
   const failed = open('exit 7');
   assert.equal(await read(failed), 0);
   m.failNextKill();

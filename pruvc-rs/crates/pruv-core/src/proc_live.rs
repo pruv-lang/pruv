@@ -171,6 +171,13 @@ impl LiveProcess {
     fn watch(&mut self) -> Result<Option<Fd>, i64> {
         if !self.observed {
             self.observed = self.exit.start(self.child.id())?;
+            // macOS refuses to watch a leader as soon as it starts to exit, while
+            // its stdout may still be open. Wait for the exit to finish (WEXITED
+            // and WNOWAIT), so that -3 is not reported for the leader itself.
+            #[cfg(target_os = "macos")]
+            if self.observed {
+                self.waitable(4 | 0x20)?;
+            }
         }
         if self.observed {
             return Ok(None);
@@ -178,24 +185,30 @@ impl LiveProcess {
         Ok(Some(input(self.exit.fd.as_ref().ok_or(5i64)?.as_raw_fd())))
     }
 
-    // The fallback thread may not have run yet when the leader is already
-    // a zombie. Check synchronously before TERM, still leaving it waitable.
-    #[cfg(target_os = "linux")]
-    fn fallback_exited(&self) -> Result<bool, i64> {
+    // Looks at the leader's exit without reaping it: true when waitid has one.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn waitable(&self, flags: i32) -> Result<bool, i64> {
         unsafe extern "C" {
             fn waitid(kind: i32, id: u32, info: *mut u64, flags: i32) -> i32;
         }
-        // Linux siginfo_t starts with si_signo. WNOHANG leaves it zero
-        // when no exit is available. Match notify_exit's aligned storage.
+        // siginfo_t starts with si_signo. WNOHANG leaves it zero when no exit
+        // is available. Match notify_exit's aligned storage.
         let mut info = [0u64; 32];
         loop {
-            if unsafe { waitid(1, self.child.id(), info.as_mut_ptr(), 4 | 1 | 0x01000000) } == 0 {
+            if unsafe { waitid(1, self.child.id(), info.as_mut_ptr(), flags) } == 0 {
                 return Ok(info[0] != 0);
             }
             if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
                 return Err(5);
             }
         }
+    }
+
+    // The fallback thread may not have run yet when the leader is already
+    // a zombie. Check synchronously before TERM, still leaving it waitable.
+    #[cfg(target_os = "linux")]
+    fn fallback_exited(&self) -> Result<bool, i64> {
+        self.waitable(4 | 1 | 0x01000000)
     }
 
     fn exit_ready(&self, exit: &mut Fd) -> Result<bool, i64> {
@@ -227,6 +240,8 @@ impl LiveProcess {
             } else {
                 match self.watch() {
                     Ok(exit) => exit,
+                    // No watch (out of descriptors): what is ready is still read.
+                    Err(_) if polling::peek(&mut [input(fd), input(wake)]) == Ok(true) => None,
                     Err(_) => return -2,
                 }
             };
