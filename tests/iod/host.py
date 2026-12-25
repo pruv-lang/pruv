@@ -93,7 +93,8 @@ pruv_host = {{ path = "{(HERE.parents[1] / 'bridge/host').as_posix()}" }}
         pairs = [str(x) for pair in zip(instants, expected) for x in pair]
         subprocess.run([exe, *pairs], cwd=work, env=env, check=True)
     for zone, want in (("Unknown/Zone", 0), (":America/New_York", 300),
-                       ("posix/America/New_York", 300), ("right/America/New_York", 300)):
+                       ("posix/America/New_York", 300), ("right/America/New_York", 300),
+                       ("KST-9", -540), ("EST5", 300), (":/usr/share/zoneinfo/America/New_York", 300)):
         subprocess.run([exe, "0", str(want)], cwd=work, env={**os.environ, "TZ": zone}, check=True)
     if os.supports_bytes_environ:
         subprocess.run([exe, "0", "0"], cwd=work, env={**os.environb, b"TZ": b"\xff"}, check=True)
