@@ -295,7 +295,7 @@ def check_async(work, compile_entry):
         result = subprocess.run([sys.argv[1], str(src), "-o", str(plain), flag, "digest"], capture_output=True, text=True)
         assert result.returncode == 2, result
     for body, flags, reason in [
-        (base + "pub fn job(a: Acc) -> i64 ! proc { return a.pages; }", ("--napi-parallel", "job"), "native state"),
+        (base + "pub fn job(a: Acc) -> i64 ! proc { return a.pages; }", ("--napi-key", "job=a"), "native state"),
         (base + 'pub trusted rust type Conn = "::host::Conn";\npub fn job(a: Conn) -> i64 ! proc { return 0; }',
          ("--rust-extern", "host=adapter", "--napi-parallel", "job"), "handle inputs"),
         (base, ("--napi-key", "missing=n"), "unknown entry"),

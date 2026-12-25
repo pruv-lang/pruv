@@ -4,6 +4,7 @@
 //! Rule: mutable state (temp number tmp, contract variable bound, cp dictionary) is changed in the same order as in Python.
 //! Places where Python raises an Exception return Err(str(e)) (an AST printed with %r becomes {:?} — an unreachable path).
 
+mod catalog;
 mod parallel;
 
 use crate::ast::*;
@@ -3001,7 +3002,8 @@ impl<'a> Gen<'a> {
             vars: HashMap::new(),
             g6,
             g10: crate::foreign::uses_files(prog),
-            proc: crate::foreign::first_proc_use(prog).is_some(),
+            proc: crate::foreign::first_proc_use(prog).is_some()
+                || prog.types.iter().any(|d| d.name() == "LiveProcess"),
             proc_hook: std::env::var("PRUV_PROC_TEST_HOOK").unwrap_or_default(),
             net: crate::foreign::first_net_use(prog).is_some(),
             net_hook: std::env::var("PRUV_NET_TEST_HOOK").unwrap_or_default(),
@@ -3012,14 +3014,14 @@ impl<'a> Gen<'a> {
             borrowed: HashSet::new(),
             fg: if g6 {
                 let mut fg = ForeignGen::new(foreign_checks, budget);
+                if let Some(g9) = &prog.g9 {
+                    fg.resources.clone_from(&g9.resources);
+                }
                 fg.borrowing = prog
                     .types
                     .iter()
                     .filter(|d| crate::borrowed::borrowing_struct(d))
-                    .map(|d| match d {
-                        TypeDecl::Struct(s) => s.name.clone(),
-                        TypeDecl::Enum(e) => e.name.clone(),
-                    })
+                    .map(|d| d.name().to_owned())
                     .collect();
                 Some(fg)
             } else {
@@ -3541,6 +3543,10 @@ impl<'a> Gen<'a> {
         }
         if self.ev {
             self.out.push(async_prelude(&self.async_hook));
+        }
+        if self.proc {
+            self.out
+                .extend(crate::foreign_codegen::capture_runtime(self.prog));
         }
         let types = emit_public_types_with(self.prog, &self.table);
         if !types.is_empty() {
@@ -10636,15 +10642,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let exec = crate::foreign::exec_shape(&x.name).is_some();
         for (p, xa) in cat.params.iter().zip(x.args.iter()) {
             if let Expr::InoutArg(arg) = xa {
-                if let Expr::Var(v) = arg.expr.as_ref() {
-                    let scalar = p.ty == GType::i64() && !self.cost;
-                    args.push(if scalar && self.inouts.contains(&v.name) {
-                        v.name.clone()
-                    } else {
-                        self.array_mut_arg(&v.name, exec)
-                    });
-                    continue;
-                }
+                args.push(self.catalog_inout(&arg.expr, &p.ty, exec)?);
+                continue;
             }
             if x.name == "map_get"
                 && p.name == "k"
@@ -10658,7 +10657,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 args.push(format!("({}).iter().map(|s| s.as_str())", self.cref(xa)?));
             } else if p.take && (p.ty.is_collection() || p.ty == GType::str()) {
                 args.push(self.e(xa)?);
-            } else if p.ty.is_collection() || exec && p.name == "flag" {
+            } else if p.ty.is_collection()
+                || p.name == "flag" && crate::foreign::cancel_arg(&x.name).is_some()
+            {
                 args.push(self.cref(xa)?);
             } else if x.name == "proc_args_push" && p.name == "arg" {
                 args.push(short_process_arg(xa, self.cost).map_or_else(|| self.arr_ref(xa), Ok)?);

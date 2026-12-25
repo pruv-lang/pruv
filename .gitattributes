@@ -13,9 +13,9 @@ bench/l0/data/index-euc-kr.txt -text
 pruvc/utf8_valid.ll text eol=lf
 # include_str! IR snippets: a CRLF checkout adds one byte per line to the emitted IR (nightly Windows llvm golden)
 pruvc-rs/crates/pruv-core/src/*.ll text eol=lf
-# include_str! Rust process preludes: the serialized dump escapes embedded \r, so a CRLF checkout changes Windows m3 hashes
-pruvc-rs/crates/pruv-core/src/proc_tree.rs text eol=lf
-pruvc-rs/crates/pruv-core/src/proc_interactive.rs text eol=lf
+# include_str! Rust runtime sources (proc_*.rs, napi_*.rs and others): a CRLF checkout puts \r into the generated Rust and
+# changes the Windows m3 hashes
+pruvc-rs/crates/pruv-core/src/*.rs text eol=lf
 
 # The vendored regex sources are checked byte-for-byte on all hosts.
 bridge/regex/vendor/** -text

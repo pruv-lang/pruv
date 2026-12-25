@@ -9,6 +9,7 @@
 //! the semantics are the same. The counterexample (`cex`) reads `st.env`.
 
 mod exec;
+mod live;
 mod parallel;
 
 use std::cell::{OnceCell, RefCell};
@@ -2214,6 +2215,7 @@ fn struct_len_changes(prog: &ast::Program, resizes: &HashSet<(String, usize)>) -
                     | "store_le"
                     | "vec_reserve"
                     | "arr_reserve"
+                    | "proc_live_read"
             ) {
                 changes.entry(key.clone()).or_default().insert(path);
             }
@@ -8556,6 +8558,7 @@ impl<'a> FnVerifier<'a> {
         };
         match n {
             "proc_exec" | "proc_exec_tail" => return self.exec_call(e, args, st, g, code, rty),
+            _ if n.starts_with("proc_live_") => return self.live_call(e, args, st, g, code, rty),
             "proc_pause" => return Ok(Val::Unit),
             "proc_resize"
             | "proc_launch_unattached"

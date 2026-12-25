@@ -1,0 +1,2 @@
+struct LiveProcess { pid: i64 }
+pub fn identity(x: i64) -> i64 { return x; }

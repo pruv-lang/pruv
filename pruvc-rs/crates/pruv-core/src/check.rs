@@ -7,6 +7,7 @@
 
 mod par_for;
 
+mod live;
 mod resources;
 
 use crate::ast::*;
@@ -284,7 +285,8 @@ pub(crate) fn expr_ty(e: &Expr) -> &Ty {
     }
 }
 
-pub(crate) const RESERVED_TYPE_NAMES: [&str; 7] = [
+pub(crate) const RESERVED_TYPE_NAMES: [&str; 8] = [
+    "LiveProcess",
     "ExecStatus",
     "Option",
     "Result",
@@ -874,7 +876,7 @@ pub fn check_explicit_target(
     napi_states: Option<&[String]>,
 ) -> Result<TypeTable, PruvError> {
     crate::modules::resolve(prog, g4)?;
-    register_exec_status(prog);
+    live::register(prog);
     crate::methods::resolve(prog)?; // method calls become calls of the impl functions
     crate::modules::contract_methods(prog, g4)?;
     expand_match_forms(prog)?;
@@ -902,7 +904,7 @@ pub fn check_explicit_target(
     for (i, decl) in prog.types.iter().enumerate().skip(g4.ty_meta.len()) {
         g4.register_tuple(i, decl.name().to_owned());
         // The builtin result has a stable public name in the process runtime.
-        if decl.name() == "ExecStatus" {
+        if matches!(decl.name(), "ExecStatus" | "LiveProcess") {
             g4.ty_meta[i].is_pub = true;
         }
     }
@@ -924,7 +926,7 @@ pub fn check(prog: &mut Program) -> Result<TypeTable, PruvError> {
 
 /// `check` with the crate names given with --rust-extern (G6: crates a trusted rust fn path may start with besides std).
 pub fn check_with_externs(prog: &mut Program, externs: &[String]) -> Result<TypeTable, PruvError> {
-    register_exec_status(prog);
+    live::register(prog);
     crate::methods::resolve(prog)?; // method calls become calls of the impl functions
     crate::closures::lower(prog)?;
     let methods: HashSet<&str> = prog.methods.iter().map(|m| m.func.as_str()).collect();
@@ -2673,7 +2675,7 @@ impl Checker {
         for d in &prog.types {
             // R-6d-4: only normalized catalog keys denote host collection fields.
             if let TypeDecl::Struct(sd) = d {
-                if sd.host.is_some() {
+                if sd.host.is_some() && !live::injected(sd) {
                     crate::foreign::check_host_struct(sd, &self.externs)?;
                 }
             }
@@ -3513,7 +3515,7 @@ impl Checker {
                 ));
             }
             if !self.explicit
-                && !(name == "ExecStatus" && line == 0 && col == 0)
+                && !(matches!(name, "ExecStatus" | "LiveProcess") && line == 0 && col == 0)
                 && (name == "subview" || RESERVED_TYPE_NAMES.contains(&name))
             {
                 return Err(terr(
@@ -8190,7 +8192,7 @@ impl Checker {
         for (call, conditional) in calls {
             let f = self.funcs.get(&call.name);
             if f.is_some()
-                || crate::foreign::exec_shape(&call.name).is_some()
+                || crate::foreign::is_capture(&call.name)
                 || array_grow_builtin(&call.name)
                 || matches!(
                     call.name.as_str(),
@@ -8296,7 +8298,7 @@ impl Checker {
                         ));
                     }
                 }
-                effect_before |= crate::foreign::exec_shape(&call.name).is_some()
+                effect_before |= crate::foreign::is_capture(&call.name)
                     || f.is_some_and(|f| f.effects.iter().any(|effect| effect != "alloc"));
             } else if !effect_before {
                 effect_before = call.name == "print"
@@ -15745,10 +15747,7 @@ impl Checker {
         scope: &Scope,
         c: bool,
     ) -> Res<bool> {
-        let Some(shape) = crate::foreign::exec_shape(name) else {
-            return Ok(false);
-        };
-        if shape.byte_views.contains(&i) {
+        if crate::foreign::byte_views(name).contains(&i) {
             if !matches!(arg, Expr::Var(v) if scope.get(&v.name).is_some_and(|b| b.kind == "view_list_u8"))
             {
                 return Err(terr(
@@ -15762,7 +15761,7 @@ impl Checker {
             self.expect(arg, &GType::from_key("vec<string>"), scope, c, None)?;
             return Ok(true);
         }
-        if i == shape.flag {
+        if Some(i) == crate::foreign::cancel_arg(name) {
             let got = self.expr(arg, scope, c)?;
             if matches!(arg, Expr::Move(_))
                 || !self
@@ -15799,7 +15798,8 @@ impl Checker {
         let collection_place = !user_call
             && matches!(
                 n.as_str(),
-                "map_get_mut"
+                "proc_live_read"
+                    | "map_get_mut"
                     | "vec_at_mut"
                     | "set_insert"
                     | "set_remove"
@@ -23124,26 +23124,4 @@ pub fn is_sort_literal(name: &str) -> bool {
     name.rsplit("::")
         .next()
         .is_some_and(|base| base.starts_with("pruv_cls"))
-}
-
-fn register_exec_status(prog: &mut Program) {
-    if !prog
-        .types
-        .iter()
-        .any(|d| matches!(d, TypeDecl::Struct(s) if crate::napi::is_cancel(s)))
-    {
-        return;
-    }
-    for f in &prog.functions {
-        let mut used = f.ret == "ExecStatus" || f.params.iter().any(|p| p.ty == "ExecStatus");
-        crate::foreign_shim::walk_stmts(&f.body, &mut |node| {
-            if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = node {
-                used |= crate::foreign::exec_shape(&c.name).is_some();
-            }
-        });
-        if used {
-            prog.types.push(crate::foreign::exec_status_decl());
-            return;
-        }
-    }
 }

@@ -1,0 +1,19 @@
+// R-6l-13. The Node driver also runs the state entries from r6l_13_live.pruv.
+pub fn spawn_error(file: str, arg: [u8]) -> i64 ! proc, alloc {
+  let mut args: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  vec_push::<ref [u8]>(inout args, arg);
+  let mut err: i64 = 0;
+  let child: Option<LiveProcess> = proc_live_spawn(file, args, true, "", proc_args_new(),
+    proc_args_new(), false, inout err);
+  assert is_some(child) == (err == 0);
+  return err;
+}
+
+struct Children { slots: Vec<Option<LiveProcess>>, jobs: HashMap<i64, LiveProcess> }
+
+fn store(inout c: Children, take p: LiveProcess, take q: LiveProcess) -> () ! proc, alloc
+  requires len(c.slots) < 1099511627776 && len(c.jobs) < 1099511627776
+{
+  c.slots = vec_push::<Option<LiveProcess>>(move c.slots, Some::<LiveProcess>(move p));
+  c.jobs = map_insert::<i64, LiveProcess>(move c.jobs, 1, move q);
+}

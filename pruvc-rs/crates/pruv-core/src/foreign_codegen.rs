@@ -125,6 +125,11 @@ fn idx_err() -> String {
     "list index out of range".to_string()
 }
 
+mod live;
+mod windows_pipe;
+pub(crate) use live::capture_runtime;
+use windows_pipe::WINDOWS_PIPE;
+
 pub struct ForeignGen {
     /// requires | all | off
     pub mode: String,
@@ -152,6 +157,7 @@ pub struct ForeignGen {
     pkg_catalog: BTreeMap<String, BTreeSet<(String, Vec<String>)>>,
     /// R-6g9-18: borrowing structs; a Vec helper over one names the element's lifetime `'a`.
     pub borrowing: HashSet<String>,
+    pub resources: HashSet<String>,
 }
 
 impl crate::codegen::TrustData {
@@ -181,6 +187,7 @@ impl ForeignGen {
             cur_pkg: None,
             pkg_catalog: BTreeMap::new(),
             borrowing: HashSet::new(),
+            resources: HashSet::new(),
         }
     }
 
@@ -452,14 +459,6 @@ impl ForeignGen {
         self.record_pkg_catalog(op, src.iter().map(format_type).collect());
         if !self.has_item(&name) {
             self.op = op.to_string();
-            if crate::foreign::exec_shape(op).is_some() && !self.has_item("pruv_proc_exec") {
-                self.add_item(
-                    "pruv_proc_exec",
-                    include_str!("proc_exec.rs")
-                        .replace("//@capture", CAPTURE)
-                        .replace("//@pipe", WINDOWS_PIPE),
-                );
-            }
             let mut text = self.catalog_text(op, &name, low, owned_payload, deque)?;
             // R-6g9-18: `Vec<B<'a>>` of a borrowing struct B: the helper is generic over the borrowed lifetime.
             if !deque
@@ -626,7 +625,7 @@ impl ForeignGen {
                 let t = rty_g(g(0)?, false);
                 let v = rty_g(&GType::new(vector, vec![g(0)?.clone()]), false);
                 let mut body = self.proved_line("(v.len() as u64) < (1u64 << 40)", "len(v) < 2^40");
-                body.extend(self.snap(&v, "v"));
+                body.extend(self.collection_snap(&v, "v", g(0)?));
                 body.push(
                     if deque {
                         "v.push_back(x);"
@@ -769,7 +768,7 @@ impl ForeignGen {
                         "k in m || len(m) < 2^40",
                     );
                     if self.ens {
-                        body.extend(self.snap(&m, "m"));
+                        body.extend(self.collection_snap(&m, "m", g(1)?));
                         body.extend(
                             [
                                 "let mut pruv_snap = pruv_snap;",
@@ -827,7 +826,7 @@ impl ForeignGen {
                     "m.contains_key(&k) || (m.len() as u64) < (1u64 << 40)",
                     "k in m || len(m) < 2^40",
                 );
-                body.extend(self.snap(&m, "m"));
+                body.extend(self.collection_snap(&m, "m", g(1)?));
                 body.push("let _ = m.insert(k, v);".to_string());
                 body.extend(self.ens_line(
                     "m.len() == pruv_snap.len() + (if pruv_snap.contains_key(&k) { 0 } else { 1 })",
@@ -1419,6 +1418,7 @@ impl ForeignGen {
                     "valid start ID or unavailable"));
                 Ok(self.fn_text(name, "pid: i64", Some("::std::result::Result<::std::string::String, i64>"), &with(body, "pruv_r")))
             }
+            "proc_live_spawn" | "proc_live_read" | "proc_live_end" => Ok(self.live_text(op,name)),
             "proc_exec" | "proc_exec_tail" => {
                 let wrapper = if op == "proc_exec" {
                     self.fn_text(name, "program: &str, args: &[&[u8]], cwd: &str, names: &pruv_ProcessArgs, values: &pruv_ProcessArgs, inherit: bool, stdin: &[&[u8]], sep: i64, out: &mut ::std::vec::Vec<u8>, out_cap: i64, err: &mut ::std::vec::Vec<u8>, err_cap: i64, tail: bool, ms: i64, grace: i64, kill: i64, flag: &::pruv_fs::Cancel",Some("ExecStatus"),&["pruv_proc_exec(program,args,cwd,names,values,inherit,stdin,sep,out,out_cap,err,err_cap,tail,ms,grace,kill,flag,false,None)".into()])
@@ -2111,133 +2111,6 @@ fn with_lifetime(text: &str, name: &str, ty: &str) -> String {
     out
 }
 
-const WINDOWS_PIPE: &str = r#"
-        const IO_INCOMPLETE: i32 = 996;
-        const IO_PENDING: i32 = 997;
-
-        #[repr(C)]
-        #[derive(Default)]
-        struct Overlapped {
-            internal: usize,
-            high: usize,
-            offset: [u32; 2],
-            event: RawHandle,
-        }
-
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn CreateEventW(attr: RawHandle, manual: i32, initial: i32, name: *const u16) -> RawHandle;
-            fn ReadFile(h: RawHandle, buf: *mut u8, n: u32, done: *mut u32, op: *mut Overlapped) -> i32;
-            fn WriteFile(h: RawHandle, buf: *const u8, n: u32, done: *mut u32, op: *mut Overlapped) -> i32;
-            fn CancelIoEx(h: RawHandle, op: *mut Overlapped) -> i32;
-            fn GetOverlappedResult(h: RawHandle, op: *mut Overlapped, done: *mut u32, wait: i32) -> i32;
-        }
-
-        fn pipe_closed(code: Option<i32>) -> bool {
-            matches!(code, Some(109 | 232 | 233))
-        }
-
-        struct Pipe<'a> {
-            handle: OwnedHandle,
-            event: OwnedHandle,
-            op: &'a UnsafeCell<Overlapped>,
-            active: bool,
-            write: bool,
-        }
-
-        impl<'a> Pipe<'a> {
-            fn new(handle: OwnedHandle, write: bool, op: &'a UnsafeCell<Overlapped>) -> Result<Self, i64> {
-                let raw = unsafe { CreateEventW(null_mut(), 1, 0, null()) };
-                if raw.is_null() {
-                    return Err(if write { 4 } else { 3 });
-                }
-                Ok(Self {
-                    handle,
-                    event: unsafe { OwnedHandle::from_raw_handle(raw) },
-                    op,
-                    active: false,
-                    write,
-                })
-            }
-
-            fn operation(event: RawHandle) -> Overlapped {
-                Overlapped {
-                    internal: 0,
-                    high: 0,
-                    offset: [0; 2],
-                    event,
-                }
-            }
-
-            fn error(&self) -> i64 {
-                if self.write {
-                    4
-                } else {
-                    3
-                }
-            }
-
-            unsafe fn post(&mut self, buf: *mut u8, len: usize) -> Result<bool, i64> {
-                debug_assert!(!self.active && (1..=CHUNK).contains(&len));
-                let op = self.op.get();
-                let handle = self.handle.as_raw_handle();
-                let ok = unsafe {
-                    op.write(Self::operation(self.event.as_raw_handle()));
-                    if self.write {
-                        WriteFile(handle, buf.cast_const(), len as u32, null_mut(), op)
-                    } else {
-                        ReadFile(handle, buf, len as u32, null_mut(), op)
-                    }
-                };
-                if ok == 0 {
-                    let code = io::Error::last_os_error().raw_os_error();
-                    if code != Some(IO_PENDING) {
-                        return if pipe_closed(code) {
-                            Ok(false)
-                        } else {
-                            Err(self.error())
-                        };
-                    }
-                }
-                self.active = true;
-                Ok(true)
-            }
-
-            fn complete(&mut self) -> Result<Option<usize>, i64> {
-                let mut n = 0;
-                let ok = unsafe {
-                    GetOverlappedResult(self.handle.as_raw_handle(), self.op.get(), &mut n, 0)
-                };
-                if ok != 0 {
-                    self.active = false;
-                    return Ok(Some(n as usize));
-                }
-                let code = io::Error::last_os_error().raw_os_error();
-                self.active = matches!(code, Some(IO_INCOMPLETE | IO_PENDING));
-                if pipe_closed(code) {
-                    Ok(None)
-                } else {
-                    Err(self.error())
-                }
-            }
-        }
-
-        impl Drop for Pipe<'_> {
-            fn drop(&mut self) {
-                if self.active {
-                    let h = self.handle.as_raw_handle();
-                    let op = self.op.get();
-                    let mut n = 0;
-                    unsafe {
-                        CancelIoEx(h, op);
-                        GetOverlappedResult(h, op, &mut n, 1);
-                    }
-                }
-            }
-        }
-
-"#;
-
 // Capture dispatch is local to each emitted worker. The UTF-8 decoder consumes
 // borrowed chunks. The binary sink can lend spare capacity directly to read.
 const CAPTURE: &str = r#"
@@ -2302,17 +2175,21 @@ const CAPTURE: &str = r#"
     }
 
     #[cfg(windows)]
-    fn wait_handles(handles: &[::std::os::windows::io::RawHandle], deadline: Instant, error: i64) -> Result<usize, i64> {
+    fn wait_handles(handles: &[::std::os::windows::io::RawHandle], deadline: impl Into<Option<Instant>>, error: i64) -> Result<usize, i64> {
         use ::std::os::windows::io::RawHandle;
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn WaitForMultipleObjects(n: u32, handles: *const RawHandle, all: i32, ms: u32) -> u32;
         }
+        let deadline = deadline.into();
         loop {
-            let ms = remaining(deadline)?.as_nanos().div_ceil(1_000_000).min((u32::MAX - 1) as u128);
+            let ms = match deadline {
+                Some(at) => remaining(at)?.as_nanos().div_ceil(1_000_000).min((u32::MAX - 1) as u128) as u32,
+                None => u32::MAX, // INFINITE
+            };
             let n = handles.len() as u32;
-            let result = unsafe { WaitForMultipleObjects(n, handles.as_ptr(), 0, ms as u32) };
-            if result < n { return remaining(deadline).map(|_| result as usize); }
+            let result = unsafe { WaitForMultipleObjects(n, handles.as_ptr(), 0, ms) };
+            if result < n { return deadline.map_or(Ok(()), |at| remaining(at).map(|_| ())).map(|_| result as usize); }
             if result != 258 { return Err(error); } // WAIT_TIMEOUT, possibly a capped slice
         }
     }

@@ -6098,6 +6098,25 @@ whatever a descendant holds (R-6l-5).
   [proof](tests/spec/r6l_12_exec.pruv), [combined bound](tests/spec/r6l_12_exec_bound.pruv),
   [alias](tests/must_reject/g10p_exec_tail_alias.pruv), [execution](tests/runtime/g10p_exec_tail.pruv)
   and [platform checks](tests/napi/lanes.cjs).
+- R-6l-13 [LiveProcess](docs/G10_PROC_SPEC.md#live-stdout) is a built-in R-6d-12
+  handle with `drop ! proc`. Its name is reserved. Using the type or a `proc_live_*`
+  operation supplies the declaration. The Rust backend supports it in records,
+  options, vector slots, map values and R-7-9g native state. LLVM rejects it.
+  `proc_live_spawn` starts a process group (a Job on Windows) with null stdin and
+  stderr and piped stdout. It returns Some exactly when err is 0. Invalid input
+  gives 1, spawn failure gives 2.
+  `proc_live_read` requires `0 <= start && start < len(buf)`. It preserves the
+  length and bytes before start and ensures `-2 <= result && start + result <= len(buf)`.
+  A positive count comes from one read, 0 requires both EOF and leader exit,
+  -1 means cancellation and -2 means a read or wait error. Cancellation leaves
+  the handle usable. `proc_live_end` consumes it, requires 0 through 2^40 ms
+  inclusive and returns Ok(exit code or negative signal), Err(5) for wait
+  failure or Err(6) for kill failure. It drains during TERM grace, then kills
+  the group before reaping. Drop and an already exited leader skip grace, and
+  Windows always does.
+  See [state and proof](tests/spec/r6l_13_live.pruv),
+  [read start](tests/spec/r6l_13_live_start.pruv), [read bound](tests/must_reject/g10p_live_bound.pruv) and
+  [execution](tests/runtime/g10p_live.cjs).
 - R-6l-1 A `proc_read` whose `max` is not proved to be in `1..=2^40` is `verify/call_requires`. Tests:
   [accept](tests/spec/r6l_1_read_max_ok.pruv), [reject](tests/spec/r6l_1_read_max_zero.pruv).
 - R-6l-2 `proc_args_push(take a, arg)` requires `proc_args_len(a) < 2^40` and ensures the count is one more; a
@@ -10114,7 +10133,8 @@ controls cooperation only. For an AbortSignal, use napi-rs 3.17.0 for its
 standalone abort callbacks, including immediate notification for an already aborted signal.
 The worker receives its own flag. Aborting sets the flag on the JS thread, observable
 at the next `cancelled` check. An already aborted input starts set. This signal alone
-neither skips the call nor changes its settlement. A blocking operation must finish
+neither skips the call nor changes its settlement. The waits in R-6l-11, R-6l-12
+and `proc_live_read` wake directly on cancellation. Other blocking operations must finish
 before the next check. For private sequential reads, `pruv_fs::read_next` may return a
 short prefix even before EOF. Callers poll between calls. Outside a scope the full
 buffer is offered to the OS. Within an `enter_cancel` scope, `read_next` limits
@@ -10138,7 +10158,7 @@ tests](bridge/fs/tests/cancel.rs).
 A separate optional final signal still controls delivery as in
 R-7-9c. Passing the same signal twice requests both behaviors, including AbortError
 on cancelled delivery. State reservations, FIFO order and failure rules follow R-7-9d.
-FIFO order covers only entries that also declare `proc`. An fs-only state entry leases its state when called, so calls on different states run at the same time and a second call on the same state is refused as busy.
+By default, FIFO order covers only entries that also declare `proc`. An fs-only state entry leases its state when called, so calls on different states run at the same time and a second call on the same state is refused as busy.
 Each call releases its derived listeners on completion, rejection or skipped submission.
 Later aborts have no effect. Tests cover [workers and state](tests/spec/r7_9e_cancel.pruv),
 [sync rejection](tests/spec/r7_9e_sync.pruv), [settlement](tests/napi/check_async.cjs) and
@@ -10162,6 +10182,11 @@ Tests [selection](tests/spec/r7_9a_select.pruv), [JS name](tests/spec/r7_9a_name
 
 R-7-9i [Worker lanes](tests/spec/r7_9i_lanes.pruv) are local to a Node environment.
 With `--emit napi`, `--napi-parallel NAME` removes the per-entry FIFO of a proc worker.
+It permits one native state as the first parameter, borrowed, `inout` or taken
+under R-7-9d. A borrowed cooperative Cancel may immediately follow the state.
+The entry leases the state before queueing. A busy state throws `state busy`
+synchronously. Calls on distinct states can run concurrently on the R-7-9j pool.
+Aborting delivery while queued returns the state unchanged.
 `--napi-key NAME=PARAM[@GROUP]` serializes worker calls with equal converted keys
 within the named group. Omitting GROUP gives the entry a private group. Names
 follow `--napi-sync`. Keys are exact UTF-8 strings or i64 values. Normalize path
@@ -10170,16 +10195,24 @@ of the previous call precede dispatch of its successor, including after failure.
 Empty lanes are removed. Unlike the default R-7-9d FIFO, an optional delivery
 AbortSignal aborting while queued rejects immediately with AbortError and
 skips execution. Running calls finish before delivery is rejected. The first
-cooperative Cancel keeps its ordinary R-7-9e meaning, with R-6l-11 and R-6l-12 waking
-directly on cancellation. Identical flags are idempotent. Conflicting modes,
-mixed group key types, missing entries or parameters, non-workers, native state,
+cooperative Cancel keeps its ordinary R-7-9e meaning, with R-6l-11, R-6l-12
+and `proc_live_read` waking directly on cancellation. Identical flags are idempotent. Conflicting modes,
+mixed group key types, missing entries or parameters, non-workers, native state
+inputs to `--napi-key`, native states outside the first parameter,
 other handle inputs and Process results are `codegen/napi_glue` errors.
 Without `--emit napi` these flags are a usage error (exit 2).
 
 R-7-9g A `--napi-state` record may own R-6d-12 resources. The Rust value must be
 `Send + 'static`. Leases move it without cloning. JS finalization, a failed state
 and completion of a consuming lease release any remaining resources. Finalization
-runs on the JS thread. See the [file state](tests/spec/r7_9g_state_file.pruv).
+runs on the JS thread. For a LiveProcess, destruction kills the group and
+reaps the leader without TERM grace. A cooperative proc entry that can call
+`proc_live_read`, with or without a native state, by default keeps its per-export FIFO on
+the R-7-9j pool so environment teardown can cancel a blocked read before
+releasing the lease. There an optional delivery AbortSignal aborting while queued
+rejects at once and returns the state, instead of waiting for its turn.
+The restrictions on explicit worker modes still apply. See the [file state](tests/spec/r7_9g_state_file.pruv)
+and [process state](tests/spec/r6l_13_live.pruv).
 
 R-7-9j Selected lanes use a module-owned pool of up to 64 on-demand workers
 with 8 MiB stacks and a 30 second idle timeout. They leave libuv workers

@@ -1,5 +1,12 @@
 use super::*;
 
+pub(super) fn has_signature(name: &str) -> bool {
+    matches!(
+        name,
+        "proc_args_new" | "proc_args_push" | "proc_args_len" | "proc_run"
+    ) || is_capture(name)
+}
+
 pub(super) fn signature(name: &str) -> CatFn {
     let alloc = || vec!["alloc".to_string()];
     let proc_alloc = || vec!["proc".to_string(), "alloc".to_string()];
@@ -31,9 +38,33 @@ pub(super) fn signature(name: &str) -> CatFn {
             effects: vec![],
             tparams: vec![],
         },
-        "proc_exec" | "proc_exec_tail" => {
+        "proc_live_read" => CatFn {
+            requires: vec![],
+            ensures: vec![],
+            tparams: vec![],
+            params: vec![
+                inout("p", GType::new("LiveProcess", vec![])),
+                inout("buf", GType::array_u8()),
+                p("start", GType::i64(), false),
+                p("flag", GType::new("Cancel", vec![]), false),
+            ],
+            ret: GType::i64(),
+            effects: vec!["proc".into()],
+        },
+        "proc_live_end" => CatFn {
+            requires: vec![],
+            ensures: vec![],
+            tparams: vec![],
+            params: vec![
+                p("p", GType::new("LiveProcess", vec![]), true),
+                p("kill_after_ms", GType::i64(), false),
+            ],
+            ret: crate::gtype::mk_result(GType::i64()),
+            effects: vec!["proc".into()],
+        },
+        "proc_exec" | "proc_exec_tail" | "proc_live_spawn" => {
             let byte_views = || vec_of(GType::new("@ref", vec![GType::array_u8()]));
-            let tail = name == "proc_exec_tail";
+            let tail = name != "proc_exec";
             let mut params = vec![
                 p("program", GType::str(), false),
                 p("args", byte_views(), false),
@@ -47,6 +78,17 @@ pub(super) fn signature(name: &str) -> CatFn {
                 p("env_values", process_args_t(), false),
                 p("inherit_env", GType::bool(), false),
             ]);
+            if name == "proc_live_spawn" {
+                params.push(inout("err", GType::i64()));
+                return CatFn {
+                    requires: vec![],
+                    ensures: vec![],
+                    tparams: vec![],
+                    params,
+                    ret: mk_option(GType::new("LiveProcess", vec![])),
+                    effects: proc_alloc(),
+                };
+            }
             if !tail {
                 params.extend([
                     p("stdin", byte_views(), false),
@@ -101,6 +143,27 @@ pub(super) fn signature(name: &str) -> CatFn {
             tparams: vec![],
         },
         _ => unreachable!(),
+    }
+}
+
+pub fn is_capture(name: &str) -> bool {
+    matches!(name, "proc_live_spawn" | "proc_live_read" | "proc_live_end")
+        || exec_shape(name).is_some()
+}
+
+pub fn byte_views(name: &str) -> &'static [usize] {
+    if name == "proc_live_spawn" {
+        &[1]
+    } else {
+        exec_shape(name).map_or(&[], |s| s.byte_views)
+    }
+}
+
+pub fn cancel_arg(name: &str) -> Option<usize> {
+    if name == "proc_live_read" {
+        Some(3)
+    } else {
+        exec_shape(name).map(|s| s.flag)
     }
 }
 

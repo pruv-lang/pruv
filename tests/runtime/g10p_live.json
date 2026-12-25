@@ -1,0 +1,5 @@
+{
+  "backends": ["rust"],
+  "flags_matrix": [[], ["--foreign-checks", "all"]],
+  "exit": 0
+}

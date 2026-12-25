@@ -1,15 +1,4 @@
-// Generated process runtime with platform-specific blocking waits.
-use self::pruv_exec_capture::pruv_proc_exec;
-mod pruv_exec_capture {
-    #[cfg(unix)]
-    use super::pruv_proc_sigpipe;
-    use super::{pruv_ProcessArgs, pruv_proc_command, pruv_proc_status, pruv_tree, ExecStatus};
-    use ::std::{
-        io,
-        process::Stdio,
-        result::Result::{self, Err, Ok},
-        time::{Duration, Instant},
-    };
+    use super::ExecStatus;
     struct Sink<'a> {
         status: ExecStatus,
         out: &'a mut ::std::vec::Vec<u8>,
@@ -71,7 +60,6 @@ mod pruv_exec_capture {
             }
         }
     }
-    //@capture
     impl CaptureSink for Sink<'_> {
         #[cfg(unix)]
         fn direct(&mut self) -> Option<(&mut Vec<u8>, &mut usize, &mut i64)> {
@@ -161,34 +149,7 @@ mod pruv_exec_capture {
             {
                 return Err(1);
             }
-            let mut cmd = pruv_proc_command(
-                program,
-                ::std::iter::empty(),
-                cwd,
-                &names.args,
-                &values.args,
-            )?;
-            if !inherit_env {
-                cmd.env_clear()
-                    .envs(names.args.iter().zip(values.args.iter()));
-            }
-            for &arg in args {
-                if arg.contains(&0) {
-                    return Err(1);
-                }
-                #[cfg(unix)]
-                cmd.arg(<::std::ffi::OsStr as ::std::os::unix::ffi::OsStrExt>::from_bytes(arg));
-                #[cfg(windows)]
-                {
-                    use ::std::os::windows::process::CommandExt;
-                    let text = ::std::str::from_utf8(arg).map_err(|_| 1i64)?;
-                    if _raw_args {
-                        cmd.raw_arg(text);
-                    } else {
-                        cmd.arg(text);
-                    }
-                }
-            }
+            let cmd = command(program, args, _raw_args, cwd, names, values, inherit_env)?;
             run(
                 cmd,
                 stdin,
@@ -215,41 +176,6 @@ mod pruv_exec_capture {
         sink.status
     }
     #[cfg(unix)]
-    mod polling {
-        use super::*;
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub(super) struct Fd {
-            pub(super) fd: i32,
-            pub(super) events: i16,
-            pub(super) revents: i16,
-        }
-        #[cfg(target_os = "macos")]
-        type Count = u32;
-        #[cfg(not(target_os = "macos"))]
-        type Count = ::std::os::raw::c_ulong;
-        unsafe extern "C" {
-            fn poll(fds: *mut Fd, n: Count, ms: i32) -> i32;
-            pub(super) fn fcntl(fd: i32, op: i32, ...) -> i32;
-        }
-        pub(super) fn wait(fds: &mut [Fd], deadline: Instant) -> Result<bool, i64> {
-            loop {
-                let Some(left) = deadline.checked_duration_since(Instant::now()) else {
-                    return Ok(false);
-                };
-                let ms = left.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32;
-                let n = unsafe { poll(fds.as_mut_ptr(), fds.len() as Count, ms) };
-                if n > 0 {
-                    return Ok(true);
-                }
-                if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                    return Err(3);
-                }
-            }
-        }
-    }
-
-    #[cfg(unix)]
     fn finish_group(
         child: &mut ::std::process::Child,
         tree: &pruv_tree::Tree,
@@ -257,12 +183,8 @@ mod pruv_exec_capture {
         outcome: Result<(), i64>,
         status: &mut ExecStatus,
     ) {
-        // Keep the leader's PID reserved until the last group signal.
-        let killed = tree.kill(child).is_ok() || observed;
-        if !observed {
-            // The leader may have moved to another group.
-            let _ = child.kill();
-        }
+        // Only bounded capture ignores a failed group KILL after observed exit.
+        let killed = kill_group(child, tree, observed) || observed;
         if !killed {
             status.error = 6;
         } else if let Err(code) = outcome {
@@ -301,48 +223,10 @@ mod pruv_exec_capture {
         let (mut child, tree) = pruv_tree::spawn(&mut cmd).map_err(|_| 2i64)?;
         sink.status.spawned = true;
         let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let mut waiter = None;
-        let mut exit: Option<OwnedFd> = None;
+        let mut watcher = ExitWatch::default();
         let mut observed = false;
         let outcome = (|| -> Result<(), i64> {
-            #[cfg(target_os = "macos")]
-            {
-                let queue = exit_queue()?;
-                let event = exit_event(child.id());
-                if unsafe {
-                    kevent64(
-                        queue.as_raw_fd(),
-                        &event,
-                        1,
-                        ::std::ptr::null_mut(),
-                        0,
-                        0,
-                        ::std::ptr::null(),
-                    )
-                } < 0
-                {
-                    if !already_exited(&io::Error::last_os_error()) {
-                        return Err(5);
-                    }
-                    observed = true;
-                }
-                exit = Some(queue);
-            }
-            #[cfg(all(unix, not(target_os = "macos")))]
-            {
-                exit = pidfd(child.id());
-                if exit.is_none() {
-                    let pid = child.id();
-                    let (rx, tx) = ::std::os::unix::net::UnixStream::pair().map_err(|_| 5i64)?;
-                    waiter = Some(
-                        ::std::thread::Builder::new()
-                            .spawn(move || notify_exit(pid, tx))
-                            .map_err(|_| 5i64)?,
-                    );
-                    exit = Some(rx.into());
-                }
-            }
+            observed = watcher.start(child.id())?;
             let mut pipes = [
                 child.stdout.take().map(OwnedFd::from),
                 child.stderr.take().map(OwnedFd::from),
@@ -382,7 +266,7 @@ mod pruv_exec_capture {
                     }
                 }
                 if !observed {
-                    fds[2].fd = exit.as_ref().ok_or(5i64)?.as_raw_fd();
+                    fds[2].fd = watcher.fd.as_ref().ok_or(5i64)?.as_raw_fd();
                 }
                 if !terminating {
                     fds[3].fd = wake;
@@ -484,7 +368,7 @@ mod pruv_exec_capture {
         } else if let Err(code) = outcome {
             let sent = pruv_tree::signal(child.id() as i64, true, false) == Some(true);
             if sent && !observed {
-                if let Some(fd) = &exit {
+                if let Some(fd) = &watcher.fd {
                     let mut fds = [Fd {
                         fd: fd.as_raw_fd(),
                         events: 1,
@@ -509,10 +393,7 @@ mod pruv_exec_capture {
             }
         }
         let status = child.wait();
-        #[cfg(all(unix, not(target_os = "macos")))]
-        if let Some(waiter) = waiter {
-            let _ = waiter.join();
-        }
+        watcher.join();
         let status = status.map_err(|_| 5i64)?;
         sink.status.exited = true;
         sink.status.code = pruv_proc_status(status);
@@ -531,10 +412,9 @@ mod pruv_exec_capture {
     ) -> Result<(), i64> {
         use ::std::{
             cell::UnsafeCell,
-            io,
-            os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+            os::windows::io::AsRawHandle,
             process::{Child, ExitStatus, Stdio},
-            ptr::{null, null_mut},
+            ptr::null_mut,
             time::{Duration, Instant},
         };
 
@@ -542,7 +422,7 @@ mod pruv_exec_capture {
         const STDIN: usize = 2;
         const CANCEL: usize = 3;
         const LEADER: usize = 4;
-        //@pipe
+        use overlapped::{Overlapped, Pipe};
         struct Run<'a> {
             child: Child,
             tree: Option<pruv_tree::Tree>,
@@ -791,4 +671,3 @@ mod pruv_exec_capture {
         }
         cleanup.and(outcome)
     }
-}

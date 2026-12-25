@@ -4,6 +4,7 @@
 
 mod buffer;
 mod inout;
+mod live;
 #[path = "napi_output.rs"]
 mod output;
 mod state;
@@ -538,6 +539,7 @@ struct Emitter<'a> {
     external_string: bool,
     proc_output: bool,
     loop_output: bool,
+    live_readers: HashSet<String>,
 }
 
 // How an entry receives a native state: take, a shared borrow or inout.
@@ -1171,7 +1173,7 @@ impl Emitter<'_> {
         if worker {
             let ts = m.promise_ts();
             params.insert(0, "env: napi::Env".into());
-            if let Some(selected) = selected {
+            if let Some(selected) = selected.filter(|_| lease.is_none()) {
                 let key = selected.key();
                 let (hold, deliver, result, ts, signal, cancel, discard) = if cooperative {
                     params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
@@ -1230,15 +1232,12 @@ impl Emitter<'_> {
             }
             if cooperative {
                 params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
-                let (submit, queue) = if serial {
-                    self.emitted.insert("#proc_state".into());
-                    (
-                        "pruv_async::serial(env, &QUEUE, |env| advance(&QUEUE, env), ",
-                        "        thread_local! { static QUEUE: Queue = Default::default(); }\n",
-                    )
-                } else {
-                    ("pruv_async::start(env, ", "")
-                };
+                let (submit, queue) = self.cooperative_submit(
+                    serial,
+                    (lease.is_some(), output.is_some()),
+                    name,
+                    selected,
+                );
                 let (hold, deliver, result, ts) =
                     buffer::deliver(output.as_ref(), lease, &m.js, ts);
                 return Ok(format!(
@@ -1258,7 +1257,7 @@ impl Emitter<'_> {
                 return Err("inout [u8] output (R-7-9h requires a Cancel entry)".into());
             }
             if let Some(access) = lease {
-                self.emitted.insert("#proc_state".into());
+                let (submit, queue) = self.state_submit(selected);
                 params.push("#[napi(ts_arg_type = \"AbortSignal\")] signal: Option<napi::bindgen_prelude::Object<'_>>".into());
                 let (deliver, result) = if access == Access::Take {
                     ("pruv_async::keep", m.js.as_str())
@@ -1271,8 +1270,7 @@ impl Emitter<'_> {
                 return Ok(format!(
                     r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {}>> {{
-{bindings}        thread_local! {{ static QUEUE: Queue = Default::default(); }}
-        pruv_async::serial(env, &QUEUE, |env| advance(&QUEUE, env), signal, a0, move |a0| {{
+{bindings}{queue}        {submit}signal, a0, move |a0| {{
             {scope}let answer = checked(|| {call})?{unwrap};
             Ok({})
         }}, {deliver})
@@ -1651,6 +1649,8 @@ pub fn llvm_glue(
 }
 
 fn emit_async(emitter: &mut Emitter<'_>, tasks: usize, lanes: bool, bytes: bool, reader: bool) {
+    let live = emitter.emitted.contains("#live");
+    let lanes = lanes || live;
     let proc_state = emitter.emitted.contains("#proc_state");
     let cooperative = emitter.emitted.contains("#cancel");
     if tasks != 0 || proc_state || cooperative || lanes {
@@ -1678,6 +1678,9 @@ fn emit_async(emitter: &mut Emitter<'_>, tasks: usize, lanes: bool, bytes: bool,
                 emitter.records.push_str(crate::napi_exec::BORROW_OUTPUT);
             }
             emitter.records.push_str(crate::napi_exec::EXECUTOR);
+            if live {
+                emitter.records.push_str(include_str!("napi_live.rs"));
+            }
             emitter
                 .records
                 .push_str("    }\n    use self::pruv_async::exec as pruv_exec;\n");
@@ -1716,6 +1719,7 @@ fn emit_glue(
         external_string: options.external_string,
         proc_output: false,
         loop_output: false,
+        live_readers: live::readers(program),
     };
     if emitter.owned_output {
         emitter

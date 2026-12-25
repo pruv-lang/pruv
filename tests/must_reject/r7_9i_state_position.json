@@ -1,0 +1,1 @@
+{"flags":["--emit","napi","--napi-state","S","--napi-parallel","worker"],"stage":"codegen","code":"napi_glue"}

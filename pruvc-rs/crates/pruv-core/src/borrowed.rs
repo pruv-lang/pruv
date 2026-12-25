@@ -3626,8 +3626,7 @@ fn view_lists(f: &Function, funcs: &HashMap<&str, &Function>) -> Res<Vec<String>
                 c.args[1..].iter().try_for_each(|a| uses(a, set, funcs))
             }
             Expr::Call(c)
-                if crate::foreign::exec_shape(&c.name).is_some()
-                    || funcs.contains_key(c.name.as_str()) =>
+                if crate::foreign::is_capture(&c.name) || funcs.contains_key(c.name.as_str()) =>
             {
                 let callee = funcs.get(c.name.as_str());
                 c.args.iter().enumerate().try_for_each(|(i, a)| {
@@ -3635,8 +3634,7 @@ fn view_lists(f: &Function, funcs: &HashMap<&str, &Function>) -> Res<Vec<String>
                     if list(a, true) && param.is_some_and(|p| p.view_source.is_some())
                         || list(a, false)
                             && (param.is_some_and(read_text_list)
-                                || crate::foreign::exec_shape(&c.name)
-                                    .is_some_and(|s| s.byte_views.contains(&i)))
+                                || crate::foreign::byte_views(&c.name).contains(&i))
                     {
                         Ok(())
                     } else {

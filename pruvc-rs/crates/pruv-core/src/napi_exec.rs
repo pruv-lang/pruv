@@ -79,13 +79,22 @@ pub fn select_lanes(
                 "requires a worker without a Process result, parallel requires proc",
             ));
         }
+        let mut cancel_index = 0;
         for (index, p) in f.params.iter().enumerate() {
+            if states.contains_key(&p.ty) {
+                if keyed || index != 0 {
+                    return Err(fail(
+                        "native state requires --napi-parallel and the first parameter",
+                    ));
+                }
+                cancel_index = 1;
+            }
             let handle = program.types.iter().any(|t| {
                 matches!(t, TypeDecl::Struct(s) if s.name == p.ty && s.is_handle()
-                    && !(index == 0 && crate::napi::is_cancel(s) && !p.take))
+                    && !(index == cancel_index && crate::napi::is_cancel(s) && !p.take))
             });
-            if states.contains_key(&p.ty) || handle {
-                return Err(fail("native state and handle inputs cannot select a lane"));
+            if handle {
+                return Err(fail("handle inputs cannot select a lane"));
             }
         }
         let lane = if keyed {
