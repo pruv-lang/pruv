@@ -1,0 +1,50 @@
+# Fill the cargo caches of main when something that goes into their key changes.
+#
+# A pull request can restore caches of main but not those of another pull request, and a push to main does not build on
+# macOS and Windows. Without this, every pull request after a dependency or toolchain change builds z3 and all crates
+# again there (about an hour on Windows) until the nightly run. No tests run here.
+name: ci-cache
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "pruvc-rs/**/Cargo.toml"
+      - pruvc-rs/Cargo.lock
+      - pruvc-rs/rust-toolchain.toml
+      - pruvc-rs/.cargo/config.toml
+      - ".github/actions/**"
+      - .github/workflows/ci-cache.yml
+
+# Never cancel a run: it would lose the cache it is building.
+concurrency:
+  group: ci-cache-${{ github.ref }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always  # CARGO* variables are part of the cache key: same value as in ci-os.yml
+
+jobs:
+  fill:
+    name: fill ${{ matrix.os }}  # not the bare OS name: `ubuntu-24.04` is the required check of ci.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/toolchain
+      - uses: ./.github/actions/z3-cache
+        id: caches
+        with:
+          save-cargo: "true"
+      - name: Build what the unit job of ci-os.yml builds
+        if: steps.caches.outputs.cargo-hit != 'true'
+        shell: bash
+        working-directory: pruvc-rs
+        run: cargo test --release --locked --workspace --no-run
