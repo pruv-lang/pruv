@@ -93,14 +93,20 @@ jobs:
           save-cargo: "true"
 
       # From here on the cargo cache is complete, so rust-cache may save it even when a test fails.
+      # Windows only: lld links the test binaries in about half the time of link.exe. Set in the steps, not in the job,
+      # because CARGO* variables of the job are part of the cache key.
       - name: Build the tests
         working-directory: pruvc-rs
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link
         run: |
           cargo test --profile fast-release --locked --workspace --no-run
           echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
 
       - name: cargo test
         working-directory: pruvc-rs
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link
         run: cargo test --profile fast-release --locked --workspace
 
       - name: Compiler quality regression guards
