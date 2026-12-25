@@ -5,10 +5,7 @@
 //! Messages, fixes and positions are those of foreign.py character for character.
 
 mod capture;
-pub(crate) use capture::exec_status_decl;
-pub use capture::{
-    byte_views, cancel_arg, exec_shape, is_capture, is_live, ExecShape, LIVE_STDERR_MAX, LIVE_TAIL,
-};
+pub use capture::*;
 mod resources;
 
 use crate::ast::*;

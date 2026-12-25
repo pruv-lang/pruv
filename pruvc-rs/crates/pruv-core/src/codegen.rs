@@ -10664,7 +10664,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     || x.name == "net_write_bytes"
                     || x.name == "ev_write"
                     || x.name == "ev_proc_write"
-                    || x.name == "ev_proc_write_for")
+                    || x.name == "ev_proc_write_for"
+                    || x.name == "proc_live_write")
                     && p.ty == GType::new("array_u8", vec![]))
             {
                 args.push(self.arr_ref(xa)?);

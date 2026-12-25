@@ -54,6 +54,16 @@ fn send_last(inout c: Conn, data: [u8]) -> i64 ! proc
   proc_live_close_stdin(inout c.p);
   return sent;
 }
+// An owned local and a field are lent to write and stay usable.
+struct Greeting { bytes: [u8] }
+fn greet(inout c: Conn, g: Greeting) -> i64 ! proc, alloc
+  ensures result == 4 + len(g.bytes)
+{
+  let hello: [u8] = alloc(4, 42);
+  let _first: i64 = proc_live_write(inout c.p, hello, 0);
+  let _second: i64 = proc_live_write(inout c.p, g.bytes, 0);
+  return len(hello) + len(g.bytes);
+}
 pub fn log_len(s: S) -> i64 { return len(s.log); }
 pub fn log_byte(s: S, i: i64) -> i64
   requires 0 <= i && i < len(s.log)

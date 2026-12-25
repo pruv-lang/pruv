@@ -220,60 +220,73 @@ mod tail {
 
 #[cfg(windows)]
 mod input {
-    use super::overlapped::{pipe_closed, Overlapped};
+    use super::overlapped::{pipe_closed, pipe_event, Overlapped};
     use ::std::{
         cell::UnsafeCell,
-        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+        os::windows::io::{AsRawHandle, OwnedHandle, RawHandle},
         ptr::NonNull,
     };
 
     const BUFFER: usize = 65536;
 
+    type Completion = unsafe extern "system" fn(u32, u32, *mut Op);
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn CreateIoCompletionPort(file: RawHandle, port: RawHandle, key: usize, threads: u32) -> RawHandle;
-        fn GetQueuedCompletionStatus(
-            port: RawHandle,
-            bytes: *mut u32,
-            key: *mut usize,
-            op: *mut *mut Overlapped,
-            ms: u32,
-        ) -> i32;
+        fn BindIoCompletionCallback(file: RawHandle, done: Completion, flags: u32) -> i32;
+        fn SetEvent(event: RawHandle) -> i32;
+        fn ResetEvent(event: RawHandle) -> i32;
+        fn WaitForSingleObject(h: RawHandle, ms: u32) -> u32;
+        fn GetOverlappedResult(h: RawHandle, op: *mut Overlapped, done: *mut u32, wait: i32) -> i32;
         fn WriteFile(h: RawHandle, buf: *const u8, n: u32, done: *mut u32, op: *mut Overlapped) -> i32;
         fn CancelIoEx(h: RawHandle, op: *mut Overlapped) -> i32;
+    }
+
+    // The kernel's operation, then the event its completion sets.
+    #[repr(C)]
+    struct Op {
+        io: Overlapped,
+        done: RawHandle,
+    }
+
+    unsafe extern "system" fn completed(_code: u32, _n: u32, op: *mut Op) {
+        unsafe { SetEvent((*op).done) };
     }
 
     // Windows has no wait for room in a pipe, so the handle keeps a copy of
     // what it took and writes it with one overlapped operation at a time.
     //
     // The operation outlives the thread that started it only when the pipe is
-    // bound to a completion port and the operation names no event. It ends with
-    // one packet in the port, and the pipe handle signals then.
+    // bound to a completion port and the operation names no event. The pool's
+    // port is used: its callback sets `done`. The pipe handle of a bound pipe
+    // does not signal when the operation ends.
     pub(super) struct Input {
         pipe: OwnedHandle,
-        port: OwnedHandle,
+        done: OwnedHandle,
         // Both are the kernel's while `active`.
-        op: NonNull<UnsafeCell<Overlapped>>,
+        op: NonNull<UnsafeCell<Op>>,
         buf: Vec<u8>,
         active: bool,
         pub(super) closing: bool,
     }
 
-    // The operation is reached only through this value.
+    // The operation is reached only through this value and its callback.
     unsafe impl Send for Input {}
 
     impl Input {
         pub(super) fn new(pipe: OwnedHandle) -> Option<Self> {
-            let port = unsafe {
-                CreateIoCompletionPort(pipe.as_raw_handle(), ::std::ptr::null_mut(), 0, 1)
-            };
-            if port.is_null() {
+            let done = pipe_event()?;
+            if unsafe { BindIoCompletionCallback(pipe.as_raw_handle(), completed, 0) } == 0 {
                 return None;
             }
+            let op = Box::new(UnsafeCell::new(Op {
+                io: Overlapped::default(),
+                done: done.as_raw_handle(),
+            }));
             Some(Self {
                 pipe,
-                port: unsafe { OwnedHandle::from_raw_handle(port) },
-                op: NonNull::from(Box::leak(Box::default())),
+                done,
+                op: NonNull::from(Box::leak(op)),
                 buf: vec![0; BUFFER],
                 active: false,
                 closing: false,
@@ -282,24 +295,16 @@ mod input {
 
         // Signalled when the write in flight is over.
         pub(super) fn event(&self) -> RawHandle {
-            self.pipe.as_raw_handle()
+            self.done.as_raw_handle()
         }
 
         fn op(&self) -> *mut Overlapped {
-            unsafe { self.op.as_ref() }.get()
+            unsafe { self.op.as_ref() }.get().cast()
         }
 
-        // Takes the packet of the write in flight, waiting up to `ms`. Some
-        // holds false when the write failed; the thread's last error says why.
-        fn packet(&mut self, ms: u32) -> Option<bool> {
-            let (mut bytes, mut key, mut op) = (0, 0, ::std::ptr::null_mut());
-            let ok = unsafe {
-                GetQueuedCompletionStatus(self.port.as_raw_handle(), &mut bytes, &mut key, &mut op, ms)
-            };
-            (!op.is_null()).then(|| {
-                self.active = false;
-                ok != 0
-            })
+        // True once the callback of the write in flight has run, waiting up to `ms`.
+        fn over(&self, ms: u32) -> bool {
+            unsafe { WaitForSingleObject(self.done.as_raw_handle(), ms) == 0 }
         }
 
         // -1 when the child closed stdin, else -2.
@@ -316,11 +321,15 @@ mod input {
             if !self.active {
                 return Ok(true);
             }
-            match self.packet(0) {
-                None => Ok(false),
-                Some(true) => Ok(true),
-                Some(false) => Err(Self::failure()),
+            if !self.over(0) {
+                return Ok(false);
             }
+            self.active = false;
+            let mut n = 0;
+            if unsafe { GetOverlappedResult(self.pipe.as_raw_handle(), self.op(), &mut n, 0) } == 0 {
+                return Err(Self::failure());
+            }
+            Ok(true)
         }
 
         // Call when idle. Takes at most one buffer of `data`.
@@ -332,6 +341,7 @@ mod input {
             self.buf[..n].copy_from_slice(&data[..n]);
             let op = self.op();
             let ok = unsafe {
+                ResetEvent(self.done.as_raw_handle());
                 op.write(Overlapped::default());
                 WriteFile(self.pipe.as_raw_handle(), self.buf.as_ptr(), n as u32, ::std::ptr::null_mut(), op)
             };
@@ -348,8 +358,8 @@ mod input {
         fn drop(&mut self) {
             if self.active {
                 unsafe { CancelIoEx(self.pipe.as_raw_handle(), self.op()) };
-                // The buffer and the operation are free once the packet is out.
-                if self.packet(u32::MAX).is_none() {
+                // The buffer and the operation are free once the callback has run.
+                if !self.over(u32::MAX) {
                     ::std::mem::forget(::std::mem::take(&mut self.buf));
                     return;
                 }
