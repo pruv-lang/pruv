@@ -1588,6 +1588,10 @@ trusted rust fn lock_file(f: ReadFile, inout err: i64) -> bool ! fs ensures true
 trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
 trusted rust fn create_new_mode(path: str, mode: i64, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new_mode";
 trusted rust fn write_all(inout f: WriteFile, data: [u8], inout err: i64) -> () ! fs ensures true = "::pruv_fs::write_all";
+trusted rust fn write_at(inout f: WriteFile, offset: i64, data: [u8], inout err: i64) -> () ! fs
+  requires offset >= 0
+  ensures true = "::pruv_fs::write_at";
+trusted rust fn set_mtime(path: str, ms: i64, inout err: i64) -> () ! fs ensures true = "::pruv_fs::set_mtime";
 trusted rust fn close_write(take f: WriteFile, inout err: i64) -> () ! fs ensures true = "::pruv_fs::close_write";
 trusted rust fn copy_stream(inout src: ReadFile, inout dst: WriteFile, cancel: Cancel, inout err: i64) -> () ! fs ensures true = "::pruv_fs::copy_stream";
 trusted rust fn rename_exclusive(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_exclusive";
@@ -1647,6 +1651,18 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
   Other targets drop the handle and report 0. The handle is released on every outcome.
   Never retry a close, even after an interruption. Closing does not guarantee durability.
   Close both handles on every exit, including cancellation.
+- R-6d-8q `write_at` — Write the whole slice at byte `offset` of a `WriteFile`, such as a header rewritten
+  after the body, or report an error. The position `write_all` continues from does not change, also
+  when the write fails. A write past the end grows the file and the gap reads as zeros; an empty slice
+  writes nothing. A negative offset gives 2, and so does an offset the file system cannot hold.
+  Partial output can remain.
+- R-6d-8r `set_mtime` — Set the modification time to `ms` milliseconds since 1970, for a file or a
+  folder. The access time stays. A final link is not followed (trailing separators are stripped as for
+  `lstat`): the link's own time changes and its target, present or not, stays as it is. Earlier path
+  components may follow links. `ms` is 0 through 9223372036854 (year 2262, what `mtime_ns` holds),
+  otherwise 2. A file system may store a coarser or nearer value than asked. A later write sets the
+  time again, so call it after `close_write`.
+  [Tests](bridge/fs/tests/write.rs) of both calls.
 - `copy_stream` reads the supplied handle from its current position until EOF, advancing
   both cursors. The caller first checks the opened file against the expected identity.
   The operation never reopens the source. It reuses one 64 KiB buffer, retries interrupted
@@ -1762,6 +1778,17 @@ trusted rust fn url_parse(text: str) -> Option<UrlSpans> ! alloc
 
 Tests: [the offsets against the parser](bridge/text/src/lib.rs),
 [every part read in Pruv and a redacting caller](tests/iod/fsgap.pruv).
+
+### Compatibility decomposition (Rust backend)
+
+From the same [pruv_text](bridge/text/src/lib.rs) crate:
+
+```pruv
+trusted rust fn nfkd(text: str) -> String ! alloc ensures true = "::pruv_text::nfkd";
+```
+
+- R-6d-13b `nfkd` — Normalization Form KD, as JavaScript `normalize('NFKD')`, with the Unicode tables of
+  `unicode-normalization = "=0.1.25"` (Unicode 17.0). NFC is the built-in `s.nfc()`.
 
 ### Raw DEFLATE and local time (Rust backend)
 

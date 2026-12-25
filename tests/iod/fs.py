@@ -61,7 +61,7 @@ def check(work):
     trusted = json.loads((work / "trust.json").read_text(encoding="utf-8"))["packages"][0]["trusted"]
     assert [(t["path"], t["drop_effects"]) for t in trusted if t["kind"] == "trusted_rust_type"] == [
         ("::std::fs::File", ["fs"])]
-    # tests/iod/fsgap.pruv: opened-file check, folder move and URL parts on the real bridges.
+    # tests/iod/fsgap.pruv: opened-file check, folder move, URL parts, package write and NFKD on the real bridges.
     subprocess.run([compiler, HERE / "fsgap.pruv", "--emit", "rs", "--rust-extern", "pruv_fs=adapter",
                     "--rust-extern", "pruv_text=adapter", "-o", work / "gaps.rs"], check=True)
     (work / "main.rs").write_text('''mod gaps;
@@ -116,6 +116,12 @@ fn check_gaps() {
     // Into itself: the exclusive rename answers 2, so the plain-rename path runs.
     #[cfg(unix)]
     assert_eq!(gaps::move_folder("gap/root/staged", "gap/root/staged/sub"), 2);
+    assert_eq!(gaps::write_package("gap/package", b"????", b"body", b"HEAD", 1_234_567_890_123), 0);
+    assert_eq!(std::fs::read("gap/package").unwrap(), b"HEADbody");
+    let mtime = std::fs::metadata("gap/package").unwrap().modified().unwrap();
+    assert_eq!(mtime.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(), 1_234_567_890_123);
+    assert_eq!(gaps::write_package("gap/package", b"", b"", b"", 0), 4);
+    assert_eq!(gaps::decomposed("\\u{fb01}\\u{e9}"), "fie\\u{301}");
 }
 ''', encoding="utf-8")
     shutil.copy(BRIDGE / "node/build.rs", work)

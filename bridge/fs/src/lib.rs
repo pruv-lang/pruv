@@ -858,7 +858,7 @@ fn positioned<T>(
 ) -> Option<T> {
     #[cfg(windows)]
     {
-        // Windows seek_read moves the synchronous handle's cursor. Pruv
+        // Windows positioned reads and writes move the handle's cursor. Pruv
         // lends the handle exclusively, including the restore on failure.
         use std::io::{Seek, SeekFrom};
         let saved = output(file.stream_position(), err)?;
@@ -1101,6 +1101,29 @@ pub fn create_new_mode(path: &str, mode: i64, err: &mut i64) -> Option<WriteFile
 pub fn write_all(file: &mut WriteFile, bytes: &[u8], err: &mut i64) {
     use io::Write;
     output(file.0.write_all(bytes), err);
+}
+
+/// Writes the whole slice at `offset` and leaves the position `write_all`
+/// continues from unchanged. Writing past the end grows the file and the gap
+/// reads as zeros. An empty slice writes nothing.
+pub fn write_at(file: &mut WriteFile, offset: i64, bytes: &[u8], err: &mut i64) {
+    if offset < 0 {
+        refuse(err);
+        return;
+    }
+    positioned(&mut file.0, err, |file, err| {
+        #[cfg(unix)]
+        let result = std::os::unix::fs::FileExt::write_all_at(file, bytes, offset as u64);
+        // seek_write can write a part only, so seek once and let write_all loop.
+        #[cfg(windows)]
+        let result = {
+            use io::{Seek, SeekFrom, Write};
+            let mut file = file;
+            file.seek(SeekFrom::Start(offset as u64))
+                .and_then(|_| file.write_all(bytes))
+        };
+        output(result, err)
+    });
 }
 
 pub fn close_write(file: WriteFile, err: &mut i64) {

@@ -1,4 +1,5 @@
-//! Trusted text calls: canonical composition, full lowercase mapping and WHATWG URL parsing.
+//! Trusted text calls: canonical composition, compatibility decomposition, full
+//! lowercase mapping and WHATWG URL parsing.
 
 use unicode_normalization::{is_nfc, UnicodeNormalization};
 use url::{Position, Url};
@@ -11,6 +12,11 @@ pub fn nfc_same(text: &str) -> bool {
 /// Normalization Form C, as JavaScript `normalize('NFC')`.
 pub fn nfc(text: &str) -> String {
     text.nfc().collect()
+}
+
+/// Normalization Form KD, as JavaScript `normalize('NFKD')`.
+pub fn nfkd(text: &str) -> String {
+    text.nfkd().collect()
 }
 
 /// Default full lowercase mapping with the final-sigma rule, as JavaScript `toLowerCase()`.
@@ -82,6 +88,23 @@ mod tests {
         assert_eq!(lowercase("ΑΣ Σ İ ǅ Ⅷ Ａ"), "ας σ i\u{307} ǆ ⅷ ａ");
         assert!(!nfc_same("\u{1112}\u{1161}\u{11ab}"));
         assert_eq!(nfc("\u{1112}\u{1161}\u{11ab}"), "\u{d55c}");
+    }
+
+    /// The expected strings are what `normalize('NFKD')` gives in Node.
+    #[test]
+    fn decomposes_like_javascript() {
+        for (text, out) in [
+            ("", ""),
+            ("plain-name.1", "plain-name.1"),
+            ("\u{d55c}", "\u{1112}\u{1161}\u{11ab}"),
+            ("caf\u{e9}", "cafe\u{301}"),
+            ("\u{fb01}\u{2460}\u{ff21}\u{b2}\u{2122}", "fi1A2TM"),
+            ("\u{212b}\u{a0}\u{bd}", "A\u{30a} 1\u{2044}2"),
+            // Canonical order: the dot below (class 220) comes before the acute (230).
+            ("a\u{301}\u{323}", "a\u{323}\u{301}"),
+        ] {
+            assert_eq!(nfkd(text), out, "{text}");
+        }
     }
 
     #[test]
