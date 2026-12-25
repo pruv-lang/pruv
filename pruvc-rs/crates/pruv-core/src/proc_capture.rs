@@ -353,8 +353,9 @@ mod pruv_exec_capture {
                     continue;
                 }
                 let count = stop.len() as u32;
-                let signalled =
-                    unsafe { WaitForMultipleObjectsEx(count, stop.as_ptr(), 0, u32::MAX, 1) };
+                // One line: tests/napi/lanes.py finds this wait by its text.
+                #[rustfmt::skip]
+                let signalled = unsafe { WaitForMultipleObjectsEx(count, stop.as_ptr(), 0, u32::MAX, 1) };
                 if signalled != WAIT_IO_COMPLETION {
                     // A failed wait gives an index outside `stop`.
                     stopped = Some(signalled as usize);
