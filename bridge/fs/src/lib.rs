@@ -1,6 +1,7 @@
 //! Filesystem boundary for Pruv. See SPEC.md for the wire values.
 use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -934,9 +935,63 @@ fn utf8(name: std::ffi::OsString) -> io::Result<String> {
 }
 
 pub fn realpath(path: &str, err: &mut i64) -> String {
-    let result = fs::canonicalize(path).and_then(|p| utf8(p.into_os_string()));
+    canonical_text(fs::canonicalize(path), err)
+}
+
+/// The path the OS records now for the open file, in the form of `realpath`.
+/// The caller decides what that path must be.
+pub fn opened_path(file: &File, err: &mut i64) -> String {
+    canonical_text(handle_path(file), err)
+}
+
+fn canonical_text(found: io::Result<PathBuf>, err: &mut i64) -> String {
+    let result = found.and_then(|p| utf8(p.into_os_string()));
     let resolved = output(result, err).unwrap_or_default();
     path::canonical(cfg!(windows), resolved)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn handle_path(file: &File) -> io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+#[cfg(target_vendor = "apple")]
+fn handle_path(file: &File) -> io::Result<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let path = rustix::fs::getpath(file)?;
+    Ok(std::ffi::OsString::from_vec(path.into_bytes()).into())
+}
+
+#[cfg(windows)]
+fn handle_path(file: &File) -> io::Result<PathBuf> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+    let mut buf = vec![0u16; 512];
+    loop {
+        // SAFETY: the handle is open and the buffer holds `buf.len()` units.
+        // Flags 0 are FILE_NAME_NORMALIZED | VOLUME_NAME_DOS.
+        let n = unsafe {
+            GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, 0)
+        } as usize;
+        if n == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if n < buf.len() {
+            return Ok(std::ffi::OsString::from_wide(&buf[..n]).into());
+        }
+        buf.resize(n + 1, 0);
+    }
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple",
+    windows
+)))]
+fn handle_path(_: &File) -> io::Result<PathBuf> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 pub fn readdir(path: &str, err: &mut i64) -> Vec<Entry> {
@@ -1334,6 +1389,16 @@ pub fn rename_exclusive(from: &str, to: &str, err: &mut i64) {
             err,
         );
     }
+    #[cfg(windows)]
+    output(move_file(from, to, 0), err);
+}
+
+/// Plain rename; the source may be a folder. Unix is rename(2), which replaces
+/// an empty folder, or a file when the source is one. Windows replaces nothing:
+/// its replacing move would let a folder overwrite a file.
+pub fn rename(from: &str, to: &str, err: &mut i64) {
+    #[cfg(unix)]
+    output(fs::rename(from, to), err);
     #[cfg(windows)]
     output(move_file(from, to, 0), err);
 }
