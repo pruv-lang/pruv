@@ -852,7 +852,7 @@ fn pruv_m_f_1_13_resolve_inner__pruv_body(win: bool, a: &str, b: &str, err: &mut
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn resolved__pruv_body(win: bool, a: &str, b: &str) -> (::std::string::String, i64) {
     if (!fits((a.len() as i64), (b.len() as i64), 4i64)) {
         return (pruv_g6_string_new(), 2i64);
@@ -863,13 +863,71 @@ fn resolved__pruv_body(win: bool, a: &str, b: &str) -> (::std::string::String, i
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline]
+#[inline(always)]
 pub fn resolved(win: bool, a: &str, b: &str) -> (::std::string::String, i64) {
     let pruv_big_0 = (a.len() as u64) > (1u64 << 40);
     let pruv_big_1 = (b.len() as u64) > (1u64 << 40);
     #[cold] #[inline(never)] fn pruv_len_slow(a: usize, pruv_big_0: bool, b: usize) -> ! { if pruv_big_0 { panic!("pruv: invalid representation: {} (str length)", a) } panic!("pruv: invalid representation: {} (str length)", b) }
     if pruv_big_0 | pruv_big_1 { pruv_len_slow(a.len(), pruv_big_0, b.len()) }
     resolved__pruv_body(win, a, b)
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn pruv_m_f_1_8_prefixed__pruv_body(full: &str) -> ::std::string::String {
+    if (((unsafe { *full.as_bytes().get_unchecked((0i64) as usize) }) as i64) == 92i64) {
+        if (((((unsafe { *full.as_bytes().get_unchecked((1i64) as usize) }) as i64) == 92i64) && (((unsafe { *full.as_bytes().get_unchecked((2i64) as usize) }) as i64) != 63i64)) && (((unsafe { *full.as_bytes().get_unchecked((2i64) as usize) }) as i64) != 46i64)) {
+            return pruv_g6_string_push_str(pruv_g6_string_from("\u{5c}\u{5c}?\u{5c}UNC\u{5c}"), unsafe { (full).get_unchecked(((2i64) as usize)..(((full.len() as i64)) as usize)) });
+        }
+    } else {
+        if ((pruv_m_f_1_9_is_letter(((unsafe { *full.as_bytes().get_unchecked((0i64) as usize) }) as i64)) && (((unsafe { *full.as_bytes().get_unchecked((1i64) as usize) }) as i64) == 58i64)) && (((unsafe { *full.as_bytes().get_unchecked((2i64) as usize) }) as i64) == 92i64)) {
+            return pruv_g6_string_push_str(pruv_g6_string_from("\u{5c}\u{5c}?\u{5c}"), full);
+        }
+    }
+    return pruv_g6_string_from(full);
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline]
+fn namespaced__pruv_body(p: &str) -> ::std::option::Option<::std::string::String> {
+    if (((p.len() as i64) == 0i64) || (p).contains(&("\u{0}")[..])) {
+        return None::<::std::string::String>;
+    }
+    let (full, err): (::std::string::String, i64) = resolved__pruv_body(true, p, "");
+    if (((err != 0i64) || ((full.len() as i64) <= 2i64)) || ((full.len() as i64) > 1099511627768i64)) {
+        return None::<::std::string::String>;
+    }
+    return Some::<::std::string::String>(pruv_m_f_1_8_prefixed__pruv_body(full.as_str()));
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+pub fn namespaced(p: &str) -> ::std::option::Option<::std::string::String> {
+    let pruv_big_0 = (p.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(p: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", p) }
+    if pruv_big_0 { pruv_len_slow(p.len()) }
+    namespaced__pruv_body(p)
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn link_target__pruv_body(p: &str) -> ::std::option::Option<::std::string::String> {
+    if is_absolute__pruv_body(true, p) {
+        return namespaced__pruv_body(p);
+    }
+    if (p).contains(&("\u{0}")[..]) {
+        return None::<::std::string::String>;
+    }
+    return Some::<::std::string::String>((p).replace(&("/")[..], "\u{5c}"));
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline]
+pub fn link_target(p: &str) -> ::std::option::Option<::std::string::String> {
+    let pruv_big_0 = (p.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(p: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", p) }
+    if pruv_big_0 { pruv_len_slow(p.len()) }
+    link_target__pruv_body(p)
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]

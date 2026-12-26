@@ -1,5 +1,6 @@
 //! Host operations and scalar/ABI conversions for path.pruv.
 use super::{output, utf8};
+use std::borrow::Cow;
 
 #[rustfmt::skip]
 #[allow(dead_code, unused_imports, unused_variables, unused_mut, unused_parens, non_snake_case, non_camel_case_types)]
@@ -20,6 +21,22 @@ fn text(s: &str) -> Option<&str> {
 
 pub(crate) fn entry_path(p: &str) -> &str {
     text(p).map(generated::entry_path).unwrap_or(p)
+}
+
+/// The text Node hands Windows for a file path (`path.toNamespacedPath`).
+#[allow(dead_code)]
+pub(crate) fn namespaced(p: &str) -> Cow<'_, str> {
+    text(p)
+        .and_then(generated::namespaced)
+        .map_or(Cow::Borrowed(p), Cow::Owned)
+}
+
+/// The text Node hands Windows for a symlink target.
+#[allow(dead_code)]
+pub(crate) fn link_target(p: &str) -> Cow<'_, str> {
+    text(p)
+        .and_then(generated::link_target)
+        .map_or(Cow::Borrowed(p), Cow::Owned)
 }
 
 pub fn is_absolute(win: bool, p: &str) -> bool {

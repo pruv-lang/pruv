@@ -25,6 +25,7 @@ trusted rust fn join(win: bool, a: str, b: str) -> String ! alloc
 trusted rust fn resolve(win: bool, a: str, b: str, inout err: i64) -> String ! fs, alloc
   ensures (err == 0) == (len(result) > 0)
   ensures len(a) + len(b) + 4 > 1099511627776 ==> err == 2 = "::pruv_fs::resolve";
+trusted rust fn namespaced(path: str) -> String ! fs, alloc ensures true = "::pruv_fs::namespaced";
 trusted rust fn dirname(win: bool, path: str) -> String ! alloc ensures true = "::pruv_fs::dirname";
 trusted rust fn basename(win: bool, path: str) -> String ! alloc ensures true = "::pruv_fs::basename";
 trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs::separator";
@@ -106,6 +107,7 @@ pub fn resolved(win: bool, a: str, b: str) -> String ! fs, alloc
   let mut err: i64 = 0;
   return resolve(win, a, b, inout err);
 }
+pub fn verbatim(path: str) -> String ! fs, alloc { return namespaced(path); }
 pub fn parent(win: bool, path: str) -> String ! alloc { return dirname(win, path); }
 pub fn base(win: bool, path: str) -> String ! alloc { return basename(win, path); }
 pub fn sep(win: bool) -> String ! alloc { return separator(win); }

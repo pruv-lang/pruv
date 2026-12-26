@@ -1,4 +1,5 @@
 //! Filesystem boundary for Pruv. See SPEC.md for the wire values.
+use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::PathBuf;
@@ -129,6 +130,22 @@ pub fn last_os_error() -> i64 {
     OS_ERROR.get()
 }
 
+/// Node's `path.win32.toNamespacedPath`, on every host: the form the calls of
+/// this crate hand Windows. path.pruv decides it.
+pub fn namespaced(path: &str) -> String {
+    path::namespaced(path).into_owned()
+}
+
+/// The path to hand the OS: the namespaced form on Windows, the caller's text
+/// on other hosts.
+fn native(path: &str) -> Cow<'_, str> {
+    if cfg!(windows) {
+        path::namespaced(path)
+    } else {
+        Cow::Borrowed(path)
+    }
+}
+
 fn refuse(err: &mut i64) {
     OS_ERROR.set(0);
     *err = READ_FAILED;
@@ -174,10 +191,11 @@ mod win {
     use super::*;
     use std::os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawHandle,
+        io::{AsRawHandle, FromRawHandle},
     };
     use std::sync::{mpsc, OnceLock};
     use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Storage::FileSystem::*;
 
     #[link(name = "kernel32")]
@@ -250,7 +268,10 @@ mod win {
         const FILE_NOT_FOUND: i32 = 2;
         const PATH_NOT_FOUND: i32 = 3;
         let call = by_name_api()?;
-        let name: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let name = match wide(path) {
+            Ok(name) => name,
+            Err(e) => return Some(Err(e)),
+        };
         let mut data = std::mem::MaybeUninit::<StatBasic>::uninit();
         // SAFETY: name is NUL-terminated and the buffer matches the class.
         if unsafe {
@@ -512,6 +533,51 @@ mod win {
         Ok(file)
     }
 
+    /// Where `open_read` takes the content from, given the handle on the entry.
+    pub enum Content {
+        Link,
+        Entry(File),
+        /// A file under another reparse point (dedup, cloud files) keeps its data
+        /// behind a file system filter, which the entry handle bypasses, so the
+        /// file is opened again through the filters.
+        Filtered(File),
+    }
+
+    pub fn content(entry: File) -> io::Result<Content> {
+        let tag = tag_info(&entry)?;
+        Ok(match handle_kind(&entry, tag.FileAttributes, tag.ReparseTag) {
+            super::LINK => Content::Link,
+            super::FILE if tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 => {
+                Content::Filtered(entry)
+            }
+            _ => Content::Entry(entry),
+        })
+    }
+
+    // ReOpenFile starts from the open file, not from its path, so a rename or a
+    // link put at the path meanwhile is never followed. The identity check
+    // refuses a reparse point changed on the file itself into a link to another.
+    pub(super) fn reopen_through(entry: &File) -> io::Result<File> {
+        // SAFETY: the source handle is live; a valid result is a new owned handle.
+        let handle = unsafe {
+            ReOpenFile(
+                entry.as_raw_handle(),
+                FILE_GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                FILE_FLAG_BACKUP_SEMANTICS,
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the handle was just returned and nothing else owns it.
+        let file = unsafe { File::from_raw_handle(handle) };
+        if !super::same_file(&metadata(entry)?, &metadata(&file)?) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(file)
+    }
+
     // Reparse buffer of an open reparse point (empty when the volume refuses it).
     // kind.pruv decides which tags and targets count as links.
     fn handle_kind(file: &File, flags: u32, tag: u32) -> i64 {
@@ -647,7 +713,7 @@ mod win {
 }
 
 pub fn lstat(path: &str, err: &mut i64) -> Option<Info> {
-    let path = entry_path(path);
+    let path = &*native(entry_path(path));
     #[cfg(unix)]
     return output(fs::symlink_metadata(path).and_then(metadata), err);
     #[cfg(windows)]
@@ -669,7 +735,7 @@ pub fn access(path: &str, mode: i64, err: &mut i64) -> bool {
     let result = rustix::fs::access(path, rustix::fs::Access::from_bits_retain(mode as _))
         .map_err(io::Error::from);
     #[cfg(windows)]
-    let result = fs::metadata(path).and_then(|m| {
+    let result = fs::metadata(&*native(path)).and_then(|m| {
         if mode & 2 != 0 && !m.is_dir() && m.permissions().readonly() {
             Err(io::ErrorKind::PermissionDenied.into())
         } else {
@@ -687,7 +753,7 @@ pub fn stat(file: &File, err: &mut i64) -> Option<Info> {
 }
 
 pub fn open_read(path: &str, err: &mut i64) -> Option<File> {
-    let path = entry_path(path);
+    let path = &*native(entry_path(path));
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -735,18 +801,18 @@ pub fn open_read(path: &str, err: &mut i64) -> Option<File> {
     }
     #[cfg(windows)]
     {
-        let file = win::checked(err, || {
-            win::open(
-                path,
-                windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ,
-            )
-        })?;
-        if win::checked(err, || win::file_kind(&file))? == LINK {
-            OS_ERROR.set(0);
-            *err = IS_LINK;
-            return None;
+        let access = windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+        let entry = win::checked(err, || win::open(path, access))?;
+        match win::checked(err, || win::content(entry))? {
+            win::Content::Link => {
+                OS_ERROR.set(0);
+                *err = IS_LINK;
+                None
+            }
+            win::Content::Entry(file) => Some(file),
+            // Its own call, so a cancel also stops a filter that is slow to answer.
+            win::Content::Filtered(entry) => win::checked(err, || win::reopen_through(&entry)),
         }
-        Some(file)
     }
 }
 
@@ -933,7 +999,7 @@ fn utf8(name: std::ffi::OsString) -> io::Result<String> {
 }
 
 pub fn realpath(path: &str, err: &mut i64) -> String {
-    canonical_text(fs::canonicalize(path), err)
+    canonical_text(fs::canonicalize(&*native(path)), err)
 }
 
 /// The path the OS records now for the open file, in the form of `realpath`.
@@ -1016,7 +1082,7 @@ fn read_entries(
     err: &mut i64,
     check: impl Fn(&Entry),
 ) -> Vec<Entry> {
-    let result = fs::read_dir(path).and_then(|dir| {
+    let result = fs::read_dir(&*native(path)).and_then(|dir| {
         dir.map(|item| {
             if stopped() {
                 return Err(io::ErrorKind::Interrupted.into());
@@ -1047,7 +1113,7 @@ pub fn mkdir(path: &str, recursive: bool, err: &mut i64) {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    output(builder.recursive(recursive).create(path), err);
+    output(builder.recursive(recursive).create(&*native(path)), err);
 }
 
 /// Node's mkdir(path, { mode }): the mode goes through the process umask like
@@ -1060,12 +1126,13 @@ pub fn mkdir_mode(path: &str, recursive: bool, mode: i64, err: &mut i64) {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, mode as u32);
-    output(builder.recursive(recursive).create(path), err);
+    output(builder.recursive(recursive).create(&*native(path)), err);
 }
 
 /// A second name for an existing file (link(2), CreateHardLinkW).
 pub fn hardlink(target: &str, path: &str, err: &mut i64) {
-    output(fs::hard_link(entry_path(target), entry_path(path)), err);
+    let (target, path) = (native(entry_path(target)), native(entry_path(path)));
+    output(fs::hard_link(&*target, &*path), err);
 }
 
 pub struct WriteFile(File);
@@ -1083,6 +1150,7 @@ pub fn create_new_mode(path: &str, mode: i64, err: &mut i64) -> Option<WriteFile
     let mut options = OpenOptions::new();
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode as u32);
+    let path = &*native(path);
     let result = options.write(true).create_new(true).open(path);
     // Windows denies access, not "exists", when the name is a directory or a directory link.
     #[cfg(windows)]
@@ -1541,7 +1609,7 @@ pub fn rename_exclusive(from: &str, to: &str, err: &mut i64) {
         );
     }
     #[cfg(windows)]
-    output(move_file(from, to, 0), err);
+    output(move_file(&native(from), &native(to), 0), err);
 }
 
 /// Plain rename; the source may be a folder. Unix is rename(2), which replaces
@@ -1551,7 +1619,7 @@ pub fn rename(from: &str, to: &str, err: &mut i64) {
     #[cfg(unix)]
     output(fs::rename(from, to), err);
     #[cfg(windows)]
-    output(move_file(from, to, 0), err);
+    output(move_file(&native(from), &native(to), 0), err);
 }
 
 /// Atomically replaces `to` with `from` on the same file system, or creates `to`.
@@ -1559,6 +1627,7 @@ pub fn rename(from: &str, to: &str, err: &mut i64) {
 pub fn rename_replace(from: &str, to: &str, err: &mut i64) {
     // Only file and link sources: a directory source could replace an empty
     // directory on Unix. A file source over a directory is refused by the OS.
+    let (from, to) = (&*native(from), &*native(to));
     let result = match fs::symlink_metadata(from) {
         Ok(m) if m.is_dir() => Err(io::Error::other("source is a directory")),
         _ => replace(from, to),
@@ -1591,11 +1660,11 @@ pub fn sync_dir(path: &str, err: &mut i64) {
     #[cfg(unix)]
     output(File::open(path).and_then(|d| d.sync_all()), err);
     #[cfg(windows)]
-    output(fs::metadata(path).map(|_| ()), err);
+    output(fs::metadata(&*native(path)).map(|_| ()), err);
 }
 
 pub fn remove_tree(path: &str, force: bool, err: &mut i64) {
-    let path = entry_path(path);
+    let path = &*native(entry_path(path));
     let result = fs::symlink_metadata(path).and_then(|m| {
         #[cfg(windows)]
         {
@@ -1958,6 +2027,24 @@ mod tests {
         assert_eq!(checks(&flag), [false; 4]);
         flag.cancel();
         assert!(cancelled(&flag));
+    }
+
+    // The second open of a reparse file, on a file no filter changes.
+    #[cfg(windows)]
+    #[test]
+    fn reopen_reads_the_same_file() {
+        let path = std::env::temp_dir().join(format!("pruv_fs_reopen_{}", std::process::id()));
+        fs::write(&path, b"data").unwrap();
+        let entry = win::open(
+            path.to_str().unwrap(),
+            windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ,
+        )
+        .unwrap();
+        let mut read = String::new();
+        io::Read::read_to_string(&mut win::reopen_through(&entry).unwrap(), &mut read).unwrap();
+        assert_eq!(read, "data");
+        drop(entry);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

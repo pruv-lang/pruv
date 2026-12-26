@@ -94,6 +94,10 @@ for (const win of [false, true]) {
     }
   }
 }
+// The form every Windows file call takes.
+for (const a of [...inputs, ...inputs.map(a => 'C:\\' + a), ...inputs.map(a => '\\\\server\\share\\' + a)]) {
+  assert.equal(m.verbatim(a), path.win32.toNamespacedPath(a), 'namespaced ' + JSON.stringify(a));
+}
 console.log('Matched both path grammars on', inputs.length, 'distinct inputs');
 
 // Checks the copy and remove outcomes of a session folder.

@@ -115,7 +115,7 @@ pub fn readdir_bounded_checked(
 }
 
 fn list(path: &str, cap: usize, deadline: Instant, stop: &Cancel, shared: &Shared) -> End {
-    let mut dir = match std::fs::read_dir(path) {
+    let mut dir = match std::fs::read_dir(&*super::native(path)) {
         Ok(dir) => dir,
         Err(e) => return End::Failed(e),
     };

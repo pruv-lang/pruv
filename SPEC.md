@@ -1461,6 +1461,8 @@ trusted rust fn resolve(win: bool, a: str, b: str, inout err: i64) -> String ! f
 trusted rust fn dirname(win: bool, path: str) -> String ! alloc ensures true = "::pruv_fs::dirname";
 trusted rust fn basename(win: bool, path: str) -> String ! alloc ensures true = "::pruv_fs::basename";
 trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs::separator";
+trusted rust fn namespaced(path: str) -> String ! fs, alloc ensures true = "::pruv_fs::namespaced";
+trusted rust fn last_os_error() -> i64 ! fs ensures true = "::pruv_fs::last_os_error";
 ```
 
 - Each operation with an `inout err` overwrites it. Zero means success, 1 means not found,
@@ -1469,6 +1471,24 @@ trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs
   the stream copy observed cancellation.
   Failure returns `None` for optional results, an empty string for paths or an empty vector
   for directory contents. Check the error before treating an empty listing as success.
+- `last_os_error` is the OS error number (errno, or the Win32 code on Windows) behind a call
+  that has just reported error 1–4 on this thread, and 0 when that failure had no OS code, such as
+  a refused argument. Read it right after that call: after a success it holds no meaning, and it says
+  nothing about error 5 or about the per-item errors of `lstat_many` and `readdir_many`. A full disk is
+  error 2 with `ENOSPC` (28 on Linux and macOS) or, on Windows, `ERROR_DISK_FULL` (112) or
+  `ERROR_HANDLE_DISK_FULL` (39). A used-up quota can report `EDQUOT` instead (122 on Linux,
+  69 on macOS). Any call that writes can report it, including `sync_file` and `close_write`.
+- On Windows every `bridge/fs` call that takes a path hands the OS what Node's
+  `path.win32.toNamespacedPath` returns for it (also available as `namespaced`), as Node's own fs
+  does: the path is resolved as text against the working directory, then a drive path gets the
+  `\\?\` prefix and a UNC path `\\?\UNC\`; a device path keeps its resolved text. So paths past
+  MAX_PATH work without a long-path aware host, a name ending in a dot or a space is taken literally,
+  and a name such as `nul` in a folder is a file, not the device. Trailing separators are dropped
+  except after a drive or share root; as in Node, the device path `\\?\C:\` loses its one too.
+  A path holding NUL fails as given. Drive and UNC results of `realpath`, `opened_path` and
+  `readlink` carry no prefix. `symlink` stores an absolute target in that form and a relative one
+  with backslashes, like Node. Other hosts pass paths unchanged.
+  [Windows tests](bridge/fs/tests/windows.rs), [comparison with Node](tests/iod/fs.cjs).
 - `access` follows links and returns true for existence (0) or all requested bits
   (execute 1, write 2, read 4). Unix uses `access(2)`. On Windows execute and read
   check existence and write rejects read-only files except directories. Invalid modes
@@ -1489,8 +1509,14 @@ trusted rust fn separator(win: bool) -> String ! alloc ensures true = "::pruv_fs
   the listing. From `bridge/fs`, run
   `pruvc kind.pruv --emit rs -o src/kind_generated.rs`. The filesystem integration test checks it.
   `realpath` follows links and returns an absolute canonical path. Paths use the host grammar.
-- `open_read` owns a read-only file. It uses O_NOFOLLOW on macOS and Linux
-  and opens the reparse point itself on Windows, rejecting a reparse attribute on the handle.
+- `open_read` owns a read-only file and refuses a final link with error 3. It uses O_NOFOLLOW on
+  macOS and Linux and opens the reparse point itself on Windows and checks that handle, so a link put
+  at the path meanwhile is never followed. A Windows file under a reparse point that is not a link (deduplicated
+  or cloud files) is read as Node reads it: the open handle is reopened through the file system
+  filters with ReOpenFile, which takes no path, and the reopened file must have the identity of the
+  checked one. Such a file whose reparse tag no filter serves gives error 2. Should the reparse point
+  on that file be swapped for a link between the check and the reopen, the reopen can follow it, and
+  the identity check then gives error 2 without returning a handle.
   On Unix, ELOOP gives 3 only when a subsequent non-following metadata lookup confirms
   a final symlink. An intermediate loop gives 2. Intermediate components may follow links.
   `stat` reads the open handle even after a rename.
@@ -1679,8 +1705,7 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
   including empty directories, using renameat2(RENAME_NOREPLACE) on Linux,
   renameatx_np(RENAME_EXCL) on macOS and MoveFileExW with flags zero on Windows.
   An unsupported operation (for example a Linux file system without RENAME_NOREPLACE)
-  gives 2 without retrying a replacing rename. The Windows call passes the path as given,
-  so a path beyond MAX_PATH needs a `\\?\` prefix or a long-path aware host.
+  gives 2 without retrying a replacing rename.
 - `rename_replace` atomically replaces an existing file or link at the target, or creates it,
   using rename(2) on Unix and MoveFileExW with MOVEFILE_REPLACE_EXISTING and
   MOVEFILE_WRITE_THROUGH on Windows. The source must be a file or link: a directory source
@@ -1852,9 +1877,10 @@ trusted rust fn offset_minutes(zone: LocalZone, epoch_ms: i64) -> i64
 
 ### zlib streams, randomness and clocks (Rust backend)
 
-The same [pruv_host](bridge/host/src/zstream.rs) crate streams zlib (RFC 1950) data with
-zlib-rs 0.6.9 and provides [system calls](bridge/host/src/sys.rs). [A run test](tests/iod/stream.py)
-inflates a Git loose object through [the stream example](tests/spec/stream_zlib.pruv) and checks its SHA-1 object id.
+The same [pruv_host](bridge/host/src/zstream.rs) crate streams zlib (RFC 1950) data and inflates
+raw DEFLATE (RFC 1951) with zlib-rs 0.6.9 and provides [system calls](bridge/host/src/sys.rs). [A run test](tests/iod/stream.py)
+inflates a Git loose object through [the stream example](tests/spec/stream_zlib.pruv) and checks its SHA-1 object id,
+then a raw DEFLATE stream and its CRC-32.
 
 ```pruv
 trusted rust type ZDeflate = "::pruv_host::ZDeflate";
@@ -1870,6 +1896,8 @@ trusted rust fn zlib_deflate_end(take z: ZDeflate) -> () ensures true = "::pruv_
 trusted rust type ZInflate = "::pruv_host::ZInflate";
 trusted rust fn zlib_inflate_begin(max_out: i64, inout err: i64) -> Option<ZInflate> ! alloc
   ensures true = "::pruv_host::zlib_inflate_begin";
+trusted rust fn zlib_inflate_raw_begin(max_out: i64, inout err: i64) -> Option<ZInflate> ! alloc
+  ensures true = "::pruv_host::zlib_inflate_raw_begin";
 trusted rust fn zlib_inflate(inout z: ZInflate, input: [u8], inout out: [u8],
     inout consumed: i64, inout produced: i64) -> i64
   ensures 0 <= consumed && consumed <= len(input) && 0 <= produced && produced <= len(out)
@@ -1891,7 +1919,8 @@ trusted rust fn monotonic_ns() -> i64 ! fs ensures 0 <= result = "::pruv_host::m
 R-6d-10 [zlib streams](tests/spec/stream_zlib.pruv). Each call reads a prefix of `input`, writes a
 prefix of `out`, and stores both counts (also on errors). Result 0 means call again, 1 means the
 stream ended, and negative values are errors: −2 misuse, −3 corrupt data (bad header or
-checksum, raw DEFLATE, a preset dictionary), −4 out of memory, −5 output beyond the budget.
+checksum, raw DEFLATE given to a zlib stream, a preset dictionary), −4 out of memory, −5 output beyond
+the budget.
 - Compression accepts levels 0–9 and −1 (zlib's default, 6). Other levels give `None` with error 2.
   Without `finish` output can lag the input. With `finish` the caller passes the rest of its input
   and repeats the call (with the unconsumed part and fresh room) until it returns 1. Then an empty
@@ -1905,12 +1934,18 @@ checksum, raw DEFLATE, a preset dictionary), −4 out of memory, −5 output bey
   object reader treats it as corruption. A later call with nonempty input returns −3 and an
   empty one returns 1. A truncated stream keeps returning 0 with nothing consumed: the caller
   ends at its own end of input. The budget counts produced bytes. A stream that fits exactly ends
-  normally. `zlib_inflate_reset` starts the next stream with a new budget and keeps the working memory;
-  a negative budget returns false and leaves the stream unchanged.
+  normally. One that needs more gives −5, also when all of its input has already been taken.
+  `zlib_inflate_reset` starts the next stream of the same format with a new budget and keeps the
+  working memory; a negative budget returns false and leaves the stream unchanged.
+- `zlib_inflate_raw_begin` decompresses raw DEFLATE, such as a ZIP entry of any size; `inflate_raw`
+  above stays the one-shot form. The other `zlib_inflate` calls work on it with the same results and
+  budget. There is no header or checksum: 1 comes after the final block, `consumed` marks where it
+  ended, and the caller checks a ZIP CRC-32 with `crc32_update`. Invalid DEFLATE data gives −3
+  and a cut stream keeps returning 0. After −5 start again with `zlib_inflate_reset`.
 - `crc32_update` (start 0, as in zlib and gzip) and `adler32_update` (start 1) continue a
   checksum over more bytes. They read only the low 32 bits of the running value.
 - [Host tests](bridge/host/tests/zstream.rs) cover every level with one-byte input and output buffers, a reader from
-  another implementation, Git loose objects, trailing bytes, corruption, budgets and check values.
+  another implementation, Git loose objects, raw DEFLATE, trailing bytes, corruption, budgets and check values.
 
 R-6d-11 System calls. NFC is the built-in `s.nfc()` (R-6q-6d), not a host call. `random_bytes`
 fills `out` from the operating system's secure source and returns false on failure (contents then
