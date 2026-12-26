@@ -207,6 +207,146 @@ fn main() {
     subprocess.run([str(exe)], check=True, timeout=5)
 
 
+def check_loop_flags(work, compile_entry):
+    """R-7-9l: --napi-loop eligibility. Each probe changes one thing in a program the flag accepts."""
+    probe = work / "loop_probe.pruv"
+    out = work / "loop_probe.rs"
+    types = """pub trusted rust type Stop = "::pruv_fs::Cancel";
+pub struct S { child: Option<LiveProcess>, line: [u8] }
+pub fn make() -> S ! alloc {
+  let line: [u8] = alloc(4096, 0);
+  return S { child: None::<LiveProcess>, line: move line };
+}
+"""
+    read = "    got = proc_live_read(inout p, inout s.line, 0, flag);\n"
+
+    def entry(body=read, before="", after="", params="inout s: S, flag: Stop", effects="proc"):
+        return (f"pub fn loop_next({params}) -> i64 ! {effects} {{\n  let mut got: i64 = -2;\n{before}"
+                f"  if let Some(p) = inout s.child {{\n{body}  }}\n{after}  return got;\n}}\n")
+
+    def line_of(source, needle):
+        assert source.count(needle) == 1, needle
+        return source[:source.index(needle)].count("\n") + 1
+
+    flags = ("--rust-extern", "pruv_fs=adapter", "--napi-state", "S")
+    loop = ("--napi-loop", "loop_next")
+
+    def accept(source, *extra):
+        probe.write_text(source, encoding="utf-8")
+        result = compile_entry(probe, *flags, *extra, dest=out)
+        assert result.returncode == 0, (source, extra, result)
+        return out.read_text(encoding="utf-8")
+
+    def reject(source, reasons, extra=(), name="loop_next"):
+        probe.write_text(source, encoding="utf-8")
+        result = compile_entry(probe, *flags, *extra, "--napi-loop", name, dest=out)
+        assert result.returncode == 1, (source, extra, result)
+        diag = json.loads(result.stdout)
+        assert diag["code"] == "napi_glue", (source, extra, diag)
+        assert diag["message"].startswith(f"--napi-loop {name}: "), (source, extra, diag)
+        assert any(reason in diag["message"] for reason in reasons), (reasons, diag)
+
+    base = types + entry()
+    # The accepted forms of the one read.
+    accepted = (
+        base,
+        types + entry(body="    let count: i64 = proc_live_read(inout p, inout s.line, 0, flag);\n    got = count;\n"),
+        types + entry(body="    return proc_live_read(inout p, inout s.line, 0, flag);\n"),
+    )
+    for source in accepted:
+        text = accept(source, *loop)
+        for marker in ("pruv_ready_", "pruv_async::live_ready(", "pruv_async::live(env,"):
+            assert marker in text, (marker, source)
+
+    reject(base, ("unknown entry",), name="missing")
+    keyed = types + entry(params="inout s: S, flag: Stop, n: i64")
+    for source, mode in ((base, ("--napi-sync", "loop_next")), (base, ("--napi-async", "loop_next")),
+                         (base, ("--napi-parallel", "loop_next")), (keyed, ("--napi-key", "loop_next=n"))):
+        accept(source, *loop)
+        reject(source, ("conflicts with another worker mode",), extra=mode)
+
+    # Every source below is a valid program without --napi-loop.
+    def probe_case(source, *reasons, extra=()):
+        accept(source, *extra)
+        reject(source, reasons, extra=extra)
+
+    close = "    proc_live_close_stdin(inout p);\n"
+    probe_case(types + entry(body=close, params="inout s: S"),
+               "requires a native state first and a borrowed Cancel second")
+    probe_case(types + entry(effects="proc, fs"), "effect fs is not allowed")
+    probe_case(types + entry(body=read + read), "requires exactly one proc_live_read in the entry body")
+    probe_case(types + entry(body=close), "requires exactly one proc_live_read in the entry body")
+    probe_case(types + entry(body="    got = proc_live_read(inout p, inout s.line, 0, flag) + 0;\n"),
+               "proc_live_read must be a whole statement")
+
+    helper = """fn read_line(inout p: LiveProcess, inout buf: [u8], flag: Stop) -> i64 ! proc {
+  return proc_live_read(inout p, inout buf, 0, flag);
+}
+"""
+    probe_case(types + helper + entry(body=read + "    got = read_line(inout p, inout s.line, flag);\n"),
+               "proc_live_read in helper read_line")
+
+    # A trusted function with a proc effect, reached through a helper.
+    trusted = """trusted rust fn poke(n: i64) -> i64 ! proc ensures true = "::host::poke";
+fn touch() -> i64 ! proc { return poke(1); }
+"""
+    source = types + trusted + entry(after="  let _poked: i64 = touch();\n")
+    probe_case(source, f"touch line {line_of(source, 'return poke(1);')}: poke is not allowed on the loop",
+               extra=("--rust-extern", "host=adapter"))
+
+    swap = "replace(inout s.child, None::<LiveProcess>)"
+    source = types + entry(after=f"  let _old: Option<LiveProcess> = {swap};\n")
+    probe_case(source, f"loop_next line {line_of(source, swap)}: LiveProcess move is not allowed on the loop")
+
+    # An owned child can only come from a move out of the state, so either
+    # operation of this block may be reported, each at its own line.
+    source = types + entry(effects="proc, alloc", after=f"""  if got == 0 {{
+    if let Some(old) = {swap} {{
+      let mut tail: [u8] = alloc(0, 0);
+      let _ended: Result<i64> = proc_live_end(move old, 0, inout tail);
+    }}
+  }}
+""")
+    probe_case(source,
+               f"loop_next line {line_of(source, 'proc_live_end(')}: proc_live_end is not allowed on the loop",
+               f"loop_next line {line_of(source, swap)}: LiveProcess move is not allowed on the loop")
+
+    source = types + entry(effects="proc, alloc", after="""  let args: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  let mut err: i64 = 0;
+  let _other: Option<LiveProcess> = proc_live_spawn("true", args, false, "", proc_args_new(), proc_args_new(), false, false, 0, inout err);
+""")
+    probe_case(source, f"loop_next line {line_of(source, 'proc_live_spawn(')}: proc_live_spawn is not allowed on the loop")
+
+    source = types + entry(effects="proc, alloc", after="""  let args: Vec<String> = vec_new::<String>();
+  let _ran: Result<String, i64> = proc_run("true", args, "", proc_args_new(), proc_args_new(), 10000, 4096, false, false);
+""")
+    probe_case(source, f"loop_next line {line_of(source, 'proc_run(')}: proc_run is not allowed on the loop")
+
+    pair = "fn idle_a() -> () { }\nfn idle_b() -> () { }\n"
+    source = types + pair + entry(before="  par { idle_a(); idle_b(); }\n")
+    probe_case(source, f"loop_next line {line_of(source, 'par {')}: par is not allowed on the loop")
+
+    output = types + """pub struct Filled { used: i64 }
+pub fn loop_next(inout s: S, flag: Stop, inout out: [u8]) -> Filled ! proc
+  ensures 0 <= result.used && result.used <= len(out)
+{
+  let mut got: i64 = -2;
+  if let Some(p) = inout s.child {
+    got = proc_live_read(inout p, inout s.line, 0, flag);
+  }
+  if got <= 0 || len(out) == 0 { return Filled { used: 0 }; }
+  out[0] = 1;
+  return Filled { used: 1 };
+}
+"""
+    probe_case(output, "inout [u8] output is not supported")
+
+    probe.write_text(base, encoding="utf-8")
+    result = subprocess.run([sys.argv[1], str(probe), "-o", str(out), *flags[:2], *loop],
+                            capture_output=True, text=True)
+    assert result.returncode == 2 and "--napi-loop requires --emit napi" in result.stdout + result.stderr, result
+
+
 def check_async(work, compile_entry):
     """R-7-9a-e: --napi-async, PruvBytes, cancellation and --napi-state."""
     src = HERE / "async.pruv"
@@ -293,7 +433,8 @@ def check_async(work, compile_entry):
     result = compile_entry(probe, "--napi-async", "digest", "--napi-async", "digest", dest=plain)
     assert result.returncode == 0, result
     assert "fn read_pruv_bytes(" not in plain.read_text(encoding="utf-8")
-    for flag in ("--napi-async", "--napi-state", "--napi-key", "--napi-parallel"):
+    check_loop_flags(work, compile_entry)
+    for flag in ("--napi-async", "--napi-state", "--napi-key", "--napi-parallel", "--napi-loop"):
         result = subprocess.run([sys.argv[1], str(src), "-o", str(plain), flag, "digest"], capture_output=True, text=True)
         assert result.returncode == 2, result
     for body, flags, reason in [

@@ -129,3 +129,53 @@ impl ForeignGen {
         }
     }
 }
+
+// Insert the sibling inside pruv_exec_capture, where prepare and act are private.
+// The pool and every non-loop build retain the same blocking implementation.
+pub(crate) fn loop_live(rs: &mut String, target: &str) -> Option<()> {
+    let original = include_str!("../proc_live.rs");
+    let end = rs.find(original)? + original.len();
+    let mut live = format!("\n{target}");
+    live.push_str(
+        r#"
+impl LiveProcess {
+    pub(super) async fn ready(&mut self, cx: &super::super::pruv_node::reactor::LiveWait,
+        buf: &mut [u8], wake: i32) -> i64 {
+        loop {
+            // With a registered fd or an observed exit, watch() in prepare
+            // cannot enter its blocking waitid. EVFILT_PROC can report
+            // ESRCH before the leader is waitable on Darwin.
+            #[cfg(target_os = "macos")]
+            if !self.observed && self.exit.fd.is_none() {
+                match self.exit.start(self.child.id()) {
+                    Ok(false) => {}
+                    Ok(true) => match self.waitable(4 | 0x20 | 1) { // WEXITED | WNOWAIT | WNOHANG
+                        Ok(true) => self.observed = true,
+                        Ok(false) => {
+                            if !cx.pause().await { return -2; }
+                            if polling::peek(&mut [input(wake)]) == Ok(true) { return -1; }
+                            continue;
+                        }
+                        Err(_) => return -2,
+                    },
+                    Err(_) => return -2,
+                }
+            }
+            let (mut fds, report) = match self.prepare(buf.is_empty(), wake) {
+                Ok(round) => round,
+                Err(code) => return code,
+            };
+            let ready = polling::peek(&mut fds);
+            if !report && ready == Ok(false) {
+                if !cx.wait_live(fds.map(|f| (f.fd, f.events))).await { return -2; }
+                continue;
+            }
+            if let Some(code) = self.act(buf, &fds, ready) { return code; }
+        }
+    }
+}
+"#,
+    );
+    rs.insert_str(end, &live);
+    Some(())
+}

@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--rust-extern","pruv_fs=adapter","--napi-state","Script","--napi-sync","script_open","--napi-loop","script_next"],"gen_contains":["pruv_ready_","pruv_async::live_ready(","pruv_async::live(env,"]}

@@ -10437,6 +10437,7 @@ It permits one native state as the first parameter, borrowed, `inout` or taken
 under R-7-9d. A borrowed cooperative Cancel may immediately follow the state.
 The entry leases the state before queueing. A busy state throws `state busy`
 synchronously. Calls on distinct states can run concurrently on the R-7-9j pool.
+For live reads on the calling event loop see R-7-9l.
 Aborting delivery while queued returns the state unchanged.
 `--napi-key NAME=PARAM[@GROUP]` serializes worker calls with equal converted keys
 within the named group. Omitting GROUP gives the entry a private group. Names
@@ -10471,6 +10472,16 @@ available for Node file I/O. Completion returns to the submitting environment
 through a thread-safe function in the call's async context. Pending work keeps
 the event loop alive. Teardown discards queued calls, cancels running cooperative
 calls and waits for worker access to finish. See [Node tests](tests/napi/lanes.cjs).
+
+R-7-9l `--napi-loop NAME` runs a worker entry on the event loop of the calling environment while it waits in `proc_live_read`.
+It implies the lane of `--napi-parallel` and conflicts with the other mode flags. The entry takes a native state as
+`inout` first and a borrowed Cancel second. It declares no effect except `proc` and `alloc`. It contains exactly one
+`proc_live_read`, as a whole statement (`x = ..`, `let x = ..`, `return ..`, `match` head). It and the functions it
+calls use no other `proc` operation than `proc_live_write` and `proc_live_close_stdin`, call no trusted function with
+an effect other than `alloc`, use no `par`, and neither create, move nor drop a LiveProcess. Anything else is
+`codegen/napi_glue`, naming function, line and operation. All code between waits runs on the JS thread. After 32 reads
+without a wait, the next read lets the event loop run first. Windows, and hosts without libuv 1.48 or pidfd, use
+the R-7-9j pool with the same results. No inout `[u8]` output (R-7-9h) and no `--also-llvm`.
 
 R-7-9h A cooperative R-7-9e worker entry may fill one `inout out: [u8]` parameter
 when it `ensures 0 <= result.F && result.F <= len(out)` for an integer field F.

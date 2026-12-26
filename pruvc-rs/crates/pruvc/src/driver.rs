@@ -528,6 +528,19 @@ fn verify_and_report(
     Ok(())
 }
 
+// Resolve worker conflicts before --napi-async checks effects. Generation
+// needs the async selection up front to convert those arguments eagerly.
+fn napi_modes(
+    a: &Args,
+    program: &Program,
+) -> Result<std::collections::HashSet<String>, Box<PruvError>> {
+    if a.kind != Kind::Napi {
+        return Ok(Default::default());
+    }
+    pruv_core::napi::check_loop_modes(&a.napi_sync, &a.napi_async, a.also_llvm.is_some())?;
+    pruv_core::napi::select_async(program, &a.napi_sync, &a.napi_async).map_err(Box::new)
+}
+
 fn compile(a: &Args, graph: Option<&Graph>, warnings: &mut Vec<PruvError>) -> Result<(), Fail> {
     #[cfg(not(feature = "llvm"))]
     if matches!(a.kind, Kind::Obj | Kind::Staticlib | Kind::Exe) {
@@ -623,13 +636,7 @@ fn compile(a: &Args, graph: Option<&Graph>, warnings: &mut Vec<PruvError>) -> Re
         // The Rust-source backend. Like Python compile_file, all the text (rs, and with --also-llvm also ll and bindings)
         // is produced first and only then are files written (on a generator error no file is written). Write order: OUT, LL, RS.
         Kind::Rs | Kind::Napi => {
-            // Resolve --napi-async before generation: selected entries convert every argument eagerly.
-            let napi_async = if a.kind == Kind::Napi {
-                pruv_core::napi::select_async(gprog, &a.napi_sync, &a.napi_async)
-                    .map_err(|e| Fail::Lang(vec![e]))?
-            } else {
-                Default::default()
-            };
+            let napi_async = napi_modes(a, gprog).map_err(|e| Fail::Lang(vec![*e]))?;
             let (rs_text, manifest, uses_proc_run) = if a.kind == Kind::Napi {
                 pruv_core::codegen::gen_rust_napi_states(
                     gprog,

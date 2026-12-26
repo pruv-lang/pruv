@@ -46,15 +46,24 @@ fn forwarding(program: &Program) -> HashSet<&str> {
 
 // The Rust emitter puts a direct call on a single line. Never rewrite
 // literals, nested expressions, or an entry with ambiguous suspension sites.
-fn lift(text: &str, name: &str, known: &HashSet<String>) -> Option<String> {
+pub(super) fn lift(text: &str, name: &str, known: &HashSet<String>, live: bool) -> Option<String> {
     let (head, body) = text.split_once('\n')?;
-    let mut out = head.replacen("fn ", "async fn pruv_ready_", 1).replacen(
+    let wait = if live { "LiveWait" } else { "Wait" };
+    let (vis, signature) = head.split_once("fn ")?;
+    let (vis, safety) = vis
+        .strip_suffix("unsafe ")
+        .map_or((vis, ""), |v| (v, "unsafe "));
+    let signature = signature.replacen(
         '(',
-        "(pruv_wait: &super::pruv_node::reactor::Wait, ",
+        &format!("(pruv_wait: &super::pruv_node::reactor::{wait}, "),
         1,
     );
+    let mut out = format!("{vis}async {safety}fn pruv_ready_{signature}");
     if !head.contains(&format!("fn {name}")) || head.contains("pruv_wait") {
         return None;
+    }
+    if live && name == "pruv_g6_proc_live_read" {
+        out.push_str("\n    if !pruv_wait.turn().await { return -2; }");
     }
     let mut found = false;
     for line in body.lines() {
@@ -67,6 +76,13 @@ fn lift(text: &str, name: &str, known: &HashSet<String>) -> Option<String> {
                 trimmed
                     .strip_prefix("let ")
                     .and_then(|l| l.split_once(" = ").map(|x| x.1))
+            })
+            .or_else(|| {
+                if live {
+                    trimmed.split_once(" = ").map(|x| x.1)
+                } else {
+                    None
+                }
             })
             .unwrap_or(trimmed);
         let Some((callee, args)) = expr.split_once('(') else {
@@ -85,11 +101,12 @@ fn lift(text: &str, name: &str, known: &HashSet<String>) -> Option<String> {
             return None;
         }
         let prefix = &line[..line.len() - expr.len()];
-        write!(
-            out,
-            "{prefix}pruv_ready_{callee}(pruv_wait, {args}).await{end}"
-        )
-        .unwrap();
+        let target = if live && callee == "p.read" {
+            "p.ready".to_owned()
+        } else {
+            format!("pruv_ready_{callee}")
+        };
+        write!(out, "{prefix}{target}(pruv_wait, {args}).await{end}").unwrap();
         found = true;
     }
     found.then(|| out.replacen("pub async fn ", "pub(super) async fn ", 1))
@@ -119,7 +136,7 @@ pub(super) fn specialize(rs: &mut String, program: &Program) {
     loop {
         let before = known.len();
         pending.retain(|(_, name, text)| {
-            if let Some(lifted) = lift(text, name, &known) {
+            if let Some(lifted) = lift(text, name, &known, false) {
                 writeln!(
                     code,
                     "{TARGET}\n#[allow(unused_variables,dead_code,non_snake_case)]\n{lifted}"
@@ -150,6 +167,29 @@ pub(super) fn specialize(rs: &mut String, program: &Program) {
 }
 
 impl Emitter<'_> {
+    pub(super) fn reactor_attribute(&mut self, name: &str, js: &str, ts: &str) -> String {
+        let mut attribute = format!("#[napi(js_name = {js:?}{ts})]");
+        // napi-rs 3.17 stores only one module_exports hook per addon.
+        // Decorate this module's first function registration instead.
+        if self.emitted.insert("#reactor".into()) {
+            let target = TARGET.trim_start_matches("#[cfg(").trim_end_matches(")]");
+            attribute = format!(
+                r#"#[cfg(all(not(test), {target}))]
+    #[napi_derive::module_init]
+    fn init_command_loop() {{
+        unsafe fn register(env: napi::sys::napi_env) -> napi::Result<napi::sys::napi_value> {{
+            reactor::open(env);
+            unsafe {{ _napi_rs_internal_register_export_{name}(env) }}
+        }}
+        napi::bindgen_prelude::register_module_export(None, concat!({js:?}, "\0"), register);
+    }}
+    #[cfg_attr({target}, napi(no_export, js_name = {js:?}{ts}))]
+    #[cfg_attr(not({target}), napi(js_name = {js:?}{ts}))]"#
+            );
+        }
+        attribute
+    }
+
     pub(super) fn output_submission(
         &mut self,
         eligible: bool,
@@ -163,24 +203,8 @@ impl Emitter<'_> {
         // A cooperative signal, lease or explicit async export must retain its
         // original cancellation/ownership protocol. Those returned above.
         let ready = if self.loop_output && eligible && m.js == "Option<PruvExternalString>" {
-            // napi-rs 3.17 stores only one module_exports hook per addon.
-            // Decorate this module's first function registration instead.
-            if self.emitted.insert("#reactor".into()) {
-                let target = TARGET.trim_start_matches("#[cfg(").trim_end_matches(")]");
-                attribute = format!(
-                    r#"#[cfg(all(not(test), {target}))]
-    #[napi_derive::module_init]
-    fn init_command_loop() {{
-        unsafe fn register(env: napi::sys::napi_env) -> napi::Result<napi::sys::napi_value> {{
-            reactor::open(env);
-            unsafe {{ _napi_rs_internal_register_export_{name}(env) }}
-        }}
-        napi::bindgen_prelude::register_module_export(None, concat!({js:?}, "\0"), register);
-    }}
-    #[cfg_attr({target}, napi(no_export, js_name = {js:?}{ts}))]
-    #[cfg_attr(not({target}), napi(js_name = {js:?}{ts}))]"#
-                );
-            }
+            self.emitted.insert("#output_reactor".into());
+            attribute = self.reactor_attribute(name, js, ts);
             let cfg = TARGET;
             let inputs = args.join(", ");
             let convert = m.expr.replace("output.recycler(", "cx.recycler(");
@@ -213,7 +237,8 @@ impl Emitter<'_> {
 pub(super) const OUTPUT_ALARM: &str = r#"
     mod output_alarm {
         use super::super::pruv_impl::pruv_proc_output::Alarm;
-        use napi::sys;
+"#;
+pub(super) const UV: &str = r#"        use napi::sys;
         use std::{ffi::{c_void, c_char, c_int}, mem::MaybeUninit, ptr, sync::OnceLock, time::Duration};
 
         type Handle = *mut c_void;
@@ -273,7 +298,8 @@ pub(super) const OUTPUT_ALARM: &str = r#"
         // Opaque aligned storage goes first so all callbacks recover the same
         // allocation without reading libuv's private layout.
         pub(super) type Storage = [MaybeUninit<u128>; 32];
-        #[repr(C)]
+"#;
+pub(super) const ALARM_TIMER: &str = r#"        #[repr(C)]
         struct Timer {
             handle: Storage,
             uv: &'static Uv,

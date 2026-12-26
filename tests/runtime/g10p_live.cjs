@@ -1,5 +1,6 @@
 // R-6l-13. State transitions are synchronized with the child or the test poll counter.
 const assert = require('node:assert/strict');
+const {spawnSync} = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -631,7 +632,430 @@ async function unixExit(ready, pre) {
   console.log('leader stayed in its group; exit after ignored TERM won over KILL');
   await unixGrace(ready);
 }
-if (!isMainThread) {
+
+// R-7-9l. Hosts where a loop read waits on the event loop; elsewhere it uses the pool.
+const loops = (process.platform === 'darwin' || (process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch))) &&
+  Number(process.versions.uv.split('.')[1]) >= 48;
+
+// Every wait of the loop cases has a limit.
+async function within(promise, reason, ms = 10000) {
+  let timer;
+  const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out: ' + reason)), ms); });
+  try { return await Promise.race([promise, limit]); }
+  finally { clearTimeout(timer); }
+}
+
+async function turns(count = 3) {
+  for (let i = 0; i < count; i++) await new Promise(resolve => setImmediate(resolve));
+}
+
+function watch(result) {
+  const seen = {done: false, result};
+  result.then(() => { seen.done = true; }, () => { seen.done = true; });
+  return seen;
+}
+
+// Starts a read and returns once it waits: a loop read on the event loop, with
+// no blocking poll on any thread, a pool read in its blocking poll.
+async function started(entry, ...args) {
+  const waits = m.liveWaits();
+  const pending = watch(entry(...args));
+  if (loops && [m.loopNext, m.loopRoom, m.loopTake].includes(entry)) {
+    await turns();
+    assert.equal(m.liveWaits(), waits, 'a loop read blocked a thread');
+  } else {
+    await until(() => m.liveWaits() > waits, 'reader did not enter poll');
+  }
+  assert(!pending.done, 'the read did not wait');
+  return pending;
+}
+
+const written = file => fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes(' ');
+const pidOf = file => Number(fs.readFileSync(file, 'utf8').trim());
+// A child that records its PID and then runs the given code.
+const pidChild = (file, unix, windows) => win
+  ? python(`open(${JSON.stringify(file)},'w').write(str(os.getpid())+' ')\n${windows}`)
+  : perl(`open F, ">", "${file}" or die; print F "$$ "; close F; ${unix}`);
+// The same with stdin as a pipe: it ends at end of file.
+const pidReader = (file, text) => openPipe(script(
+  `open F, ">", "${file}" or die; print F "$$ "; close F; ${text ? 'print "x"; ' : ''}while (sysread(STDIN, my $b, 4096)) {} exit 0`,
+  `open(${JSON.stringify(file)},'w').write(str(os.getpid())+' ')
+${text ? "os.write(1,b'x')\n" : ''}while os.read(0, 4096): pass
+os._exit(0)`));
+const endless = () => win ? python("while True: os.write(1,b'y\\n'*2048)") : open("exec perl -e 'alarm 20; exec q(yes)'");
+
+// count, 0, -1, -3 and -4 are the same on the loop entry and on the pool entry.
+async function loopCodes(kind, next, room, ready) {
+  const go = ready(kind + '-count');
+  const s = sayAfter(go, 'hello');
+  const pre = flag();
+  pre.cancel();
+  assert.equal(await within(next(s, pre), 'pre-cancelled read'), -1);
+  const stop = flag();
+  const cancelled = await started(next, s, stop);
+  stop.cancel();
+  assert.equal(await within(cancelled.result, 'cancelled read'), -1);
+  const counted = await started(next, s, flag());
+  fs.writeFileSync(go, '');
+  assert.equal(await within(counted.result, 'resumed read'), 5);
+  assert.equal(m.liveByte(s, 1), 104);
+  assert.equal(m.liveByte(s, 5), 111);
+  assert.equal(await within(m.finish(s), 'finish'), win ? 1 : -15);
+
+  const exit = ready(kind + '-exit'), more = ready(kind + '-more');
+  const late = win ? python(`os.write(1,b'a')
+subprocess.Popen([sys.executable,'-c',${JSON.stringify('import os,time\n' + pause(more) + "os.write(1,b'late')")}],close_fds=False)
+${pause(exit)}os._exit(23)`)
+    : perl('if (fork) { print "a"; ' + pause(exit) + 'exit 23; } ' + pause(more) + 'print "late";');
+  assert.equal(await within(next(late, flag()), 'first byte'), 1);
+  const exited = await started(next, late, flag());
+  fs.writeFileSync(exit, '');
+  assert.equal(await within(exited.result, 'leader exit'), -3);
+  const held = await started(next, late, flag());
+  fs.writeFileSync(more, '');
+  assert.equal(await within(held.result, 'late output'), 4);
+  assert.equal(await within(next(late, flag()), 'end of output'), 0);
+  assert.equal(await within(next(late, flag()), 'end of output again'), 0);
+  assert.equal(await within(next(late, pre), 'pre-cancelled read at the end'), -1);
+  assert.equal(await within(m.finish(late), 'finish'), 23);
+
+  const up = ready(kind + '-reader');
+  const big = pattern(3 * 1048576);
+  const slow = openPipe(script(
+    pause(up) + 'while (sysread(STDIN, my $b, 65536)) {} exit 0',
+    `${pause(up)}while os.read(0, 65536): pass\nos._exit(0)`));
+  const taken = await within(m.send(slow, big, 0), 'short write');
+  assert(taken > 0 && taken < big.length, 'first write took ' + taken);
+  const roomy = room(slow, flag());
+  await turns();
+  fs.writeFileSync(up, '');
+  assert.equal(await within(roomy, 'stdin room'), -4);
+  assert.equal(await within(m.hangUp(slow), 'hang up'), 0);
+  assert.equal(await within(next(slow, flag()), 'reader exit'), 0);
+  assert.equal(await within(m.finish(slow), 'finish'), 0);
+
+  if (!win) {
+    const drop = ready(kind + '-drop');
+    const closing = openPipe("exec perl -e 'alarm 20; " + pause(drop) + "close STDIN; sleep 15'");
+    let at = await within(m.send(closing, big, 0), 'short write');
+    assert(at > 0 && at < big.length, 'first write took ' + at);
+    let report = room(closing, flag());
+    await turns();
+    fs.writeFileSync(drop, '');
+    // Room reported before the child closed is filled again.
+    for (;;) {
+      assert.equal(await within(report, 'closed stdin'), -4);
+      const sent = await within(m.send(closing, big, at), 'write');
+      if (sent < 0) { assert.equal(sent, -1); break; }
+      at += sent;
+      assert(at < big.length, 'an unread pipe took everything');
+      report = room(closing, flag());
+    }
+    assert.equal(await within(m.send(closing, big, at), 'write again'), -1);
+    const stopQuiet = flag();
+    const quiet = await started(next, closing, stopQuiet);
+    stopQuiet.cancel();
+    assert.equal(await within(quiet.result, 'read after closed stdin'), -1);
+    await within(m.finish(closing), 'finish');
+  }
+  console.log(kind + ' result codes passed');
+}
+
+async function loopAbort(kind, next, ready) {
+  const never = ready(kind + '-never');
+  const s = sayAfter(never, 'A');
+  // As the stop flag an AbortSignal ends the read with -1 and keeps the state.
+  assert.equal(await within(next(s, AbortSignal.abort()), 'aborted stop'), -1);
+  const early = new AbortController();
+  const first = next(s, early.signal);
+  early.abort();
+  assert.equal(await within(first, 'stop before the first tick'), -1);
+  const running = new AbortController();
+  const second = await started(next, s, running.signal);
+  running.abort();
+  assert.equal(await within(second.result, 'stop while waiting'), -1);
+  // An aborted delivery signal skips the call and leaves the state alone.
+  await within(assert.rejects(next(s, flag(), AbortSignal.abort()), {name:'AbortError'}), 'aborted delivery');
+  assert.equal(m.liveByte(s, 0), 42);
+  await within(m.finish(s), 'finish');
+
+  // Before the first tick the call may or may not have started: it is not busy afterwards.
+  const t = sayAfter(never, 'B');
+  const both = new AbortController();
+  const third = next(t, both.signal, both.signal);
+  both.abort();
+  await within(assert.rejects(third, {name:'AbortError'}), 'abort before the first tick');
+  // The call releases the state once its completion callback has returned.
+  await turns();
+  try { assert.equal(m.liveByte(t, 0), 42); }
+  catch (e) { assert.match(e.message, /state failed/); }
+
+  // A running inout call that is cancelled leaves the state failed.
+  const u = sayAfter(never, 'C');
+  const linked = new AbortController();
+  const fourth = await started(next, u, linked.signal, linked.signal);
+  linked.abort();
+  await within(assert.rejects(fourth.result, {name:'AbortError'}), 'abort while waiting');
+  await turns();
+  assert.throws(() => next(u, flag()), /state failed/);
+
+  // Delivery alone does not stop a running read: it rejects once the read ends.
+  const go = ready(kind + '-delivery');
+  const v = sayAfter(go, 'D');
+  const delivery = new AbortController();
+  const fifth = await started(next, v, flag(), delivery.signal);
+  delivery.abort();
+  await turns();
+  assert(!fifth.done, 'delivery abort did not wait for the read');
+  fs.writeFileSync(go, '');
+  await within(assert.rejects(fifth.result, {name:'AbortError'}), 'delivery abort');
+  console.log(kind + ' abort passed');
+}
+
+async function loopConcurrency(ready) {
+  // Two waits on one flag.
+  const left = ready('shared-left'), never = ready('shared-never');
+  const a = sayAfter(left, 'A'), b = sayAfter(never, 'B'), c = sayAfter(never, 'C');
+  const token = flag();
+  const first = await started(m.loopNext, a, token);
+  const second = await started(m.loopNext, b, token);
+  fs.writeFileSync(left, '');
+  assert.equal(await within(first.result, 'first of two'), 1);
+  const third = await started(m.loopNext, c, token);
+  assert(!second.done);
+  token.cancel();
+  assert.deepEqual(await within(Promise.all([second.result, third.result]), 'shared cancel'), [-1, -1]);
+  assert.equal(await within(m.loopNext(b, token), 'cancelled flag'), -1);
+  await within(m.finish(b), 'finish');
+  await within(m.finish(c), 'finish');
+  console.log('two reads on one cancel passed');
+
+  // More pending reads than the pool has threads.
+  const all = ready('all'), one = ready('one');
+  const states = Array.from({length: 65}, (_, i) => sayAfter(i < 64 ? all : one, 'x'));
+  let done = 0;
+  const reads = states.map(s => m.loopNext(s, flag()).then(n => { done++; return n; }));
+  await turns();
+  assert.equal(done, 0);
+  fs.writeFileSync(one, '');
+  if (loops) {
+    assert.equal(await within(reads[64], 'the 65th read waited for a pool thread'), 1);
+    assert.equal(done, 1);
+  }
+  fs.writeFileSync(all, '');
+  assert.deepEqual(await within(Promise.all(reads), '65 reads'), Array(65).fill(1));
+  for (const s of states) {
+    assert.equal(await within(m.loopNext(s, flag()), 'end of output'), 0);
+    assert.equal(await within(m.finish(s), 'finish'), 0);
+  }
+  console.log('65 pending reads passed');
+
+  if (loops) {
+    // With every pool thread held, a loop read still completes.
+    const s = open(say('z'));
+    m.gateArm();
+    const jobs = Array.from({length: 64}, () => m.holdPool());
+    try {
+      m.gateWaitStarted(64);
+      const waits = m.liveWaits();
+      assert.equal(await within(m.loopNext(s, flag()), 'a loop read used the pool'), 1);
+      assert.equal(m.liveWaits(), waits);
+    } finally { m.gateRelease(); }
+    await within(Promise.all(jobs), 'held jobs');
+    assert.equal(await within(m.loopNext(s, flag()), 'end of output'), 0);
+    assert.equal(await within(m.finish(s), 'finish'), 0);
+    console.log('loop read beside a full pool passed');
+  }
+}
+
+// Output that is always ready must not starve a timer, within one call or across calls.
+async function loopFairness() {
+  for (const inside of [true, false]) {
+    const s = endless();
+    assert(await within(m.loopTake(s, flag()), 'first output') > 0);
+    const stop = flag();
+    let ticks = 0, timer;
+    const ticked = new Promise(resolve => { timer = setInterval(() => { if (++ticks === 5) resolve(); }, 5); });
+    const again = async () => {
+      for (;;) {
+        const n = await m.loopTake(s, stop);
+        if (n <= 0) return n;
+      }
+    };
+    const flood = watch(inside ? m.loopFlood(s, stop) : again());
+    try { await within(ticked, 'the interval did not tick during the flood'); }
+    finally { clearInterval(timer); }
+    assert(!flood.done, 'the flood ended by itself');
+    stop.cancel();
+    assert.equal(await within(flood.result, 'cancel during a flood'), -1);
+    await within(m.finish(s), 'finish');
+  }
+  console.log('flood keeps timers running and is cancelled');
+}
+
+async function loopReentry(ready) {
+  const go = ready('busy');
+  const s = sayAfter(go, 'hello');
+  const pending = m.loopNext(s, flag());
+  const others = [() => m.loopNext(s, flag()), () => m.parallelNext(s, flag()), () => m.next(s, flag()),
+    () => m.liveByte(s, 1), () => m.finish(s)];
+  for (const other of others) assert.throws(other, /state busy/);
+  await turns();
+  for (const other of others) assert.throws(other, /state busy/);
+  const stop = flag();
+  let inner;
+  const chained = pending.then(n => {
+    assert.equal(n, 5);
+    inner = watch(m.loopNext(s, stop));
+    assert.throws(() => m.loopNext(s, flag()), /state busy/);
+  });
+  fs.writeFileSync(go, '');
+  await within(chained, 're-entry from then');
+  await turns();
+  assert(!inner.done);
+  stop.cancel();
+  assert.equal(await within(inner.result, 'read started from then'), -1);
+  await within(m.finish(s), 'finish');
+
+  const busy = endless();
+  const token = flag();
+  const chain = left => m.loopTake(busy, token).then(n => {
+    assert(n > 0, 'chained read: ' + n);
+    return left ? chain(left - 1) : n;
+  });
+  assert(await within(chain(200), 'chain of reads') > 0);
+  await within(m.finish(busy), 'finish');
+  console.log('state busy and re-entry passed');
+}
+
+// Descriptor numbers come back from one child to the next.
+async function loopCycles() {
+  const token = flag();
+  const cycle = async i => {
+    const s = i % 2 ? open(say('x'))
+      : win ? python("time.sleep(0.002)\nos.write(1,b'x')") : perl('select undef,undef,undef,0.002; print "x"');
+    assert.equal(await within(m.loopNext(s, token), 'cycle ' + i), 1);
+    assert.equal(m.liveByte(s, 1), 120);
+    assert.equal(await within(m.loopNext(s, token), 'cycle end ' + i), 0);
+    assert.equal(await within(m.finish(s), 'cycle finish ' + i), 0);
+  };
+  const descriptors = () => win ? 0 : fs.readdirSync('/dev/fd').length;
+  for (let i = 0; i < 4; i++) await cycle(i);
+  await turns();
+  const before = descriptors();
+  for (let i = 0; i < 200; i++) await cycle(i);
+  await until(() => { global.gc(); return descriptors() <= before + 4; }, 'descriptors leaked');
+  console.log('sequential spawn, read and end cycles passed');
+}
+
+async function loopCollected(ready) {
+  const file = ready('collected'), go = ready('collected-go');
+  let s = pidChild(file, pause(go) + 'print "x"; sleep 15', `${pause(go)}os.write(1,b'x')\ntime.sleep(15)`);
+  await until(() => written(file), 'missing PID');
+  const pid = pidOf(file);
+  const pending = await started(m.loopNext, s, flag());
+  s = null;
+  for (let i = 0; i < 5; i++) { global.gc(); await turns(); }
+  assert(!gone(pid), 'a pending read lost its child');
+  fs.writeFileSync(go, '');
+  assert.equal(await within(pending.result, 'read of a collected state'), 1);
+  await until(() => { global.gc(); return gone(pid); }, 'a collected state leaked its child');
+  console.log('collection during a pending read passed');
+}
+
+// A worker that is terminated, or exits, runs its environment cleanup. The
+// children sleep past every limit here, so only that cleanup can end them.
+async function loopWorkers(ready) {
+  for (const how of ['terminate', 'exit']) {
+    for (const when of ['before', 'waiting', 'then']) {
+      const files = [0, 1].map(i => ready(`${how}-${when}-${i}`));
+      const worker = new Worker(__filename, {workerData: {addon, mode: 'loop-teardown', how, when, files}});
+      const exit = new Promise((resolve, reject) => worker.once('exit', resolve).once('error', reject));
+      if (how === 'terminate') {
+        await within(new Promise((resolve, reject) => worker.once('message', resolve).once('error', reject)),
+          `worker ${when} did not start`);
+        await within(worker.terminate(), `terminate ${when}`);
+      }
+      await within(exit, `worker ${how} ${when}`);
+      assert(files.every(written), 'missing PIDs');
+      const pids = files.map(pidOf);
+      await until(() => pids.every(gone), `worker ${how} ${when} leaked a process`);
+      console.log(`worker ${how} ${when} cleanup passed`);
+    }
+  }
+}
+
+async function loopWorker() {
+  const {how, when, files} = workerData;
+  const token = flag();
+  const states = files.map(file => pidChild(file, (when === 'then' ? 'print "x"; ' : '') + 'sleep 15',
+    `${when === 'then' ? "os.write(1,b'x')\n" : ''}time.sleep(15)`));
+  await until(() => files.every(written), 'missing PIDs');
+  setInterval(() => {}, 1000);
+  const read = () => states.map(s => m.loopNext(s, token));
+  const leave = () => {
+    if (how === 'exit') process.exit(0);
+    parentPort.postMessage(when);
+    // No turn of the loop happens before termination.
+    for (;;) {}
+  };
+  if (when === 'then') {
+    await Promise.all(read());
+    read();
+  } else {
+    read();
+    if (when === 'waiting') await turns();
+  }
+  leave();
+}
+
+// process.exit of the main thread runs no environment cleanup, so these
+// children end by the end of file on their stdin.
+async function loopExit(when, files) {
+  const token = flag();
+  const states = files.map(file => pidReader(file, when === 'then'));
+  await until(() => files.every(written), 'missing PIDs');
+  const read = () => states.map(s => m.loopNext(s, token));
+  if (when === 'then') {
+    await within(Promise.all(read()), 'first reads');
+    read();
+  } else {
+    read();
+    if (when === 'waiting') await turns();
+  }
+  process.exit(7);
+}
+
+async function loopProcessExit(ready) {
+  for (const when of ['before', 'waiting', 'then']) {
+    const files = [0, 1].map(i => ready(`process-${when}-${i}`));
+    const ended = spawnSync(process.execPath, [__filename, addon, 'loop-exit', when, ...files],
+      {stdio: 'inherit', timeout: 10000});
+    assert.equal(ended.status, 7, `process.exit ${when}: ${ended.status} ${ended.signal}`);
+    const pids = files.map(pidOf);
+    await until(() => pids.every(gone), `process.exit ${when} left a process`);
+    console.log(`process.exit ${when} passed`);
+  }
+}
+
+async function loopRun(dir) {
+  const ready = name => path.join(dir, name);
+  for (const [kind, next, room] of [['loop', m.loopNext, m.loopRoom], ['parallel', m.parallelNext, m.parallelRoom]]) {
+    await loopCodes(kind, next, room, ready);
+    await loopAbort(kind, next, ready);
+  }
+  await loopConcurrency(ready);
+  await loopFairness();
+  await loopReentry(ready);
+  await loopCycles();
+  await loopCollected(ready);
+  await loopWorkers(ready);
+  await loopProcessExit(ready);
+}
+
+if (!isMainThread && workerData.mode === 'loop-teardown') {
+  loopWorker();
+} else if (!isMainThread) {
   const {mode, scripts} = workerData;
   if (mode === 'teardown') {
     global.state = open(scripts[0]);
@@ -651,8 +1075,10 @@ if (!isMainThread) {
     until(() => m.liveWaits() >= target, 'reader did not enter poll').then(() => parentPort.postMessage(mode));
   }
   setInterval(() => {}, 1000);
+} else if (process.argv[3] === 'loop-exit') {
+  loopExit(process.argv[4], process.argv.slice(5)).catch(e => { console.error(e); process.exit(1); });
 } else {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pruv-live-'));
-  run(dir).catch(e => { console.error(e); process.exitCode = 1; })
+  (process.argv[3] === 'loop' ? loopRun : run)(dir).catch(e => { console.error(e); process.exitCode = 1; })
     .finally(() => fs.rmSync(dir, {recursive:true, force:true}));
 }

@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--rust-extern","pruv_fs=adapter","--napi-state","S","--napi-loop","loop_next"],"stage":"codegen","code":"napi_glue","out_contains":["requires exactly one proc_live_read in the entry body"]}

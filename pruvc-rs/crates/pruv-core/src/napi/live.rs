@@ -74,3 +74,51 @@ impl Emitter<'_> {
         (submit, "")
     }
 }
+
+impl Emitter<'_> {
+    pub(super) fn cooperative_wrapper(
+        &mut self,
+        selected: Option<&Lane>,
+        (name, js, ts): (&str, &str, &str),
+        call: &str,
+        (hold, deliver): (&str, &str),
+        (m, unwrap, scope): (&Mapping, &str, &str),
+        (params, result, bindings, queue, submit): (&[String], &str, &str, &str, &str),
+    ) -> String {
+        let (attribute, ready) = if matches!(selected, Some(Lane::Loop)) {
+            let attribute = self.reactor_attribute(name, js, ts);
+            let cfg = output::TARGET;
+            let lifted = call
+                .replacen("super::pruv_impl::", "super::pruv_impl::pruv_ready_", 1)
+                .replacen('(', "(&cx, ", 1);
+            let convert = &m.expr;
+            let ready = format!(
+                r#"        {cfg}
+        if let Some(host) = reactor::live_host(env.raw()) {{
+            return pruv_async::live_ready(env, host, signal, {hold}, move |cx, owner| async move {{
+                let mut guard = owner.lock().unwrap();
+                let {hold} = &mut *guard;
+                let answer = {lifted}.await{unwrap};
+                {scope}Ok({convert})
+            }}, {deliver});
+        }}
+"#
+            );
+            (attribute, ready)
+        } else {
+            (format!("#[napi(js_name = {js:?}{ts})]"), String::new())
+        };
+        format!(
+            r#"    {attribute}
+    pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {result}>> {{
+{bindings}{queue}{ready}        {submit}signal, {hold}, move |{hold}| {{
+            {scope}let answer = checked(|| {call})?{unwrap};
+            Ok({})
+        }}, {deliver})
+    }}
+"#,
+            params.join(", "),
+            m.expr
+        )
+    }
+}

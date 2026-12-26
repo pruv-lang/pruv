@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default, Clone, Debug)]
 pub struct Modes {
     pub sync: Vec<String>,
+    pub loops: Vec<String>,
     pub parallel: Vec<String>,
     pub keys: Vec<String>,
 }
@@ -20,6 +21,7 @@ impl std::ops::Deref for Modes {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lane {
     Parallel,
+    Loop,
     Key {
         index: usize,
         group: String,
@@ -39,10 +41,14 @@ pub fn select_lanes(
     for (keyed, raw) in modes
         .parallel
         .iter()
+        .chain(&modes.loops)
         .map(|s| (false, s))
         .chain(modes.keys.iter().map(|s| (true, s)))
     {
-        let flag = if keyed {
+        let on_loop = !keyed && modes.loops.contains(raw);
+        let flag = if on_loop {
+            "--napi-loop"
+        } else if keyed {
             "--napi-key"
         } else {
             "--napi-parallel"
@@ -126,6 +132,8 @@ pub fn select_lanes(
                 group,
                 integer,
             }
+        } else if on_loop {
+            Lane::Loop
         } else {
             Lane::Parallel
         };
@@ -142,7 +150,7 @@ pub fn select_lanes(
 impl Lane {
     pub(crate) fn key(&self) -> String {
         match self {
-            Self::Parallel => "None".into(),
+            Self::Parallel | Self::Loop => "None".into(),
             Self::Key {
                 index,
                 group,
@@ -185,7 +193,7 @@ pub const DISCARD_WATCH: &str = r#"
         }
 "#;
 
-pub const EXECUTOR: &str = r##"
+const EXECUTOR_HEAD: &str = r##"
 // Generated inside pruv_async. Re-export as pruv_exec from pruv_node.
 pub(super) mod exec {
     use super::{abort_value, aborted, derive, listen, rejected, release, SignalRef};
@@ -684,7 +692,10 @@ pub(super) mod exec {
         fn finish(&self, id: Id, outcome: napi::Result<Payload>) -> Option<Id> {
             let mut call = self.calls.borrow_mut().remove(&id)?;
             let key = call.key.take();
-            let env = Env::from_raw(self.env);
+"##;
+
+// Both local operations and pool completions settle under the call's async context.
+const SETTLE: &str = r##"            let env = Env::from_raw(self.env);
             let mut scope = null_mut();
             let mut resource = null_mut();
             let opened = check_status!(unsafe { sys::napi_create_object(self.env, &mut resource) })
@@ -717,7 +728,9 @@ pub(super) mod exec {
             }
             drop(call);
 
-            // Keep the head and pending count in place across all reentrant JS.
+"##;
+
+const EXECUTOR_TAIL: &str = r##"            // Keep the head and pending count in place across all reentrant JS.
             let next = key.and_then(|key| {
                 let mut lanes = self.lanes.borrow_mut();
                 let lane = lanes.get_mut(&key).unwrap();
@@ -912,5 +925,19 @@ pub(super) mod exec {
         }
         Ok(promise)
     }
-}
 "##;
+
+pub(crate) fn emit(out: &mut String, live_loop: bool, cfg: &str) {
+    out.push_str(EXECUTOR_HEAD);
+    out.push_str(SETTLE);
+    out.push_str(EXECUTOR_TAIL);
+    if live_loop {
+        out.push_str(cfg);
+        out.push_str("\nmod local {\n");
+        out.push_str(&include_str!("napi/local.rs").replace("            //@settle", SETTLE));
+        out.push_str("}\n");
+        out.push_str(cfg);
+        out.push_str("\npub(in super::super) use local::live_ready;\n");
+    }
+    out.push_str("}\n");
+}

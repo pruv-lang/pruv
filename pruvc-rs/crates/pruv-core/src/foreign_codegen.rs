@@ -128,7 +128,7 @@ fn idx_err() -> String {
 mod live;
 mod net;
 mod windows_pipe;
-pub(crate) use live::capture_runtime;
+pub(crate) use live::{capture_runtime, loop_live};
 pub(crate) use net::add_net_stop;
 use windows_pipe::WINDOWS_PIPE;
 

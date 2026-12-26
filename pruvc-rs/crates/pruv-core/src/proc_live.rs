@@ -628,84 +628,92 @@ impl LiveProcess {
         Ok(())
     }
 
-    pub(super) fn read(&mut self, buf: &mut [u8], wake: i32) -> i64 {
-        use ::std::io::Read;
-        while let Some(fd) = self.child.stdout.as_ref().map(AsRawFd::as_raw_fd) {
-            // With no room for its bytes stdout is not looked at.
-            let fd = if buf.is_empty() { -1 } else { fd };
-            // The exit of the leader is watched until it has been reported once.
-            let exit = if self.told {
-                None
-            } else {
-                match self.watch() {
-                    Ok(exit) => exit,
-                    // No watch (out of descriptors): what is ready is still read.
-                    Err(_) if polling::peek(&mut [input(fd), input(wake), self.room()]) == Ok(true) => None,
-                    Err(_) => return -2,
-                }
+    // One round of a read: what it waits for (stdout, the wake pipe, the exit
+    // of the leader, room in stdin), and whether the round only looks, to report
+    // a seen exit when nothing is ready. Err is the result of the read.
+    fn prepare(&mut self, empty: bool, wake: i32) -> Result<([Fd; 4], bool), i64> {
+        let Some(fd) = self.child.stdout.as_ref().map(AsRawFd::as_raw_fd) else {
+            // EOF closes only the stream. Cancellation leaves the watcher installed.
+            return match self.watch() {
+                Ok(Some(exit)) => Ok(([input(-1), input(wake), exit, self.room()], false)),
+                Ok(None) => Err(0),
+                Err(_) => Err(-2),
             };
-            // A seen exit is reported when nothing is ready to read.
-            let report = !self.told && self.observed;
-            let mut fds = [
-                input(fd),
-                input(wake),
-                exit.unwrap_or(input(-1)),
-                self.room(),
-            ];
+        };
+        // With no room for its bytes stdout is not looked at.
+        let fd = if empty { -1 } else { fd };
+        // The exit of the leader is watched until it has been reported once.
+        let exit = if self.told {
+            None
+        } else {
+            match self.watch() {
+                Ok(exit) => exit,
+                // No watch (out of descriptors): what is ready is still read.
+                Err(_) if polling::peek(&mut [input(fd), input(wake), self.room()]) == Ok(true) => None,
+                Err(_) => return Err(-2),
+            }
+        };
+        // A seen exit is reported when nothing is ready to read.
+        let report = !self.told && self.observed;
+        Ok((
+            [input(fd), input(wake), exit.unwrap_or(input(-1)), self.room()],
+            report,
+        ))
+    }
+
+    // Acts on what a round found ready. None: the read takes another round.
+    fn act(&mut self, buf: &mut [u8], fds: &[Fd; 4], ready: Result<bool, i64>) -> Option<i64> {
+        use ::std::io::Read;
+        match ready {
+            Ok(true) => {}
+            Ok(false) => {
+                self.told = true;
+                return Some(-3);
+            }
+            Err(_) => return Some(-2),
+        }
+        if fds[1].revents != 0 {
+            return Some(-1);
+        }
+        if fds[0].revents == 0 {
+            if fds[2].revents == 0 {
+                self.short = false;
+                return Some(-4);
+            }
+            // The exit is ready. The next round looks at stdout again,
+            // so what the leader wrote or closed before exiting comes first.
+            return self.observe_exit(fds[2]).is_err().then_some(-2);
+        }
+        let pipe = self.child.stdout.as_mut();
+        match pipe.map(|pipe| pipe.read(buf)) {
+            Some(Ok(0)) => self.child.stdout = None,
+            Some(Ok(n)) => return Some(n as i64),
+            // A non-blocking stdout may have nothing after all: wait again.
+            Some(Err(e))
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                ) => {}
+            _ => return Some(-2),
+        }
+        None
+    }
+
+    pub(super) fn read(&mut self, buf: &mut [u8], wake: i32) -> i64 {
+        loop {
+            let (mut fds, report) = match self.prepare(buf.is_empty(), wake) {
+                Ok(round) => round,
+                Err(code) => return code,
+            };
             let ready = if report {
                 polling::peek(&mut fds)
             } else {
                 polling::wait(&mut fds, None)
             };
-            match ready {
-                Ok(true) => {}
-                Ok(false) => {
-                    self.told = true;
-                    return -3;
-                }
-                Err(_) => return -2,
-            }
-            if fds[1].revents != 0 {
-                return -1;
-            }
-            if fds[0].revents == 0 {
-                if fds[2].revents == 0 {
-                    self.short = false;
-                    return -4;
-                }
-                // The exit is ready. The next round looks at stdout again,
-                // so what the leader wrote or closed before exiting comes first.
-                if self.observe_exit(fds[2]).is_err() {
-                    return -2;
-                }
-                continue;
-            }
-            let pipe = self.child.stdout.as_mut();
-            match pipe.map(|pipe| pipe.read(buf)) {
-                Some(Ok(0)) => self.child.stdout = None,
-                Some(Ok(n)) => return n as i64,
-                Some(Err(e)) if e.kind() == io::ErrorKind::Interrupted => continue,
-                _ => return -2,
+            if let Some(code) = self.act(buf, &fds, ready) {
+                return code;
             }
         }
-        // EOF closes only the stream. Cancellation leaves the watcher installed.
-        let exit = match self.watch() {
-            Ok(Some(fd)) => fd,
-            Ok(None) => return 0,
-            Err(_) => return -2,
-        };
-        let mut fds = [exit, input(wake), self.room()];
-        if polling::wait(&mut fds, None).is_err() {
-            return -2;
-        }
-        if fds[1].revents != 0 {
-            return -1;
-        }
-        if fds[0].revents == 0 {
-            self.short = false;
-            return -4;
-        }
-        self.observe_exit(fds[0]).map_or(-2, |()| 0)
     }
 
     // A watch on a member of the group that still runs, once the leader has
