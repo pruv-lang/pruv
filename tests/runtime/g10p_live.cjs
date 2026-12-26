@@ -330,6 +330,7 @@ async function run(dir) {
   console.log('pre-cancel, wake, resume and single consumption passed');
   await (win ? windowsExit : unixExit)(ready, pre);
   await duplex(ready);
+  await (win ? windowsEnd : unixStdin)(ready);
 
   assert.equal(await m.first(flag(), shell, Buffer.from(say('hey'))), 3);
   const filled = await m.firstInto(flag(), shell, Buffer.from(say('hey')), 8);
@@ -380,6 +381,72 @@ function windowsGroup(file, exited) {
 p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(15)'],close_fds=False)
 f=open(${name},'w');f.write(str(os.getpid())+' '+str(p.pid));f.close()
 ${exited ? 'os._exit(29)' : `p.wait();open(${name}+'.done','w').close()`}`;
+}
+
+// R-6l-13 End: TERM is pending before stdin reaches end of file.
+async function unixStdin(ready) {
+  // Blocked in a read of stdin when End runs.
+  const seen = ready('seen'), blocked = ready('reading');
+  const s = openPipe(`exec perl -e 'alarm 20; $|=1; my $t = 0; $SIG{TERM}=sub { $t = 1 };
+    open F, ">", "${blocked}" or die; close F;
+    while (1) { my $n = sysread(STDIN, my $b, 4096); next if !defined $n; last unless $n }
+    open F, ">", "${seen}" or die; print F $t ? "term" : "eof"; close F; exit 7'`);
+  await until(() => fs.existsSync(blocked), 'the child did not start');
+  // Without end of file the child would be killed at the end of the grace.
+  assert.equal(await m.finish(s), 7);
+  assert.equal(fs.readFileSync(seen, 'utf8'), 'term');
+
+  // What a short write took is still read, up to end of file, after TERM.
+  const count = ready('count'), armed = ready('unread');
+  const full = openPipe(`exec perl -e 'alarm 20; $|=1; my ($t, $n) = (0, 0); $SIG{TERM}=sub { $t = 1 };
+    open F, ">", "${armed}" or die; close F;
+    select undef,undef,undef,0.01 until $t;
+    while (1) { my $got = sysread(STDIN, my $b, 65536); next if !defined $got; last unless $got; $n += $got }
+    open F, ">", "${count}" or die; print F $n; close F; exit 9'`);
+  await until(() => fs.existsSync(armed), 'the child did not start');
+  const big = pattern(3 * 1048576);
+  const taken = await m.send(full, big, 0);
+  assert(taken > 0 && taken < big.length, 'first write took ' + taken);
+  assert.equal(await m.finish(full), 9);
+  assert.equal(Number(fs.readFileSync(count, 'utf8')), taken);
+  console.log('TERM before end of file on stdin passed');
+}
+
+// R-6l-13 End on Windows: the child never reads the end of its stdin, and no
+// process of the Job is left, so its folder can be removed at once.
+async function windowsEnd(ready) {
+  const eof = ready('eof'), up = ready('up');
+  const reader = openPipe(`import os
+open(${JSON.stringify(up)},'w').close()
+while os.read(0, 4096): pass
+open(${JSON.stringify(eof)},'w').close()`);
+  await until(() => fs.existsSync(up), 'the child did not start');
+  assert(await m.send(reader, pattern(1048576), 0) > 0);
+  assert.equal(await m.finish(reader), 1);
+  assert(!fs.existsSync(eof), 'the child read end of file');
+
+  // Each member keeps the folder as its current one.
+  const member = 'process.stdout.write(process.pid + " "); setTimeout(() => {}, 15000)';
+  const members = 3;
+  for (let round = 0; round < 20; round++) {
+    const dir = ready('held-' + round);
+    fs.mkdirSync(dir);
+    const s = open(`import subprocess,time
+for i in range(${members}):
+    subprocess.Popen([${JSON.stringify(process.execPath)},'-e',${JSON.stringify(member)}],cwd=${JSON.stringify(dir)},close_fds=False)
+time.sleep(15)`);
+    let text = '';
+    while (text.split(' ').length <= members) {
+      const n = await read(s);
+      assert(n > 0, 'read ended early: ' + n);
+      const at = 1 + text.length;
+      for (let i = 0; i < n; i++) text += String.fromCharCode(m.liveByte(s, at + i));
+    }
+    assert.equal(await m.finish(s), 1);
+    fs.rmdirSync(dir);
+    assert(text.trim().split(' ').every(pid => gone(Number(pid))), 'a member survived End');
+  }
+  console.log('End left no process of the Job passed');
 }
 
 // finish ends with a grace of 3000 ms, finishNow with none.

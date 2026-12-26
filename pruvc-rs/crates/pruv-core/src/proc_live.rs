@@ -747,6 +747,9 @@ impl LiveProcess {
         // keeps the group id reserved. The leader can move out of the group. A
         // rejected TERM still gets a drain.
         let _ = pruv_tree::signal(self.child.id() as i64, true, false);
+        // End of file only after TERM is pending. What the pipe holds is read
+        // first.
+        self.close_stdin();
         // The exit watched is the leader's, then that of one running member at a
         // time, until none is left.
         let mut member = None;
@@ -785,6 +788,10 @@ impl LiveProcess {
 
 }
 
+// How long End waits for the processes of a terminated Job.
+#[cfg(windows)]
+const EMPTY_MS: u32 = 5000;
+
 impl LiveProcess {
     fn reap(&mut self) -> Result<i64, i64> {
         let tree = self.tree.take().ok_or(5i64)?;
@@ -805,12 +812,16 @@ impl LiveProcess {
         status.map(pruv_proc_status).map_err(|_| 5)
     }
 
-    // Windows has no TERM, so the grace period does not apply.
+    // Windows has no TERM, so the grace period does not apply. The Job's
+    // processes end at once, and are waited for before stdin is closed.
     pub(super) fn end(mut self, _ms: i64, err: &mut Vec<u8>) -> Result<i64, i64> {
         #[cfg(unix)]
         let outcome = self.terminate(_ms);
         #[cfg(windows)]
-        let outcome = Ok(());
+        let outcome = match &self.tree {
+            Some(tree) => tree.end(EMPTY_MS).map_err(|_| 6),
+            None => Ok(()),
+        };
         let code = self.reap();
         // The group is dead or past help: what it wrote to stderr is in.
         if let Some(mut tail) = self.tail.take() {
