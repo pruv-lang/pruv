@@ -7403,14 +7403,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 &w.body[3..w.body.len() - 1],
                 None,
             )
-        } else if head.kind == ForKind::Lowercase {
+        } else if let ForKind::CaseMap { upper } = head.kind {
             let Stmt::Let(copy) = &x.then[0] else {
                 unreachable!("copied scalar")
             };
             let scalar = self.e(&copy.value)?;
             self.vars.insert(head.var.clone(), "char".into());
             (
-                format!("for {} in ({scalar}).to_lowercase() {{", head.var),
+                format!(
+                    "for {} in ({scalar}).{}() {{",
+                    head.var,
+                    crate::unicode::case_method(upper)
+                ),
                 &w.body[1..w.body.len() - 1],
                 None,
             )
@@ -7525,7 +7529,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 | ForKind::CharIndices
                 | ForKind::Utf16
                 | ForKind::Split
-                | ForKind::Lowercase => unreachable!("text loop handled above"),
+                | ForKind::CaseMap { .. } => unreachable!("text loop handled above"),
             };
             let cast = (!casts.is_empty()).then(|| casts.join(" "));
             (
@@ -10424,6 +10428,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             x.name.as_str(),
             "string_from_utf8_lossy"
                 | "string_lowercase"
+                | "string_uppercase"
                 | "string_nfc"
                 | "string_replace"
                 | "string_contains_char"
@@ -10446,9 +10451,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         r#"{{ let pruv_text: &str = {text}; let pruv_out = {normalize}; if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out }}"#
                     ));
                 }
-                "string_lowercase" => {
+                "string_lowercase" | "string_uppercase" => {
+                    let case = crate::unicode::case_method(x.name == "string_uppercase");
                     return Ok(format!(
-                        r#"{{ let pruv_out = ({text}).to_lowercase(); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out }}"#
+                        r#"{{ let pruv_out = ({text}).{case}(); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out }}"#
                     ));
                 }
                 "string_replace" => {

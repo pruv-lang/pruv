@@ -1144,8 +1144,10 @@ pub enum ForKind {
     Chars,
     /// As Chars, binding the current byte offset after the scalar let.
     CharIndices,
-    /// Lowercase expansion of a copied scalar. No collection to hold.
-    Lowercase,
+    /// Lowercase or uppercase expansion of a copied scalar. No collection to hold.
+    CaseMap {
+        upper: bool,
+    },
     /// R-6q-6c: `P.encode_utf16()` over a `str` / `String`; the counter is a byte offset, two more
     /// hidden lets hold one pending low surrogate, and the element let is `u: u16 = pruv_str_utf16(P, K, H, L)`.
     Utf16,
@@ -1158,7 +1160,7 @@ impl ForKind {
             | ForKind::Shared
             | ForKind::Rev
             | ForKind::Chars
-            | ForKind::Lowercase
+            | ForKind::CaseMap { .. }
             | ForKind::Utf16 => 1,
             ForKind::CharIndices | ForKind::Enumerate | ForKind::Zip | ForKind::Split => 2,
         }
@@ -1167,7 +1169,7 @@ impl ForKind {
     pub fn element_lets(self) -> usize {
         match self {
             ForKind::Zip => 2,
-            ForKind::Lowercase => 0,
+            ForKind::CaseMap { .. } => 0,
             _ => 1,
         }
     }

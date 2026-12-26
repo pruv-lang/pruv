@@ -1,0 +1,3 @@
+// spec: R-6d-13b reject
+trusted rust fn nfkd(text: str) -> String ! alloc ensures true = "::pruv_text::nfkd";
+pub fn folded(name: str) -> String { return nfkd(name); }

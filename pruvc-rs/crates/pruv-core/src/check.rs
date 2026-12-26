@@ -18252,16 +18252,7 @@ impl Checker {
                     {
                         continue;
                     }
-                    if matches!(
-                        n.as_str(),
-                        "string_lowercase"
-                            | "string_nfc"
-                            | "string_replace"
-                            | "string_contains_text"
-                            | "string_contains_char"
-                    ) && !c
-                        && !self.in_view
-                    {
+                    if reads_text_view(&n) && !c && !self.in_view {
                         continue;
                     }
                     if !c
@@ -18550,7 +18541,7 @@ impl Checker {
             // R-6q-6: the hidden reads of a lowered `for c in s.chars()` (a user name cannot start with
             // `pruv_`): the character at byte offset i and its UTF-8 width
             name if name.starts_with("pruv_unicode_") => {
-                let at = name == "pruv_unicode_lower_at";
+                let at = name.ends_with("_at");
                 arity(if at { 2 } else { 1 })?;
                 if c {
                     return Err(terr(
@@ -18570,7 +18561,7 @@ impl Checker {
                 if matches!(name, "pruv_unicode_len_utf8" | "pruv_unicode_len_utf16") {
                     return Ok(GType::from_key("usize"));
                 }
-                return Ok(if name == "pruv_unicode_lower_count" {
+                return Ok(if name.ends_with("_count") {
                     i64t()
                 } else {
                     boolt()
@@ -19672,17 +19663,7 @@ impl Checker {
                                 self.check_expected_type(arg, &want, None, actual)?;
                             }
                         }
-                    } else if cat.is_some()
-                        && matches!(
-                            n.as_str(),
-                            "string_lowercase"
-                                | "string_nfc"
-                                | "string_replace"
-                                | "string_contains_char"
-                                | "string_contains_text"
-                        )
-                        && want == strt()
-                    {
+                    } else if cat.is_some() && reads_text_view(&n) && want == strt() {
                         self.string_place_view_value(arg, &want, scope, c)?;
                     } else if key_table
                         && i == 1
@@ -23128,6 +23109,19 @@ fn fixed_contract_field(arg: &Expr, fty: &GType, c: bool) -> Res<()> {
             "bind the array with a let before the function, or compare its elements directly"));
     }
     Ok(())
+}
+
+/// Catalog builtins that only read their `str` argument, so it can be a borrowed view.
+fn reads_text_view(name: &str) -> bool {
+    matches!(
+        name,
+        "string_lowercase"
+            | "string_uppercase"
+            | "string_nfc"
+            | "string_replace"
+            | "string_contains_text"
+            | "string_contains_char"
+    )
 }
 
 /// The name of a comparator sort closure lifted by closures.rs (`pruv_cls<n>_<caller>`, maybe qualified).

@@ -53,7 +53,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 180] = [
+pub const CATALOG_NAMES: [&str; 181] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -87,6 +87,7 @@ pub const CATALOG_NAMES: [&str; 180] = [
     "string_new",
     "string_from",
     "string_lowercase",
+    "string_uppercase",
     "string_nfc",
     "string_from_utf8_lossy",
     "string_replace",
@@ -754,7 +755,7 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             effects: alloc(),
             tparams: vec![],
         },
-        "string_from" | "string_lowercase" | "string_nfc" => CatFn {
+        "string_from" | "string_lowercase" | "string_uppercase" | "string_nfc" => CatFn {
             requires: vec![],
             ensures: vec![],
             params: vec![p("text", GType::str(), false)],

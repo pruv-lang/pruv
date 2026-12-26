@@ -1,0 +1,10 @@
+// spec: R-6d-8q reject
+trusted rust type WriteFile = "::pruv_fs::WriteFile";
+trusted rust fn write_at(inout f: WriteFile, offset: i64, data: [u8], inout err: i64) -> () ! fs
+  requires offset >= 0
+  ensures true = "::pruv_fs::write_at";
+fn rewrite_at(inout f: WriteFile, offset: i64, header: [u8]) -> i64 ! fs {
+  let mut err: i64 = 0;
+  write_at(inout f, offset, header, inout err);
+  return err;
+}

@@ -6258,6 +6258,7 @@ impl Parser<'_> {
                     || self.at_ident("chars", b + k + 1)
                     || self.at_ident("char_indices", b + k + 1)
                     || self.at_ident("to_lowercase", b + k + 1)
+                    || self.at_ident("to_uppercase", b + k + 1)
                     || self.at_ident("encode_utf16", b + k + 1))
                 && self.at("(", b + k + 2)
                 && self.at(")", b + k + 3)
@@ -6344,7 +6345,9 @@ impl Parser<'_> {
             return self.for_split(l, c, binders, p, &method);
         }
         let mutable = method == "iter_mut";
-        if matches!(method.as_str(), "chars" | "char_indices" | "to_lowercase") {
+        if matches!(method.as_str(), "chars" | "char_indices")
+            || crate::unicode::case_direction(&method).is_some()
+        {
             return self.for_chars(l, c, binders, p, &method);
         }
         if method == "encode_utf16" {
@@ -6369,10 +6372,9 @@ impl Parser<'_> {
             (0..3).for_each(|_| self.bump());
             let (tl, tc) = (self.peek(0).line, self.peek(0).col);
             let (qp, qmethod) = self.iter_place()?;
-            if matches!(
-                qmethod.as_str(),
-                "chars" | "char_indices" | "to_lowercase" | "encode_utf16"
-            ) {
+            if matches!(qmethod.as_str(), "chars" | "char_indices" | "encode_utf16")
+                || crate::unicode::case_direction(&qmethod).is_some()
+            {
                 return Err(PruvError::new(
                     "parse",
                     tl,
@@ -6651,14 +6653,15 @@ impl Parser<'_> {
     /// `for c in P.chars()`.
     fn for_chars(&mut self, l: i64, c: i64, binders: Vec<Tok>, p: Expr, method: &str) -> R<Stmt> {
         let indexed = method == "char_indices";
-        let lower = method == "to_lowercase";
-        if lower && (binders.len() != 1 || self.at(".", 0)) {
+        let case = crate::unicode::case_direction(method);
+        let cased = case.is_some();
+        if cased && (binders.len() != 1 || self.at(".", 0)) {
             return Err(PruvError::new(
                 "parse",
                 l,
                 c,
                 "for_iterable",
-                "write `for d in c.to_lowercase()` without adapters",
+                format!("write `for d in c.{method}()` without adapters"),
                 "",
             ));
         }
@@ -6777,24 +6780,19 @@ impl Parser<'_> {
         let end = format!("__pruv_for_end_{l}_{c}");
         let x = &binders[usize::from(indexed)];
         let mut lets = Vec::new();
-        let p = if lower {
+        let p = if cased {
             let copy = format!("__pruv_for_char_{l}_{c}");
             lets.push(let_(&copy, false, "char", p, l, c));
             var_(&copy)
         } else {
             p
         };
-        let count = if lower {
-            "pruv_unicode_lower_count"
-        } else {
-            "len"
+        let (count, read) = match case {
+            Some(false) => ("pruv_unicode_lower_count", "pruv_unicode_lower_at"),
+            Some(true) => ("pruv_unicode_upper_count", "pruv_unicode_upper_at"),
+            None => ("len", "pruv_str_char"),
         };
-        let read = if lower {
-            "pruv_unicode_lower_at"
-        } else {
-            "pruv_str_char"
-        };
-        let step = if lower {
+        let step = if cased {
             lit("1")
         } else {
             call("pruv_str_char_width", vec![p.clone(), var_(&counter)])
@@ -6829,7 +6827,7 @@ impl Parser<'_> {
             bin("<=", lit("0"), k()),
             bin("<=", k(), var_(&end)),
         )];
-        if !lower {
+        if !cased {
             invariants.push(bin("==", call("len", vec![p]), var_(&end)));
         }
         // index(c) is a byte offset for text and an ordinal for a scalar expansion.
@@ -6849,8 +6847,8 @@ impl Parser<'_> {
                 counter,
                 slice: true,
                 rev: false,
-                kind: if lower {
-                    ForKind::Lowercase
+                kind: if let Some(upper) = case {
+                    ForKind::CaseMap { upper }
                 } else if indexed {
                     ForKind::CharIndices
                 } else {

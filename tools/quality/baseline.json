@@ -24,7 +24,7 @@
   "crates/pruv-core/src/codegen.rs::func": 527,
   "crates/pruv-core/src/codegen.rs::gen_rust_concrete_core": 406,
   "crates/pruv-core/src/codegen.rs::stmt": 814,
-  "crates/pruv-core/src/foreign.rs": 4754,
+  "crates/pruv-core/src/foreign.rs": 4755,
   "crates/pruv-core/src/foreign.rs::catalog_fn": 1334,
   "crates/pruv-core/src/foreign.rs::stmt": 540,
   "crates/pruv-core/src/foreign_codegen.rs::catalog_text": 704,

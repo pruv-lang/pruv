@@ -1,0 +1,7 @@
+// spec: R-6d-8r reject
+trusted rust fn set_mtime(path: str, ms: i64, inout err: i64) -> () ! fs ensures true = "::pruv_fs::set_mtime";
+pub fn restore_time(path: str, ms: i64) -> i64 {
+  let mut err: i64 = 0;
+  set_mtime(path, ms, inout err);
+  return err;
+}
