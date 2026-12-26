@@ -579,12 +579,17 @@ mod pruv_tree {
     // The running members, and whether a process exited around the scan.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     fn scan(group: u32) -> Option<(Vec<u32>, bool)> {
+        unsafe extern "C" { fn getpgid(pid: i32) -> i32; }
         let mut stat = [0; 2049];
         let mut found = Vec::new();
         let (mut leader, mut exited) = (false, false);
         for entry in ::std::fs::read_dir("/proc").ok()? {
             let name = entry.ok()?.file_name();
             let Some(pid) = name.to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
+            // Another group costs one system call: only the stat of the leader
+            // and of a member is read. A failed call leaves it to the read.
+            let other = unsafe { getpgid(pid as i32) };
+            if pid != group && other >= 0 && other as u32 != group { continue; }
             let Some(mut fields) = stat_fields(pid as i32, &mut stat) else {
                 match raw(pid as i64, false, 0) {
                     // It went away since the listing.
