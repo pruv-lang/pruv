@@ -679,7 +679,7 @@ mod pruv_tree {
     use ::std::{collections::BTreeMap, ffi::{c_void, OsStr, OsString}, io, mem::size_of,
         path::{Path, PathBuf},
         process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus},
-        ptr::{null, null_mut}, sync::{atomic::{AtomicU64, Ordering}, Mutex}};
+        ptr::{null, null_mut}, sync::{atomic::{AtomicU64, Ordering}, Mutex}, time::Duration};
     use ::std::os::windows::{ffi::{OsStrExt, OsStringExt},
         io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle}, process::ExitStatusExt};
 
@@ -754,7 +754,8 @@ mod pruv_tree {
         fn GetExitCodeProcess(process: RawHandle, code: *mut u32) -> i32;
         fn CreateJobObjectW(attributes: *mut ::std::ffi::c_void, name: *const u16) -> RawHandle;
         fn SetInformationJobObject(job: RawHandle, class: i32, info: *const Limits, size: u32) -> i32;
-        fn QueryInformationJobObject(job: RawHandle, class: i32, info: *mut Accounting, size: u32, written: *mut u32) -> i32;
+        fn QueryInformationJobObject(job: RawHandle, class: i32, info: *mut c_void, size: u32, written: *mut u32) -> i32;
+        fn IsProcessInJob(process: RawHandle, job: RawHandle, result: *mut i32) -> i32;
         fn AssignProcessToJobObject(job: RawHandle, process: RawHandle) -> i32;
         fn TerminateJobObject(job: RawHandle, code: u32) -> i32;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> RawHandle;
@@ -849,6 +850,64 @@ mod pruv_tree {
         pub(super) fn terminate(&self) -> io::Result<()> {
             checked(unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) })
         }
+
+        // Ends the Job and waits, at most `ms`, until no process of it is left.
+        // The Job stops counting a process before that process has closed its
+        // handles (its current folder among them), so each member is held from
+        // before the end and waited for.
+        pub(super) fn end(&self, ms: u32) -> io::Result<()> {
+            let job = self.job.as_raw_handle();
+            let mut held = Vec::new();
+            hold(job, &mut held)?;
+            self.terminate()?;
+            let until = super::pruv_clock::Instant::now() + Duration::from_millis(ms.into());
+            let mut waited = 0;
+            while waited < held.len() {
+                for (_, process) in &held[waited..] {
+                    let left = until.saturating_duration_since(super::pruv_clock::Instant::now());
+                    match unsafe { WaitForSingleObject(process.as_raw_handle(), left.as_millis() as u32) } {
+                        0 => {}
+                        WAIT_TIMEOUT => return Err(io::ErrorKind::TimedOut.into()),
+                        _ => return Err(io::Error::last_os_error()),
+                    }
+                }
+                waited = held.len();
+                // A member may have started between the listing and the end.
+                hold(job, &mut held)?;
+                if held.len() > waited { self.terminate()?; }
+            }
+            // A member that could not be opened is still counted.
+            if empty(job)? { Ok(()) } else { Err(io::ErrorKind::TimedOut.into()) }
+        }
+    }
+
+    // Adds a handle for every process of the Job that `held` does not have.
+    fn hold(job: RawHandle, held: &mut Vec<(u32, OwnedHandle)>) -> io::Result<()> {
+        const BASIC_PROCESS_ID_LIST: i32 = 3;
+        const ERROR_MORE_DATA: i32 = 234;
+        // Two u32 counts (one usize on 64 bits), then the ids.
+        let mut list = vec![0usize; 33];
+        loop {
+            let ok = unsafe { QueryInformationJobObject(job, BASIC_PROCESS_ID_LIST,
+                list.as_mut_ptr().cast(), size_of_val(&list[..]) as u32, null_mut()) };
+            if ok != 0 { break; }
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() != Some(ERROR_MORE_DATA) { return Err(e); }
+            list.resize(list.len() * 2, 0);
+        }
+        let [_, count] = unsafe { list.as_ptr().cast::<[u32; 2]>().read() };
+        let ids = 8 / size_of::<usize>();
+        for &id in list[ids..].iter().take(count as usize) {
+            let pid = id as u32;
+            if held.iter().any(|h| h.0 == pid) { continue; }
+            // Gone since the listing: nothing to wait for.
+            let Ok(process) = open(pid.into(), PROCESS_QUERY_LIMITED_INFORMATION) else { continue };
+            // The id may have been given to another process since.
+            let mut member = 0;
+            checked(unsafe { IsProcessInJob(process.as_raw_handle(), job, &mut member) })?;
+            if member != 0 { held.push((pid, process)); }
+        }
+        Ok(())
     }
 
     pub(super) struct Child {
@@ -1252,7 +1311,7 @@ mod pruv_tree {
         const BASIC_ACCOUNTING_INFORMATION: i32 = 1;
         let mut info = Accounting::default();
         checked(unsafe { QueryInformationJobObject(job, BASIC_ACCOUNTING_INFORMATION,
-            &mut info, size_of::<Accounting>() as u32, null_mut()) })?;
+            (&raw mut info).cast(), size_of::<Accounting>() as u32, null_mut()) })?;
         Ok(info.active == 0)
     }
 

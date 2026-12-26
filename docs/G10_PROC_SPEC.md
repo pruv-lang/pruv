@@ -1014,7 +1014,17 @@ Linux without pidfd), End waits out kill_after_ms. A caller that wants an
 immediate end passes 0. Drop skips TERM and grace. End returns Ok(exit code or
 negative signal), Err(5) on wait failure or Err(6) on kill failure. End and drop
 may block until the leader exits when the system refuses both KILLs. With
-kill_after_ms 0, KILL comes first and stdin closes after it. Windows has no TERM:
-End terminates the Job at once, and a leader stopped this way returns Ok(1).
-Stdin that is still open is closed after the reap.
+kill_after_ms 0, KILL comes first and stdin closes after it.
+
+Windows has no TERM and no grace: End terminates the Job at once, and a leader
+stopped this way returns Ok(1). It then waits until no process of the Job is
+left, so the folder a member had as its current one can be removed when End
+returns. The wait is on the process handles of the members, not on the leader
+alone and not by polling, lasts at most 5000 ms and does not depend on
+kill_after_ms. If a process is still there after it, End returns Err(6). The
+bound does not cover the leader: End waits for it without a limit, as Drop does.
+Stdin is closed after the wait, so a child never
+reads that end of file. A write still in flight is cancelled and the bytes it
+had not delivered are lost. Drop waits for the leader only, not for the other
+members.
 See the [Node tests](../tests/runtime/g10p_live.cjs).

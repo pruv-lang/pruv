@@ -6225,7 +6225,12 @@ whatever a descendant holds (R-6l-5).
   no wait; and a process that had already left the group gets no signal and does
   not delay end. kill_after_ms 0 waits for nothing: end sends KILL at once, with
   no TERM. Where a member cannot be watched (for example Linux without pidfd) end
-  blocks for the whole kill_after_ms. Drop sends no TERM and has no grace, and Windows has neither.
+  blocks for the whole kill_after_ms. Drop sends no TERM and has no grace.
+  Windows has neither: End terminates the Job, waits on the member handles until
+  no process of the Job is left (at most 5000 ms, else Err(6)), then closes
+  stdin, so a child never reads that end of file and a write in flight is lost.
+  The bound does not cover the leader, whose wait has no limit. Drop waits for
+  the leader only, not for the other members.
   See [state and proof](tests/spec/r6l_13_live.pruv),
   [read start](tests/spec/r6l_13_live_start.pruv), [read bound](tests/must_reject/g10p_live_bound.pruv) and
   [execution](tests/runtime/g10p_live.cjs).
