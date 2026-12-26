@@ -126,8 +126,10 @@ fn idx_err() -> String {
 }
 
 mod live;
+mod net;
 mod windows_pipe;
 pub(crate) use live::capture_runtime;
+pub(crate) use net::add_net_stop;
 use windows_pipe::WINDOWS_PIPE;
 
 pub struct ForeignGen {
@@ -1649,6 +1651,7 @@ impl ForeignGen {
                 ));
                 Ok(self.fn_text(name, &format!("l: &{}", L), Some(S), &with(body, "pruv_r")))
             }
+            "net_accept_for" | "net_connect_for" => self.net_for_text(op, name),
             "net_listener_close" => {
                 let mut body = vec![format!("let pruv_r: {} = pruv_net_lclose(l);", RES)];
                 body.extend(self.ens_line(
@@ -1682,8 +1685,8 @@ impl ForeignGen {
                     if text { "text.as_bytes()" } else { "data" }
                 ));
                 body.extend(self.ens_line(
-                    "(pruv_r.error == 0 || pruv_r.error == 4 || pruv_r.error == 6) && pruv_net_wf(&pruv_r)",
-                    "ok(result) || err(result) == 4 || err(result) == 6",
+                    "(pruv_r.error == 0 || pruv_r.error == 4 || pruv_r.error == 6 || pruv_r.error == 7) && pruv_net_wf(&pruv_r)",
+                    "ok(result) || err(result) == 4, 6 or 7",
                 ));
                 body.extend(self.ens_line(
                     &format!(
@@ -1750,8 +1753,8 @@ impl ForeignGen {
                 body.extend(snap_flags.iter().cloned());
                 body.push(format!("let pruv_r: {} = pruv_net_read(s, max);", S));
                 body.extend(self.ens_line(
-                    "(pruv_r.error == 0 || pruv_r.error == 3 || pruv_r.error == 6) && pruv_net_wf(&pruv_r)",
-                    "ok(result) || err(result) == 3 || err(result) == 6",
+                    "(pruv_r.error == 0 || pruv_r.error == 3 || pruv_r.error == 6 || pruv_r.error == 7) && pruv_net_wf(&pruv_r)",
+                    "ok(result) || err(result) == 3, 6 or 7",
                 ));
                 body.extend(self.ens_line(
                     "pruv_r.error != 0 || ((pruv_r.buf.len() as u64) <= (max as u64) && pruv_r.eof == pruv_r.buf.is_empty() && pruv_r.write_open == pruv_sw && (!pruv_se || pruv_r.buf.is_empty()))",
@@ -1769,8 +1772,8 @@ impl ForeignGen {
                 body.extend(snap_flags.iter().cloned());
                 body.push(format!("let pruv_r: {} = pruv_net_read_all(s);", S));
                 body.extend(self.ens_line(
-                    "(pruv_r.error == 0 && pruv_r.eof && pruv_r.write_open == pruv_sw) || ((pruv_r.error == 3 || pruv_r.error == 6) && pruv_net_wf(&pruv_r))",
-                    "ok(result) && eof(result) || err(result) == 3 || err(result) == 6",
+                    "(pruv_r.error == 0 && pruv_r.eof && pruv_r.write_open == pruv_sw) || ((pruv_r.error == 3 || pruv_r.error == 6 || pruv_r.error == 7) && pruv_net_wf(&pruv_r))",
+                    "ok(result) && eof(result) || err(result) == 3, 6 or 7",
                 ));
                 Ok(self.fn_text(name, &format!("s: {}", S), Some(S), &with(body, "pruv_r")))
             }
@@ -1789,8 +1792,8 @@ impl ForeignGen {
             "net_close" => {
                 let mut body = vec![format!("let pruv_r: {} = pruv_net_close(s);", RES)];
                 body.extend(self.ens_line(
-                    "match pruv_r { Ok(pruv_v) => pruv_v == 0, Err(pruv_e) => pruv_e >= 1 && pruv_e <= 6 }",
-                    "Ok(0) or Err carries an error code 1..6",
+                    "match pruv_r { Ok(pruv_v) => pruv_v == 0, Err(pruv_e) => pruv_e >= 1 && pruv_e <= 7 }",
+                    "Ok(0) or Err carries an error code 1..7",
                 ));
                 Ok(self.fn_text(name, &format!("s: {}", S), Some(RES), &with(body, "pruv_r")))
             }
@@ -1815,7 +1818,7 @@ impl ForeignGen {
             "net_error" => {
                 let mut body = vec!["let pruv_r: i64 = s.error;".to_string()];
                 body.extend(
-                    self.ens_line("0 <= pruv_r && pruv_r <= 6", "0 <= result && result <= 6"),
+                    self.ens_line("0 <= pruv_r && pruv_r <= 7", "0 <= result && result <= 7"),
                 );
                 Ok(self.fn_text(
                     name,

@@ -312,22 +312,20 @@ mod win {
     #[cfg(test)]
     static STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-    fn start_helper() -> Option<mpsc::Sender<Arc<StopState>>> {
-        // A Node worker can unload its addon while the dispatcher is idle.
-        // Keep the containing image mapped for the lifetime of its thread.
+    /// Keep the image that holds `code` mapped for the life of the process.
+    pub(super) fn pin(code: *const ()) -> bool {
         const FROM_ADDRESS: u32 = 4;
         const PIN: u32 = 1;
         let mut module = std::ptr::null_mut();
         // SAFETY: FROM_ADDRESS treats this code address as an address, not
         // a string. The output slot is writable. A pin is process-lifetime.
-        if unsafe {
-            GetModuleHandleExW(
-                FROM_ADDRESS | PIN,
-                dispatch as *const () as *const u16,
-                &mut module,
-            )
-        } == 0
-        {
+        unsafe { GetModuleHandleExW(FROM_ADDRESS | PIN, code as *const u16, &mut module) != 0 }
+    }
+
+    fn start_helper() -> Option<mpsc::Sender<Arc<StopState>>> {
+        // A Node worker can unload its addon while the dispatcher is idle.
+        // Keep the containing image mapped for the lifetime of its thread.
+        if !pin(dispatch as *const ()) {
             return None;
         }
         let (send, receive) = mpsc::channel();
@@ -858,7 +856,7 @@ fn positioned<T>(
 ) -> Option<T> {
     #[cfg(windows)]
     {
-        // Windows seek_read moves the synchronous handle's cursor. Pruv
+        // Windows positioned reads and writes move the handle's cursor. Pruv
         // lends the handle exclusively, including the restore on failure.
         use std::io::{Seek, SeekFrom};
         let saved = output(file.stream_position(), err)?;
@@ -1103,6 +1101,29 @@ pub fn write_all(file: &mut WriteFile, bytes: &[u8], err: &mut i64) {
     output(file.0.write_all(bytes), err);
 }
 
+/// Writes the whole slice at `offset` and leaves the position `write_all`
+/// continues from unchanged. Writing past the end grows the file and the gap
+/// reads as zeros. An empty slice writes nothing.
+pub fn write_at(file: &mut WriteFile, offset: i64, bytes: &[u8], err: &mut i64) {
+    if offset < 0 {
+        refuse(err);
+        return;
+    }
+    positioned(&mut file.0, err, |file, err| {
+        #[cfg(unix)]
+        let result = std::os::unix::fs::FileExt::write_all_at(file, bytes, offset as u64);
+        // seek_write can write a part only, so seek once and let write_all loop.
+        #[cfg(windows)]
+        let result = {
+            use io::{Seek, SeekFrom, Write};
+            let mut file = file;
+            file.seek(SeekFrom::Start(offset as u64))
+                .and_then(|_| file.write_all(bytes))
+        };
+        output(result, err)
+    });
+}
+
 pub fn close_write(file: WriteFile, err: &mut i64) {
     #[cfg(unix)]
     let result = {
@@ -1249,6 +1270,136 @@ pub fn cancel_wake_fd(flag: &Cancel) -> io::Result<std::os::fd::RawFd> {
 pub fn cancel_wake_handle(flag: &Cancel) -> io::Result<std::os::windows::io::RawHandle> {
     use std::os::windows::io::AsRawHandle;
     Ok(flag.wake()?.event.as_raw_handle())
+}
+
+/// A second handle to the same flag that a runtime object can keep. It never
+/// counts checks, so only the original handle moves a fixture count.
+pub fn share_cancel(flag: &Cancel) -> Cancel {
+    Cancel {
+        state: flag.state.clone(),
+        remaining: None,
+    }
+}
+
+/// Start a TCP connection without waiting for it. The stream is non-blocking
+/// and the attempt may still be running: wait until it is writable, then read
+/// `take_error` (on Windows, the connect event's error).
+#[cfg(unix)]
+pub fn connect_start(addr: &std::net::SocketAddr) -> io::Result<std::net::TcpStream> {
+    use rustix::net::{AddressFamily, SocketType};
+    let family = if addr.is_ipv4() {
+        AddressFamily::INET
+    } else {
+        AddressFamily::INET6
+    };
+    #[cfg(not(target_vendor = "apple"))]
+    let socket = rustix::net::socket_with(
+        family,
+        SocketType::STREAM,
+        rustix::net::SocketFlags::CLOEXEC,
+        None,
+    )?;
+    #[cfg(target_vendor = "apple")]
+    let socket = {
+        let socket = rustix::net::socket(family, SocketType::STREAM, None)?;
+        rustix::io::fcntl_setfd(&socket, rustix::io::FdFlags::CLOEXEC)?;
+        rustix::net::sockopt::set_socket_nosigpipe(&socket, true)?;
+        socket
+    };
+    let stream = std::net::TcpStream::from(socket);
+    stream.set_nonblocking(true)?;
+    match rustix::net::connect(&stream, addr) {
+        Ok(()) | Err(rustix::io::Errno::INPROGRESS) | Err(rustix::io::Errno::INTR) => Ok(stream),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Windows reports a finished connect only to an event selected before the
+/// call, so `event` and its `interest` mask are taken here.
+#[cfg(windows)]
+pub fn connect_start(
+    addr: &std::net::SocketAddr,
+    event: std::os::windows::io::RawHandle,
+    interest: i32,
+) -> io::Result<std::net::TcpStream> {
+    use std::os::windows::io::{AsRawSocket, FromRawSocket};
+    use windows_sys::Win32::Networking::WinSock as ws;
+    static STARTUP: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    // SAFETY: WSADATA is plain output storage; the process keeps this reference.
+    let started = *STARTUP.get_or_init(|| unsafe {
+        let mut data: ws::WSADATA = std::mem::zeroed();
+        ws::WSAStartup(0x202, &mut data)
+    });
+    if started != 0 {
+        return Err(io::Error::from_raw_os_error(started));
+    }
+    let family = if addr.is_ipv4() {
+        ws::AF_INET
+    } else {
+        ws::AF_INET6
+    };
+    // SAFETY: no protocol info is passed; the handle is checked before use.
+    let raw = unsafe {
+        ws::WSASocketW(
+            i32::from(family),
+            ws::SOCK_STREAM,
+            ws::IPPROTO_TCP,
+            std::ptr::null(),
+            0,
+            ws::WSA_FLAG_OVERLAPPED | ws::WSA_FLAG_NO_HANDLE_INHERIT,
+        )
+    };
+    if raw == ws::INVALID_SOCKET {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the new socket has no other owner.
+    let stream = unsafe { std::net::TcpStream::from_raw_socket(raw as _) };
+    let socket = stream.as_raw_socket() as ws::SOCKET;
+    // SAFETY: both handles are live; selecting also makes the socket non-blocking.
+    if unsafe { ws::WSAEventSelect(socket, event as _, interest) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: each address is a complete local value of the passed length.
+    let status = unsafe {
+        match addr {
+            std::net::SocketAddr::V4(addr) => {
+                let mut raw: ws::SOCKADDR_IN = std::mem::zeroed();
+                raw.sin_family = ws::AF_INET;
+                raw.sin_port = addr.port().to_be();
+                raw.sin_addr.S_un.S_addr = u32::from_ne_bytes(addr.ip().octets());
+                ws::connect(
+                    socket,
+                    (&raw as *const ws::SOCKADDR_IN).cast(),
+                    std::mem::size_of_val(&raw) as i32,
+                )
+            }
+            std::net::SocketAddr::V6(addr) => {
+                let mut raw: ws::SOCKADDR_IN6 = std::mem::zeroed();
+                raw.sin6_family = ws::AF_INET6;
+                raw.sin6_port = addr.port().to_be();
+                raw.sin6_flowinfo = addr.flowinfo();
+                raw.sin6_addr.u.Byte = addr.ip().octets();
+                raw.Anonymous.sin6_scope_id = addr.scope_id();
+                ws::connect(
+                    socket,
+                    (&raw as *const ws::SOCKADDR_IN6).cast(),
+                    std::mem::size_of_val(&raw) as i32,
+                )
+            }
+        }
+    };
+    // SAFETY: reads this thread's last socket error.
+    if status != 0 && unsafe { ws::WSAGetLastError() } != ws::WSAEWOULDBLOCK {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(stream)
+}
+
+/// Keep the image that holds `code` mapped for the life of the process. A
+/// Node worker can unload its addon while a thread of it still runs there.
+#[cfg(windows)]
+pub fn pin_code(code: *const ()) -> bool {
+    win::pin(code)
 }
 
 /// Negative never trips by itself, zero starts cancelled.

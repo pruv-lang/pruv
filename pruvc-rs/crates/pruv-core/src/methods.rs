@@ -927,6 +927,7 @@ impl Resolver<'_> {
                         | "string_with_capacity"
                         | "string_replace"
                         | "string_lowercase"
+                        | "string_uppercase"
                         | "string_nfc"
                         | "string_from_utf8_lossy"
                 ) && !self.fn_ret.contains_key(&c.name) =>
@@ -1177,7 +1178,6 @@ impl Resolver<'_> {
                     {
                         let op = match m.as_str() {
                             "replace" => Some("string_replace"),
-                            "to_lowercase" => Some("string_lowercase"),
                             "nfc" => Some("string_nfc"),
                             "find" => Some("pruv_find"),
                             "rfind" => Some("pruv_rfind_char"),
@@ -1186,7 +1186,7 @@ impl Resolver<'_> {
                             "ends_with" => Some("pruv_ends_with"),
                             "trim" => Some("string_trim"),
                             "trim_matches" => Some("string_trim_char"),
-                            _ => None,
+                            _ => crate::unicode::case_builtin(m.as_str()),
                         };
                         if let Some(op) = op {
                             if c.targs.is_some() {

@@ -10,6 +10,7 @@
 
 mod exec;
 mod live;
+mod net;
 mod parallel;
 
 use std::cell::{OnceCell, RefCell};
@@ -2801,13 +2802,13 @@ impl<'a> FnVerifier<'a> {
         ])
     }
 
-    /// G10 net (verify.py `_wf_socket`, 4.2): 0 <= error <= 6; buffer length in 0..M with bytes in 0..255; an open write
+    /// G10 net (verify.py `_wf_socket`, 4.2): 0 <= error <= 7; buffer length in 0..M with bytes in 0..255; an open write
     /// side implies no error; an error means write side closed, empty buffer, EOF false.
     fn wf_sock(&self, p: &SockV) -> Ast {
         let z = &self.z;
         z.and(&[
             p.error.ge_i(0),
-            p.error.le_i(6),
+            p.error.le_i(7),
             p.buf.n.ge_i(0),
             p.buf.n.le_i(MAX_LEN),
             self.u8_dom(&p.buf),
@@ -6333,14 +6334,14 @@ impl<'a> FnVerifier<'a> {
                         ),
                     )));
                 }
-                if name == "pruv_unicode_lower_count" {
+                if name.ends_with("_count") {
                     let count = z
                         .func_decl(name, &[z.int_sort()], &z.int_sort())
                         .apply(&[c]);
                     self.assume(st, g, z.and(&[count.ge_i(1), count.le_i(3)]));
                     return Ok(Val::Int(count));
                 }
-                if name == "pruv_unicode_lower_at" {
+                if name.ends_with("_at") {
                     let i = arg(1)?.try_ast()?.clone();
                     let ch = z
                         .func_decl(name, &[z.int_sort(), z.int_sort()], &z.int_sort())
@@ -9500,251 +9501,6 @@ impl<'a> FnVerifier<'a> {
         Ok(res)
     }
 
-    /// G10 net catalog contracts, using call-entry snapshots.
-    #[allow(clippy::too_many_arguments)]
-    fn net_call(
-        &mut self,
-        e: &Expr,
-        n: &str,
-        args: &[Val],
-        st: &mut State,
-        g: &[Ast],
-        code: bool,
-        rty: Option<Ty>,
-    ) -> R<Val> {
-        let z = self.z.clone();
-        let what = format!("precondition of {} (catalog)", n);
-        let arg = |i: usize| -> R<&Val> {
-            args.get(i)
-                .ok_or_else(|| "not enough values to unpack".to_string())
-        };
-        // observers: field reads and array selects
-        match n {
-            "net_ok" => return Ok(Val::Bool(arg(0)?.try_sock()?.error.raw_eq(&z.int(0)))),
-            "net_error" => return Ok(Val::Int(arg(0)?.try_sock()?.error.clone())),
-            "net_write_open" => return Ok(Val::Bool(arg(0)?.try_sock()?.write_open.clone())),
-            "net_eof" => return Ok(Val::Bool(arg(0)?.try_sock()?.eof.clone())),
-            "net_size" => return Ok(Val::Int(arg(0)?.try_sock()?.buf.n.clone())),
-            "net_byte" => {
-                let sv = arg(0)?.try_sock()?.clone();
-                let i = arg(1)?.try_ast()?.clone();
-                self.proc_need(st, g, e, code, &what, z.and(&[i.ge_i(0), i.lt(&sv.buf.n)]));
-                let r = sv.buf.a.select(&i);
-                if code {
-                    self.assume(st, g, z.and(&[r.ge_i(0), r.le_i(255)]));
-                }
-                return Ok(Val::Int(r));
-            }
-            "net_listener_ok" => return Ok(Val::Bool(arg(0)?.try_lis()?.error.raw_eq(&z.int(0)))),
-            "net_listener_error" => return Ok(Val::Int(arg(0)?.try_lis()?.error.clone())),
-            "net_listener_port" => return Ok(Val::Int(arg(0)?.try_lis()?.port.clone())),
-            "net_bytes" => {
-                // 4.6: a new array with the snapshot's length and byte map
-                let sv = arg(0)?.try_sock()?.clone();
-                return Ok(Val::Arr(Arr::new(
-                    sv.buf.a.clone(),
-                    sv.buf.n.clone(),
-                    n.to_string(),
-                    Elem::U8,
-                )));
-            }
-            _ => {}
-        }
-        // effect operations: requires -> fresh result -> well-formedness -> ensures
-        match n {
-            "net_listen" => {
-                let port = arg(1)?.try_ast()?.clone();
-                self.proc_need(
-                    st,
-                    g,
-                    e,
-                    code,
-                    &what,
-                    z.and(&[port.ge_i(0), port.le_i(65535)]),
-                );
-            }
-            "net_accept" => {
-                let l = arg(0)?.try_lis()?.clone();
-                self.proc_need(st, g, e, code, &what, l.error.raw_eq(&z.int(0)));
-            }
-            "net_connect" => {
-                let port = arg(1)?.try_ast()?.clone();
-                self.proc_need(
-                    st,
-                    g,
-                    e,
-                    code,
-                    &what,
-                    z.and(&[port.ge_i(1), port.le_i(65535)]),
-                );
-            }
-            "net_write_str" | "net_write_bytes" | "net_shutdown_write" => {
-                let p = arg(0)?.try_sock()?.clone();
-                self.proc_need(
-                    st,
-                    g,
-                    e,
-                    code,
-                    &what,
-                    z.and(&[p.error.raw_eq(&z.int(0)), p.write_open.clone()]),
-                );
-            }
-            "net_set_timeout" => {
-                let p = arg(0)?.try_sock()?.clone();
-                self.proc_need(st, g, e, code, &what, p.error.raw_eq(&z.int(0)));
-                let ms = arg(1)?.try_ast()?.clone();
-                self.proc_need(
-                    st,
-                    g,
-                    e,
-                    code,
-                    &what,
-                    z.and(&[ms.ge_i(0), ms.le_i(86400000)]),
-                );
-            }
-            "net_read" => {
-                let p = arg(0)?.try_sock()?.clone();
-                self.proc_need(st, g, e, code, &what, p.error.raw_eq(&z.int(0)));
-                let mx = arg(1)?.try_ast()?.clone();
-                self.proc_need(
-                    st,
-                    g,
-                    e,
-                    code,
-                    &what,
-                    z.and(&[mx.gt_i(0), mx.le_i(MAX_LEN)]),
-                );
-            }
-            "net_read_all" => {
-                let p = arg(0)?.try_sock()?.clone();
-                self.proc_need(st, g, e, code, &what, p.error.raw_eq(&z.int(0)));
-            }
-            _ => {}
-        }
-        let rt = rty.ok_or_else(|| "fresh: None".to_string())?;
-        let res = self.try_fresh(n, &rt)?;
-        if let Some(w) = self.wf_of_val(&rt, &res)? {
-            self.assume(st, g, w);
-        }
-        if n == "net_close" || n == "net_listener_close" {
-            // 4.7: the existing Result<i64> encoding; Ok(0) exactly when there is no entry error
-            let perr = if n == "net_close" {
-                arg(0)?.try_sock()?.error.clone()
-            } else {
-                arg(0)?.try_lis()?.error.clone()
-            };
-            let top = if n == "net_close" { 6 } else { 2 };
-            let r = res.try_ast()?.clone();
-            let f1 = perr.ne_i(0).implies(&r.eq(&self.prelude.err(&perr)));
-            let f2 = perr
-                .raw_eq(&z.int(0))
-                .implies(&r.eq(&self.prelude.ok(&z.int(0))));
-            let f3 = self.prelude.is_err(&r).implies(&z.and(&[
-                self.prelude.eval(&r).ge_i(1),
-                self.prelude.eval(&r).le_i(top),
-            ]));
-            self.assume(st, g, f1);
-            self.assume(st, g, f2);
-            self.assume(st, g, f3);
-            return Ok(res);
-        }
-        let mut facts: Vec<Ast> = Vec::new();
-        if n == "net_listen" {
-            let rl = res.try_lis()?.clone();
-            let ok = rl.error.raw_eq(&z.int(0));
-            facts.push(
-                ok.not()
-                    .implies(&z.or(&[rl.error.raw_eq(&z.int(1)), rl.error.raw_eq(&z.int(2))])),
-            );
-        } else {
-            let rp = res.try_sock()?.clone();
-            let ok = rp.error.raw_eq(&z.int(0));
-            let fail = ok.not();
-            let empty_fresh = || {
-                z.and(&[
-                    rp.write_open.clone(),
-                    rp.buf.n.raw_eq(&z.int(0)),
-                    rp.eof.not(),
-                ])
-            };
-            match n {
-                "net_accept" => {
-                    facts.push(ok.implies(&empty_fresh()));
-                    facts.push(fail.implies(&z.and(&[
-                        rp.error.raw_eq(&z.int(5)),
-                        rp.buf.n.raw_eq(&z.int(0)),
-                        rp.eof.not(),
-                    ])));
-                }
-                "net_connect" => {
-                    facts.push(ok.implies(&empty_fresh()));
-                    facts.push(fail.implies(&z.and(&[
-                        z.or(&[rp.error.raw_eq(&z.int(1)), rp.error.raw_eq(&z.int(2))]),
-                        rp.buf.n.raw_eq(&z.int(0)),
-                        rp.eof.not(),
-                    ])));
-                }
-                "net_write_str" | "net_write_bytes" => {
-                    let p = arg(0)?.try_sock()?.clone();
-                    facts.push(ok.implies(
-                        &z.and(&[rp.write_open.eq(&p.write_open), self.net_keep_buf(&rp, &p)]),
-                    ));
-                    facts.push(
-                        fail.implies(
-                            &z.or(&[rp.error.raw_eq(&z.int(4)), rp.error.raw_eq(&z.int(6))]),
-                        ),
-                    );
-                }
-                "net_shutdown_write" => {
-                    let p = arg(0)?.try_sock()?.clone();
-                    facts.push(rp.write_open.not());
-                    facts.push(ok.implies(&self.net_keep_buf(&rp, &p)));
-                    facts.push(fail.implies(&rp.error.raw_eq(&z.int(4))));
-                }
-                "net_set_timeout" => {
-                    let p = arg(0)?.try_sock()?.clone();
-                    facts.push(ok.implies(
-                        &z.and(&[rp.write_open.eq(&p.write_open), self.net_keep_buf(&rp, &p)]),
-                    ));
-                    facts.push(fail.implies(&rp.error.raw_eq(&z.int(4)))); // the OS refused the timeout
-                }
-                "net_read" => {
-                    let p = arg(0)?.try_sock()?.clone();
-                    let mx = arg(1)?.try_ast()?.clone();
-                    let sz = rp.buf.n.clone();
-                    facts.push(ok.implies(&z.and(&[sz.ge_i(0), sz.le(&mx)])));
-                    facts.push(ok.implies(&rp.eof.eq(&sz.raw_eq(&z.int(0)))));
-                    facts.push(
-                        z.and(&[ok.clone(), p.eof.clone()])
-                            .implies(&sz.raw_eq(&z.int(0))),
-                    );
-                    facts.push(ok.implies(&rp.write_open.eq(&p.write_open)));
-                    facts.push(
-                        fail.implies(
-                            &z.or(&[rp.error.raw_eq(&z.int(3)), rp.error.raw_eq(&z.int(6))]),
-                        ),
-                    );
-                }
-                "net_read_all" => {
-                    let p = arg(0)?.try_sock()?.clone();
-                    facts.push(
-                        ok.implies(&z.and(&[rp.eof.clone(), rp.write_open.eq(&p.write_open)])),
-                    );
-                    facts.push(
-                        fail.implies(
-                            &z.or(&[rp.error.raw_eq(&z.int(3)), rp.error.raw_eq(&z.int(6))]),
-                        ),
-                    );
-                }
-                _ => return Err(format!("catalog: {}", n)),
-            }
-        }
-        for f in facts {
-            self.assume(st, g, f);
-        }
-        Ok(res)
-    }
-
     /// A named sort key that the proof treats as a deterministic function.
     fn stable_key(&self, key: &Expr) -> bool {
         matches!(key, Expr::Var(k) if self.program.sort_keys.contains(&k.name))
@@ -10498,7 +10254,7 @@ impl<'a> FnVerifier<'a> {
                 let c3 = z.forall(std::slice::from_ref(&j), &body, &[]);
                 Ok(Val::Bool(z.and(&[c1, c2, c3])))
             }
-            "string_lowercase" | "string_nfc" | "string_from_utf8_lossy" => {
+            "string_lowercase" | "string_uppercase" | "string_nfc" | "string_from_utf8_lossy" => {
                 let text = argv(0)?.try_arr()?;
                 let result = self.try_fresh(n, &Ty::User("string".into()))?;
                 let bytes = result.try_arr()?;

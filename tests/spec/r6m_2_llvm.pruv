@@ -1,0 +1,27 @@
+// spec: R-6m-2 reject
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+
+pub fn talk(stop: Stop, host: str, port: i64) -> i64 ! net, alloc
+  requires 0 <= port && port <= 65535
+  ensures 0 <= result && result <= 7
+{
+  let l: Listener = net_listen(host, port);
+  if !net_listener_ok(l) {
+    let r0: Result<i64> = net_listener_close(move l);
+    return 2;
+  }
+  let s: Socket = net_accept_for(l, 100, stop);
+  let e: i64 = net_error(s);
+  let r: Result<i64> = net_close(move s);
+  let r1: Result<i64> = net_listener_close(move l);
+  return e;
+}
+
+pub fn reach(stop: Stop, host: str) -> i64 ! net, alloc
+  ensures 0 <= result && result <= 7
+{
+  let s: Socket = net_connect_for(host, 80, -1, stop);
+  let e: i64 = net_error(s);
+  let r: Result<i64> = net_close(move s);
+  return e;
+}

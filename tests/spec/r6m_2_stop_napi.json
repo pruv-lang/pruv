@@ -1,0 +1,1 @@
+{"backend":"none","flags":["--emit","napi","--rust-extern","pruv_fs=adapter"],"gen_contains":["mod pruv_net_stop"]}

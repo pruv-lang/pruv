@@ -1,5 +1,6 @@
-// The three operations a Node port needs: read a file only inside a folder,
-// move a folder and take a URL apart. tests/iod/fs.py builds and runs this file.
+// Operations a Node port needs: read a file only inside a folder, move a folder,
+// take a URL apart, write a package whose header comes last, restore a file time,
+// fold a name and print a number. tests/iod/fs.py builds and runs this file.
 trusted rust type ReadFile = "::std::fs::File";
 trusted rust struct Info {
   kind: i64, size: i64, mtime_ms: f64,
@@ -15,6 +16,17 @@ trusted rust fn under_home(win: bool, home: str, real: str) -> bool ensures true
 trusted rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
 trusted rust fn rename_exclusive(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_exclusive";
 trusted rust fn rename(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename";
+trusted rust type WriteFile = "::pruv_fs::WriteFile";
+trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
+trusted rust fn write_all(inout f: WriteFile, data: [u8], inout err: i64) -> () ! fs ensures true = "::pruv_fs::write_all";
+trusted rust fn write_at(inout f: WriteFile, offset: i64, data: [u8], inout err: i64) -> () ! fs
+  requires offset >= 0
+  ensures true = "::pruv_fs::write_at";
+trusted rust fn close_write(take f: WriteFile, inout err: i64) -> () ! fs ensures true = "::pruv_fs::close_write";
+trusted rust fn set_mtime(path: str, ms: i64, inout err: i64) -> () ! fs ensures true = "::pruv_fs::set_mtime";
+trusted rust fn nfkd(text: str) -> String ! alloc ensures true = "::pruv_text::nfkd";
+trusted rust fn js_number_to_string(x: f64) -> String ! alloc
+  ensures 0 < len(result) && len(result) <= 25 = "::pruv_text::js_number_to_string";
 
 trusted rust struct UrlSpans {
   href: String, scheme_end: i64, user_start: i64, user_end: i64,
@@ -125,3 +137,23 @@ pub fn url_fields(text: str) -> String ! alloc {
   }
   return move out;
 }
+
+// A new file with a header that is known only after the body: the placeholder
+// holds its place. The time is set last, since a write would change it.
+pub fn write_package(path: str, placeholder: [u8], body: [u8], header: [u8], ms: i64) -> i64 ! fs {
+  let mut err: i64 = 0;
+  let Some(f) = create_new(path, inout err) else { return err; };
+  write_all(inout f, placeholder, inout err);
+  if err == 0 { write_all(inout f, body, inout err); }
+  if err == 0 { write_at(inout f, 0, header, inout err); }
+  let mut closed: i64 = 0;
+  close_write(move f, inout closed);
+  if err != 0 { return err; }
+  if closed != 0 { return closed; }
+  set_mtime(path, ms, inout err);
+  return err;
+}
+
+pub fn decomposed(name: str) -> String ! alloc { return nfkd(name); }
+
+pub fn number_text(x: f64) -> String ! alloc { return js_number_to_string(x); }

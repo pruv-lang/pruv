@@ -197,6 +197,45 @@ const NFC_SOURCE: &str = concat!(
 );
 pub(crate) const NFC: &str = "pruv_unicode_normalizer::normalize(pruv_text)";
 
+/// The case methods: `Some(true)` for `to_uppercase`, `Some(false)` for `to_lowercase`.
+pub(crate) fn case_direction(method: &str) -> Option<bool> {
+    match method {
+        "to_lowercase" => Some(false),
+        "to_uppercase" => Some(true),
+        _ => None,
+    }
+}
+
+/// The builtin a `str` / `String` case method lowers to.
+pub(crate) fn case_builtin(method: &str) -> Option<&'static str> {
+    case_direction(method).map(|upper| {
+        if upper {
+            "string_uppercase"
+        } else {
+            "string_lowercase"
+        }
+    })
+}
+
+/// The LLVM runtime route of a builtin that returns a converted copy of its text.
+pub(crate) fn string_route(builtin: &str) -> Option<&'static str> {
+    match builtin {
+        "string_lowercase" => Some("string"),
+        "string_uppercase" => Some("upper"),
+        "string_nfc" => Some("nfc"),
+        _ => None,
+    }
+}
+
+/// The Rust method of one case direction, for `char` and `str` alike.
+pub(crate) fn case_method(upper: bool) -> &'static str {
+    if upper {
+        "to_uppercase"
+    } else {
+        "to_lowercase"
+    }
+}
+
 pub(crate) fn emit_binding(ir: &mut String, bindings: &mut String, sym: &str, method: &str) {
     if method == "trim" {
         ir.push_str(&format!("declare ptr @{sym}(ptr, i64, ptr)\n"));
@@ -212,12 +251,13 @@ pub unsafe extern "C" fn {sym}(p: *const u8, len: i64, out: *mut i64) -> *const 
 "#));
         return;
     }
-    if matches!(method, "string" | "nfc") {
+    if matches!(method, "string" | "upper" | "nfc") {
+        // `string` is the lowercase route, `upper` the uppercase one.
         let convert = if method == "nfc" {
             bindings.push_str(NFC_SOURCE);
-            NFC
+            NFC.to_string()
         } else {
-            "pruv_text.to_lowercase()"
+            format!("pruv_text.{}()", case_method(method == "upper"))
         };
         ir.push_str(&format!("declare void @{sym}(ptr, i64, ptr)\n"));
         // The runtime owns the output even for hosts that do not use Rust's allocator.
@@ -244,12 +284,18 @@ pub unsafe extern "C" fn {sym}(p: *const u8, len: i64, out: *mut u8) {{
         return;
     }
     let (arg, ty, expr) = match method {
-        "lower_count" => ("", "", "c.to_lowercase().count()".to_string()),
-        "lower_at" => (
-            ", i: i64",
-            ", i64",
-            "c.to_lowercase().nth(i as usize).unwrap()".to_string(),
-        ),
+        "lower_count" | "upper_count" => {
+            let case = case_method(method == "upper_count");
+            ("", "", format!("c.{case}().count()"))
+        }
+        "lower_at" | "upper_at" => {
+            let case = case_method(method == "upper_at");
+            (
+                ", i: i64",
+                ", i64",
+                format!("c.{case}().nth(i as usize).unwrap()"),
+            )
+        }
         _ => (
             "",
             "",
