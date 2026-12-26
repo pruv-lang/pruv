@@ -112,20 +112,6 @@ mod pruv_exec_capture {
             fn poll(fds: *mut Fd, n: Count, ms: i32) -> i32;
             pub(super) fn fcntl(fd: i32, op: i32, ...) -> i32;
         }
-        pub(super) fn ready(fd: &mut Fd) -> Result<bool, i64> {
-            loop {
-                let n = unsafe { poll(fd, 1, 0) };
-                if n == 0 {
-                    return Ok(false);
-                }
-                if n > 0 && fd.revents & 1 != 0 {
-                    return Ok(true);
-                }
-                if n > 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                    return Err(5);
-                }
-            }
-        }
         // What is ready now, without waiting.
         pub(super) fn peek(fds: &mut [Fd]) -> Result<bool, i64> {
             loop {

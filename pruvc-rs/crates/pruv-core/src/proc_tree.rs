@@ -468,7 +468,9 @@ mod pruv_tree {
                         // only on this error path and still require ESRCH.
                         Err(EPERM) => {
                             ::std::thread::sleep(::std::time::Duration::from_millis(20));
-                            if gone(self.0 as i64) { Ok(()) } else { Err(e) }
+                            // Nor can a parent outside the group be made to reap:
+                            // no member left running is a KILL that worked.
+                            if gone(self.0 as i64) || drained(self.0 as u32) { Ok(()) } else { Err(e) }
                         }
                         _ => Err(e),
                     }
@@ -476,6 +478,16 @@ mod pruv_tree {
                 other => other.map_err(io::Error::from_raw_os_error),
             }
         }
+    }
+
+    // Whether no member listed for a group still runs. The leader is reaped, so
+    // an empty listing reads as None. proc_pidinfo, which start_id asks, answers
+    // ESRCH for a process that has exited.
+    #[cfg(target_os = "macos")]
+    fn drained(group: u32) -> bool {
+        members(group).unwrap_or_default().into_iter().all(|pid| {
+            start_id(pid as i32).is_none() && io::Error::last_os_error().raw_os_error() == Some(ESRCH)
+        })
     }
 
     pub(super) fn raw(pid: i64, group: bool, sig: i64) -> i64 {
@@ -514,7 +526,7 @@ mod pruv_tree {
         start_id(pid as i32).ok_or(1)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn read_proc<'a>(path: &str, buf: &'a mut [u8]) -> Option<&'a [u8]> {
         use ::std::io::Read;
         let mut file = ::std::fs::File::open(path).ok()?;
@@ -531,8 +543,9 @@ mod pruv_tree {
         None
     }
 
-    #[cfg(target_os = "linux")]
-    fn ticks(pid: i32, buf: &mut [u8]) -> Option<&str> {
+    // The fields of /proc/<pid>/stat from field 3, the state.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn stat_fields(pid: i32, buf: &mut [u8]) -> Option<::std::str::SplitAsciiWhitespace<'_>> {
         use ::std::io::{Cursor, Write};
         // Keep the path on the stack too. The LLVM shim needs a second allocation
         // to copy the returned string into the caller's allocator.
@@ -542,10 +555,80 @@ mod pruv_tree {
         let stat = read_proc(name, buf)?;
         // comm may contain spaces, ')' or non-UTF-8 bytes. Field 3 follows its final ')'.
         let end = stat.iter().rposition(|&b| b == b')')?;
-        let ticks = ::std::str::from_utf8(&stat[end + 1..]).ok()?
-            .split_ascii_whitespace().nth(19)?;
+        Some(::std::str::from_utf8(&stat[end + 1..]).ok()?.split_ascii_whitespace())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn ticks(pid: i32, buf: &mut [u8]) -> Option<&str> {
+        let ticks = stat_fields(pid, buf)?.nth(19)?;
         ticks.bytes().all(|b| b.is_ascii_digit()).then_some(ticks)
     }
+
+    // The processes of a group other than its leader, or None when they cannot
+    // be listed. Linux leaves zombies out; macOS lists them.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub(super) fn members(group: u32) -> Option<Vec<u32>> {
+        // One scan is not a snapshot: a member that exits during it can leave a
+        // child the scan has passed. So an empty one is repeated if that could be.
+        match scan(group)? {
+            (found, true) if found.is_empty() => Some(scan(group)?.0),
+            (found, _) => Some(found),
+        }
+    }
+
+    // The running members, and whether a process exited around the scan.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn scan(group: u32) -> Option<(Vec<u32>, bool)> {
+        let mut stat = [0; 2049];
+        let mut found = Vec::new();
+        let (mut leader, mut exited) = (false, false);
+        for entry in ::std::fs::read_dir("/proc").ok()? {
+            let name = entry.ok()?.file_name();
+            let Some(pid) = name.to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
+            let Some(mut fields) = stat_fields(pid as i32, &mut stat) else {
+                match raw(pid as i64, false, 0) {
+                    // It went away since the listing.
+                    1 => exited = true,
+                    // Ours and alive but unreadable: the listing failed. Another
+                    // user's process may be hidden and is not a member.
+                    0 => return None,
+                    _ => {}
+                }
+                continue;
+            };
+            let state = fields.next();
+            let pgrp = fields.nth(1).and_then(|pgrp| pgrp.parse::<u32>().ok());
+            // Field 20: a main thread that exited before the others also reads Z.
+            let threads = fields.nth(14).and_then(|n| n.parse::<u32>().ok());
+            if pid == group {
+                leader = true;
+            } else if pgrp == Some(group) {
+                if state != Some("Z") || threads > Some(1) { found.push(pid); } else { exited = true; }
+            }
+        }
+        // The unreaped leader is there to be seen, or /proc shows too little.
+        leader.then_some((found, exited))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn members(group: u32) -> Option<Vec<u32>> {
+        unsafe extern "C" { fn proc_listpgrppids(group: i32, pids: *mut u32, bytes: i32) -> i32; }
+        let mut pids = vec![0u32; 64];
+        loop {
+            // The count, or 0 on failure: the unreaped leader is always listed.
+            let n = unsafe { proc_listpgrppids(group as i32, pids.as_mut_ptr(), (pids.len() * 4) as i32) };
+            if n <= 0 { return None; }
+            if (n as usize) < pids.len() {
+                pids.truncate(n as usize);
+                pids.retain(|&pid| pid != group);
+                return Some(pids);
+            }
+            pids.resize(pids.len() * 2, 0);
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+    pub(super) fn members(_: u32) -> Option<Vec<u32>> { None }
 
     #[cfg(target_os = "linux")]
     fn start_id(pid: i32) -> Option<String> {

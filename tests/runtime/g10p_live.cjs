@@ -344,7 +344,7 @@ async function run(dir) {
           while (getppid()==$p) { select undef,undef,undef,0.01; }
           $SIG{TERM}=sub { open T, ">", "${file}.term"; close T; exit 1 };
           open F, ">", "${file}" or die; print F "$p $$"; close F;
-          sleep 15'`
+          select undef,undef,undef,0.01 for 1..1500'`
       : `sleep 15 & echo "$$ $!" > "${file}"; wait; echo done > "${file}.done"`;
     let state, worker;
     const files = ['parallel', 'buffered'].includes(mode) ? [file, file + '-second'] : [file];
@@ -368,7 +368,8 @@ async function run(dir) {
       state = null;
     }
     await until(() => { global.gc(); return pids.every(gone); }, mode + ' leaked a process');
-    assert(!fs.existsSync(file + '.term'), 'group received TERM after leader exit');
+    // End sends TERM to what the leader left behind; Drop sends none.
+    assert.equal(fs.existsSync(file + '.term'), !win && mode === 'exited', mode + ' TERM');
     console.log(mode + ' group cleanup passed');
   }
 }
@@ -379,6 +380,115 @@ function windowsGroup(file, exited) {
 p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(15)'],close_fds=False)
 f=open(${name},'w');f.write(str(os.getpid())+' '+str(p.pid));f.close()
 ${exited ? 'os._exit(29)' : `p.wait();open(${name}+'.done','w').close()`}`;
+}
+
+// finish ends with a grace of 3000 ms, finishNow with none.
+async function timed(s, end = m.finish) {
+  const started = Date.now();
+  const code = await end(s);
+  return {code, ms: Date.now() - started};
+}
+
+// R-6l-13 End: the group gets TERM and keeps the grace while a member runs.
+async function unixGrace(ready) {
+  // Perl runs a handler between operations, so a TERM that lands just before one
+  // long sleep would wait for its end: these wait in short steps.
+  const idle = 'select undef,undef,undef,0.01 for 1..1500';
+  // The leader exits 31; `body` runs in its descendant after that.
+  const orphaned = body => perl('my $p=$$; if (fork) { exit 31 } while (getppid()==$p) { select undef,undef,undef,0.01; } ' + body);
+  const touch = file => `open F, ">", "${file}" or die; print F $$; close F;`;
+  const quiet = 'close STDOUT; close STDERR;';
+  const pidIn = file => Number(fs.readFileSync(file, 'utf8'));
+  const present = file => until(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8') !== '', 'no ' + path.basename(file));
+
+  // The leader is gone before End, with and without a read having seen that.
+  for (const seen of [false, true]) {
+    const trapped = ready('trapped-' + seen), term = ready('term-' + seen);
+    const s = orphaned(`$SIG{TERM}=sub { ${touch(term)} exit 0 }; ${seen ? 'print "+";' : ''} ${touch(trapped)} ${idle}`);
+    await present(trapped);
+    if (seen) {
+      assert.equal(await read(s), 1);
+      assert.equal(await read(s), -3);
+    }
+    const end = await timed(s);
+    assert.equal(end.code, 31);
+    assert(fs.existsSync(term), 'the descendant did not see TERM');
+    assert(end.ms < 2000, 'end outlasted the descendant: ' + end.ms);
+  }
+  console.log('TERM after leader exit passed');
+
+  // The leader dies on TERM first. Its descendants hold no stream of its and
+  // still finish a slow trap, one after the other.
+  const marks = ['first', 'second'].map(name => ready(name)), armed = ['armed', 'armed-too'].map(name => ready(name));
+  const cleanup = (i, seconds) => `${quiet} $SIG{TERM}=sub { select undef,undef,undef,${seconds}; open T, ">", "${marks[i]}" or die; close T; exit 0 }; ${touch(armed[i])} ${idle}; exit 0`;
+  const slow = perl(`if (!fork) { ${cleanup(0, 0.4)} } if (!fork) { ${cleanup(1, 0.9)} } print "+"; sleep 15`);
+  assert.equal(await read(slow), 1);
+  await Promise.all(armed.map(present));
+  const trapped = await timed(slow);
+  assert.equal(trapped.code, -15);
+  assert(marks.every(mark => fs.existsSync(mark)), 'a trap did not finish');
+  assert(trapped.ms >= 850 && trapped.ms < 2500, 'grace of slow descendants: ' + trapped.ms);
+  console.log('grace for redirected descendants passed');
+
+  // Deaf descendants, with and without the pipes: KILL after the grace, or at once for 0.
+  for (const [name, streams] of [['held', ''], ['redirected', quiet]]) {
+    for (const [end, from, to] of [[m.finish, 2900, 8000], [m.finishNow, 0, 1500]]) {
+      const file = ready(`deaf-${name}-${to}`);
+      const deaf = orphaned(`$SIG{TERM}="IGNORE"; ${streams} ${touch(file)} sleep 15`);
+      await present(file);
+      const killed = await timed(deaf, end);
+      assert.equal(killed.code, 31);
+      assert(killed.ms >= from && killed.ms < to, `KILL of a ${name} descendant: ${killed.ms}`);
+      await until(() => gone(pidIn(file)), 'the descendant survived');
+    }
+  }
+  console.log('KILL after the grace and at once for 0 passed');
+
+  // A member started during the grace, by one that then exits, is waited for.
+  const born = ready('born'), trapping = ready('trapping');
+  const late = orphaned(`$SIG{TERM}=sub { if (fork) { exit 0 } ${touch(born)} ${idle}; exit 0 }; ${touch(trapping)} ${idle}`);
+  await present(trapping);
+  const waited = await timed(late);
+  assert.equal(waited.code, 31);
+  assert(waited.ms >= 2900 && waited.ms < 8000, 'the grace of a late member: ' + waited.ms);
+  await until(() => gone(pidIn(born)), 'the late member survived');
+  console.log('grace for a member started during it passed');
+
+  // A member that exited, held by a parent that left the group without
+  // reaping it, neither delays end nor fails the KILL.
+  const holder = ready('holder');
+  const held = orphaned(`use POSIX; if (!fork) { ${idle}; exit 0 } setsid(); ${touch(holder)} ${idle}`);
+  await present(holder);
+  const reaped = await timed(held);
+  assert.equal(reaped.code, 31);
+  assert(reaped.ms < 2000, 'end waited for an exited member: ' + reaped.ms);
+  process.kill(pidIn(holder), 'SIGKILL');
+  console.log('unreaped member passed');
+
+  // Nothing left to wait for: after -3 with stdout unread, after 0, after the
+  // descendant behind a -3 has gone by itself, and with an escaped descendant
+  // that still holds stdout.
+  const unread = perl('print "x"; exit 8');
+  assert.equal(await m.waitRoom(unread, flag()), -3);
+  const done = open('exit 7');
+  assert.equal(await read(done), 0);
+  const release = ready('released'), freed = ready('freed');
+  const gonePipe = orphaned(`print "+"; ${touch(freed)} until (-e "${release}") { select undef,undef,undef,0.01; }`);
+  await present(freed);
+  assert.equal(await read(gonePipe), 1);
+  assert.equal(await read(gonePipe), -3);
+  fs.writeFileSync(release, '');
+  await until(() => gone(pidIn(freed)), 'the descendant did not exit');
+  const out = ready('outside');
+  const outside = perl(`use POSIX; my $p=$$; if (fork) { exit 33 } setsid(); while (getppid()==$p) { select undef,undef,undef,0.01; } ${touch(out)} sleep 15`);
+  await present(out);
+  for (const [s, code] of [[unread, 8], [done, 7], [gonePipe, 31], [outside, 33]]) {
+    const end = await timed(s);
+    assert.equal(end.code, code);
+    assert(end.ms < 1500, 'end waited with nothing to wait for: ' + end.ms);
+  }
+  process.kill(pidIn(out), 'SIGKILL');
+  console.log('no delay without descendants passed');
 }
 
 async function unixExit(ready, pre) {
@@ -452,6 +562,7 @@ async function unixExit(ready, pre) {
   assert.equal(await read(kept), 1);
   assert.equal(await m.finish(kept), 19);
   console.log('leader stayed in its group; exit after ignored TERM won over KILL');
+  await unixGrace(ready);
 }
 if (!isMainThread) {
   const {mode, scripts} = workerData;
