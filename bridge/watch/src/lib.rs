@@ -1,4 +1,7 @@
 //! Process-wide recursive directory watches. Acknowledge each accepted batch with ack.
+// Callers may build this crate as edition 2024, which rejects a bare `extern` block.
+#![deny(missing_unsafe_on_extern)]
+
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
