@@ -3,7 +3,7 @@
 # no other job needs, next to `build` instead of after it. It uses the fast-release profile (release without thin LTO):
 # linking about 30 test binaries with LTO took most of its time. The shards test the real release binaries.
 #
-# The `parts` of a shard name the steps it runs. A part must be in the list of every OS that can run it (ci.yml).
+# The `parts` of a shard name the steps it runs. The jobs and shards of each OS come from tools/ci/plan.py.
 name: ci-os
 
 on:
@@ -12,8 +12,8 @@ on:
       os:
         type: string
         required: true
-      shards:
-        description: 'JSON list of {"name", "parts"}'
+      plan:
+        description: 'JSON {"build", "unit", "shards": [{"name", "parts"}]} (tools/ci/plan.py)'
         type: string
         required: true
 
@@ -32,6 +32,7 @@ defaults:
 
 jobs:
   build:
+    if: fromJSON(inputs.plan).build
     runs-on: ${{ inputs.os }}
     timeout-minutes: 90
     steps:
@@ -83,6 +84,7 @@ jobs:
           overwrite: true
 
   unit:
+    if: fromJSON(inputs.plan).unit
     runs-on: ${{ inputs.os }}
     timeout-minutes: 90
     steps:
@@ -115,14 +117,16 @@ jobs:
           (cd pruvc-rs && rustup component add clippy rustfmt)
           (cd pruvc-rs && cargo fmt --all --check)
           python3 tools/quality/check.py
+          python3 tools/ci/test_plan.py
 
   shard:
     name: ${{ matrix.name }}
     needs: build
+    if: fromJSON(inputs.plan).shards[0].name != null
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.shards) }}
+        include: ${{ fromJSON(inputs.plan).shards }}
     runs-on: ${{ inputs.os }}
     timeout-minutes: 90
     steps:

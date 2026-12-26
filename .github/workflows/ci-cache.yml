@@ -1,8 +1,8 @@
 # Fill the cargo caches of main when something that goes into their key changes.
 #
-# A pull request can restore caches of main but not those of another pull request, and a push to main does not build on
-# macOS and Windows. Without this, every pull request after a dependency or toolchain change builds z3 and all crates
-# again there (about an hour on Windows) until the nightly run. No tests run here.
+# A pull request can restore caches of main but not those of another pull request, and a push to main leaves out the jobs
+# that fill them when they already passed on its tree. Without this, every pull request after a dependency or toolchain
+# change builds z3 and all crates again (about an hour on Windows) until the nightly run. No tests run here.
 name: ci-cache
 
 on:
@@ -15,6 +15,7 @@ on:
       - pruvc-rs/rust-toolchain.toml
       - pruvc-rs/.cargo/config.toml
       - ".github/actions/**"
+      - tools/ci/z3_windows.sh
       - .github/workflows/ci-cache.yml
 
 # Never cancel a run: it would lose the cache it is building.
