@@ -400,8 +400,7 @@ impl Checker {
             && !crate::borrowed::borrowing_decl(&self.decls[&t.name])
             && s.fields.iter().all(|f| {
                 let ft = GType::from_key(&f.ty);
-                matches!(ft.name.as_str(), "i64" | "bool" | "f64")
-                    && ft.args.is_empty()
+                matches!(ft.name.as_str(), "i64" | "bool" | "f64") && ft.args.is_empty()
                     || crate::intwidth::of(&ft.name).is_some()
                     || ft.is_array() && ft.args.is_empty()
                     || self.par_owned_slot(&ft)
