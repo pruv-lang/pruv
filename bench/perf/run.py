@@ -13,9 +13,26 @@ Pruv/Rust ratio with a 95% t-interval on per-round log ratios, plus the median p
 whole process, from wait4) per variant and its Pruv/Rust ratio, and the build time per variant (Pruv compiler, which
 verifies and generates code, then rustc/clang).
 
-Usage: python3 bench/perf/run.py [--dev] [--rounds N] [--pairs rs/rust,rs/llvm] [program ...]
+--variants adds opt-in variants that show what erasing checks is worth (none by default):
+  bounds     <pair>+bounds: the verified Rust output (rust backend only) with bounds and element-range checks put back:
+             every get_unchecked(_mut) becomes checked indexing and every proved narrowing element store checks its
+             range. Types, data layout and source inline attributes are those of the verified build; rustc may still
+             inline and optimise differently because of the added checks.
+  checks     <pair>+checks: <pair>+bounds built with -C overflow-checks=on as well. matched.rs is built without overflow
+             checks, so the overflow share is not a gain over release Rust.
+  noverify   <pair>+noverify: pruvc --no-verify (either backend). Not only checks: without proofs elements are not
+             narrowed (i64 instead of u8/u16/i8) and requires clauses are checked at run time on every call. At full
+             size some programs (sudoku, bedcov) get orders of magnitude slower or exceed the contract budget.
+  unchecked  <program>/unchecked.rs: matched.rs with the hot-loop runtime checks removed by hand. Same algorithm and
+             layout as matched.rs; not a bound on what hand-written Rust can reach.
+With --variants the paired ratios between variants (what checks cost) are reported too, with the same intervals. The
+verified build keeps the runtime guards its source needs for the proof (fuel counters and the like), so these ratios
+say what the put-back checks cost, not what a proof earns over an unproved program.
+
+Usage: python3 bench/perf/run.py [--dev] [--rounds N] [--pairs rs/rust,rs/llvm]
+       [--variants bounds,checks,noverify,unchecked] [program ...]
 """
-import argparse, json, math, os, platform, random, shutil, statistics, subprocess, sys, time
+import argparse, json, math, os, platform, random, re, shutil, statistics, subprocess, sys, time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -38,6 +55,7 @@ PROGRAMS = {
     'bedcov': (10000, 1000000),
 }
 PAIRS = ['py/rust', 'py/llvm', 'rs/rust', 'rs/llvm']
+VARIANTS = ['bounds', 'checks', 'noverify', 'unchecked']
 ARM = platform.machine().lower() in ('arm64', 'aarch64')
 RUSTFLAGS = ['--edition', '2021', '-C', 'opt-level=3', '-C', 'codegen-units=1', '-C', 'target-cpu=native']
 
@@ -77,6 +95,34 @@ def sh(cmd, **kw):
     return c.stdout
 
 
+# Appended to verified generated Rust for the `bounds` and `checks` variants: get_unchecked(_mut) is renamed to these.
+CHECKED_TRAIT = '''
+trait PruvChk {
+    fn pruv_chk<I: ::std::slice::SliceIndex<Self>>(&self, i: I) -> &I::Output;
+    fn pruv_chk_mut<I: ::std::slice::SliceIndex<Self>>(&mut self, i: I) -> &mut I::Output;
+}
+impl<T> PruvChk for [T] {
+    #[inline(always)]
+    fn pruv_chk<I: ::std::slice::SliceIndex<Self>>(&self, i: I) -> &I::Output { &self[i] }
+    #[inline(always)]
+    fn pruv_chk_mut<I: ::std::slice::SliceIndex<Self>>(&mut self, i: I) -> &mut I::Output { &mut self[i] }
+}
+'''
+
+
+def add_checks(rs, out):
+    """Write a copy of verified generated Rust with bounds and element-range checks put back."""
+    s = Path(rs).read_text()
+    s, gets = re.subn(r'\bget_unchecked_mut\(', 'pruv_chk_mut(', s)
+    s, more = re.subn(r'\bget_unchecked\(', 'pruv_chk(', s)
+    s = re.sub(r'= pruv_x as (u8|u16|u32|i8|i16|i32);', r'= <\1>::try_from(pruv_x).unwrap();', s)
+    if not gets + more or '_unchecked' in s:
+        raise RuntimeError(f'{rs}: unchecked operations the put-back rewrite does not know')
+    s = re.sub(r'(?m)^mod \w+ \{\n', r'\g<0>use super::PruvChk;\n', s)  # the generated code sits in a module
+    out.write_text(s + CHECKED_TRAIT)
+    return out
+
+
 def build_harness(sol, out, extra=()):
     main = out.parent / (out.name + '_main.rs')
     main.write_text(HARNESS.replace('@SOL@', str(sol)))
@@ -92,7 +138,21 @@ def llvm_objects(ll, work):
     return ['-C', f'link-arg={gen_o}', '-C', f'link-arg={rt_o}']
 
 
-def build(prog, pairs):
+def build_pair(prog, pair, w, flags=()):
+    """Compile one Pruv pair into w: (runner path, generated Rust path, build times)."""
+    compiler, backend = pair.split('/')
+    w.mkdir(exist_ok=True)
+    t0 = time.perf_counter()
+    c = g2.compile_pruv(compiler, str(HERE / prog / f'{prog}.pruv'), str(w), backend, flags=flags)
+    t1 = time.perf_counter()
+    if c['rc'] != 0:
+        raise RuntimeError(f'{prog} {pair} {" ".join(flags)}: compile/verify failed: {c["errors"] or c["stderr"]}')
+    extra = llvm_objects(c['ll'], w) if c['ll'] else []
+    exe = build_harness(c['rs'], w / 'runner', extra)
+    return exe, c['rs'], {'pruvc_s': t1 - t0, 'rustc_s': time.perf_counter() - t1}
+
+
+def build(prog, pairs, variants=()):
     src = HERE / prog
     work = WORK / prog
     work.mkdir(parents=True, exist_ok=True)
@@ -101,18 +161,20 @@ def build(prog, pairs):
     ctime = {'rust': {'rustc_s': time.perf_counter() - t0}}
     if (src / 'secondary.rs').exists():
         exes['secondary'] = build_harness(src / 'secondary.rs', work / 'secondary')
+    if 'unchecked' in variants and (src / 'unchecked.rs').exists():
+        exes['unchecked'] = build_harness(src / 'unchecked.rs', work / 'unchecked')
     for pair in pairs:
-        compiler, backend = pair.split('/')
-        w = work / f'{compiler}_{backend}'
-        w.mkdir(exist_ok=True)
-        t0 = time.perf_counter()
-        c = g2.compile_pruv(compiler, str(src / f'{prog}.pruv'), str(w), backend)
-        t1 = time.perf_counter()
-        if c['rc'] != 0:
-            raise RuntimeError(f'{prog} {pair}: compile/verify failed: {c["errors"] or c["stderr"]}')
-        extra = llvm_objects(c['ll'], w) if c['ll'] else []
-        exes[pair] = build_harness(c['rs'], w / 'runner', extra)
-        ctime[pair] = {'pruvc_s': t1 - t0, 'rustc_s': time.perf_counter() - t1}
+        name = pair.replace('/', '_')
+        exes[pair], rs, ctime[pair] = build_pair(prog, pair, work / name)
+        put_back = [v for v in ('bounds', 'checks') if v in variants and pair.endswith('/rust')]
+        if put_back:
+            checked = add_checks(rs, work / name / 'checks.rs')
+            for v in put_back:
+                flags = ('-C', 'overflow-checks=on') if v == 'checks' else ()
+                exes[f'{pair}+{v}'] = build_harness(checked, work / name / v, flags)
+        if 'noverify' in variants:
+            v = pair + '+noverify'
+            exes[v], _, ctime[v] = build_pair(prog, pair, work / (name + '_noverify'), ('--no-verify',))
     return exes, ctime
 
 
@@ -142,11 +204,30 @@ def once(exe, inp, n):
     return float(line[0]), line[1], ru.ru_maxrss * RSS_UNIT
 
 
-T975 = {4: 2.776, 9: 2.262, 19: 2.093, 29: 2.045}
+T975 = {2: 4.303, 4: 2.776, 9: 2.262, 19: 2.093, 29: 2.045}
 
 
 def tcrit(df):
     return T975.get(df) or (2.045 if df >= 29 else 2.262)
+
+
+def paired_ratio(ts, base):
+    """(ratio, low, high) of ts over base: 95% t-interval on the per-round log ratios."""
+    logs = [math.log(a / b) for a, b in zip(ts, base)]
+    m = statistics.mean(logs)
+    h = tcrit(len(logs) - 1) * statistics.stdev(logs) / math.sqrt(len(logs)) if len(logs) > 1 else 0.0
+    return math.exp(m), math.exp(m - h), math.exp(m + h)
+
+
+def comparisons(names):
+    """(variant, base) pairs that say what checks cost: each added variant against its verified pair, each verified
+    pair and matched Rust against hand-unchecked Rust, and each verified pair against the published secondary."""
+    out = [(v, v.split('+')[0]) for v in names if '+' in v]
+    if 'secondary' in names and (out or 'unchecked' in names):  # only with --variants
+        out += [(v, 'secondary') for v in names if v in PAIRS]
+    if 'unchecked' in names:
+        out += [(v, 'unchecked') for v in names if v in PAIRS] + [('rust', 'unchecked')]
+    return out
 
 
 def measure(prog, exes, inp, n, rounds):
@@ -176,10 +257,9 @@ def measure(prog, exes, inp, n, rounds):
     for v in names:
         if v == 'rust':
             continue
-        logs = [math.log(a / b) for a, b in zip(times[v], times['rust'])]
-        m = statistics.mean(logs)
-        h = tcrit(len(logs) - 1) * statistics.stdev(logs) / math.sqrt(len(logs)) if len(logs) > 1 else 0.0
-        res['ratio'][v] = (math.exp(m), math.exp(m - h), math.exp(m + h))
+        res['ratio'][v] = paired_ratio(times[v], times['rust'])
+    res['times_ms'] = times  # per round, so other paired comparisons can be computed later
+    res['between'] = {f'{v} / {b}': paired_ratio(times[v], times[b]) for v, b in comparisons(names)}
     return res
 
 
@@ -192,18 +272,22 @@ def main():
     ap.add_argument('--dev', action='store_true')
     ap.add_argument('--rounds', type=int)
     ap.add_argument('--pairs', default=','.join(PAIRS))
+    ap.add_argument('--variants', default='')
     ap.add_argument('programs', nargs='*')
     a = ap.parse_args()
     mode = 'dev' if a.dev else 'full'
     rounds = a.rounds or (5 if a.dev else 30)
     pairs = a.pairs.split(',')
+    variants = [v for v in a.variants.split(',') if v]
+    if set(variants) - set(VARIANTS):
+        ap.error(f'unknown --variants {a.variants} (known: {",".join(VARIANTS)})')
     progs = a.programs or [p for p in PROGRAMS if (HERE / p / f'{p}.pruv').exists()]
     rustc = sh([g2.RUSTC, '--version']).strip()
     print(f'{rustc}; mode {mode}; {rounds} rounds', flush=True)
     results, failed = {}, False
     for prog in progs:
         try:
-            exes, ctime = build(prog, pairs)
+            exes, ctime = build(prog, pairs, variants)
             n = PROGRAMS[prog][0 if a.dev else 1]
             r = measure(prog, exes, make_input(prog, mode), n, rounds)
         except Exception as exc:
@@ -214,20 +298,24 @@ def main():
         results[prog] = r
         cells = [f'rust {r["mean_ms"]["rust"]:.2f} ms']
         for v, (m, lo, hi) in r['ratio'].items():
-            cells.append(f'{v} {m:.3f} [{lo:.3f},{hi:.3f}]' + ('' if v == 'secondary' else f' {verdict(hi)}'))
+            cells.append(f'{v} {m:.3f} [{lo:.3f},{hi:.3f}]' + (f' {verdict(hi)}' if v in PAIRS else ''))
         print(f'{prog}: ' + ' | '.join(cells), flush=True)
+        if r['between']:
+            print(f'{prog} between: ' + ' | '.join(f'{k} {m:.3f} [{lo:.3f},{hi:.3f}]'
+                                                   for k, (m, lo, hi) in r['between'].items()), flush=True)
         mem = [f'rust {r["max_rss"]["rust"] / 2**20:.1f} MiB']
         for v, q in r['rss_ratio'].items():
-            mem.append(f'{v} {q:.3f}' + ('' if v == 'secondary' else f' {verdict(q)}'))
+            mem.append(f'{v} {q:.3f}' + (f' {verdict(q)}' if v in PAIRS else ''))
         print(f'{prog} max RSS: ' + ' | '.join(mem), flush=True)
         print(f'{prog} compile s: ' + ' | '.join(f'{v} ' + '+'.join(f'{x:.2f}' for x in t.values()) for v, t in ctime.items()), flush=True)
-    for pair in pairs:
-        rs = [results[p]['ratio'][pair][0] for p in results if pair in results[p]['ratio']]  # matched baseline only
-        if rs:
-            print(f'geomean {pair}: {math.exp(statistics.mean(math.log(x) for x in rs)):.3f} over {len(rs)}')
-        qs = [results[p]['rss_ratio'][pair] for p in results if pair in results[p]['rss_ratio']]
-        if qs:
-            print(f'geomean max RSS {pair}: {math.exp(statistics.mean(math.log(x) for x in qs)):.3f} over {len(qs)}')
+    for v in dict.fromkeys(v for r in results.values() for v in r['ratio'] if v != 'secondary'):
+        rs = [r['ratio'][v][0] for r in results.values() if v in r['ratio']]  # matched baseline only
+        print(f'geomean {v}: {math.exp(statistics.mean(math.log(x) for x in rs)):.3f} over {len(rs)}')
+        qs = [r['rss_ratio'][v] for r in results.values() if v in r['rss_ratio']]
+        print(f'geomean max RSS {v}: {math.exp(statistics.mean(math.log(x) for x in qs)):.3f} over {len(qs)}')
+    for k in dict.fromkeys(k for r in results.values() for k in r['between']):
+        rs = [r['between'][k][0] for r in results.values() if k in r['between']]
+        print(f'geomean {k}: {math.exp(statistics.mean(math.log(x) for x in rs)):.3f} over {len(rs)}')
     WORK.mkdir(exist_ok=True)
     (WORK / f'results_{mode}.json').write_text(json.dumps({'rustc': rustc, 'rounds': rounds, 'results': results}, indent=1))
     return int(failed)

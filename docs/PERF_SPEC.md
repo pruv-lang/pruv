@@ -104,10 +104,15 @@ program's on the dev and timed inputs before any time is recorded.
 
 `bench/perf/<program>/` holds the Pruv port (`<program>.pruv`), the matched Rust (`matched.rs`), the published Rust
 (`reference.rs`, when it builds standalone), the published algorithm behind the same `bench` interface
-(`secondary.rs`, when matched.rs had to change the algorithm; run.py times it and reports it without a verdict) and
+(`secondary.rs`, when matched.rs had to change the algorithm; run.py times it and reports it without a verdict),
+`unchecked.rs` (matched.rs with the hot-loop runtime checks removed by hand) and
 the input generator if one is needed. `bench/perf/run.py` builds all
 variants, checks outputs and runs the timing above; `bench/perf/run.py --dev` uses the dev inputs and 5 rounds for a
 quick check.
+
+`--variants bounds,checks,noverify,unchecked` (off by default) adds the builds that show what erasing checks is worth:
+the verified Rust output with its checks put back, `pruvc --no-verify`, and `unchecked.rs`. What each one does and does
+not isolate is described at the top of run.py. These variants get no pass/fail verdict.
 
 ## Optimization remarks
 
