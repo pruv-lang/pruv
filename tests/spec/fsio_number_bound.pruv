@@ -1,0 +1,9 @@
+// spec: R-6d-13c reject
+trusted rust fn js_number_to_string(x: f64) -> String ! alloc
+  ensures 0 < len(result) && len(result) <= 25 = "::pruv_text::js_number_to_string";
+pub fn number_length(x: f64) -> i64 ! alloc {
+  let text: String = js_number_to_string(x);
+  let n: i64 = len(text);
+  assert n <= 24;
+  return n;
+}

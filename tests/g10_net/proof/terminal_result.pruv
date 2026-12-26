@@ -6,7 +6,7 @@ fn finish(take s: Socket) -> i64 ! net, alloc {
   let r: Result<i64> = net_close(move s);
   assert failed ==> (!is_ok(r) && err_val(r) == code);
   assert !failed ==> (is_ok(r) && ok_val(r) == 0);
-  assert !is_ok(r) ==> 1 <= err_val(r) && err_val(r) <= 6;
+  assert !is_ok(r) ==> 1 <= err_val(r) && err_val(r) <= 7;
   return 0;
 }
 

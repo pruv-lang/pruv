@@ -1,3 +1,6 @@
+// Callers may build this crate as edition 2024, which rejects a bare `extern` block.
+#![deny(missing_unsafe_on_extern)]
+
 pub mod header;
 use pruv_fs::Cancel;
 use std::ffi::{CStr, CString};
@@ -31,7 +34,7 @@ mod ffi {
 
     pub type CancelFunc = unsafe extern "C" fn(*mut c_void, c_int) -> bool;
 
-    extern "C" {
+    unsafe extern "C" {
         pub fn TessVersion() -> *const c_char;
         pub fn TessBaseAPICreate() -> *mut TessBaseAPI;
         pub fn TessBaseAPIDelete(api: *mut TessBaseAPI);
@@ -70,7 +73,7 @@ mod ffi {
         pub fn PruvMonitorLate(monitor: *const TessMonitor) -> bool;
     }
 
-    extern "C" {
+    unsafe extern "C" {
         pub fn pixReadMem(data: *const u8, size: usize) -> *mut Pix;
         pub fn pixDestroy(pix: *mut *mut Pix);
         pub fn getLeptonicaVersion() -> *mut c_char;
@@ -370,7 +373,7 @@ pub fn versions() -> String {
 
 #[test]
 fn rgba_composites_on_white() {
-    extern "C" {
+    unsafe extern "C" {
         fn TessBaseAPIGetInputImage(api: *mut ffi::TessBaseAPI) -> *mut ffi::Pix;
         fn pixGetPixel(pix: *mut ffi::Pix, x: i32, y: i32, value: *mut u32) -> i32;
     }

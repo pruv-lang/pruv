@@ -1,5 +1,7 @@
 //! Trusted host calls for ZIP entry data, zlib streams, JavaScript text,
 //! randomness, clocks and local time.
+// Callers may build this crate as edition 2024, which rejects a bare `extern` block.
+#![deny(missing_unsafe_on_extern)]
 
 mod sys;
 mod zone;

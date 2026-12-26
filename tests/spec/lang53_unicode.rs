@@ -46,4 +46,15 @@ fn main() {
         assert_eq!(sol::lower(s).as_str(), s.to_lowercase());
         assert_eq!(sol::owned(s).as_str(), s.to_lowercase());
     }
+    for s in ["", "한글 abc", "aß\0ﬁ", "ŉǰΐ", "İǅς", "X\u{301}é", "𐐨💡"] {
+        assert_eq!(sol::upper(s).as_str(), s.to_uppercase());
+        assert_eq!(sol::upper_owned(s).as_str(), s.to_uppercase());
+        for c in s.chars() {
+            for i in 0..3 {
+                let text = c.to_string();
+                assert_eq!(sol::scalar_upper(&text, i), c.to_uppercase().nth(i as usize).map_or(-1, |d| d as i64));
+            }
+        }
+    }
+    assert_eq!(sol::upper("straße").as_str(), "STRASSE");
 }

@@ -1588,6 +1588,10 @@ trusted rust fn lock_file(f: ReadFile, inout err: i64) -> bool ! fs ensures true
 trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
 trusted rust fn create_new_mode(path: str, mode: i64, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new_mode";
 trusted rust fn write_all(inout f: WriteFile, data: [u8], inout err: i64) -> () ! fs ensures true = "::pruv_fs::write_all";
+trusted rust fn write_at(inout f: WriteFile, offset: i64, data: [u8], inout err: i64) -> () ! fs
+  requires offset >= 0
+  ensures true = "::pruv_fs::write_at";
+trusted rust fn set_mtime(path: str, ms: i64, inout err: i64) -> () ! fs ensures true = "::pruv_fs::set_mtime";
 trusted rust fn close_write(take f: WriteFile, inout err: i64) -> () ! fs ensures true = "::pruv_fs::close_write";
 trusted rust fn copy_stream(inout src: ReadFile, inout dst: WriteFile, cancel: Cancel, inout err: i64) -> () ! fs ensures true = "::pruv_fs::copy_stream";
 trusted rust fn rename_exclusive(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_exclusive";
@@ -1647,6 +1651,18 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
   Other targets drop the handle and report 0. The handle is released on every outcome.
   Never retry a close, even after an interruption. Closing does not guarantee durability.
   Close both handles on every exit, including cancellation.
+- R-6d-8q `write_at` — Write the whole slice at byte `offset` of a `WriteFile`, such as a header rewritten
+  after the body, or report an error. The position `write_all` continues from does not change, also
+  when the write fails. A write past the end grows the file and the gap reads as zeros; an empty slice
+  writes nothing. A negative offset gives 2, and so does an offset the file system cannot hold.
+  Partial output can remain.
+- R-6d-8r `set_mtime` — Set the modification time to `ms` milliseconds since 1970, for a file or a
+  folder. The access time stays. A final link is not followed (trailing separators are stripped as for
+  `lstat`): the link's own time changes and its target, present or not, stays as it is. Earlier path
+  components may follow links. `ms` is 0 through 9223372036854 (year 2262, what `mtime_ns` holds),
+  otherwise 2. A file system may store a coarser or nearer value than asked. A later write sets the
+  time again, so call it after `close_write`.
+  [Tests](bridge/fs/tests/write.rs) of both calls.
 - `copy_stream` reads the supplied handle from its current position until EOF, advancing
   both cursors. The caller first checks the opened file against the expected identity.
   The operation never reopens the source. It reuses one 64 KiB buffer, retries interrupted
@@ -1762,6 +1778,32 @@ trusted rust fn url_parse(text: str) -> Option<UrlSpans> ! alloc
 
 Tests: [the offsets against the parser](bridge/text/src/lib.rs),
 [every part read in Pruv and a redacting caller](tests/iod/fsgap.pruv).
+
+### Compatibility decomposition (Rust backend)
+
+From the same [pruv_text](bridge/text/src/lib.rs) crate:
+
+```pruv
+trusted rust fn nfkd(text: str) -> String ! alloc ensures true = "::pruv_text::nfkd";
+```
+
+- R-6d-13b `nfkd` — Normalization Form KD, as JavaScript `normalize('NFKD')`, with the Unicode tables of
+  `unicode-normalization = "=0.1.25"` (Unicode 17.0). NFC is the built-in `s.nfc()`.
+
+### JavaScript number text (Rust backend)
+
+Also from [pruv_text](bridge/text/src/lib.rs):
+
+```pruv
+trusted rust fn js_number_to_string(x: f64) -> String ! alloc
+  ensures 0 < len(result) && len(result) <= 25 = "::pruv_text::js_number_to_string";
+```
+
+- R-6d-13c `js_number_to_string` — The text of JavaScript `String(x)` (ECMAScript Number::toString,
+  radix 10), from `ryu-js = "=1.0.4"`: an exponent from 1e21 up and below 1e-6 (`1e+21`, `1e-7`),
+  `0` for both zeros, `NaN`, `Infinity` and `-Infinity`. `string_push_f64` never uses an exponent
+  (R-6z1-8). Tests: [the edge values](bridge/text/src/lib.rs),
+  [random bit patterns against Node](tests/iod/fs.py).
 
 ### Raw DEFLATE and local time (Rust backend)
 
@@ -6513,6 +6555,8 @@ like `Process`: every handle, including a failed one, must end in `net_close` or
 | `net_listen(host: str, port: i64) -> Listener` | net, alloc | requires `0 <= port <= 65535` (0 = OS-chosen); ok and `net_listener_port` the bound port, or error 1 or 2 and port 0 |
 | `net_accept(l: Listener) -> Socket` | net, alloc | borrows `l`; requires `net_listener_ok(l)`; ok and write-open, or error 5. Blocks |
 | `net_connect(host: str, port: i64) -> Socket` | net, alloc | requires `1 <= port <= 65535`; ok and write-open, or error 1 or 2 |
+| `net_connect_for(host: str, port: i64, timeout_ms: i64, flag) -> Socket` | net, alloc | `net_connect` under a time limit and a stop flag (R-6m-2): requires `1 <= port <= 65535`, `-1 <= timeout_ms <= 86400000`; error 1, 2, 6 or 7 |
+| `net_accept_for(l: Listener, timeout_ms: i64, flag) -> Socket` | net, alloc | `net_accept` under a time limit and a stop flag (R-6m-2): borrows `l`; requires `net_listener_ok(l)`, `-1 <= timeout_ms <= 86400000`; error 5, 6 or 7 |
 | `net_write_str/write_bytes(take s, ...) -> Socket` | net, alloc | requires ok and write-open; writes everything |
 | `net_shutdown_write(take s) -> Socket` | net, alloc | requires ok and write-open; half-close, reading continues |
 | `net_set_timeout(take s, ms: i64) -> Socket` | net, alloc | requires ok, `0 <= ms <= 86400000` (0 = none); read and write timeout |
@@ -6522,8 +6566,9 @@ like `Process`: every handle, including a failed one, must end in `net_close` or
 | `net_close(take s)`, `net_listener_close(take l) -> Result<i64>` | net, alloc | no requires; release; `Ok(0)` or `Err(first error)` |
 | `net_ok(s)`, `net_error(s)`, `net_write_open(s)`, `net_eof(s)`, `net_size(s)`, `net_byte(s, i)`, `net_listener_ok(l)`, `net_listener_error(l)`, `net_listener_port(l)` | none | observers, usable in code and contracts; `net_byte` requires `0 <= i < net_size(s)` and returns 0..255 |
 
-`net_error` is `0..6`: 0 none, 1 bad input (empty host, NUL), 2 connect or listen failed, 3 read, 4 write,
-shutdown or set_timeout, 5 accept, 6 a timeout set by `net_set_timeout` expired. The first error is kept; a
+`net_error` is `0..7`: 0 none, 1 bad input (empty host, NUL), 2 connect or listen failed, 3 read, 4 write,
+shutdown or set_timeout, 5 accept, 6 a time limit expired (`net_set_timeout`, or the `timeout_ms` of R-6m-2), 7 the stop flag was set
+(R-6m-2). The first error is kept; a
 failed update closes the write side and empties the buffer, so only `net_close` remains allowed. Observers never
 query the OS: data becomes visible only at the next effect operation. `net_read_all` does not close the write
 side; a peer that waits for our EOF needs `net_shutdown_write` first. TLS, UDP, HTTP, DNS, async and
@@ -6531,6 +6576,21 @@ multiplexing are not part of this slice.
 
 - R-6m-1 A `net_read` whose `max` is not proved to be in `1..=2^40` is `verify/call_requires`. Tests:
   [accept](tests/spec/r6m_1_read_max_ok.pruv), [reject](tests/spec/r6m_1_read_max_zero.pruv).
+- R-6m-2 **Time limit and stop.** `net_connect_for` and `net_accept_for` take a `::pruv_fs::Cancel`
+  (`pub trusted rust type Stop = "::pruv_fs::Cancel";`, with `--rust-extern pruv_fs=PATH`), the same stop flag
+  that files and processes use. `timeout_ms` is -1 (no limit) or `0..=86400000` and covers the whole
+  operation: name resolution and every address. A connect with limit 0 ends with error 6. A flag set before
+  the call ends it with 7 without opening a socket; a flag set from another thread ends a blocked connect or
+  accept with 7. The listener stays usable and blocking afterwards.
+  The returned socket keeps the flag: a blocked `net_read`, `net_read_all` or write ends with 7 when it is
+  set, and `net_set_timeout` keeps its meaning. A socket handed to an event loop (§6n) leaves the flag behind,
+  and plain `net_accept` and `net_connect` sockets have none.
+  A name lookup cannot be interrupted: after a stop or a time limit it finishes on its own thread, so repeated retries against a silent name server
+  keep one thread each until the system gives up.
+  These two operations need the Rust backend; the LLVM backend rejects the program (`codegen/unsupported_type`)
+  as it does every trusted rust type. Tests: [accept](tests/spec/r6m_2_stop_ok.pruv),
+  [accept Node](tests/spec/r6m_2_stop_napi.pruv), [reject limit](tests/spec/r6m_2_limit_range.pruv),
+  [reject listener](tests/spec/r6m_2_listener_unchecked.pruv), [reject LLVM](tests/spec/r6m_2_llvm.pruv).
 
 ```
 pub fn ask(host: str, port: i64, q: [u8]) -> Result<i64> ! net, alloc
@@ -7872,7 +7932,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   width is 1 through U+FFFF and 2 above that. Both widths are exact in proofs.
   [Width and truncation](tests/spec/lang53_bytes.pruv).
   [Offsets](tests/spec/lang53.pruv), [missing binder](tests/must_reject/lang53_indices.pruv).
-- R-6q-6d **Unicode classification and lowercasing.** In code, a `char` supports zero-argument
+- R-6q-6d **Unicode classification and case mapping.** In code, a `char` supports zero-argument
   predicates returning `bool`. The Rust backend and the generated LLVM Rust bindings use the
   same Rust standard library properties for `is_alphabetic()` (Alphabetic, including some
   combining marks), `is_numeric()` (General_Category Nd, Nl or No, i.e. `\p{N}`),
@@ -7896,8 +7956,11 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `for d in c.to_lowercase()` copies a scalar place once and iterates the one to three
   scalars of Rust's locale-independent `char::to_lowercase` without allocating. In loop
   invariants `index(d)` counts output scalars. This iterator is only available in a loop.
+  `for d in c.to_uppercase()` is the same loop over Rust's `char::to_uppercase` (`ß` gives `S`, `S`).
   `s.to_lowercase() -> String` on a borrowed `str` or `String` requires `! alloc`. It applies
-  Rust's full-string conversion, including contextual Greek final sigma. Both backends check
+  Rust's full-string conversion, including contextual Greek final sigma. `s.to_uppercase()` is the
+  uppercase counterpart, also a full, locale-independent mapping whose result can be longer than
+  `s`. Both backends check
   the 2^40 byte representation limit after conversion. LLVM needs the generated Rust bindings
   for these methods. Standalone LLVM object and executable targets report `codegen/foreign_target`.
   `s.nfc() -> String` borrows a UTF-8 `str` or `String` and requires `! alloc`. It returns an
@@ -7910,7 +7973,8 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   not byte length.
   [NFC effect](tests/must_reject/gapfixe2_nfc_alloc.pruv),
   [Runtime and proof](tests/spec/lang53_unicode.pruv), [wrong arity](tests/must_reject/lang53_unicode_arity.pruv),
-  [missing effect](tests/must_reject/lang53_unicode_alloc.pruv).
+  [missing effect](tests/must_reject/lang53_unicode_alloc.pruv),
+  [missing effect of `to_uppercase`](tests/must_reject/lang53_upper_alloc.pruv).
 
 - R-6q-6b **Step width is the push width.** In a `for c in P.chars()` body the step width `w`
   of R-6q-6 is the UTF-8 width of `c`: 1, 2, 3 or 4 for `c` below `0x80`, `0x800`, `0x10000` or above, the same `w`

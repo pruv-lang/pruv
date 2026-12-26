@@ -154,6 +154,43 @@ pub fn chmod(path: &str, mode: i64, err: &mut i64) {
     );
 }
 
+/// The last millisecond since 1970 that `Info.mtime_ns` holds (year 2262).
+const MAX_MTIME_MS: i64 = i64::MAX / 1_000_000;
+
+/// Sets the modification time of the entry at `path` to `ms` milliseconds since
+/// 1970 (0 through `MAX_MTIME_MS`). A final link is not followed: the link's own
+/// time changes. The access time stays.
+pub fn set_mtime(path: &str, ms: i64, err: &mut i64) {
+    if !(0..=MAX_MTIME_MS).contains(&ms) {
+        refuse(err);
+        return;
+    }
+    let path = entry_path(path);
+    #[cfg(unix)]
+    let result = {
+        use rustix::fs::{utimensat, AtFlags, Timespec, Timestamps, CWD, UTIME_OMIT};
+        let times = Timestamps {
+            last_access: Timespec {
+                tv_sec: 0,
+                tv_nsec: UTIME_OMIT,
+            },
+            last_modification: Timespec {
+                tv_sec: ms / 1000,
+                tv_nsec: (ms % 1000 * 1_000_000) as _,
+            },
+        };
+        utimensat(CWD, path, &times, AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)
+    };
+    // win::open takes a reparse point itself, not its target.
+    #[cfg(windows)]
+    let result = win::open(
+        path,
+        windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES,
+    )
+    .and_then(|f| f.set_modified(UNIX_EPOCH + std::time::Duration::from_millis(ms as u64)));
+    output(result, err);
+}
+
 pub fn umask(err: &mut i64) -> i64 {
     #[cfg(windows)]
     let result = Ok(0);

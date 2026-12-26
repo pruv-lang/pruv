@@ -194,15 +194,17 @@ jobs:
           done
           python - <<'PY'
           import re, runpy, subprocess, sys
-          for group in ("g10_proc", "g10_async"):
-              for name, _ in runpy.run_path(f"tests/{group}/windows.py")["PORTABLE"]:
-                  # Exercise the full flags matrix for each portable driver.
-                  result = subprocess.run([sys.executable, "tests/run_all.py", "--only", "runtime", "--backend", "rust",
-                                           "--sample-prefix", f"tests/runtime/{name}.pruv"], stdout=subprocess.PIPE, text=True)
-                  print(result.stdout, flush=True)
-                  result.check_returncode()
-                  if not re.search(r"^TOTAL [1-9][0-9]*/", result.stdout, re.M):
-                      sys.exit(f"No Rust runtime rows for {name}")
+          names = [name for group in ("g10_proc", "g10_async")
+                   for name, _ in runpy.run_path(f"tests/{group}/windows.py")["PORTABLE"]]
+          # g10n_r18_stop needs the pruv_fs crate, which only run_all builds.
+          for name in names + ["g10n_r18_stop"]:
+              # Exercise the full flags matrix for each portable driver.
+              result = subprocess.run([sys.executable, "tests/run_all.py", "--only", "runtime", "--backend", "rust",
+                                       "--sample-prefix", f"tests/runtime/{name}.pruv"], stdout=subprocess.PIPE, text=True)
+              print(result.stdout, flush=True)
+              result.check_returncode()
+              if not re.search(r"^TOTAL [1-9][0-9]*/", result.stdout, re.M):
+                  sys.exit(f"No Rust runtime rows for {name}")
           PY
 
       - name: Opaque SQLite handles, Node-API request bytes and trusted host calls

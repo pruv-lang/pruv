@@ -1,4 +1,5 @@
-//! Trusted text calls: canonical composition, full lowercase mapping and WHATWG URL parsing.
+//! Trusted text calls: canonical composition, compatibility decomposition, full
+//! lowercase mapping, JavaScript number formatting and WHATWG URL parsing.
 
 use unicode_normalization::{is_nfc, UnicodeNormalization};
 use url::{Position, Url};
@@ -11,6 +12,17 @@ pub fn nfc_same(text: &str) -> bool {
 /// Normalization Form C, as JavaScript `normalize('NFC')`.
 pub fn nfc(text: &str) -> String {
     text.nfc().collect()
+}
+
+/// Normalization Form KD, as JavaScript `normalize('NFKD')`.
+pub fn nfkd(text: &str) -> String {
+    text.nfkd().collect()
+}
+
+/// The text of JavaScript `String(x)` (ECMAScript Number::toString, radix 10).
+/// At most 25 bytes.
+pub fn js_number_to_string(x: f64) -> String {
+    ryu_js::Buffer::new().format(x).to_owned()
 }
 
 /// Default full lowercase mapping with the final-sigma rule, as JavaScript `toLowerCase()`.
@@ -82,6 +94,60 @@ mod tests {
         assert_eq!(lowercase("ΑΣ Σ İ ǅ Ⅷ Ａ"), "ας σ i\u{307} ǆ ⅷ ａ");
         assert!(!nfc_same("\u{1112}\u{1161}\u{11ab}"));
         assert_eq!(nfc("\u{1112}\u{1161}\u{11ab}"), "\u{d55c}");
+    }
+
+    /// The expected strings are what `normalize('NFKD')` gives in Node.
+    #[test]
+    fn decomposes_like_javascript() {
+        for (text, out) in [
+            ("", ""),
+            ("plain-name.1", "plain-name.1"),
+            ("\u{d55c}", "\u{1112}\u{1161}\u{11ab}"),
+            ("caf\u{e9}", "cafe\u{301}"),
+            ("\u{fb01}\u{2460}\u{ff21}\u{b2}\u{2122}", "fi1A2TM"),
+            ("\u{212b}\u{a0}\u{bd}", "A\u{30a} 1\u{2044}2"),
+            // Canonical order: the dot below (class 220) comes before the acute (230).
+            ("a\u{301}\u{323}", "a\u{323}\u{301}"),
+        ] {
+            assert_eq!(nfkd(text), out, "{text}");
+        }
+    }
+
+    /// The expected strings are what `String(x)` gives in Node.
+    #[test]
+    fn numbers_like_javascript() {
+        for (x, out) in [
+            (0.0, "0"),
+            (-0.0, "0"),
+            (1.0, "1"),
+            (-1.5, "-1.5"),
+            (0.1 + 0.2, "0.30000000000000004"),
+            (1e20, "100000000000000000000"),
+            (1e21, "1e+21"),
+            (-1e21, "-1e+21"),
+            (1.2345e25, "1.2345e+25"),
+            (1e-6, "0.000001"),
+            (1e-7, "1e-7"),
+            (-1.5e-7, "-1.5e-7"),
+            (9_007_199_254_740_992.0, "9007199254740992"),
+            (f64::MAX, "1.7976931348623157e+308"),
+            (f64::MIN_POSITIVE, "2.2250738585072014e-308"),
+            (f64::from_bits(1), "5e-324"),
+            // The largest subnormal.
+            (
+                f64::from_bits(0x000f_ffff_ffff_ffff),
+                "2.225073858507201e-308",
+            ),
+            // The longest form.
+            (-0.000001234567890123456_7, "-0.0000012345678901234567"),
+            (f64::NAN, "NaN"),
+            (f64::INFINITY, "Infinity"),
+            (f64::NEG_INFINITY, "-Infinity"),
+        ] {
+            let text = js_number_to_string(x);
+            assert_eq!(text, out);
+            assert!(text.len() <= 25, "{text}");
+        }
     }
 
     #[test]

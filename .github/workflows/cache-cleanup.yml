@@ -1,15 +1,17 @@
 # Delete the Actions caches of closed pull requests. Only that pull request could restore them, and they count against
 # the size limit of the repository, which evicts the caches that are still used.
 #
-# Every run sweeps all closed pull requests, so a cache that a run saved after its pull request closed goes with the
-# next one.
+# Every run sweeps all closed pull requests, so a cache that a run saved after its pull request closed, or one this
+# event could not delete, goes with the next run.
 name: cache-cleanup
 
 on:
   workflow_dispatch:
-  # pull_request_target: the token of a `pull_request` run of a fork cannot delete. It runs the file of the base branch,
-  # and this job checks out nothing and takes no text from the pull request.
-  pull_request_target:
+  schedule:
+    - cron: '23 4 * * *'
+  # Not pull_request_target: GitHub blocks it on public repositories unless an Actions policy allows it. The token of
+  # a fork's `pull_request` run cannot delete, so those caches wait for the schedule.
+  pull_request:
     types: [closed]
 
 concurrency:

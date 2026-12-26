@@ -1564,6 +1564,29 @@ def runtime_src(j, t):
     return os.path.join(d, "root.pruv") if os.path.basename(j) in ("spec.json", "root.json") else os.path.join(d, t + ".pruv")
 
 
+_PRUV_FS_LOCK = threading.Lock()
+_PRUV_FS = []
+
+
+def pruv_fs_rlib():
+    """(rlib, dependency directories, error) of bridge/fs, built once per run"""
+    with _PRUV_FS_LOCK:
+        if not _PRUV_FS:
+            target = os.path.join(WORK, "pruv_fs")
+            r = subprocess.run(["cargo", "build", "--release", "--message-format=json", "--manifest-path",
+                                os.path.join(ROOT, "bridge/fs/Cargo.toml"), "--target-dir", target],
+                               capture_output=True, text=True, timeout=600)
+            err = "cargo (pruv_fs): %s" % r.stderr[-400:] if r.returncode != 0 else None
+            # cargo says where each library went: not every version puts them all in release/deps
+            deps = set()
+            for line in r.stdout.splitlines():
+                msg = json.loads(line)
+                if msg.get("reason") == "compiler-artifact":
+                    deps.update(os.path.dirname(f) for f in msg["filenames"])
+            _PRUV_FS.append((os.path.join(target, "release", "libpruv_fs.rlib"), sorted(deps), err))
+        return _PRUV_FS[0]
+
+
 def runtime_job(j, t, spec, flags, name, suffix, llvm):
     work = WORK
 
@@ -1594,6 +1617,14 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
                 return False, "rustc (extern %s): %s" % (xname, r.stderr[-400:])
             xflags += ["--rust-extern", "%s=%s" % (xname, rlib)]
             xlink += ["--extern", "%s=%s" % (xname, rlib)]
+        # "pruv_fs": true -> the program declares ::pruv_fs::Cancel; bridge/fs is built with cargo (it has
+        # dependencies) and its rlib is passed to pruvc and to the final rustc
+        if spec.get("pruv_fs"):
+            rlib, deps, err = pruv_fs_rlib()
+            if err:
+                return False, err
+            xflags += ["--rust-extern", "pruv_fs=%s" % rlib]
+            xlink += ["--extern", "pruv_fs=%s" % rlib] + [a for d in deps for a in ("-L", "dependency=" + d)]
         # "manifest": "tests/runtime/T.manifest" compiles the flat test with a package manifest (its
         # dependencies, e.g. bench/l3/pkgs/transport), passed as --manifest
         if spec.get("manifest"):

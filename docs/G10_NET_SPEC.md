@@ -116,6 +116,8 @@ OS default.
 | `net_write_str(take s: Socket, text: str) -> Socket` | `net, alloc` | requires `ok(s) && open(s)`; write_all of the UTF-8 bytes; on success buffer, EOF and write-open are preserved; failure is error 4 |
 | `net_write_bytes(take s: Socket, data: [u8]) -> Socket` | `net, alloc` | same requires and contract; write_all of all bytes |
 | `net_shutdown_write(take s: Socket) -> Socket` | `net, alloc` | requires `ok(s) && open(s)`; ensures `!open(result)`; on success buffer and EOF are preserved; failure is error 4 |
+| `net_connect_for(host: str, port: i64, timeout_ms: i64, flag) -> Socket` | `net, alloc` | `net_connect` with a limit over the whole operation and a `::pruv_fs::Cancel`; requires also `-1 <= timeout_ms && timeout_ms <= 86400000`. Failure: error 1, 2, 6 or 7 (SPEC R-6m-2) |
+| `net_accept_for(l: Listener, timeout_ms: i64, flag) -> Socket` | `net, alloc` | borrows `l` and `flag`; requires `lok(l)` and the same range. Failure: error 5, 6 or 7 |
 | `net_set_timeout(take s: Socket, ms: i64) -> Socket` | `net, alloc` | requires `ok(s)` and `0 <= ms && ms <= 86400000`; 0 = no timeout (the default). Sets both the read and the write timeout. On success all observed state is preserved. Failure (the OS refused the timeout): `!ok(result) ==> err(result) == 4` |
 
 `net_shutdown_write` is a half-close: the peer sees EOF, and reading on this socket continues. A write
@@ -166,7 +168,7 @@ not return the public buffer; copy it first with `net_bytes`.
 | Operation | Effect | Contract / meaning |
 |---|---|---|
 | `net_ok(s: Socket) -> bool` | none | `net_error(s) == 0` |
-| `net_error(s: Socket) -> i64` | none | `0 <= result && result <= 6`; the first published failure code |
+| `net_error(s: Socket) -> i64` | none | `0 <= result && result <= 7`; the first published failure code |
 | `net_write_open(s: Socket) -> bool` | none | writes are allowed; true implies `net_ok(s)` |
 | `net_eof(s: Socket) -> bool` | none | EOF seen by the last explicit read |
 | `net_size(s: Socket) -> i64` | none | ensures `0 <= result && result <= M` |
@@ -194,7 +196,8 @@ Socket:
 | `3` | read failed, including a connection reset |
 | `4` | write or shutdown failed, including a broken pipe |
 | `5` | accept failed |
-| `6` | timed out (a read or write wait exceeded the timeout) |
+| `6` | timed out (a read or write wait, or the limit of a `_for` operation) |
+| `7` | the stop flag of a `_for` socket or operation was set |
 
 Listener:
 
@@ -222,12 +225,16 @@ Rules (as in proc §2.4):
 
 ### 2.5 Blocking
 
-Every operation blocks the calling thread. There are no internal threads, unlike `proc`.
+Every operation blocks the calling thread. The one internal thread is the name lookup of `net_connect_for`,
+which cannot be interrupted; a literal address starts none.
 
 - Protocol deadlocks (both sides waiting to read, a peer that never writes) are not solved.
 - `net_set_timeout` bounds a single read or write wait, not a whole operation: a slow peer that trickles one
   byte per interval can keep `net_read_all` running for longer than the timeout.
-- `net_accept` and `net_connect` have no timeout in this slice.
+- `net_accept` and `net_connect` have no timeout. `net_accept_for` and `net_connect_for` wait under a limit and
+  a stop flag, and the socket they return ends a blocked read or write when the flag is set. A program without
+  them generates the same runtime as before.
+- `net_listen` resolves its name without a limit.
 - `TCP_NODELAY` is set on connected and accepted sockets, because request/response latency matters more than
   small-packet coalescing. This is a runtime choice, not a contract.
 - TCP is a byte stream. Message boundaries are not preserved: one write may arrive as several reads and
@@ -382,7 +389,7 @@ the descriptor (unwinding, internal bugs) but does not satisfy must-consume. Oth
    **Listener value.** `{error: Int, port: Int}`. `net_listener_ok` is `error == 0`.
 
 2. **Well-formedness.**
-   - Socket: `0 <= error <= 6`; buffer length in `0..M`; bytes at valid indexes in `0..255`;
+   - Socket: `0 <= error <= 7`; buffer length in `0..M`; bytes at valid indexes in `0..255`;
      `write_open ==> error == 0`; `error != 0` implies `!write_open`, empty buffer and `!eof`.
    - Listener: `0 <= error <= 2`; `error == 0 ==> 1 <= port <= 65535`; `error != 0 ==> port == 0`.
 
