@@ -57,6 +57,11 @@ fn inflate_all(
 ) -> (i64, Vec<u8>, usize) {
     let mut err = -1;
     let mut z = zlib_inflate_begin(max_out, &mut err).unwrap();
+    feed(&mut z, data, in_step, out_step)
+}
+
+/// `inflate_all` on a stream that is already open.
+fn feed(z: &mut ZInflate, data: &[u8], in_step: usize, out_step: usize) -> (i64, Vec<u8>, usize) {
     let mut out = Vec::new();
     let mut pos = 0;
     let mut idle = 0;
@@ -64,7 +69,7 @@ fn inflate_all(
         let end = (pos + in_step).min(data.len());
         let mut buf = vec![0u8; out_step];
         let (mut used, mut made) = (-1, -1);
-        let r = zlib_inflate(&mut z, &data[pos..end], &mut buf, &mut used, &mut made);
+        let r = zlib_inflate(z, &data[pos..end], &mut buf, &mut used, &mut made);
         pos += used as usize;
         out.extend_from_slice(&buf[..made as usize]);
         if r != 0 {
@@ -233,6 +238,111 @@ fn output_budget() {
     // An empty stream fits a zero budget.
     let empty = miniz_oxide::deflate::compress_to_vec_zlib(b"", 6);
     assert_eq!(inflate_all(&empty, 0, 1, 1).0, 1);
+}
+
+fn raw(max_out: i64) -> ZInflate {
+    let mut err = -1;
+    let z = zlib_inflate_raw_begin(max_out, &mut err).unwrap();
+    assert_eq!(err, 0);
+    z
+}
+
+#[test]
+fn raw_deflate_in_steps() {
+    let data = sample(70_000);
+    for level in [0, 1, 6, 9] {
+        let mut stream = miniz_oxide::deflate::compress_to_vec(&data, level);
+        let n = stream.len();
+        // A ZIP reader knows where an entry ends; the stream reports the same place.
+        stream.extend_from_slice(b"PK\x07\x08 next record");
+        for (is, os) in [(1 << 20, 1 << 20), (7, 3), (4096, 1), (1, 4096)] {
+            let (r, out, stop) = feed(&mut raw(data.len() as i64), &stream, is, os);
+            assert_eq!((r, stop), (1, n), "level {level} steps {is}/{os}");
+            assert_eq!(out, data);
+        }
+    }
+    let mut err = -1;
+    assert!(zlib_inflate_raw_begin(-1, &mut err).is_none());
+    assert_eq!(err, 2);
+}
+
+#[test]
+fn raw_deflate_reasons() {
+    let text = b"raw entry, raw entry, raw entry";
+    let stream = miniz_oxide::deflate::compress_to_vec(text, 6);
+    let cut = &stream[..stream.len() - 2];
+    assert_eq!(feed(&mut raw(100), cut, 1 << 20, 1 << 20).0, 0, "truncated");
+    // Block type 3 is reserved.
+    assert_eq!(feed(&mut raw(100), b"\x07\x00", 8, 8).0, Z_DATA_ERROR);
+    // A zlib stream is not raw DEFLATE.
+    let wrapped = miniz_oxide::deflate::compress_to_vec_zlib(text, 6);
+    assert_eq!(feed(&mut raw(100), &wrapped, 1 << 20, 8).0, Z_DATA_ERROR);
+    let empty = miniz_oxide::deflate::compress_to_vec(b"", 6);
+    assert_eq!(feed(&mut raw(0), &empty, 1, 1).0, 1);
+    // A stored block that is not the final one, cut right at the budget.
+    assert_eq!(feed(&mut raw(2), b"\x00\x02\x00\xfd\xffab", 64, 64).0, 0);
+    // After the end only empty input is accepted.
+    let mut z = raw(100);
+    assert_eq!(feed(&mut z, &stream, 1 << 20, 1 << 20).0, 1);
+    let (mut buf, mut used, mut made) = ([0u8; 8], -1, -1);
+    assert_eq!(zlib_inflate(&mut z, b"", &mut buf, &mut used, &mut made), 1);
+    assert_eq!(zlib_inflate(&mut z, b"x", &mut buf, &mut used, &mut made), Z_DATA_ERROR);
+    assert_eq!((used, made), (0, 0));
+}
+
+// Long matches: the library can hold output after it has taken all of the input,
+// and no checksum follows, so the budget must still be reported.
+#[test]
+fn raw_deflate_output_budget() {
+    for len in [1usize, 2, 300, 65_536, 1 << 20] {
+        let data = vec![0u8; len];
+        let stream = miniz_oxide::deflate::compress_to_vec(&data, 9);
+        for (is, os) in [(1 << 21, 1 << 21), (1, 1 << 21), (1 << 21, 7)] {
+            let (r, out, stop) = feed(&mut raw(len as i64), &stream, is, os);
+            assert_eq!((r, out.len(), stop), (1, len, stream.len()), "exact {len} {is}/{os}");
+            for budget in [len - 1, len / 2, 0] {
+                let mut z = raw(budget as i64);
+                let (r, out, _) = feed(&mut z, &stream, is, os);
+                assert_eq!((r, out.len()), (Z_OUTPUT_LIMIT, budget), "{len} {budget} {is}/{os}");
+                // The refusal stays.
+                let mut buf = [0u8; 8];
+                let (mut used, mut made) = (-1, -1);
+                for input in [&[][..], &stream[..]] {
+                    let r = zlib_inflate(&mut z, input, &mut buf, &mut used, &mut made);
+                    assert_eq!(r, Z_OUTPUT_LIMIT, "{len} {budget} {is}/{os}");
+                    assert_eq!(made, 0);
+                }
+            }
+        }
+    }
+}
+
+// The same probe serves zlib streams: one cut before its checksum that also needs
+// more than the budget is refused, not reported as waiting for input.
+#[test]
+fn zlib_cut_stream_past_the_budget() {
+    let stream = miniz_oxide::deflate::compress_to_vec_zlib(&vec![0u8; 65_536], 9);
+    let cut = &stream[..stream.len() - 4];
+    // One byte over: all of the input is in before the refusal.
+    let (r, out, stop) = inflate_all(cut, 65_535, 1 << 20, 1 << 20);
+    assert_eq!((r, out.len(), stop), (Z_OUTPUT_LIMIT, 65_535, cut.len()));
+}
+
+#[test]
+fn raw_deflate_reset_keeps_format() {
+    let mut z = raw(64);
+    for text in [&b"first entry"[..], b"second entry"] {
+        let stream = miniz_oxide::deflate::compress_to_vec(text, 6);
+        let (r, out, stop) = feed(&mut z, &stream, 3, 2);
+        assert_eq!((r, out.as_slice(), stop), (1, text, stream.len()));
+        assert!(zlib_inflate_reset(&mut z, 64));
+    }
+    // A refused stream is usable again after a reset.
+    let stream = miniz_oxide::deflate::compress_to_vec(&[7u8; 500], 6);
+    assert_eq!(feed(&mut z, &stream, 1 << 20, 1 << 20).0, Z_OUTPUT_LIMIT);
+    assert!(zlib_inflate_reset(&mut z, 500));
+    assert_eq!(feed(&mut z, &stream, 1 << 20, 1 << 20).0, 1);
+    zlib_inflate_end(z);
 }
 
 #[test]

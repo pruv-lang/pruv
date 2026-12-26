@@ -47,11 +47,11 @@ def check(work):
     if generated.read_text(encoding="utf-8") != (BRIDGE / "fs/src/kind_generated.rs").read_text(encoding="utf-8"):
         raise SystemExit("Stale kind_generated.rs. Regenerate it as described in SPEC.md.")
     flags = ["--napi-sync", "plain_dir"]
-    for name in "install_candidate path_kind modified_ms has_chats child_kind canonical read_in absolute joined resolved parent base sep within copy_session_folder remove_session_copy".split():
+    for name in "install_candidate path_kind modified_ms has_chats child_kind canonical read_in absolute joined resolved verbatim parent base sep within copy_session_folder remove_session_copy".split():
         entry = "crate::ops::" + name
         flags.extend(["--napi-entry", entry])
         if name in ("install_candidate", "path_kind", "modified_ms", "has_chats", "child_kind", "canonical", "read_in", "resolved",
-                    "copy_session_folder", "remove_session_copy"):
+                    "verbatim", "copy_session_folder", "remove_session_copy"):
             flags.extend(["--napi-sync", entry])
     for kind, dest, extra in [("rs", "generated.rs", []), ("napi", "lib.rs", flags)]:
         subprocess.run([compiler, SOURCE, "--emit", kind, "--rust-extern", "pruv_fs=adapter",

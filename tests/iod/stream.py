@@ -25,6 +25,8 @@ def main(work):
     raw = b"blob %d\0" % len(content) + content
     (work / "object.raw").write_bytes(raw)
     (work / "object.zlib").write_bytes(zlib.compress(raw))
+    packer = zlib.compressobj(wbits=-15)
+    (work / "object.deflate").write_bytes(packer.compress(raw) + packer.flush())
     (work / "object.sha1").write_bytes(hashlib.sha1(raw).digest())
     (work / "object.crc").write_text(str(zlib.crc32(raw)), encoding="utf-8")
     shutil.copy(HERE / "stream.rs", work / "main.rs")

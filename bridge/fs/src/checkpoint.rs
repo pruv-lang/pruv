@@ -1,11 +1,13 @@
 use super::*;
 
 pub fn readlink(path: &str, err: &mut i64) -> String {
-    output(
-        fs::read_link(entry_path(path)).and_then(|p| utf8(p.into_os_string())),
+    // std can report a long or dot-ended target in verbatim form.
+    let target = output(
+        fs::read_link(&*native(entry_path(path))).and_then(|p| utf8(p.into_os_string())),
         err,
     )
-    .unwrap_or_default()
+    .unwrap_or_default();
+    path::canonical(cfg!(windows), target)
 }
 
 pub fn symlink(target: &str, path: &str, directory: bool, err: &mut i64) {
@@ -15,16 +17,19 @@ pub fn symlink(target: &str, path: &str, directory: bool, err: &mut i64) {
         std::os::unix::fs::symlink(target, path)
     };
     #[cfg(windows)]
-    let result = if directory {
-        std::os::windows::fs::symlink_dir(target, path)
-    } else {
-        std::os::windows::fs::symlink_file(target, path)
+    let result = {
+        let (target, path) = (path::link_target(target), native(path));
+        if directory {
+            std::os::windows::fs::symlink_dir(&*target, &*path)
+        } else {
+            std::os::windows::fs::symlink_file(&*target, &*path)
+        }
     };
     output(result, err);
 }
 
 pub fn unlink(path: &str, err: &mut i64) {
-    let path = entry_path(path);
+    let path = &*native(entry_path(path));
     #[cfg(unix)]
     let result = fs::remove_file(path);
     #[cfg(windows)]
@@ -84,6 +89,8 @@ pub fn rmdir_if_empty(path: &str, err: &mut i64) -> bool {
         if matches!(last, "." | "..") {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        // Resolving would remove the dot components refused above.
+        let path = &*native(path);
         #[cfg(windows)]
         if win::entry_kind(&fs::symlink_metadata(path)?, path)? != DIRECTORY {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -117,7 +124,7 @@ pub fn chmod(path: &str, mode: i64, err: &mut i64) {
                 let file = OpenOptions::new()
                     .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
                     .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-                    .open(path)?;
+                    .open(&*native(path))?;
                 let mut attrs = file.metadata()?.file_attributes() & !FILE_ATTRIBUTE_NORMAL;
                 if mode & 0o200 == 0 {
                     attrs |= FILE_ATTRIBUTE_READONLY;
@@ -184,7 +191,7 @@ pub fn set_mtime(path: &str, ms: i64, err: &mut i64) {
     // win::open takes a reparse point itself, not its target.
     #[cfg(windows)]
     let result = win::open(
-        path,
+        &native(path),
         windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES,
     )
     .and_then(|f| f.set_modified(UNIX_EPOCH + std::time::Duration::from_millis(ms as u64)));
@@ -225,7 +232,7 @@ pub fn statfs_free(path: &str, err: &mut i64) -> i64 {
     #[cfg(windows)]
     let result = (|| {
         use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-        let resolved = fs::canonicalize(path)?;
+        let resolved = fs::canonicalize(&*native(path))?;
         let dir = if resolved.is_dir() {
             &resolved
         } else {
@@ -270,7 +277,7 @@ pub fn clone_file(src: &str, dst: &str, err: &mut i64) {
         return;
     };
     if !meta.is_file() {
-        *err = READ_FAILED;
+        refuse(err);
         return;
     }
     if clone_at(&input, dst) {
@@ -292,7 +299,7 @@ pub fn copy_exclusive(src: &str, dst: &str, err: &mut i64) {
         return;
     };
     if !meta.is_file() {
-        *err = READ_FAILED;
+        refuse(err);
         return;
     }
     if clone_at(&input, dst) {
@@ -308,7 +315,7 @@ pub fn copy_exclusive(src: &str, dst: &str, err: &mut i64) {
         drop(dest);
     }
     if *err != 0 {
-        let _ = fs::remove_file(dst);
+        let _ = fs::remove_file(&*native(dst));
     }
 }
 

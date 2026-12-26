@@ -129,6 +129,13 @@ fn checkpoint_operations() {
     }
     clone_file(&dir, &path("refused"), &mut e);
     assert_eq!(e, READ_FAILED);
+    // A refused source has no OS code, whatever failed before.
+    for copy in [clone_file, copy_exclusive] {
+        assert!(lstat(&path("missing"), &mut e).is_none());
+        assert_ne!(last_os_error(), 0);
+        copy(&dir, &path("refused"), &mut e);
+        assert_eq!((e, last_os_error()), (READ_FAILED, 0));
+    }
     unlink(&dir, &mut e);
     assert_ne!(e, 0);
     assert!(!rmdir_if_empty(root.to_str().unwrap(), &mut e));
