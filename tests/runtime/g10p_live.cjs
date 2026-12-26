@@ -634,7 +634,8 @@ async function unixExit(ready, pre) {
 }
 
 // R-7-9l. Hosts where a loop read waits on the event loop; elsewhere it uses the pool.
-const loops = process.platform === 'darwin' || (process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch));
+const loops = (process.platform === 'darwin' || (process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch))) &&
+  Number(process.versions.uv.split('.')[1]) >= 48;
 
 // Every wait of the loop cases has a limit.
 async function within(promise, reason, ms = 10000) {
