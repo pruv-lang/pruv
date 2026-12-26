@@ -2477,6 +2477,27 @@ impl<'a> Ownership<'a> {
         Ok(join(Some(st), end))
     }
 
+    /// The `String` binder of a match arm, as (lent slot, owned payload). A mutable collection slot is borrowed
+    /// like an inout String: it cannot be moved out, only `s = f(move s, ..)` hands its buffer to a call. The
+    /// payload of a value match is owned by the arm.
+    fn string_binders<'b>(
+        &mut self,
+        arm: &'b MatchArm,
+        scrutinee: Option<&GType>,
+        mutable_map: bool,
+        borrow: bool,
+    ) -> (Option<&'b String>, Option<&'b String>) {
+        let binder = arm.binders.first();
+        let slot = binder
+            .filter(|_| mutable_map && arm.ctor == "Some")
+            .filter(|_| scrutinee.is_some_and(|t| t.to_key() == "option<string>"))
+            .filter(|b| self.inout_builders.insert((*b).clone()));
+        let owned = binder.filter(|_| {
+            !mutable_map && !borrow && scrutinee.is_some_and(|t| t.ctor_owns_string(&arm.ctor))
+        });
+        (slot, owned)
+    }
+
     fn stmt(&mut self, x: &Stmt, mut st: St, declared: &mut Vec<String>) -> Res<Option<St>> {
         match x {
             Stmt::Let(l) if l.is_place() => {
@@ -2927,10 +2948,8 @@ impl<'a> Ownership<'a> {
                             srcs.push(b.clone());
                         }
                     }
-                    let string_error = scrutinee_ty
-                        .as_ref()
-                        .filter(|t| !m.borrow && t.ctor_owns_string(&a.ctor))
-                        .and_then(|_| a.binders.first());
+                    let (slot_text, string_error) =
+                        self.string_binders(a, scrutinee_ty.as_ref(), mutable_map, m.borrow);
                     if let Some(binder) = string_error {
                         arm_state.set(binder, V::Live);
                         self.string_error_binders.insert(binder.clone());
@@ -2969,6 +2988,7 @@ impl<'a> Ownership<'a> {
                     if let Some(binder) = string_error {
                         self.string_error_binders.remove(binder);
                     }
+                    slot_text.map(|binder| self.inout_builders.remove(binder));
                     self.map_binders.truncate(saved);
                     self.arm_bor.truncate(self.arm_bor.len() - n);
                     let mut r = r?;

@@ -1,0 +1,136 @@
+// R-6e-6 / R-6e-7: records with nested collections as direct fields at any depth, and `String` elements
+// written in place. Every slot is dropped exactly once on every exit edge (alloc balance).
+struct Pair { seq: i64, pairs: Vec<i64> }
+struct Reads { at: HashMap<String, i64>, reads: Vec<Pair> }
+struct State { ran: bool, folder: String, work: Reads }
+struct Run { state: State, engines: Vec<String> }
+struct App { run: Run, rows: Vec<Vec<i64>> }
+
+fn fresh() -> App ! alloc
+  ensures len(result.run.state.work.reads) == 0 && len(result.run.state.work.at) == 0
+  ensures len(result.run.engines) == 0
+{
+  let at: HashMap<String, i64> = map_new::<String, i64>();
+  let work: Reads = Reads { at: move at, reads: vec_new::<Pair>() };
+  let state: State = State { ran: false, folder: string_from("f"), work: move work };
+  let run: Run = Run { state: move state, engines: vec_new::<String>() };
+  return App { run: move run, rows: vec_new::<Vec<i64>>() };
+}
+
+fn record(inout w: Reads, n: i64) -> () ! alloc
+  requires len(w.reads) < 1000 && len(w.at) < 1000
+{
+  w.reads = vec_push::<Pair>(move w.reads, Pair { seq: n, pairs: vec_new::<i64>() });
+  w.at = map_insert::<String, i64>(move w.at, string_from("k"), n);
+}
+
+// returns early from inside the arm: the grown slot is written back on that edge too
+fn tag(inout v: Vec<String>, i: i64) -> i64 ! alloc {
+  match vec_at_mut::<String>(inout v, i) {
+    Some(s) => {
+      if len(s) < 100 {
+        s = string_push_str(move s, "-x");
+        return len(s);
+      }
+    }
+    None => { }
+  }
+  return 0;
+}
+
+// a user function grows the slot's buffer like any `inout String`
+fn mark(inout s: String) -> () ! alloc
+  requires len(s) < 100
+{
+  s = string_push_char(move s, 33);
+}
+
+// the slot is read in place as a `str` argument and grows through the builder forms
+fn slots(inout v: Vec<String>) -> () ! io, alloc {
+  let mut out: String = string_new();
+  match vec_at_mut::<String>(inout v, 0) {
+    Some(s) => {
+      if len(s) < 50 {
+        s = string_push_int(move s, 42);
+      }
+      if len(s) < 50 {
+        s = string_prepend_char(move s, 60);
+      }
+      if len(s) < 100 {
+        mark(inout s);
+        out = string_push_str(move out, s);
+      }
+      let t: String = string_from(s);
+      print(len(t));
+    }
+    None => { }
+  }
+  print(len(out));
+  let mut m: HashMap<String, String> = map_new::<String, String>();
+  m = map_insert::<String, String>(move m, string_from("k"), string_from("v"));
+  match map_get_mut::<String, String>(inout m, "k") {
+    Some(s) => {
+      if len(s) < 100 {
+        s = string_push_str(move s, "w");
+      }
+      let t: String = string_from(s);
+      print(len(t));
+      s = string_from("zzz");
+    }
+    None => { }
+  }
+  match map_get::<String, String>(m, "k") {
+    Some(x) => { print(len(x)); }
+    None => { }
+  }
+}
+
+fn run() -> () ! io, alloc {
+  let mut a: App = fresh();
+  record(inout a.run.state.work, 7);
+  a.run.state.ran = true;
+  if len(a.run.engines) < 10 {
+    a.run.engines = vec_push::<String>(move a.run.engines, string_from("claude"));
+    a.run.engines = vec_push::<String>(move a.run.engines, string_from("codex"));
+  }
+  print(tag(inout a.run.engines, 0));
+  print(tag(inout a.run.engines, 5));
+  match vec_at_mut::<String>(inout a.run.engines, 1) {
+    Some(s) => { s = string_from("replaced"); }
+    None => { }
+  }
+  let mut i: i64 = 0;
+  while i < len(a.run.engines) invariant 0 <= i decreases len(a.run.engines) - i {
+    print(len(vec_get::<String>(a.run.engines, i)));
+    i = i + 1;
+  }
+  match vec_at_mut::<Pair>(inout a.run.state.work.reads, 0) {
+    Some(p) => {
+      if len(p.pairs) < 10 {
+        p.pairs = vec_push::<i64>(move p.pairs, 41);
+      }
+      print(p.seq);
+      print(len(p.pairs));
+    }
+    None => { }
+  }
+  match map_get::<String, i64>(a.run.state.work.at, "k") {
+    Some(n) => { print(n); }
+    None => { }
+  }
+  print(len(a.run.state.folder));
+  slots(inout a.run.engines);
+  let mut apps: Vec<App> = vec_new::<App>();
+  apps = vec_push::<App>(move apps, move a);
+  apps = vec_push::<App>(move apps, fresh());
+  match vec_at_mut::<App>(inout apps, 0) {
+    Some(x) => {
+      if len(x.run.state.work.reads) < 1000 && len(x.run.state.work.at) < 1000 {
+        record(inout x.run.state.work, 9);
+      }
+      print(len(x.run.state.work.reads));
+    }
+    None => { }
+  }
+  print(len(apps));
+}

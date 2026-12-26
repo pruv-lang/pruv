@@ -1,0 +1,12 @@
+// spec: R-6e-7 reject
+// the vector may not be read while its String slot is bound
+fn bad(inout v: Vec<String>) -> () ! alloc {
+  match vec_at_mut::<String>(inout v, 0) {
+    Some(s) => {
+      if len(v) < 1000 && len(s) < 1000 {
+        s = string_push_str(move s, "a");
+      }
+    }
+    None => { }
+  }
+}

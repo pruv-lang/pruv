@@ -1,4 +1,23 @@
-// spec: R-6e-6 reject
-struct Rec { items: Vec<String> }
-struct Parent { child: Rec }
-struct Outer { p: Parent }
+// spec: R-6e-6 accept
+// A record with nested collections is a direct field at any depth, as a plain nested Rust struct.
+struct Rec { items: Vec<String>, at: HashMap<String, i64> }
+struct Parent { child: Rec, n: i64 }
+struct Outer { p: Parent, names: Vec<String> }
+
+fn push_item(inout o: Outer, take s: String) -> () ! alloc
+  requires len(o.p.child.items) < 100
+  ensures len(o.p.child.items) == len(old(o.p.child.items)) + 1
+  ensures o.p.n == old(o.p.n)
+{
+  o.p.child.items = vec_push::<String>(move o.p.child.items, move s);
+}
+
+pub fn run(take name: String) -> i64 ! alloc
+  ensures result == 2
+{
+  let r: Rec = Rec { items: vec_new::<String>(), at: map_new::<String, i64>() };
+  let parent: Parent = Parent { child: move r, n: 1 };
+  let mut o: Outer = Outer { p: move parent, names: vec_new::<String>() };
+  push_item(inout o, move name);
+  return len(o.p.child.items) + o.p.n;
+}

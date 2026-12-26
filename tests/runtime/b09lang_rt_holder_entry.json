@@ -1,0 +1,1 @@
+{"sig_equal": true, "backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "alloc_balance": true, "stdout_lines": ["start", "[\"key\"] [\"o\"] Some(3) 113", "122 2", "1", "live 0 bad 0"]}
