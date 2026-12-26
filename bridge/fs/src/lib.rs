@@ -1625,27 +1625,42 @@ pub fn rename(from: &str, to: &str, err: &mut i64) {
 /// Atomically replaces `to` with `from` on the same file system, or creates `to`.
 /// An existing directory target is refused (2) instead of being replaced.
 pub fn rename_replace(from: &str, to: &str, err: &mut i64) {
+    replace_entry(from, to, true, err);
+}
+
+/// `rename_replace` that does not ask Windows to flush the move before returning
+/// (no MOVEFILE_WRITE_THROUGH). Unix has no such flag: both are rename(2).
+pub fn rename_replace_nosync(from: &str, to: &str, err: &mut i64) {
+    replace_entry(from, to, false, err);
+}
+
+fn replace_entry(from: &str, to: &str, write_through: bool, err: &mut i64) {
     // Only file and link sources: a directory source could replace an empty
     // directory on Unix. A file source over a directory is refused by the OS.
     let (from, to) = (&*native(from), &*native(to));
     let result = match fs::symlink_metadata(from) {
         Ok(m) if m.is_dir() => Err(io::Error::other("source is a directory")),
-        _ => replace(from, to),
+        _ => replace(from, to, write_through),
     };
     output(result, err);
 }
 
 #[cfg(unix)]
-fn replace(from: &str, to: &str) -> io::Result<()> {
+fn replace(from: &str, to: &str, _write_through: bool) -> io::Result<()> {
     fs::rename(from, to)
 }
 
 #[cfg(windows)]
-fn replace(from: &str, to: &str) -> io::Result<()> {
+fn replace(from: &str, to: &str, write_through: bool) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{
         MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
     };
-    move_file(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+    let flush = if write_through {
+        MOVEFILE_WRITE_THROUGH
+    } else {
+        0
+    };
+    move_file(from, to, MOVEFILE_REPLACE_EXISTING | flush)
 }
 
 /// Flushes the file's data and metadata to storage.

@@ -52,6 +52,17 @@ fn replace_and_sync() {
     }
     rename_replace(&path("missing"), &path("target"), &mut err);
     assert_eq!(err, NOT_FOUND);
+
+    fs::write(path("lazy"), b"five").unwrap();
+    rename_replace_nosync(&path("lazy"), &path("target"), &mut err);
+    assert_eq!(err, 0);
+    assert_eq!(fs::read(path("target")).unwrap(), b"five");
+    assert!(!dir.join("lazy").exists());
+    rename_replace_nosync(&path("srcdir"), &path("emptydir"), &mut err);
+    assert_eq!(err, READ_FAILED);
+    assert!(dir.join("srcdir").is_dir() && dir.join("emptydir").is_dir());
+    rename_replace_nosync(&path("missing"), &path("target"), &mut err);
+    assert_eq!(err, NOT_FOUND);
     sync_dir(&path("missing"), &mut err);
     assert_eq!(err, NOT_FOUND);
 
