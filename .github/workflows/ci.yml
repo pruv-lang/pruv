@@ -80,6 +80,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          python3 tools/ci/test_plan.py  # here, not in a job the plan can leave out
           python3 tools/ci/plan.py
           echo "$GITHUB_SHA" > tested-commit.txt
       - uses: actions/upload-artifact@v4

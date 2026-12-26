@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Checks of tools/ci/plan.py: the Windows "related change" rule and that no job is left without a run."""
+import os
 import unittest
 
 import plan
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 
 
 def names(system_plan):
@@ -30,7 +33,7 @@ class WindowsRule(unittest.TestCase):
                    "tests/napi/check.py", "tests/runtime/g10p_run.pruv", "tests/run_all.py", "tests/iod/request.pruv",
                    "bridge/node/build.rs", "bridge/host/src/zone.rs", "bench/l0/decode_adapter/src/lib.rs",
                    ".github/workflows/ci.yml", ".github/actions/toolchain/action.yml", "tools/ci/plan.py",
-                   ".gitattributes")
+                   ".gitattributes", "pruvc-rs/Cargo.lock", *plan.UNIT_READS)
 
     def test_unknown_runs(self):
         self.check("run", "pruvc-rs/crates/pruv-core/src/new_file.rs", "pruvc-rs/crates/new_crate/src/lib.rs",
@@ -53,6 +56,14 @@ class WindowsRule(unittest.TestCase):
             self.assertEqual(plan.plan("pr", paths)["windows"], "none")
             self.assertEqual(names(plan.plan("merge", paths)["windows"]),
                              {"build", "unit", "proc", "napi", "engineimport", "host"})
+
+    def test_a_new_z3_version_moves_windows_after_the_merge(self):
+        self.assertEqual(plan.windows_change([plan.LOCK], new_z3=True), "later")
+        self.assertEqual(plan.plan("pr", [plan.LOCK], new_z3=True)["windows"], "none")
+        lock = '[[package]]\nname = "z3-src"\nversion = "1.2.3"\n'
+        self.assertEqual(plan.z3_version(lock), "1.2.3")
+        with open(os.path.join(ROOT, plan.LOCK), encoding="utf-8") as real:
+            self.assertIsNotNone(plan.z3_version(real.read()))
 
 
 class Plans(unittest.TestCase):

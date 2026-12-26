@@ -31,7 +31,8 @@ things" and keeps review time for bug fixes.
      `python3 tests/run_all.py --backend both --list-rows /tmp/rows.txt` and update tests/run_all_rows.txt.
 3. `cd pruvc-rs && cargo fmt --all --check` and `python3 tools/quality/check.py` must pass.
 4. `tools/check_clean.sh` must report 0 findings. To run it on every commit: `git config core.hooksPath .githooks`.
-5. CI runs the full suite on Linux, macOS and Windows; a red CI blocks the merge.
+5. On a pull request CI runs the full suite on Linux and, for some changes, Windows jobs; a red check blocks the merge.
+   macOS and the rest of Windows run after the merge and nightly (tools/ci/plan.py).
 
 ## Style
 

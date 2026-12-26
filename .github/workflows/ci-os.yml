@@ -117,7 +117,6 @@ jobs:
           (cd pruvc-rs && rustup component add clippy rustfmt)
           (cd pruvc-rs && cargo fmt --all --check)
           python3 tools/quality/check.py
-          python3 tools/ci/test_plan.py
 
   shard:
     name: ${{ matrix.name }}
