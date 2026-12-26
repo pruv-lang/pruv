@@ -1,0 +1,98 @@
+// spec: R-7-9l accept
+// The shape of a script task: queued replies go to the command, then one read
+// per turn until a whole line is there.
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+const SC_BUFFER: i64 = 65536;
+const SC_READS: i64 = 100000;
+const SC_PENDING: i64 = 1048576;
+pub struct Script { child: Option<LiveProcess>, buf: [u8], used: i64, out: [u8], sent: i64 }
+pub struct ScriptStep { kind: i64, used: i64, pending: i64 }
+
+pub fn script_open(file: str, script: [u8]) -> Script ! proc, alloc {
+  let mut args: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  vec_push::<ref [u8]>(inout args, str_bytes("-c"));
+  vec_push::<ref [u8]>(inout args, script);
+  let mut err: i64 = 0;
+  let child: Option<LiveProcess> = proc_live_spawn(file, args, false, "", proc_args_new(),
+    proc_args_new(), true, true, 0, inout err);
+  let buf: [u8] = alloc(SC_BUFFER, 0);
+  let out: [u8] = alloc(0, 0);
+  return Script { child: move child, buf: move buf, used: 0, out: move out, sent: 0 };
+}
+
+// Give the command as many unsent replies as it takes now. A closed standard input drops them.
+fn sc_write(inout p: LiveProcess, data: [u8], sent: i64) -> i64 ! proc
+  requires 0 <= sent && sent <= len(data)
+  ensures 0 <= result && result <= len(data)
+{
+  if sent >= len(data) { return sent; }
+  let n: i64 = proc_live_write(inout p, data, sent);
+  return if n < 0 { len(data) } else { sent+n };
+}
+
+// Position after the last line end in buf[from..to], or 0.
+fn sc_last_line(buf: [u8], from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(buf)
+  ensures 0 <= result && result <= to
+{
+  let mut i: i64 = to;
+  while i > from invariant from <= i && i <= to decreases i-from {
+    if buf[i-1] == 10 { return i; }
+    i = i-1;
+  }
+  return 0;
+}
+
+pub fn script_next(inout s: Script, flag: Stop, close: bool) -> ScriptStep ! proc, alloc {
+  let empty: [u8] = alloc(0, 0);
+  let mut buf: [u8] = replace(inout s.buf, move empty);
+  let none: [u8] = alloc(0, 0);
+  let mut out: [u8] = replace(inout s.out, move none);
+  let mut used: i64 = s.used;
+  let mut sent: i64 = s.sent;
+  let mut kind: i64 = 0;
+  let waiting: bool = sent >= 0 && sent <= len(out) && len(out)-sent >= SC_PENDING;
+  for turn in 0..SC_READS {
+    let mut got: i64 = -2;
+    let mut drained: bool = false;
+    if let Some(p) = inout s.child {
+      if sent >= 0 && sent <= len(out) {
+        sent = sc_write(inout p, out, sent);
+        if close && sent == len(out) { proc_live_close_stdin(inout p); }
+        drained = waiting && len(out)-sent < SC_PENDING;
+      }
+      if !drained {
+        let start: i64 = if used < 0 || used > len(buf) { len(buf) } else { used };
+        got = proc_live_read(inout p, inout buf, start, flag);
+      }
+    }
+    if drained { break; }
+    if got == -4 { continue; }
+    if got == -1 { kind = 2; break; }
+    if got == -3 { kind = 3; break; }
+    if got <= 0 { kind = 1; break; }
+    if used < 0 || used > len(buf) || got > len(buf)-used { continue; }
+    let seen: i64 = used;
+    used = used+got;
+    if sc_last_line(buf, seen, used) > 0 { break; }
+  }
+  let pending: i64 = if sent >= 0 && sent <= len(out) { len(out)-sent } else { 0 };
+  s.buf = move buf;
+  s.out = move out;
+  s.used = used;
+  s.sent = sent;
+  return ScriptStep { kind: kind, used: used, pending: pending };
+}
+
+// Ending the command is not a loop entry: it moves the process out of the state.
+pub fn script_end(inout s: Script, ms: i64) -> i64 ! proc, alloc
+  requires 0 <= ms && ms <= 1099511627776
+{
+  let Some(p) = replace(inout s.child, None::<LiveProcess>) else { return -100; };
+  let mut tail: [u8] = alloc(0, 0);
+  let ended: Result<i64> = proc_live_end(move p, ms, inout tail);
+  match ended {
+    Ok(code) => { return code; }
+    Err(e) => { return -101; }
+  }
+}

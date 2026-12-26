@@ -3,6 +3,8 @@
 //! --napi-external-string also requires napi10.
 
 mod buffer;
+mod event;
+pub use event::check_loop_modes;
 mod inout;
 mod live;
 #[path = "napi_output.rs"]
@@ -26,6 +28,9 @@ pub fn node_glue(
     options: &Options<'_>,
     watch: bool,
 ) -> Result<String, PruvError> {
+    if !options.sync.loops.is_empty() {
+        event::specialize(rs, program, options).map_err(|e| *e)?;
+    }
     if options.external_string && options.uses_proc_run {
         let mut trial = rs.clone();
         output::specialize(&mut trial, program);
@@ -1208,17 +1213,13 @@ impl Emitter<'_> {
                 );
                 let (hold, deliver, result, ts) =
                     buffer::deliver(output.as_ref(), lease, &m.js, ts);
-                return Ok(format!(
-                    r#"    #[napi(js_name = {js:?}{ts})]
-    pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {result}>> {{
-{bindings}{queue}        {submit}signal, {hold}, move |{hold}| {{
-            {scope}let answer = checked(|| {call})?{unwrap};
-            Ok({})
-        }}, {deliver})
-    }}
-"#,
-                    params.join(", "),
-                    m.expr
+                return Ok(self.cooperative_wrapper(
+                    selected,
+                    (name, js, &ts),
+                    &call,
+                    (&hold, &deliver),
+                    (&m, unwrap, &scope),
+                    (&params, &result, &bindings, queue, &submit),
                 ));
             }
             if output.is_some() {
@@ -1547,6 +1548,16 @@ pub fn select_async(
 }
 
 pub fn glue(rs: &str, program: &Program, options: &Options<'_>) -> Result<String, PruvError> {
+    if let Some(name) = options.sync.loops.first() {
+        return Err(PruvError::new(
+            "codegen",
+            0,
+            0,
+            "napi_glue",
+            format!("--napi-loop {name}: requires specialization of the checked Rust entry"),
+            "use node_glue with a mutable Rust source buffer",
+        ));
+    }
     emit_glue(rs, program, options, false, false)
 }
 
@@ -1560,6 +1571,7 @@ pub fn llvm_glue(
     verified: bool,
     watch: bool,
 ) -> Result<String, PruvError> {
+    check_loop_modes(options.sync, &[], true).map_err(|e| *e)?;
     if options.external_string {
         return Err(PruvError::new(
             "codegen",
@@ -1648,9 +1660,21 @@ fn emit_async(emitter: &mut Emitter<'_>, tasks: usize, lanes: bool, bytes: bool,
             if emitter.emitted.contains("#output") {
                 emitter.records.push_str(crate::napi_exec::BORROW_OUTPUT);
             }
-            emitter.records.push_str(crate::napi_exec::EXECUTOR);
+            crate::napi_exec::emit(
+                &mut emitter.records,
+                emitter.emitted.contains("#live_loop"),
+                output::TARGET,
+            );
             if live {
                 emitter.records.push_str(include_str!("napi_live.rs"));
+                if emitter.emitted.contains("#live_loop") {
+                    writeln!(
+                        emitter.records,
+                        "{}\npub(super) use exec::live_ready;\nuse super::checked;",
+                        output::TARGET
+                    )
+                    .unwrap();
+                }
             }
             emitter
                 .records
@@ -1693,6 +1717,9 @@ fn emit_glue(
         loop_output: false,
         live_readers: live::readers(program),
     };
+    if !options.sync.loops.is_empty() {
+        emitter.emitted.insert("#live_loop".into());
+    }
     if emitter.owned_output {
         emitter
             .records
@@ -1896,6 +1923,8 @@ fn emit_glue(
         let alarm = emitter.emitted.contains("#output_alarm");
         if alarm {
             emitter.records.push_str(output::OUTPUT_ALARM);
+            emitter.records.push_str(output::UV);
+            emitter.records.push_str(output::ALARM_TIMER);
         }
         emitter.records.push_str(EXTERNAL_STRING);
         if alarm {
@@ -1915,15 +1944,7 @@ fn emit_glue(
     }
     if workers != 0 {
         emitter.records.push_str(TASK);
-        if emitter.emitted.contains("#reactor") {
-            writeln!(
-                emitter.records,
-                "{}\n{}",
-                output::TARGET,
-                include_str!("napi_reactor.rs")
-            )
-            .unwrap();
-        }
+        emitter.emit_reactor();
         if emitter.emitted.contains("#submit") {
             emitter.records.push_str(SUBMIT_JOB);
         }
@@ -2017,6 +2038,7 @@ fn function_offsets(rs: &str) -> HashMap<&str, usize> {
         if let Some(head) = line
             .strip_prefix("fn ")
             .or_else(|| line.strip_prefix("pub fn "))
+            .or_else(|| line.strip_prefix("pub(super) unsafe fn "))
         {
             if let Some((name, _)) = head.split_once('(') {
                 functions.insert(name, offset);

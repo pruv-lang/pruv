@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 // The usage line on stdout is kept the same as Python pruvc.py (except for the executable name). New options are reported on stderr.
 pub const USAGE: &str = "usage: pruvc in.pruv -o OUT [--no-verify] [--trust-callers] [--proven-entries] [--backend rust|llvm] [--rust-bindings PATH] [--infer [--show-inferred]] [--rust-extern NAME=PATH] [--rust-search PATH] [--lib DIR] [--proof-cache DIR] [--module-cache DIR] [--foreign-checks requires|all|off]";
-pub const USAGE_MORE: &str = "       [--emit exe|obj|staticlib|ll|rs|napi] [--c-header PATH] [--abi-manifest PATH] [--napi-entry PATH] [--napi-sync NAME] [--napi-async NAME] [--napi-parallel NAME] [--napi-key NAME=PARAM[@GROUP]] [--napi-state TYPE] [--napi-owned-output] [--napi-external-string] [--target TRIPLE] [-mcpu=CPU] [--wasm-glue PATH.mjs]\n       pruvc --version";
+pub const USAGE_MORE: &str = "       [--emit exe|obj|staticlib|ll|rs|napi] [--c-header PATH] [--abi-manifest PATH] [--napi-entry PATH] [--napi-sync NAME] [--napi-async NAME] [--napi-parallel NAME] [--napi-loop NAME] [--napi-key NAME=PARAM[@GROUP]] [--napi-state TYPE] [--napi-owned-output] [--napi-external-string] [--target TRIPLE] [-mcpu=CPU] [--wasm-glue PATH.mjs]\n       pruvc --version";
 
 /// Internal output kind (the result of the backend x emit decision table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +125,7 @@ static OPTS: &[(&str, usize)] = &[
     ("--napi-entry", 1),
     ("--napi-sync", 1),
     ("--napi-parallel", 1),
+    ("--napi-loop", 1),
     ("--napi-key", 1),
     ("--napi-async", 1),
     ("--napi-state", 1),
@@ -391,6 +392,7 @@ fn parse_raw(argv: &[String]) -> Result<Raw, String> {
             }
             "--napi-entry" => r.napi_entry.extend(vals.pop()),
             "--napi-sync" => r.napi_sync.sync.extend(vals.pop()),
+            "--napi-loop" => r.napi_sync.loops.extend(vals.pop()),
             "--napi-parallel" => r.napi_sync.parallel.extend(vals.pop()),
             "--napi-key" => r.napi_sync.keys.extend(vals.pop()),
             "--napi-async" => r.napi_async.extend(vals.pop()),
@@ -610,29 +612,22 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
     let r = parse_raw(argv)?;
     pruv_proof::resolve_jobs(r.jobs, usize::MAX)?;
     let kind = required_kind(&r)?;
-    if kind != Kind::Napi && !r.napi_entry.is_empty() {
-        return Err("--napi-entry requires --emit napi".into());
-    }
-    if kind != Kind::Napi && !r.napi_sync.parallel.is_empty() {
-        return Err("--napi-parallel requires --emit napi".into());
-    }
-    if kind != Kind::Napi && !r.napi_sync.keys.is_empty() {
-        return Err("--napi-key requires --emit napi".into());
-    }
-    if kind != Kind::Napi && !r.napi_sync.sync.is_empty() {
-        return Err("--napi-sync requires --emit napi".into());
-    }
-    if kind != Kind::Napi && !r.napi_async.is_empty() {
-        return Err("--napi-async requires --emit napi".into());
-    }
-    if kind != Kind::Napi && !r.napi_state.is_empty() {
-        return Err("--napi-state requires --emit napi".into());
-    }
-    if kind != Kind::Napi && r.napi_owned_output {
-        return Err("--napi-owned-output requires --emit napi".into());
-    }
-    if kind != Kind::Napi && r.napi_external_string {
-        return Err("--napi-external-string requires --emit napi".into());
+    if kind != Kind::Napi {
+        for (flag, set) in [
+            ("--napi-loop", !r.napi_sync.loops.is_empty()),
+            ("--napi-entry", !r.napi_entry.is_empty()),
+            ("--napi-parallel", !r.napi_sync.parallel.is_empty()),
+            ("--napi-key", !r.napi_sync.keys.is_empty()),
+            ("--napi-sync", !r.napi_sync.sync.is_empty()),
+            ("--napi-async", !r.napi_async.is_empty()),
+            ("--napi-state", !r.napi_state.is_empty()),
+            ("--napi-owned-output", r.napi_owned_output),
+            ("--napi-external-string", r.napi_external_string),
+        ] {
+            if set {
+                return Err(format!("{flag} requires --emit napi"));
+            }
+        }
     }
     if kind == Kind::Napi && r.trust_callers {
         return Err("--emit napi requires checked entries and cannot use --trust-callers".into());

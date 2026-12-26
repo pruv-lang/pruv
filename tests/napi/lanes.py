@@ -109,10 +109,58 @@ pub fn first_into(flag: Stop, file: str, script: [u8], inout out: [u8]) -> Fille
   out[0] = s.line[1];
   return Filled { used: 1 };
 }
+pub fn parallel_room(inout s: S, flag: Stop) -> i64 ! proc { return wait_room(inout s, flag); }
+// R-7-9l: the bodies of next and wait_room with the read in the entry itself.
+pub fn loop_next(inout s: S, flag: Stop) -> i64 ! proc
+  requires 0 <= s.used && s.used < len(s.line)
+  ensures len(s.line) == len(old(s.line))
+  ensures -4 <= result && old(s.used) + result <= len(s.line)
+{
+  let from: i64 = s.used;
+  let mut got: i64 = -2;
+  if let Some(p) = inout s.child {
+    got = proc_live_read(inout p, inout s.line, from, flag);
+  }
+  if got > 0 { s.used = from + got; }
+  return got;
+}
+pub fn loop_room(inout s: S, flag: Stop) -> i64 ! proc
+{
+  let end: i64 = len(s.line);
+  let mut got: i64 = -2;
+  if let Some(p) = inout s.child {
+    got = proc_live_read(inout p, inout s.line, end, flag);
+  }
+  return got;
+}
+// Reads at the start of the buffer, so any number of calls fits.
+pub fn loop_take(inout s: S, flag: Stop) -> i64 ! proc
+{
+  let mut got: i64 = -2;
+  if let Some(p) = inout s.child {
+    got = proc_live_read(inout p, inout s.line, 0, flag);
+  }
+  return got;
+}
+// Many reads in one call.
+pub fn loop_flood(inout s: S, flag: Stop) -> i64 ! proc
+{
+  let mut got: i64 = -2;
+  for turn in 0..1000000000 {
+    if let Some(p) = inout s.child {
+      got = proc_live_read(inout p, inout s.line, 0, flag);
+    }
+    if got <= 0 { break; }
+  }
+  return got;
+}
 """
     src.write_text(entries + (HERE.parent / "runtime/g10p_live.pruv").read_text(encoding="utf-8"), encoding="utf-8")
-    parallel = ("parallel_next", "parallel_into", "parallel_used", "parallel_drop", "parallel_stop", "hold_pool")
-    result = compile_entry(src, *flags, *(arg for name in parallel for arg in ("--napi-parallel", name)), dest=out)
+    parallel = ("parallel_next", "parallel_into", "parallel_used", "parallel_drop", "parallel_stop", "parallel_room",
+                "hold_pool")
+    loop = ("loop_next", "loop_room", "loop_take", "loop_flood")
+    result = compile_entry(src, *flags, *(arg for name in parallel for arg in ("--napi-parallel", name)),
+                           *(arg for name in loop for arg in ("--napi-loop", name)), dest=out)
     assert result.returncode == 0, result
     # Observe entry to the unbounded poll without a sleep or a timing assumption.
     text = out.read_text(encoding="utf-8")
@@ -142,8 +190,11 @@ static LIVE_WAITS: ::std::sync::atomic::AtomicU32 = ::std::sync::atomic::AtomicU
 pub fn live_waits() -> u32 { LIVE_WAITS.load(::std::sync::atomic::Ordering::Acquire) }
 """, encoding="utf-8")
     addon = build_addon(work, "live")
-    subprocess.run(["node", "--expose-gc", HERE.parent / "runtime/g10p_live.cjs", addon],
-                   check=True, timeout=60, env={**os.environ, "UV_THREADPOOL_SIZE": "1", "PRUV_PYTHON": sys.executable})
+    # The loop cases run in their own process, with their own time limit.
+    for cases in ((), ("loop",)):
+        subprocess.run(["node", "--expose-gc", HERE.parent / "runtime/g10p_live.cjs", addon, *cases],
+                       check=True, timeout=60,
+                       env={**os.environ, "UV_THREADPOOL_SIZE": "1", "PRUV_PYTHON": sys.executable})
 
     # A lane on a native state must not depend on a Cancel or on pruv_fs.
     src.write_text("""pub struct S { n: i64 }

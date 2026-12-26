@@ -1,0 +1,16 @@
+// spec: R-7-9l reject
+// A loop entry waits in exactly one read.
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+pub struct S { child: Option<LiveProcess>, line: [u8] }
+pub fn make() -> S ! alloc {
+  let line: [u8] = alloc(4096, 0);
+  return S { child: None::<LiveProcess>, line: move line };
+}
+pub fn loop_next(inout s: S, flag: Stop) -> i64 ! proc {
+  let mut got: i64 = -2;
+  if let Some(p) = inout s.child {
+    got = proc_live_read(inout p, inout s.line, 0, flag);
+    got = proc_live_read(inout p, inout s.line, 0, flag);
+  }
+  return got;
+}
