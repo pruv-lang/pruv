@@ -57,13 +57,9 @@ class WindowsRule(unittest.TestCase):
             self.assertEqual(names(plan.plan("merge", paths)["windows"]),
                              {"build", "unit", "proc", "napi", "engineimport", "host"})
 
-    def test_a_new_z3_version_moves_windows_after_the_merge(self):
-        self.assertEqual(plan.windows_change([plan.LOCK], new_z3=True), "later")
-        self.assertEqual(plan.plan("pr", [plan.LOCK], new_z3=True)["windows"], "none")
-        lock = '[[package]]\nname = "z3-src"\nversion = "1.2.3"\n'
-        self.assertEqual(plan.z3_version(lock), "1.2.3")
-        with open(os.path.join(ROOT, plan.LOCK), encoding="utf-8") as real:
-            self.assertIsNotNone(plan.z3_version(real.read()))
+    def test_a_new_z3_version_runs_windows(self):
+        # No job compiles z3, so another version costs a pull request no build of it.
+        self.check("run", "pruvc-rs/Cargo.lock", "tools/ci/z3_lib.sh", "tools/ci/z3_lib.sha256")
 
 
 class Plans(unittest.TestCase):

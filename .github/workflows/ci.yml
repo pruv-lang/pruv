@@ -8,8 +8,9 @@
 #     macOS   = Homebrew llvm@22 (same location as the README build instructions)
 #     Linux   = llvm-22-dev and clang-22 from apt.llvm.org
 #     Windows = official release archive clang+llvm-*-x86_64-pc-windows-msvc (has llvm-config and static .lib; cached)
-# - z3 is vendored (z3-src), so every OS builds it from source. That is slow, so the cargo cache (rust-cache) is used,
-#   and z3 also has a cache of its own that other dependencies do not touch (see "z3 object cache").
+# - z3 is vendored (z3-src). Building it takes about half an hour, so no job does: they link the library that
+#   .github/workflows/z3-lib.yml built from the same sources (tools/ci/z3_lib.sh, pinned by SHA-256). The other crates
+#   come from the cargo cache (rust-cache).
 # - The Python compiler pruvc/ is frozen and is not built or run here; CI tests Rust only.
 #   The test harness is plain Python 3.9 with no packages (no .venv, no z3-solver): the default (rs) mode of every
 #   harness script imports neither z3 nor pruvc/. The frozen py-vs-rs comparisons (--vs-py, --compiler py) are not run in CI.

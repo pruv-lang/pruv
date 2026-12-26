@@ -57,28 +57,21 @@ NOT_WINDOWS = re.compile("|".join((
 UNIT_READS = {"tests/g3/proof/p01_identity.pruv", "tests/g9/proof/p25_generic_mutual.pruv",
               "tests/inference/g3_acc_sibling_counts.pruv"}
 
-# These change the key of the z3 library or of every compiled dependency. Windows would build from nothing (over 30
-# minutes), so the pull request leaves Windows to the run after the merge, which builds next to ci-cache.yml. A change of
-# Cargo.lock does so only with another z3-src version: otherwise the Cargo cache restores the other dependencies.
-NO_WINDOWS_CACHE = {"pruvc-rs/rust-toolchain.toml", "pruvc-rs/.cargo/config.toml", "tools/ci/z3_windows.sh",
-                    ".github/actions/z3-cache/action.yml"}
-LOCK = "pruvc-rs/Cargo.lock"
+# These change the key of every compiled dependency. Windows would build them all from nothing, so the pull request
+# leaves Windows to the run after the merge, which builds next to ci-cache.yml. z3 is not among them: no job compiles it
+# (tools/ci/z3_lib.sh).
+NO_WINDOWS_CACHE = {"pruvc-rs/rust-toolchain.toml", "pruvc-rs/.cargo/config.toml"}
 
 
 def is_doc(path):
     return path.endswith(".md") or path.startswith("docs/")
 
 
-def z3_version(lock):
-    found = re.search(r'name = "z3-src"\s+version = "([^"]+)"', lock)
-    return found and found.group(1)
-
-
-def windows_change(paths, new_z3=False):
+def windows_change(paths):
     """"run", "skip" or "later" for the changed paths; None or nothing (the diff is unknown) runs."""
     if not paths:
         return "run"
-    if new_z3 or NO_WINDOWS_CACHE.intersection(paths):
+    if NO_WINDOWS_CACHE.intersection(paths):
         return "later"
     if all(is_doc(p) or (NOT_WINDOWS.fullmatch(p) and p not in UNIT_READS) for p in paths):
         return "skip"
@@ -97,15 +90,15 @@ def only(all_shards, names):
     return [s for s in all_shards if s["name"] in names]
 
 
-def plan(kind, paths=None, done=(), new_z3=False):
+def plan(kind, paths=None, done=()):
     """The jobs of each OS. `done` holds the names of jobs that already succeeded on the tree ("linux / host")."""
     if kind == "pr":
         docs = bool(paths) and all(map(is_doc, paths))
-        windows = not docs and windows_change(paths, new_z3) == "run"
+        windows = not docs and windows_change(paths) == "run"
         return {"linux": "none" if docs else jobs("linux", LINUX, True, done), "macos": "none",
                 "windows": jobs("windows", only(WINDOWS, WINDOWS_PR), True, done) if windows else "none"}
     if kind == "merge":
-        related = windows_change(paths, new_z3) != "skip"
+        related = windows_change(paths) != "skip"
         names = WINDOWS_MERGE | (WINDOWS_PR if related else set())
         return {"linux": jobs("linux", LINUX, True, done),
                 "macos": jobs("macos", only(MACOS, MACOS_MERGE), False, done),
@@ -128,8 +121,7 @@ def output(*command):
 
 
 def changes(kind):
-    """(the paths a pull request or a push to main changes, whether the z3-src version changes); (None, False) when that
-    cannot be told."""
+    """The paths a pull request or a push to main changes; None when that cannot be told."""
     try:
         if kind == "pr":
             output("git", "rev-parse", "--verify", "HEAD^2")  # the checkout is the merge commit of the pull request
@@ -138,12 +130,10 @@ def changes(kind):
             with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
                 base = json.load(event)["before"]
             output("git", "fetch", "--no-tags", "--depth=1", "origin", base)
-        paths = [p for p in output("git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0") if p]
-        old, new = (z3_version(output("git", "show", f"{at}:{LOCK}")) if LOCK in paths else None for at in (base, "HEAD"))
-        return paths, old != new
+        return [p for p in output("git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0") if p]
     except (subprocess.CalledProcessError, OSError, KeyError, ValueError, TypeError) as error:
         print(f"cannot tell the changed paths, running as if related: {error}")
-        return None, False
+        return None
 
 
 def succeeded_jobs(repo, tree):
@@ -174,17 +164,17 @@ def main(argv):
         return
     repo = os.environ["GITHUB_REPOSITORY"]
     kind = run_kind(os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"])
-    paths, new_z3 = changes(kind) if kind in ("pr", "merge") else (None, False)
+    paths = changes(kind) if kind in ("pr", "merge") else None
     tree = output("git", "rev-parse", "HEAD^{tree}").strip()
     done = succeeded_jobs(repo, tree) if kind in ("merge", "nightly") else {}
-    result = plan(kind, paths, done, new_z3)
+    result = plan(kind, paths, done)
     lines = [f"tree={tree}"] + [f"{system}={value if value == 'none' else json.dumps(value)}"
                                 for system, value in result.items()]
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         out.write("\n".join(lines) + "\n")
     report = [f"run: {kind}, changed paths: {'not needed or unknown' if paths is None else len(paths)}"]
     if kind in ("pr", "merge"):
-        report.append(f"windows change: {windows_change(paths, new_z3)}")
+        report.append(f"windows change: {windows_change(paths)}")
     report += lines[1:]
     report += [f"already succeeded on this tree: {name} "
                f"(https://github.com/{repo}/actions/runs/{run})" for name, run in sorted(done.items())]
