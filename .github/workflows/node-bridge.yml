@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-24.04
     # Builds pruvc-rs and proves every bridge source with it. regen.py is a plain Python 3.9 script with no
     # packages.
-    # The first run builds vendored z3 and links static LLVM (slow); later runs hit the cargo cache.
+    # The first run links static LLVM (slow); later runs hit the cargo cache.
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
@@ -63,33 +63,8 @@ jobs:
           sudo apt-get install -y -q llvm-22-dev libpolly-22-dev clang-22 lld-22 libzstd-dev zlib1g-dev libxml2-dev
           echo "LLVM_SYS_221_PREFIX=/usr/lib/llvm-22" >> "$GITHUB_ENV"
           echo "/usr/lib/llvm-22/bin" >> "$GITHUB_PATH"
-      # ---------- z3 object cache (separate from the cargo cache) ----------
-      # rust-cache drops the whole target dir whenever Cargo.lock or the toolchain changes, and then vendored z3
-      # (the slowest part of a cold build) is rebuilt. sccache wraps only the C/C++ compiler that z3-src's cmake
-      # runs (no RUSTC_WRAPPER), and its object dir is cached under its own key: OS, arch, C++ compiler, z3-src
-      # version and build options. Windows is left out: cmake's default Visual Studio generator ignores
-      # compiler launchers.
-      - name: z3 cache key
-        if: runner.os != 'Windows'
-        id: z3key
-        run: |
-          z3src=$(grep -A1 '^name = "z3-src"' pruvc-rs/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
-          cxx=$(c++ --version | head -1 | tr -c 'A-Za-z0-9.\n' '_')
-          echo "key=z3-${RUNNER_OS}-${RUNNER_ARCH}-${cxx}-z3src${z3src}-release-static" >> "$GITHUB_OUTPUT"
-          echo "SCCACHE_DIR=$RUNNER_TEMP/z3-sccache" >> "$GITHUB_ENV"
-          echo "CMAKE_C_COMPILER_LAUNCHER=sccache" >> "$GITHUB_ENV"
-          echo "CMAKE_CXX_COMPILER_LAUNCHER=sccache" >> "$GITHUB_ENV"
-      - name: Install sccache (z3 objects only)
-        if: runner.os != 'Windows'
-        uses: mozilla-actions/sccache-action@v0.0.11
-      - name: Restore z3 cache
-        if: runner.os != 'Windows'
-        id: z3cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/z3-sccache
-          key: ${{ steps.z3key.outputs.key }}
-
+      - name: Link the pinned z3 library
+        run: tools/ci/z3_lib.sh use "$RUNNER_TEMP/z3"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: pruvc-rs
@@ -99,21 +74,6 @@ jobs:
         working-directory: pruvc-rs
         run: cargo build --release --locked
 
-      # Save once per key, and only when this run really compiled z3 (a rust-cache hit compiles nothing,
-      # and an empty dir saved under the key would block the real one).
-      - name: Check z3 objects
-        if: runner.os != 'Windows' && steps.z3cache.outputs.cache-hit != 'true'
-        id: z3objs
-        run: |
-          n=$(find "$SCCACHE_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
-          echo "z3 sccache files: $n"
-          if [ "$n" -gt 100 ]; then echo "save=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Save z3 cache
-        if: steps.z3objs.outputs.save == 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/z3-sccache
-          key: ${{ steps.z3key.outputs.key }}
       - run: python bridge/node/regen.py --check
       # Every bridge source through `pruvc --wasm-glue` to wasm32.
       - name: Build the wasm modules

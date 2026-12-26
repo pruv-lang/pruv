@@ -57,8 +57,8 @@ runs:
         echo 'int pruv_xml2_placeholder;' > /c/xml2stub/stub.c
         /c/llvm/bin/clang-cl.exe -c /c/xml2stub/stub.c -Fo"C:\\xml2stub\\stub.obj"
         /c/llvm/bin/llvm-lib.exe -out:"C:\\xml2stub\\xml2s.lib" "C:\\xml2stub\\stub.obj"
-        # The official Windows LLVM is built with the static C runtime (/MT). Build Rust and vendored z3 with
-        # the same runtime (crt-static), otherwise link.exe stops with LNK2038 RuntimeLibrary mismatch.
+        # The official Windows LLVM is built with the static C runtime (/MT). Build Rust (and z3, tools/ci/z3_build.sh)
+        # with the same runtime (crt-static), otherwise link.exe stops with LNK2038 RuntimeLibrary mismatch.
         # With crt-static, llvm-sys asks for its system libraries (psapi, shell32, ...) as static libraries,
         # and rustc only finds those on -L paths, so pass the Windows SDK library folder explicitly.
         sdk=$(ls -d "/c/Program Files (x86)/Windows Kits/10/Lib/"10.* | sort -V | tail -1)

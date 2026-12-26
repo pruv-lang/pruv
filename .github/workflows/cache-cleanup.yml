@@ -1,0 +1,46 @@
+# Delete the Actions caches of closed pull requests. Only that pull request could restore them, and they count against
+# the size limit of the repository, which evicts the caches that are still used.
+#
+# Every run sweeps all closed pull requests, so a cache that a run saved after its pull request closed goes with the
+# next one.
+name: cache-cleanup
+
+on:
+  workflow_dispatch:
+  # pull_request_target: the token of a `pull_request` run of a fork cannot delete. It runs the file of the base branch,
+  # and this job checks out nothing and takes no text from the pull request.
+  pull_request_target:
+    types: [closed]
+
+concurrency:
+  group: cache-cleanup
+
+permissions: {}
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write  # deletes caches
+      pull-requests: read
+    steps:
+      - name: Delete the caches of closed pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPO/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | select(.ref | test("^refs/pull/[0-9]+/")) | "\(.ref | split("/")[2]) \(.id)"' > caches
+          for pr in $(cut -d' ' -f1 caches | sort -u); do
+            state=$(gh api "repos/$GH_REPO/pulls/$pr" --jq .state)
+            [ "$state" = closed ] || continue
+            for id in $(awk -v pr="$pr" '$1 == pr { print $2 }' caches); do
+              if gh api -X DELETE "repos/$GH_REPO/actions/caches/$id"; then
+                echo "deleted cache $id of closed pull request #$pr"
+              else
+                echo "::warning::cache $id of pull request #$pr was not deleted"
+              fi
+            done
+          done

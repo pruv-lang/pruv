@@ -1,0 +1,6 @@
+# SHA-256 of the z3 libraries CI links, one line per asset: "<sha256>  <asset>" (tools/ci/z3_lib.sh).
+# The names carry the z3-src version and a hash of the build options. When either changes, publish the new libraries
+# with .github/workflows/z3-lib.yml and replace these lines with the ones it prints (see that file for how).
+93a545f7ad9cd93d361f29a0304a8565d949d053d23533ed3d466daf411c01c3  z3-503.3.0-beb300afa7-x86_64-unknown-linux-gnu.tar.gz
+482d9b4ee1936b3c8330676a50f4f0097e4c15eef4f60c5ad4c413a0e99d1358  z3-503.3.0-beb300afa7-aarch64-apple-darwin.tar.gz
+688592f159928dae253ec3fe5f02a7a6b98123bad31a52a06a3a9018df00feee  z3-503.3.0-beb300afa7-x86_64-pc-windows-msvc.tar.gz

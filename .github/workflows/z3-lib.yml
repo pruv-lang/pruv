@@ -1,0 +1,70 @@
+# Build the static z3 library that CI links (tools/ci/z3_lib.sh) and publish it as a release of this repository.
+#
+# Needed only when the z3-src or z3-sys version in Cargo.lock, tools/ci/z3_build.sh or pruvc-rs/.cargo/config.toml
+# change. Run it on the branch with that change, then put the SHA-256 lines it prints into tools/ci/z3_lib.sha256:
+# - push the commit to a branch named z3-lib/<anything> (delete it only after the run has finished), or
+# - once this file is on main: gh workflow run z3-lib.yml --ref <branch>.
+# A published release is never overwritten. A pull request cannot run this workflow, so a fork cannot write what later
+# runs download; and nothing is used without the pinned hash.
+name: z3-lib
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["z3-lib/**"]
+
+concurrency:
+  group: z3-lib-${{ github.ref }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The platforms of ci.yml. Libraries built here link with the same or a newer C++ toolchain.
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and pack z3
+        shell: bash
+        run: tools/ci/z3_build.sh "$RUNNER_TEMP/z3-asset"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: z3-lib-${{ matrix.os }}
+          path: ${{ runner.temp }}/z3-asset/*.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write  # creates the release
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: z3-lib-*
+          path: assets
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(tools/ci/z3_lib.sh tag)
+          (cd assets && sha256sum -- *.tar.gz > SHA256SUMS)
+          gh release create "$tag" assets/* --target "$GITHUB_SHA" --prerelease --latest=false --title "$tag" \
+            --notes "Static Z3 library that CI links (tools/ci/z3_lib.sh). Not a Pruv release."
+          echo "Lines for tools/ci/z3_lib.sha256:"
+          cat assets/SHA256SUMS
+          { echo '```'; cat assets/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

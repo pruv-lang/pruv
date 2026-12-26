@@ -39,7 +39,6 @@ jobs:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/toolchain
       - uses: ./.github/actions/z3-cache
-        id: caches
 
       - name: Tool versions
         run: |
@@ -50,22 +49,6 @@ jobs:
       - name: Build (cargo build --release --locked)
         working-directory: pruvc-rs
         run: cargo build --release --locked
-
-      # Save once per key, and only when this run really compiled z3 (a rust-cache hit compiles nothing,
-      # and an empty dir saved under the key would block the real one).
-      - name: Check z3 objects
-        if: runner.os != 'Windows' && steps.caches.outputs.z3-hit != 'true'
-        id: z3objs
-        run: |
-          n=$(find "$SCCACHE_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
-          echo "z3 sccache files: $n"
-          if [ "$n" -gt 100 ]; then echo "save=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Save z3 cache
-        if: steps.z3objs.outputs.save == 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/z3-sccache
-          key: ${{ steps.caches.outputs.z3-key }}
 
       # tar keeps the executable bits, which artifacts drop.
       - name: Pack the binaries
