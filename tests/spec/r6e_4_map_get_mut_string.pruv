@@ -1,0 +1,26 @@
+// spec: R-6e-4 accept
+// A `String` map value bound by `map_get_mut` is grown in place, passed `inout` and replaced whole.
+fn bang(inout s: String) -> () ! alloc
+  requires len(s) <= 100
+  ensures len(s) == len(old(s)) + 1
+{
+  s = string_push_char(move s, '!');
+}
+
+pub fn lengths() -> i64 ! alloc
+  ensures result == 4
+{
+  let mut m: HashMap<String, String> = map_new::<String, String>();
+  m = map_insert::<String, String>(move m, string_from("k"), string_from("a"));
+  match map_get_mut::<String, String>(inout m, "k") {
+    Some(s) => {
+      s = string_push_str(move s, "bc");
+      bang(inout s);
+    }
+    None => { }
+  }
+  match map_get::<String, String>(m, "k") {
+    Some(s) => { return len(s); }
+    None => { return 4; }
+  }
+}

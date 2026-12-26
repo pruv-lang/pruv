@@ -425,6 +425,11 @@ g5|g5/p15_old_loop_invariants [default]	2 cases: exit 2	llvm=aaae14dae6f9	rust=5
 g5|g5/p15_old_loop_invariants [infer]	2 cases: exit 2	llvm=aaae14dae6f9	rust=56d72611109a
 g5|g5/p16_infer_controls [default]	2 cases: exit 2	llvm=7342aeadde27	rust=330a7c9513b8
 g5|g5/p16_infer_controls [infer]	2 cases: exit 2	llvm=7342aeadde27	rust=330a7c9513b8
+must_reject|must_reject/b09lang_holder_str_field.pruv	2 cases: exit 2	llvm=c108d30f3bf2	rust=c108d30f3bf2
+must_reject|must_reject/b09lang_string_slot_live_view.pruv	2 cases: exit 2	llvm=676c00ba81d0	rust=676c00ba81d0
+must_reject|must_reject/b09lang_string_slot_move_out.pruv	2 cases: exit 2	llvm=88ff09980071	rust=88ff09980071
+must_reject|must_reject/b09lang_string_slot_root_in_arm.pruv	2 cases: exit 2	llvm=32c9850f8663	rust=32c9850f8663
+must_reject|must_reject/b09lang_vec_at_mut_bool.pruv	2 cases: exit 2	llvm=bd14a8e0b37a	rust=bd14a8e0b37a
 must_reject|must_reject/bm25f_borrow.pruv	2 cases: exit 2	llvm=86d490de71f6	rust=86d490de71f6
 must_reject|must_reject/bm25f_moved.pruv	2 cases: exit 2	llvm=a5f81b899820	rust=a5f81b899820
 must_reject|must_reject/bm25g_shared.pruv	2 cases: exit 2	llvm=2c7c8147316b	rust=2c7c8147316b
@@ -764,7 +769,6 @@ must_reject|must_reject/g17_word_native_enum_option.pruv	2 cases: exit 2	llvm=94
 must_reject|must_reject/g17_word_native_enum_record.pruv	2 cases: exit 2	llvm=68c9bc014691	rust=9cacce3a55c6
 must_reject|must_reject/g18_option_enum_u32_result.pruv	2 cases: exit 2	llvm=966969133189	rust=a7bf896368c1
 must_reject|must_reject/g18_option_record_contract.pruv	2 cases: exit 2	llvm=f165b8e92d97	rust=f165b8e92d97
-must_reject|must_reject/g19_native_holder_in_record.pruv	2 cases: exit 2	llvm=9d3d2df13b67	rust=9d3d2df13b67
 must_reject|must_reject/g19_native_holder_option_result.pruv	2 cases: exit 2	llvm=46e5475cd176	rust=46e5475cd176
 must_reject|must_reject/g19_vec_option_record_field.pruv	2 cases: exit 2	llvm=d302e2e5e418	rust=d302e2e5e418
 must_reject|must_reject/g1_array_of_struct.pruv	2 cases: exit 2	llvm=bb376e76aad2	rust=bb376e76aad2
@@ -2830,6 +2834,10 @@ must_reject|must_reject/vl_conflict.pruv	2 cases: exit 2	llvm=fe09913b7a52	rust=
 must_reject|must_reject/vl_result.pruv	2 cases: exit 2	llvm=7523840a6f7c	rust=7523840a6f7c
 must_reject|must_reject/vl_source.pruv	2 cases: exit 2	llvm=a1ed998d97be	rust=a1ed998d97be
 must_reject|must_reject/vl_store.pruv	2 cases: exit 2	llvm=36b9de525176	rust=36b9de525176
+runtime|runtime/b09lang_rt_holder_entry [--no-verify]	2 cases: exit 2	llvm=cf1a5a742e47	rust=f88da97486f3
+runtime|runtime/b09lang_rt_holder_entry [default]	2 cases: exit 2	llvm=53e5364ac182	rust=54971252ce22
+runtime|runtime/b09lang_rt_nested [--no-verify]	2 cases: exit 2	llvm=41db15a154ca	rust=206dfd7812e3
+runtime|runtime/b09lang_rt_nested [default]	2 cases: exit 2	llvm=30ee59095f92	rust=c18577e252db
 runtime|runtime/borrow_containers [--no-verify]	2 cases: exit 2	llvm=af355062f86d	rust=5b835a6512d7
 runtime|runtime/borrow_containers [default]	2 cases: exit 2	llvm=5abac75a4fdb	rust=aa37da5f475a
 runtime|runtime/cd_ensures_prev [--no-verify]	2 cases: exit 2	llvm=bb5579806b7d	rust=5b58d3dd3977

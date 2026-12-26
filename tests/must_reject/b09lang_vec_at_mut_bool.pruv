@@ -1,0 +1,8 @@
+// spec: R-6e-7 reject
+// a scalar element is written by indexed assignment (`v[i] = x`), there is one way
+fn bad(inout v: Vec<bool>) -> () ! alloc {
+  match vec_at_mut::<bool>(inout v, 0) {
+    Some(x) => { *x = true; }
+    None => { }
+  }
+}

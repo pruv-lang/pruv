@@ -1,0 +1,5 @@
+// spec: R-6e-6 reject
+// a holder is an owned aggregate: a `str` view field beside a nested-collection child stays refused
+struct Rec { items: Vec<String> }
+struct Parent { child: Rec, label: str }
+fn probe(p: Parent) -> i64 { return len(p.label); }

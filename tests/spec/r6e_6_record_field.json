@@ -1,1 +1,1 @@
-{"stage": "type", "code": "foreign_owned_type"}
+{"gen_contains": ["_Outer { p: ", "o.p.child.items.push(s);"], "gen_absent": ["Box<", ".clone()", "Clone::clone("]}

@@ -11143,7 +11143,13 @@ impl<'a> FnVerifier<'a> {
             WriteBack::Collection(p, v, k, n) => (p, v, k, n),
         };
         let model: &'a Model = self.model;
-        let value = end.env.get(name).try_ast()?.clone();
+        // A String (or collection) binder is an unpacked value; the slot holds it boxed
+        let slot_ty = match before {
+            Val::Map(m) => Ty::from_gtype(&m.vty),
+            Val::Arr(v) => v.elem_ty(),
+            _ => return Err("invalid mutable collection".into()),
+        };
+        let value = self.field_put(&slot_ty, end.env.get(name), &mut end.pc)?;
         let after = match before {
             Val::Map(m) => {
                 let mut m = m.clone();
@@ -11152,13 +11158,12 @@ impl<'a> FnVerifier<'a> {
             }
             Val::Arr(v) => {
                 let updated = v.like(v.a.store(key, &value), v.n.clone(), &v.name);
-                let elem = v.elem_ty();
                 if let (Some(old_sum), Some(sum)) = (
-                    model.vec_sum(&elem, &v.a, &v.n),
-                    model.vec_sum(&elem, &updated.a, &updated.n),
+                    model.vec_sum(&slot_ty, &v.a, &v.n),
+                    model.vec_sum(&slot_ty, &updated.a, &updated.n),
                 ) {
-                    self.observe(end, &value, Some(&elem), false)?;
-                    let size = model.size_fn(elem.name())?;
+                    self.observe(end, &value, Some(&slot_ty), false)?;
+                    let size = model.size_fn(slot_ty.name())?;
                     let old_size = size.apply1(&v.a.select(key));
                     let new_size = size.apply1(&value);
                     end.pc.push(sum.ge_i(0));

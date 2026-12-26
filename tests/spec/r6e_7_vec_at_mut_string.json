@@ -1,0 +1,1 @@
+{"gen_contains": [".get_mut(", "s.push_str(", "_bang__pruv_body(s);", "*s = "], "gen_absent": [".clone()", "Clone::clone(", "mem::take"]}

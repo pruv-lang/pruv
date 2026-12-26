@@ -2214,7 +2214,7 @@ fn tree_count(t: Tree) -> i64
   Fx provides no hash-flood resistance. Prefer the default for untrusted keys. Hash selection
   changes neither the logical map nor the unspecified iteration order. Rust emits the hasher
   inline with `BuildHasherDefault`. LLVM rejects Fx maps with `codegen/unsupported_type`.
-- R-6e-6 **One level of nested collections in aggregate records.** An owned aggregate may also have
+- R-6e-6 **Nested collections in aggregate records.** An owned aggregate may also have
   `Vec<String>` and owned scalar map fields, even in a standalone record. Both hashers support
   `i64`, `bool`, `String` and `[u16]` keys with `i64` or `bool` values and `String` keys with `usize`
   values, plus `i64` or `bool` keys with `f64` values. Ordinary field reads, map updates, whole-record moves and drop apply. Host entry
@@ -2223,9 +2223,13 @@ fn tree_count(t: Tree) -> i64
   `String` fields.
   Such an aggregate can be an element of
   `Vec<S>` or a value of `HashMap<i64, S>` or `HashMap<String, S>` in the positions of R-6e-3.
-  A non-generic *holder record* may have direct fields of such a nested-collection record type
-  besides scalar, plain-value, R-6e-1 owned and `[u8]`, `[u16]` or `[i64]` fields (beside any field form
-  of an R-6p-21 native entry record). A holder record is itself an owned
+  A non-generic *holder record* may have direct fields of a non-generic record with nested collections,
+  at any depth (that record may itself be a holder record), as in a plain nested Rust struct. The other fields of
+  the holder and of a child that is not itself a holder are owned, buffer or plain-value fields, or a `Vec`
+  of i64, bool or records of such fields (`Vec<Pair>` with `Pair { seq: i64, pairs: Vec<i64> }`); a direct field of a
+  record without nested collections (`p: P` with `P { s: String }`) is not among them. `str`
+  and `[bool]` fields stay out at every depth ([refused](tests/must_reject/b09lang_holder_str_field.pruv)); an
+  entry record laid out natively (R-6p-21) keeps its own field forms. A holder record is itself an owned
   aggregate with nested collections: it may be an element or value in the positions above, a
   `HashMap<String, H>` value of a root state field, a local, a `take` parameter or a result. It is
   constructed without a copy from a call result or `move x` per field (R-6e-12); a plain binding as a
@@ -2237,9 +2241,9 @@ fn tree_count(t: Tree) -> i64
   `vec_get::<H>(v, i).b.f` reads the field in place without moving the element. One call cannot both
   borrow a binding and move it inside another argument, including inside a nested constructor or call
   (`type/foreign_borrow`).
-  Deeper collection nesting, a holder record as a direct field, and using a nested-collection or holder
-  record as an `Option` or `Result` payload are `type/foreign_owned_type`, with the direct
-  scrutinee exception for `map_take` under R-6e-14. In a mutable `Some` arm,
+  Deeper collection nesting inside one field, a generic or enum-payload holder of such a record, and using
+  a nested-collection or holder record as an `Option` or `Result` payload are `type/foreign_owned_type`, with
+  the direct scrutinee exception for `map_take` under R-6e-14. In a mutable `Some` arm,
   R-6e-2 permits replacing nested fields with `vec_push` or `map_insert`, and R-6e-7 permits
   `map_remove` on a nested map. R-6e-14 permits taking its value with `map_take`.
   Under R-6d-2 the replacements emit `.push(x)` and `.insert(k, v)`.
@@ -2262,7 +2266,8 @@ fn tree_count(t: Tree) -> i64
   [reject String values](tests/spec/r6e_6_string_map_field.pruv),
   [reject deeper nesting](tests/spec/r6e_6_deep_map_field.pruv),
   [accept holder records](tests/spec/r6e_6_holder_record.pruv),
-  [reject holder in holder](tests/spec/r6e_6_record_field.pruv),
+  [accept holder in holder](tests/spec/r6e_6_record_field.pruv),
+  [runtime nested records](tests/runtime/b09lang_rt_nested.pruv),
   [reject holder payload](tests/spec/r6e_6_holder_option.pruv),
   [reject use after move](tests/spec/r6e_6_holder_use_after_move.pruv),
   [accept element field read](tests/spec/r6e_6_holder_vec_get_field.pruv),
@@ -2275,7 +2280,21 @@ fn tree_count(t: Tree) -> i64
   `.remove(&k).is_some()` for `i64` and uses the borrowed key of R-6e-5 for `String`. The verifier clears
   the presence bit and subtracts one from the length only when the key was present.
   `vec_at_mut::<S>(inout P, i)` on `Vec<S>` for an owned aggregate uses the direct match and
-  arm rules of R-6e-4. Non-entry functions may take `inout` vector parameters under R-6e-10.
+  arm rules of R-6e-4. `vec_at_mut::<String>(inout P, i)` on `Vec<String>`, and a `String` value bound
+  by `map_get_mut`, bind the slot as an inout `String`: the arm reads it, replaces it whole (`s = e;`),
+  grows it with the R-6g-14 builder self-assign forms (`s = string_push_str(move s, t)` and the others)
+  and passes `inout s` to a user function. Moving it out is `type/foreign_move`. A `bool` or `i64`
+  element is written by indexed assignment (`v[i] = x`), so `vec_at_mut` does not accept it
+  (`type/foreign_owned_type`). Rust emits `match P.get_mut(..)` and `s.push_str(t)` on the slot in
+  verified code; LLVM grows the slot in place.
+  Tests: [String slot](tests/spec/r6e_7_vec_at_mut_string.pruv),
+  [new length after the arm](tests/spec/r6e_7_vec_at_mut_string_stale.pruv),
+  [String map value](tests/spec/r6e_4_map_get_mut_string.pruv),
+  [reject moving the slot out](tests/must_reject/b09lang_string_slot_move_out.pruv),
+  [reject reading the vector in the arm](tests/must_reject/b09lang_string_slot_root_in_arm.pruv),
+  [reject a live view](tests/must_reject/b09lang_string_slot_live_view.pruv),
+  [reject a bool slot](tests/must_reject/b09lang_vec_at_mut_bool.pruv).
+  Non-entry functions may take `inout` vector parameters under R-6e-10.
   They may also take `inout m: HashMap<K, V>` for supported owned maps except the UTF-16 key
   tables of R-6e-5a. Rust passes `&mut HashMap<K, V>`. LLVM passes the caller's handle slot.
   The single store-back `m = map_insert::<K, V>(move m, k, v)` permits insertion and replacement
@@ -4487,7 +4506,8 @@ set_at(inout w, 0, 7);
   The LLVM backend passes a pointer to the scalar (a load on read, a store on write), so both backends support
   scalar `inout`. A scalar `u8` does not exist. Tests: `tests/runtime/lg5_rt_scalar_inout.pruv`,
   `tests/must_reject/lg5_scalar_inout_ensures.pruv`.
-- R-6g-14 **String inout parameters.** A non-entry Pruv function may declare `inout s: String`.
+- R-6g-14 **String inout parameters.** A non-entry Pruv function may declare `inout s: String`. A `String`
+  slot bound by `vec_at_mut` or `map_get_mut` follows the same body rules (R-6e-7).
   The caller marks an exactly matching mutable place: a `let mut` local, an `inout` String parameter (forwarded
   `inout s`) or a String field path `inout x.f` under R-6g-3. A missing mark or an immutable place is
   `type/inout_argument`; the exclusivity rules of R-6g-1 and R-6g-3 apply (`f(inout s, inout s)` and
@@ -7585,9 +7605,9 @@ read by the checker, the verifier and both backends.
   form above, such as `Option<usize>` in the parent or the child, or a `Vec<R>` or `Vec<String>` in the parent, not only beside the
   holder-record field set. An optional child must itself be a permitted Option payload under R-6e-31g
   ([runtime](tests/runtime/g19_rt_nested_record_entries.pruv)). Such a parent is then a holder
-  record under every R-6e-6 holder rule: it may not be a direct field of another record or an `Option` / `Result`
-  payload ([field](tests/must_reject/g19_native_holder_in_record.pruv),
-  [option](tests/must_reject/g19_native_holder_option_result.pruv)).
+  record under every R-6e-6 holder rule: like any holder it may be a direct field of another holder
+  ([runtime](tests/runtime/b09lang_rt_holder_entry.pruv)), and it may not be an `Option` / `Result` payload
+  ([option](tests/must_reject/g19_native_holder_option_result.pruv)).
   A native optional record field may itself contain an optional owning record.
   This field layout permits read matches down the optional path, while a
   holder used as an optional entry result retains the restriction above
