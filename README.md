@@ -138,8 +138,9 @@ compiler with LLVM, then: `python3 bench/perf/run.py --pairs rs/rust,rs/llvm`.
 | Editor support, package registry, debugger integration | Not yet |
 | Stable syntax | Not yet; the language can change before 1.0 |
 
-Every change runs the full test suite on Linux, and pull requests also run it on macOS and Windows. The plan behind the
-open rows is in [BLUEPRINT.md](BLUEPRINT.md).
+A pull request that changes more than documentation runs the full test suite on Linux, and Windows jobs when the change
+can affect processes, async, Node-API or the Windows build. macOS runtime tests run after each merge, and every job on
+all three systems runs nightly. The plan behind the open rows is in [BLUEPRINT.md](BLUEPRINT.md).
 
 ## What a proof does and does not tell you
 

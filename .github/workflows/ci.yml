@@ -1,7 +1,7 @@
 # Build and test the Rust compiler (pruvc-rs) on macOS, Linux and Windows.
 #
-# This file decides what runs; the build and the test shards of one OS are in ci-os.yml. Jobs that never got a runner
-# are started again by ci-rerun.yml.
+# tools/ci/plan.py decides what runs on each OS; the build and the test shards of one OS are in ci-os.yml. Jobs that never
+# got a runner are started again by ci-rerun.yml.
 #
 # Per-OS setup (.github/actions/toolchain, .github/actions/z3-cache)
 # - LLVM 22: llvm-sys (=221.1.2, force-static) needs llvm-config and the static LLVM libraries.
@@ -26,26 +26,33 @@
 
 name: ci
 
-# When it runs (keeps the development loop fast; macOS is checked locally on every change)
-# - push to main: Linux only, and nothing when a pull request run already passed on Linux with the same tree.
-# - nightly schedule, manual dispatch, ci/** branches and pull requests: all three OSes.
-# - nightly schedule and manual dispatch also run the proof-cache verdict check (tests/pcache_check.py) and the
-#   second-solver cross-check (tests/cvc5_check.py) on Linux.
+# What runs where (the lists are in tools/ci/plan.py). The goal: a pull request is done within 30 minutes.
+# - pull request: Linux; Windows build, unit, proc and napi only when the change can affect them; no macOS.
+#   A documentation-only change runs `gate` alone, and the required check still reports.
+# - push to main: Linux, the macOS runtime rows, Windows engineimport and host (and the Windows jobs of a related pull
+#   request when they have not passed on this tree).
+# - nightly: every job of every OS, including the proof-cache verdict check (tests/pcache_check.py) and the second-solver
+#   cross-check (tests/cvc5_check.py) on Linux.
+# - manual dispatch: every job; ci/** branches: every job but those two checks.
+# A push to main and the nightly run leave out jobs that already succeeded on the same tree.
 on:
   workflow_dispatch:
   schedule:
     - cron: "0 18 * * *"
-  # Documentation-only changes do not rebuild the compiler.
-  # A SPEC.md-only push still gets the rule-ID trace: spec-trace.yml runs tests/spec_trace.py --no-run.
+  # Documentation-only changes do not rebuild the compiler. Pull requests have no path filter: a required check of a
+  # workflow that does not start stays pending, so `gate` skips the jobs instead.
+  # A SPEC.md change still gets the rule-ID trace: spec-trace.yml runs tests/spec_trace.py --no-run.
   push:
     branches: [main, "ci/**"]
     paths-ignore: ["**.md", "docs/**"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**"]
 
 concurrency:
-  # one group per trigger: a push must not cancel a manual or nightly three-OS run
-  group: ci-${{ github.ref }}-${{ github.event_name }}
+  # One group per trigger: a push must not cancel a manual or nightly run. Each commit of main has its own group, so
+  # that the next merge does not cancel the runs that only happen after a merge.
+  group: >-
+    ci-${{ github.ref }}-${{ github.event_name }}-${{
+    github.event_name == 'push' && github.ref == 'refs/heads/main' && github.sha || '' }}
   # a rerun of an older run must not cancel the run of a newer commit
   cancel-in-progress: ${{ github.run_attempt == 1 }}
 
@@ -53,8 +60,8 @@ permissions:
   contents: read
 
 jobs:
-  # Names the tree under test and, on a push to main, looks for a pull request run of this repository that passed the
-  # Linux job on exactly that tree (the last job below leaves an artifact named after the tree).
+  # Plans the jobs of each OS, and leaves an artifact named after the tree under test: later runs find through it which
+  # jobs already succeeded on that tree.
   gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -62,74 +69,51 @@ jobs:
       contents: read
       actions: read
     outputs:
-      tree: ${{ steps.tree.outputs.tree }}
-      tested: ${{ steps.tree.outputs.tested }}
+      linux: ${{ steps.plan.outputs.linux }}
+      macos: ${{ steps.plan.outputs.macos }}
+      windows: ${{ steps.plan.outputs.windows }}
     steps:
-      # Any failure here, such as a GitHub API error, leaves `tested` unset, so the tests run.
-      - id: tree
-        continue-on-error: true
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2  # plan.py compares the merge commit of a pull request with its base
+      - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          LOOK_UP: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
-          api="repos/$GITHUB_REPOSITORY"
-          tree=$(gh api "$api/git/commits/$GITHUB_SHA" --jq .tree.sha)
-          echo "tree=$tree" >> "$GITHUB_OUTPUT"
-          if [ "$LOOK_UP" != true ]; then exit 0; fi
-          for run in $(gh api "$api/actions/artifacts?name=tested-tree-$tree" --jq '.artifacts[].workflow_run
-              | select(.head_repository_id == .repository_id) | .id'); do
-            from=$(gh api "$api/actions/runs/$run" --jq '.event + " " + (.path | split("@")[0])')
-            result=$(gh api --paginate "$api/actions/runs/$run/jobs?per_page=100" \
-              --jq '.jobs[] | select(.name == "ubuntu-24.04") | .conclusion')
-            if [ "$from $result" = "pull_request .github/workflows/ci.yml success" ]; then
-              echo "tree $tree passed in https://github.com/$GITHUB_REPOSITORY/actions/runs/$run" >> "$GITHUB_STEP_SUMMARY"
-              echo "tested=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
+          python3 tools/ci/test_plan.py  # here, not in a job the plan can leave out
+          python3 tools/ci/plan.py
+          echo "$GITHUB_SHA" > tested-commit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-tree-${{ steps.plan.outputs.tree }}
+          path: tested-commit.txt
+          overwrite: true
 
   linux:
     needs: gate
-    if: needs.gate.outputs.tested != 'true'
+    if: needs.gate.outputs.linux != 'none'
     uses: ./.github/workflows/ci-os.yml
     with:
       os: ubuntu-24.04
-      shards: >-
-        [{"name": "runtime-rust", "parts": "run-rust"},
-         {"name": "runtime-llvm", "parts": "run-llvm"},
-         {"name": "run-all-rest", "parts": "run-rest"},
-         {"name": "trace", "parts": "trace-default trace-infer"},
-         {"name": "m3-rest", "parts": "m3-rest"},
-         {"name": "engineimport", "parts": "engineimport"},
-         {"name": "host", "parts": "host napi"}
-         ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ', {"name": "nightly", "parts": "nightly"}' || '' }}]
+      plan: ${{ needs.gate.outputs.linux }}
 
-  # GitHub runs at most five macOS jobs at a time, so macOS has fewer, longer shards.
   macos:
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: gate
+    if: needs.gate.outputs.macos != 'none'
     uses: ./.github/workflows/ci-os.yml
     with:
       os: macos-latest
-      shards: >-
-        [{"name": "runtime-rust", "parts": "run-rust"},
-         {"name": "runtime-llvm", "parts": "run-llvm"},
-         {"name": "m3", "parts": "trace-default trace-infer m3-rest"},
-         {"name": "rest", "parts": "run-rest engineimport host"}]
+      plan: ${{ needs.gate.outputs.macos }}
 
   windows:
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: gate
+    if: needs.gate.outputs.windows != 'none'
     uses: ./.github/workflows/ci-os.yml
     with:
       os: windows-latest
-      shards: >-
-        [{"name": "trace", "parts": "trace-default"},
-         {"name": "trace-infer", "parts": "trace-infer"},
-         {"name": "engineimport", "parts": "engineimport"},
-         {"name": "rest", "parts": "m3-rest reject proc"},
-         {"name": "host", "parts": "host"},
-         {"name": "napi", "parts": "napi"}]
+      plan: ${{ needs.gate.outputs.windows }}
 
-  # The required check: green only when every Linux job passed, or when a push to main has an already tested tree.
+  # The required check: green only when every planned Linux job passed, or when the plan has none.
   linux-passed:
     name: ubuntu-24.04
     needs: [gate, linux]
@@ -138,15 +122,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Every Linux job passed
+        env:
+          GATE: ${{ needs.gate.result }}
+          PLAN: ${{ needs.gate.outputs.linux }}
+          LINUX: ${{ needs.linux.result }}
         run: |
-          echo "gate: ${{ needs.gate.result }}, already tested: ${{ needs.gate.outputs.tested }}, linux: ${{ needs.linux.result }}"
-          test "${{ needs.gate.result }}" = success
-          test "${{ needs.linux.result }}" = success || test "${{ needs.gate.outputs.tested }}" = true
-          echo "$GITHUB_SHA" > tested-commit.txt
-      - name: Record the tested tree
-        if: github.event_name == 'pull_request' && needs.gate.outputs.tree != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: tested-tree-${{ needs.gate.outputs.tree }}
-          path: tested-commit.txt
-          overwrite: true
+          echo "gate: $GATE, linux: $LINUX, plan: $PLAN"
+          test "$GATE" = success
+          test "$LINUX" = success || { test "$LINUX" = skipped && test "$PLAN" = none; }
