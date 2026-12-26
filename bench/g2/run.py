@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """G2 (u8/bool arrays, str) grader.
-python bench/g2/run.py <solutions_dir> <out.json> [--backend rust|llvm] [--compiler py|rs] [--no-verify] [--trust-callers] [qNN ...]
-Solutions are qNN.pruv files. Per problem: status ok|wrong|pruv_error|missing|timeout|compile_error,
+python bench/g2/run.py <solutions_dir> <out.json> [--backend rust|llvm] [--compiler py|rs] [--no-verify] [--trust-callers] [--rust] [qNN ...]
+Solutions are qNN.pruv files; with --rust they are hand-written qNN.rs files (`pub fn`), graded without pruvc.
+Per problem: status ok|wrong|pruv_error|missing|timeout|compile_error,
 tests_passed/total, pruv_errors.
 Importable API (used by mutate_ops.py): P, compile_pruv, build_and_run."""
 import json, os, shutil, subprocess, sys, tempfile
@@ -200,7 +201,7 @@ def build_and_run(sol_path, pid, workdir, llvm_path=None):
 
 
 USAGE = ("usage: run.py <solutions_dir> <out.json> [--backend rust|llvm] [--compiler py|rs] "
-         "[--no-verify] [--trust-callers] [qNN ...]")
+         "[--no-verify] [--trust-callers] [--rust] [qNN ...]")
 
 
 def main():
@@ -221,6 +222,7 @@ def main():
                     print(USAGE); sys.exit(2)
                 compiler = val
     flags = [f for f in ("--no-verify", "--trust-callers") if f in args]
+    rust = "--rust" in args
     args = [a for a in args if not a.startswith("--")]
     if len(args) < 2:
         print(USAGE); sys.exit(2)
@@ -231,9 +233,12 @@ def main():
     for pid in sorted(P):
         if only and pid not in only:
             continue
-        src = os.path.join(sdir, pid + ".pruv")
+        src = os.path.join(sdir, pid + (".rs" if rust else ".pruv"))
         if not os.path.exists(src):
             res[pid] = {"status": "missing"}; continue
+        if rust:
+            res[pid] = build_and_run(src, pid, work)
+            continue
         c = compile_pruv(compiler, src, work, backend, flags)
         if c["rc"] != 0:
             res[pid] = {"status": "pruv_error", "pruv_errors": c["errors"]}
