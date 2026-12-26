@@ -94,7 +94,7 @@ impl Emitter<'_> {
             let convert = &m.expr;
             let ready = format!(
                 r#"        {cfg}
-        if let Some(host) = reactor::host(env.raw()) {{
+        if let Some(host) = reactor::live_host(env.raw()) {{
             return pruv_async::live_ready(env, host, signal, {hold}, move |cx, owner| async move {{
                 let mut guard = owner.lock().unwrap();
                 let {hold} = &mut *guard;

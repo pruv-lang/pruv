@@ -1,4 +1,18 @@
     type Interests = [(i32, i16); 4];
+
+    // Before libuv 1.48 a 0 ms timer started from a timer callback runs in the
+    // same pass, so chained reads would starve the loop. Use the pool there.
+    pub(super) fn live_host(env: napi_env) -> Option<Host> {
+        static YIELDS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let yields = *YIELDS.get_or_init(|| {
+            fn version() -> Option<u32> {
+                let version: unsafe extern "C" fn() -> u32 = resolve!(c"uv_version");
+                Some(unsafe { version() })
+            }
+            version() >= Some(0x013000)
+        });
+        host(env).filter(|_| yields)
+    }
     #[derive(Default)]
     pub(crate) struct LiveWait {
         next: Cell<Option<Interests>>,
