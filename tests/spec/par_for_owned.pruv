@@ -1,0 +1,48 @@
+// spec: R-6i-1 accept
+struct Head { bytes: [u8], at: i64 }
+
+fn label(i: i64) -> String ! alloc
+  ensures len(result) == 2
+{
+  let s: String = string_from("ok");
+  return move s;
+}
+
+fn head(i: i64) -> Head ! alloc
+  ensures result.at == i && len(result.bytes) == 16
+{
+  let b: [u8] = alloc(16, 0);
+  return Head { bytes: move b, at: i };
+}
+
+fn fail(i: i64) -> Result<String> ! alloc
+  ensures is_ok(result) ==> len(ok_val(result)) == 2
+{
+  if i == 3 { return Err(i); }
+  let s: String = label(i);
+  return Ok(move s);
+}
+
+// cells below n get the postcondition, the suffix keeps the old values
+fn texts(n: i64, inout out: Vec<String>) -> () ! alloc
+  requires 0 <= n && n < len(out) && len(out[n]) == 9
+  ensures len(out) == len(old(out)) && len(out[n]) == 9
+  ensures n > 0 ==> len(out[0]) == 2
+{
+  par for i in 0..n workers 4 { out[i] = label(i); }
+}
+
+fn checked(n: i64, inout out: Vec<String>) -> Result<i64> ! alloc
+  requires 0 < n && n <= len(out)
+  ensures is_ok(result) ==> len(out[n - 1]) == 2
+{
+  par for i in 0..n workers 4 { out[i] = fail(i)?; }
+  return Ok(n);
+}
+
+fn heads(n: i64, inout out: Vec<Head>) -> () ! alloc
+  requires 0 <= n && n <= len(out)
+  ensures n > 0 ==> len(out[n - 1].bytes) == 16 && out[n - 1].at == n - 1
+{
+  par for i in 0..n workers 4 { out[i] = head(i); }
+}

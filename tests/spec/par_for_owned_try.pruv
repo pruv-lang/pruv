@@ -1,0 +1,24 @@
+// spec: R-6i-1 reject
+fn label(i: i64) -> String ! alloc
+  ensures len(result) == 2
+{
+  let s: String = string_from("ok");
+  return move s;
+}
+
+fn fail(i: i64) -> Result<String> ! alloc
+  ensures is_ok(result) ==> len(ok_val(result)) == 2
+{
+  if i == 3 { return Err(i); }
+  let s: String = label(i);
+  return Ok(move s);
+}
+
+// an early return says nothing about the cells: they may hold old values
+fn checked(inout out: Vec<String>) -> Result<i64> ! alloc
+  requires len(out) == 8
+  ensures len(out[7]) == 2
+{
+  par for i in 0..8 workers 4 { out[i] = fail(i)?; }
+  return Ok(8);
+}

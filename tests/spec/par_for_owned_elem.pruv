@@ -1,0 +1,11 @@
+// spec: R-6i-1 reject
+fn row(i: i64) -> Vec<i64> ! alloc {
+  let v: Vec<i64> = vec_new::<i64>();
+  return move v;
+}
+
+fn run(inout out: Vec<Vec<i64>>) -> () ! alloc
+  requires len(out) >= 2
+{
+  par for i in 0..2 workers 2 { out[i] = row(i); }
+}

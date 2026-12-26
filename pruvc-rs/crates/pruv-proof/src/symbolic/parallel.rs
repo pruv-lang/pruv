@@ -46,7 +46,7 @@ impl<'a> FnVerifier<'a> {
             let before = st.env.get(name).try_arr()?.clone();
             bounds.push(n.le(&before.n));
             let contents = self
-                .try_fresh(name, &before.array_ty())?
+                .try_fresh(name, &before.fresh_ty())?
                 .try_arr()?
                 .a
                 .clone();
@@ -114,8 +114,9 @@ impl<'a> FnVerifier<'a> {
             self.check_exit(failed, Some(Val::Dt(err, ret)), mk_pos(line, col))?;
             item.pc.push(ops.is_ok.apply1(term));
             ops.oval.as_ref().map(|ov| ov.apply1(term))
-        } else if slot.is_some() {
-            Some(result.try_ast()?.clone())
+        } else if let Some((_, before, _)) = &slot {
+            // The same conversion an element store uses: a String or record result becomes a cell.
+            Some(self.field_put(&before.elem_ty(), &result, &mut item.pc)?)
         } else {
             None
         };

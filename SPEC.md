@@ -5968,8 +5968,34 @@ The lower bound is the literal zero. The header evaluates the upper bound and
 worker count once. Zero or more scratch declarations may precede the optional
 budget and weight pair. The body is one ordinary Pruv call. Assignment and
 postfix `?` are independently optional. A call without assignment produces unit
-after any propagation. The destination is a writable array indexed by the
-binder alone and cannot appear in the calls or serve as the weight array.
+after any propagation. The destination is indexed by the binder alone and
+cannot appear in the calls or serve as the weight array. It is a writable array,
+or a writable `Vec<E>` whose element `E` is `String` or a plain record: a
+struct made of integers, `bool`, `f64`, `String`, scalar buffers (`[i64]`,
+`[u8]`, `[u16]`, `[bool]`) and other such records, with no host handle and no
+borrow. Other element types are `type/parallel_slot`. Each item call returns an
+owned `E` (or `Result<E>` with `?`), as hand Rust writes disjoint
+`&mut Vec<E>` slots from scoped threads.
+
+```pruv
+fn heads(n: i64, inout out: Vec<String>) -> () ! alloc
+  requires 0 <= n && n <= len(out)
+{
+  par for i in 0..n workers 4 { out[i] = head(i); }
+}
+```
+
+A slot always holds a live value. The worker that writes a slot drops its old
+value once, before moving the result in; a slot that is not written keeps its
+old value. After an error the vector therefore mixes new and old values, all of
+them owned by it, and nothing leaks or is dropped twice. A live `ref` view into
+the destination is `type/borrow_conflict`. Tests:
+[accept](tests/spec/par_for_owned.pruv),
+[runtime, both backends, allocation balance](tests/runtime/par_owned.pruv),
+rejected: [nested vector element](tests/spec/par_for_owned_elem.pruv),
+[claim about the suffix](tests/spec/par_for_owned_suffix.pruv),
+[claim about cells after an error](tests/spec/par_for_owned_try.pruv),
+[live view](tests/spec/par_for_owned_view.pruv).
 
 Arguments are the index, shared read-only names, literals and, in the item call
 only, `inout` scratch names. Shared values cannot be consumed or contain borrows.
@@ -5988,7 +6014,8 @@ at entry. For every index in range the item must meet its preconditions and
 termination obligations assuming the initializer postconditions for scratch,
 and preserve those postconditions.
 
-Success preserves destination length and the suffix starting at n. Each earlier
+Success preserves destination length and the suffix starting at n (for `Vec`
+destinations too). Each earlier
 cell satisfies the corresponding item postcondition. With `?`, the enclosing
 function returns a Result with the same error type. Workers stop claiming work
 on observing failure. Each worker processes its claimed indices in ascending

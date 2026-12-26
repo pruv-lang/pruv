@@ -1,0 +1,14 @@
+// spec: R-6i-1 reject
+fn label(i: i64) -> String ! alloc
+  ensures len(result) == 2
+{
+  let s: String = string_from("ok");
+  return move s;
+}
+
+fn texts(n: i64, inout out: Vec<String>) -> () ! alloc
+  requires 0 <= n && n < len(out)
+  ensures len(out[n]) == 2
+{
+  par for i in 0..n workers 4 { out[i] = label(i); }
+}

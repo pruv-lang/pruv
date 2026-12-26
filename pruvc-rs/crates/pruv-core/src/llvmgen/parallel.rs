@@ -1,5 +1,15 @@
 use super::*;
 
+/// The destination of `par for`: a scalar array view, or the address of a `Vec` of owned values.
+enum Dst {
+    Scalar(V),
+    Owned {
+        ptr: String,
+        elem: String,
+        len: String,
+    },
+}
+
 impl<'a> FnGen<'a> {
     pub(super) fn parallel_for(&mut self, p: &ParFor) -> R<()> {
         self.begin_temps();
@@ -45,18 +55,40 @@ impl<'a> FnGen<'a> {
             }
         }
         let dst = if let Some(name) = p.slot_name() {
-            let a = match self.lookup(name)? {
-                Bind::Slot(sl) => self.load(&sl)?,
-                Bind::Ssa(v) => v,
+            let bind = self.lookup(name)?;
+            // A Vec of owned values: items reach the header through its address.
+            let owned = match &bind {
+                Bind::Slot(sl) => sl
+                    .ty
+                    .as_deref()
+                    .and_then(native_vec_elem)
+                    .map(|elem| (sl.a.clone(), elem.to_string())),
+                Bind::Ssa(_) => None,
             };
-            fields.push(ARR.into());
-            Some(a)
+            Some(match owned {
+                Some((ptr, elem)) => {
+                    let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
+                    let len = NativeVec::unpack(self, &header, false)?.len;
+                    fields.push("ptr".into());
+                    Dst::Owned { ptr, elem, len }
+                }
+                None => {
+                    let a = match bind {
+                        Bind::Slot(sl) => self.load(&sl)?,
+                        Bind::Ssa(v) => v,
+                    };
+                    fields.push(ARR.into());
+                    Dst::Scalar(a)
+                }
+            })
         } else {
             None
         };
-        for (message, len) in
-            crate::parallel_shim::length_checks(weight_len, dst.as_ref().map(|a| a.b.clone()))
-        {
+        let dst_len = dst.as_ref().map(|d| match d {
+            Dst::Scalar(a) => a.b.clone(),
+            Dst::Owned { len, .. } => len.clone(),
+        });
+        for (message, len) in crate::parallel_shim::length_checks(weight_len, dst_len) {
             let fits = self.op(format!("icmp ule i64 {count}, {len}"))?;
             self.guard(
                 &fits,
@@ -97,10 +129,13 @@ impl<'a> FnGen<'a> {
             let ptr = g9_gep(self, &ctx_ty, &ctx, i + 1)?;
             self.ins(format!("store {} {raw}, ptr {ptr}", lty(ty)))?;
         }
-        if let Some(a) = &dst {
-            let raw = self.agg(a)?;
+        if let Some(dst) = &dst {
+            let (ty, raw) = match dst {
+                Dst::Scalar(a) => (ARR, self.agg(a)?),
+                Dst::Owned { ptr, .. } => ("ptr", ptr.clone()),
+            };
             let ptr = g9_gep(self, &ctx_ty, &ctx, fields.len() - 1)?;
-            self.ins(format!("store {ARR} {raw}, ptr {ptr}"))?;
+            self.ins(format!("store {ty} {raw}, ptr {ptr}"))?;
         }
         for (step, ret, extra) in [
             ("init", "void", ""),
@@ -198,11 +233,19 @@ impl<'a> FnGen<'a> {
                 }
                 if let Some(dst) = &dst {
                     let ptr = g9_gep(&mut g, &ctx_ty, "%ctx", fields.len() - 1)?;
-                    let sl = g.array_slot(ptr, "array")?;
-                    let mut a = g.load(&sl)?;
-                    a.ty = dst.ty.clone();
-                    a.layout = dst.layout;
-                    g.store_index_value(&a, &index, &value)?;
+                    match dst {
+                        Dst::Scalar(dst) => {
+                            let sl = g.array_slot(ptr, "array")?;
+                            let mut a = g.load(&sl)?;
+                            a.ty = dst.ty.clone();
+                            a.layout = dst.layout;
+                            g.store_index_value(&a, &index, &value)?;
+                        }
+                        Dst::Owned { elem, .. } => {
+                            let header = g.op(format!("load ptr, ptr {ptr}"))?;
+                            g.vec_slot_replace(&header, elem, &index.a, value)?;
+                        }
+                    }
                 }
             } else if step == "take_err" && fallible {
                 let keep = g.op("icmp ne i8 %action, 0".into())?;
