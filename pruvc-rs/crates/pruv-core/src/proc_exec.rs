@@ -383,11 +383,12 @@
         const STDIN: usize = 2;
         const CANCEL: usize = 3;
         const LEADER: usize = 4;
-        use overlapped::{Overlapped, Pipe};
+        use overlapped::{Overlapped, Pipe as Input};
         struct Run<'a> {
             child: pruv_tree::Child,
             tree: Option<pruv_tree::Tree>,
-            pipes: [Option<Pipe<'a>>; 3],
+            pipes: [Option<apc::Pipe<'a>>; 2],
+            input: Option<Input<'a>>,
             exit: Option<ExitStatus>,
         }
 
@@ -399,7 +400,8 @@
                 if abort {
                     drop(tree.take());
                 }
-                self.pipes = [None, None, None];
+                self.pipes = [None, None];
+                self.input = None;
                 drop(self.child.stdin.take());
                 drop(self.child.stdout.take());
                 drop(self.child.stderr.take());
@@ -440,7 +442,8 @@
         let mut rest: &[u8] = &[];
 
         // Drop Run before freeing any buffer with outstanding overlapped I/O.
-        let ops = [(); 3].map(|_| UnsafeCell::new(Overlapped::default()));
+        let ops = [(); 2].map(|_| UnsafeCell::new(apc::Op::default()));
+        let input_op = UnsafeCell::new(Overlapped::default());
         let scratch = UnsafeCell::new([0u8; CHUNK]);
         let extra = UnsafeCell::new([0u8; CHUNK]);
         how.pipes = [!stdin.is_empty(), true, true];
@@ -452,25 +455,20 @@
         let mut run = Run {
             child,
             tree: Some(tree),
-            pipes: [None, None, None],
+            pipes: [None, None],
+            input: None,
             exit: None,
         };
         sink.status.spawned = true;
         let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
 
         let mut outcome = (|| -> Result<(), i64> {
-            run.pipes[0] = Some(Pipe::new(
-                run.child.stdout.take().ok_or(3i64)?.into(),
-                false,
-                &ops[0],
-            )?);
-            run.pipes[1] = Some(Pipe::new(
-                run.child.stderr.take().ok_or(3i64)?.into(),
-                false,
-                &ops[1],
-            )?);
+            let out = run.child.stdout.take().ok_or(3i64)?.into();
+            run.pipes[0] = Some(apc::Pipe::new(out, &ops[0]));
+            let err = run.child.stderr.take().ok_or(3i64)?.into();
+            run.pipes[1] = Some(apc::Pipe::new(err, &ops[1]));
             if let Some(handle) = run.child.stdin.take() {
-                run.pipes[STDIN] = Some(Pipe::new(handle.into(), true, &ops[STDIN])?);
+                run.input = Some(Input::new(handle.into(), true, &input_op)?);
             } else if !stdin.is_empty() {
                 return Err(4);
             }
@@ -488,7 +486,7 @@
                     return Ok(());
                 }
                 if grace_end.is_some_and(|end| now >= end)
-                    || (run.exit.is_some() && run.pipes[..2].iter().all(Option::is_none))
+                    || (run.exit.is_some() && run.pipes.iter().all(Option::is_none))
                 {
                     return Ok(());
                 }
@@ -520,7 +518,7 @@
                         }
                     }
                 }
-                if let Some(pipe) = run.pipes[STDIN].as_mut() {
+                if let Some(pipe) = run.input.as_mut() {
                     if !pipe.active {
                         if rest.is_empty() {
                             rest = input.next().unwrap_or(&[]);
@@ -530,16 +528,16 @@
                                 pipe.post(rest.as_ptr().cast_mut(), rest.len().min(CHUNK))?
                             }
                         {
-                            drop(run.pipes[STDIN].take());
+                            drop(run.input.take());
                         }
                     }
                 }
-                if run.exit.is_some() && run.pipes[..2].iter().all(Option::is_none) {
+                if run.exit.is_some() && run.pipes.iter().all(Option::is_none) {
                     return Ok(());
                 }
 
-                let mut handles = [null_mut(); 5];
-                let mut tokens = [CANCEL; 5];
+                let mut handles = [null_mut(); 3];
+                let mut tokens = [CANCEL; 3];
                 handles[0] = wake;
                 let mut count = 1;
                 if run.exit.is_none() {
@@ -547,31 +545,30 @@
                     tokens[count] = LEADER;
                     count += 1;
                 }
-                for offset in 0..3 {
-                    let i = (next_pipe + offset) % 3;
-                    if let Some(pipe) = run.pipes[i].as_ref().filter(|p| p.active) {
-                        handles[count] = pipe.event.as_raw_handle();
-                        tokens[count] = i;
-                        count += 1;
-                    }
+                if let Some(pipe) = run.input.as_ref().filter(|p| p.active) {
+                    handles[count] = pipe.event.as_raw_handle();
+                    tokens[count] = STDIN;
+                    count += 1;
                 }
 
                 let limit = grace_end.map_or(deadline, |end| end.min(deadline));
-                let token = match wait_handles(&handles[..count], limit, 5) {
-                    Ok(index) => tokens[index],
-                    Err(7) => continue,
-                    Err(code) => return Err(code),
+                // With a read over already, only look at the handles.
+                let ms = if run.pipes.iter().flatten().any(apc::Pipe::done) {
+                    0
+                } else {
+                    wait_ms(limit.saturating_duration_since(Instant::now()))
                 };
-                if token == CANCEL {
+                let token = apc::wait(&handles[..count], ms)?.map(|index| tokens[index]);
+                if token == Some(CANCEL) {
                     sink.status.cancelled = true;
                     return Ok(());
                 }
                 if Instant::now() >= limit {
                     continue;
                 }
-                if token == LEADER {
+                if token == Some(LEADER) {
                     run.exit = Some(run.child.wait().map_err(|_| 5i64)?);
-                    drop(run.pipes[STDIN].take());
+                    drop(run.input.take());
                     if grace_ms == 0 {
                         // The tree ends with the leader, so the pipes reach EOF on their own.
                         if let Some(tree) = &run.tree {
@@ -586,19 +583,33 @@
                     );
                     continue;
                 }
-
-                next_pipe = (token + 1) % 3;
-                let pipe = run.pipes[token].as_mut().ok_or(5i64)?;
-                match pipe.complete()? {
-                    None => drop(run.pipes[token].take()),
-                    Some(n) if token == STDIN => {
-                        if n == 0 || n > rest.len().min(CHUNK) {
-                            return Err(4);
+                if token == Some(STDIN) {
+                    let pipe = run.input.as_mut().ok_or(5i64)?;
+                    match pipe.complete()? {
+                        None => drop(run.input.take()),
+                        Some(n) => {
+                            if n == 0 || n > rest.len().min(CHUNK) {
+                                return Err(4);
+                            }
+                            rest = &rest[n..];
                         }
-                        rest = &rest[n..];
                     }
+                    // A signalled handle ends the wait before any completion runs,
+                    // and writes that finish at once would keep the reads waiting.
+                    apc::deliver();
+                }
+
+                // One finished read per turn, the two outputs in turns.
+                let done = |i: &usize| run.pipes[*i].as_ref().is_some_and(apc::Pipe::done);
+                let Some(i) = [next_pipe, 1 - next_pipe].into_iter().find(done) else {
+                    continue;
+                };
+                next_pipe = 1 - i;
+                let pipe = run.pipes[i].as_mut().ok_or(5i64)?;
+                match pipe.take()? {
+                    None => drop(run.pipes[i].take()),
                     Some(n) if n != 0 => {
-                        if token == 0 {
+                        if i == 0 {
                             if sink.out_left == 0 {
                                 sink.accept(0, unsafe { &(&*extra.get())[..n] })?;
                                 continue;
@@ -610,7 +621,7 @@
                             sink.out_left -= n;
                             sink.status.out_total += n as i64;
                         } else {
-                            sink.accept(token, unsafe { &(&*scratch.get())[..n] })?;
+                            sink.accept(i, unsafe { &(&*scratch.get())[..n] })?;
                         }
                     }
                     Some(_) => {}
