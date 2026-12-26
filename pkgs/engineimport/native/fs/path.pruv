@@ -584,6 +584,44 @@ pub fn resolved(win: bool, a: str, b: str) -> (String, i64) ! fs, alloc
   return (move out, err);
 }
 
+// The verbatim form of a resolved drive or UNC path. Device paths and other
+// forms keep their resolved text.
+fn prefixed(full: str) -> String ! alloc
+  requires 2 < len(full) && len(full) <= 1099511627768
+  ensures len(full) <= len(result) && len(result) <= len(full) + 6
+{
+  if full[0] == 92 {
+    if full[1] == 92 && full[2] != 63 && full[2] != 46 {
+      return string_push_str(string_from("\\\\?\\UNC\\"), subview(full, 2, len(full)));
+    }
+  } else if is_letter(full[0]) && full[1] == 58 && full[2] == 92 {
+    return string_push_str(string_from("\\\\?\\"), full);
+  }
+  return string_from(full);
+}
+
+// Node's path.toNamespacedPath, applied to every Windows file call: the path is
+// resolved as text and then takes the \\?\ prefix, so long names and names that end
+// in a dot or a space reach the file system unchanged. None keeps the caller's
+// text. A NUL is left for the OS call to refuse, never resolved away.
+pub fn namespaced(p: str) -> Option<String> ! fs, alloc
+  ensures is_some(result) ==> len(some_val(result)) > 2
+{
+  if len(p) == 0 || p.contains("\0") { return None; }
+  let (full, err): (String, i64) = resolved(true, p, "");
+  if err != 0 || len(full) <= 2 || len(full) > 1099511627768 { return None; }
+  return Some(prefixed(full));
+}
+
+// Node's symlink target on Windows: an absolute target takes the namespaced
+// form, a relative one only needs backslashes.
+pub fn link_target(p: str) -> Option<String> ! fs, alloc
+{
+  if is_absolute(true, p) { return namespaced(p); }
+  if p.contains("\0") { return None; }
+  return Some(p.replace("/", "\\"));
+}
+
 // Rust's native parent query accounts for verbatim roots and dot components.
 trusted rust fn has_parent(p: str) -> bool ensures true = "::path_host::path::has_parent";
 

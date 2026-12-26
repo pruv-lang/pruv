@@ -1,4 +1,5 @@
-//! Streaming zlib (RFC 1950) compression and decompression, and the zlib checksums.
+//! Streaming zlib (RFC 1950) compression and decompression, raw DEFLATE (RFC 1951)
+//! decompression, and the zlib checksums.
 //!
 //! Each call reports the bytes it consumed and produced through `consumed` and
 //! `produced`. Results: 0 means call again (more input or more output room),
@@ -21,9 +22,10 @@ pub struct ZDeflate {
     ended: bool,
 }
 
-/// A zlib decompression stream with an output budget.
+/// A zlib or raw DEFLATE decompression stream with an output budget.
 pub struct ZInflate {
     inner: Inflate,
+    zlib_header: bool,
     budget: u64,
     ended: bool,
 }
@@ -109,20 +111,31 @@ pub fn zlib_deflate_end(_: ZDeflate) {}
 /// Start a zlib decompression stream that may produce at most `max_out` bytes in
 /// total. A negative budget sets `err` to 2 and returns None.
 pub fn zlib_inflate_begin(max_out: i64, err: &mut i64) -> Option<ZInflate> {
+    inflate_begin(true, max_out, err)
+}
+
+/// `zlib_inflate_begin` for raw DEFLATE (no header or checksum), such as a ZIP
+/// entry. The stream uses the same calls, budget and result codes.
+pub fn zlib_inflate_raw_begin(max_out: i64, err: &mut i64) -> Option<ZInflate> {
+    inflate_begin(false, max_out, err)
+}
+
+fn inflate_begin(zlib_header: bool, max_out: i64, err: &mut i64) -> Option<ZInflate> {
     let Ok(budget) = u64::try_from(max_out) else {
         *err = 2;
         return None;
     };
     *err = 0;
     Some(ZInflate {
-        inner: Inflate::new(true, 15),
+        inner: Inflate::new(zlib_header, 15),
+        zlib_header,
         budget,
         ended: false,
     })
 }
 
-/// Decompress from `input` into `out`. Returns 1 once the stream (checksum
-/// included) ended; `consumed` then marks where the stream stopped, and any
+/// Decompress from `input` into `out`. Returns 1 once the stream (with the zlib
+/// checksum) ended; `consumed` then marks where the stream stopped, and any
 /// rest of `input` lies after the stream. A call after the end consumes nothing:
 /// it returns 1 for empty input and `Z_DATA_ERROR` for bytes after the stream.
 /// Returns `Z_OUTPUT_LIMIT` when the stream needs output beyond the budget.
@@ -139,7 +152,10 @@ pub fn zlib_inflate(
         return if input.is_empty() { 1 } else { Z_DATA_ERROR };
     }
     let (in0, out0) = (z.inner.total_in(), z.inner.total_out());
-    let left = z.budget - out0;
+    // Only the probe below goes past the budget, and the stream stays refused.
+    let Some(left) = z.budget.checked_sub(out0) else {
+        return Z_OUTPUT_LIMIT;
+    };
     let capped = left < out.len() as u64;
     let room = if capped { left as usize } else { out.len() };
     let status = z
@@ -154,19 +170,46 @@ pub fn zlib_inflate(
             z.ended = true;
             1
         }
-        Ok(_) if capped && used == 0 && made == 0 && !input.is_empty() => Z_OUTPUT_LIMIT,
+        Ok(_) if capped && used == 0 && made == 0 => {
+            if input.is_empty() {
+                past_budget(z)
+            } else {
+                Z_OUTPUT_LIMIT
+            }
+        }
         Ok(_) => 0,
         Err(e) => inflate_code(e),
     }
 }
 
-/// Start the next stream with a fresh budget, keeping the working memory.
+// The library can take in the last input bytes and still hold output (raw
+// DEFLATE has no trailer to wait for). With no input left, one scratch byte tells
+// whether the stream ends here or needs more than the budget.
+fn past_budget(z: &mut ZInflate) -> i64 {
+    let mut spare = [0u8; 1];
+    let out0 = z.inner.total_out();
+    let status = z.inner.decompress(&[], &mut spare, InflateFlush::NoFlush);
+    if z.inner.total_out() > out0 {
+        return Z_OUTPUT_LIMIT;
+    }
+    match status {
+        Ok(Status::StreamEnd) => {
+            z.ended = true;
+            1
+        }
+        Ok(_) => 0,
+        Err(e) => inflate_code(e),
+    }
+}
+
+/// Start the next stream of the same format with a fresh budget, keeping the
+/// working memory.
 /// A negative budget returns false and leaves the stream unchanged.
 pub fn zlib_inflate_reset(z: &mut ZInflate, max_out: i64) -> bool {
     let Ok(budget) = u64::try_from(max_out) else {
         return false;
     };
-    z.inner.reset(true);
+    z.inner.reset(z.zlib_header);
     z.budget = budget;
     z.ended = false;
     true

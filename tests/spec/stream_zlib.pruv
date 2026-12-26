@@ -1,7 +1,9 @@
 // spec: R-6d-10 accept
 trusted rust type ZInflate = "::pruv_host::ZInflate";
-trusted rust fn zlib_inflate_begin(max_out: i64, inout err: i64) -> Option<ZInflate>
+trusted rust fn zlib_inflate_begin(max_out: i64, inout err: i64) -> Option<ZInflate> ! alloc
   ensures true = "::pruv_host::zlib_inflate_begin";
+trusted rust fn zlib_inflate_raw_begin(max_out: i64, inout err: i64) -> Option<ZInflate> ! alloc
+  ensures true = "::pruv_host::zlib_inflate_raw_begin";
 trusted rust fn zlib_inflate(inout z: ZInflate, input: [u8], inout out: [u8], inout consumed: i64, inout produced: i64) -> i64
   ensures 0 <= consumed && consumed <= len(input) && 0 <= produced && produced <= len(out)
     && -5 <= result && result <= 1
@@ -45,6 +47,41 @@ pub fn inflate_digest(data: [u8], max_out: i64) -> Option<[u8]> ! alloc
   let d: [u8] = sha1_finish(move h);
   if code != 1 || pos != len(data) { return None; }
   return Some(move d);
+}
+
+// Inflate a raw DEFLATE stream (a ZIP entry) through a fixed buffer. The result is
+// the stream code, the CRC-32 of the output and where the input stopped. Code 1 is a
+// whole stream, 0 a truncated one, -3 corrupt data, -5 more than max_out bytes and
+// -2 a stream that did not start.
+pub fn inflate_raw_crc(data: [u8], max_out: i64) -> (i64, i64, i64) ! alloc
+  requires 0 <= max_out
+  ensures -5 <= result.0 && result.0 <= 1
+  ensures 0 <= result.1 && result.1 <= 4294967295 && 0 <= result.2 && result.2 <= len(data)
+{
+  let mut err: i64 = 0;
+  let Some(z) = zlib_inflate_raw_begin(max_out, inout err) else { return (-2, 0, 0); };
+  let mut buf: [u8] = alloc(65536, 0);
+  let mut crc: i64 = 0;
+  let mut pos: i64 = 0;
+  let mut code: i64 = 0;
+  let mut idle: i64 = 0;
+  while idle < 2
+    invariant 0 <= pos && pos <= len(data) && len(buf) == 65536 && 0 <= idle
+    invariant 0 <= crc && crc <= 4294967295
+    invariant -5 <= code && code <= 1
+    decreases (len(data) - pos) * 3 + 2 - idle {
+    let rest: ref [u8] = subview(data, pos, len(data));
+    let mut used: i64 = 0;
+    let mut made: i64 = 0;
+    code = zlib_inflate(inout z, rest, inout buf, inout used, inout made);
+    pos = pos + used;
+    let chunk: ref [u8] = subview(buf, 0, made);
+    crc = crc32_update(crc, chunk);
+    if code != 0 { break; }
+    if used == 0 { idle = idle + 1; } else { idle = 0; }
+  }
+  zlib_inflate_end(move z);
+  return (code, crc, pos);
 }
 
 pub fn crc_of(a: [u8], b: [u8]) -> i64
