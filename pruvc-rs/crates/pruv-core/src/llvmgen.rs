@@ -5731,8 +5731,16 @@ impl<'a> FnGen<'a> {
     }
 
     /// Element assignment into the native vector whose header is at `ptr`: drop the old
-    /// element once, then move `new` in. A failed bounds guard still frees `new`.
-    fn vec_slot_replace(&mut self, ptr: &str, elem: &str, index: &str, new: V) -> R<()> {
+    /// element once, then move `new` in. A failed bounds guard still frees `new`. With
+    /// `park`, the old element is moved to `park[index]` instead, for the caller to drop.
+    fn vec_slot_replace(
+        &mut self,
+        ptr: &str,
+        elem: &str,
+        index: &str,
+        new: V,
+        park: Option<&str>,
+    ) -> R<()> {
         let lt = if elem == "bool" {
             "i8".into()
         } else {
@@ -5748,7 +5756,16 @@ impl<'a> FnGen<'a> {
         let slot = vec.slot(self, &lt, index)?;
         let raw = self.vec_slot_value(elem, &new)?;
         if self.is_ext(elem) {
-            self.drop_agg_slot(elem, &slot)?;
+            match park {
+                None => self.drop_agg_slot(elem, &slot)?,
+                Some(park) => {
+                    let old = self.op(format!("load {lt}, ptr {slot}"))?;
+                    let cell = self.op(format!(
+                        "getelementptr inbounds {lt}, ptr {park}, i64 {index}"
+                    ))?;
+                    self.ins(format!("store {lt} {old}, ptr {cell}"))?;
+                }
+            }
         }
         self.ins(format!("store {lt} {raw}, ptr {slot}"))?;
         self.temps.last_mut().unwrap().truncate(pending);
@@ -9582,7 +9599,7 @@ impl<'a> FnGen<'a> {
                         let i = self.ev(&x.index, false)?;
                         let i = self.index_word(i)?.a;
                         let new = self.ev(&x.value, true)?;
-                        self.vec_slot_replace(&ptr, elem, &i, new)?;
+                        self.vec_slot_replace(&ptr, elem, &i, new, None)?;
                         return self.end_temps();
                     }
                 }

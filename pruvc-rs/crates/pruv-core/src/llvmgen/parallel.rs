@@ -1,5 +1,15 @@
 use super::*;
 
+/// The zeroed array that receives old elements for the joining thread to drop.
+struct Park {
+    field: usize,
+    elem: String,
+    lt: String,
+    data: String,
+    bytes: String,
+    align: String,
+}
+
 /// The destination of `par for`: a scalar array view, or the address of a `Vec` of owned values.
 enum Dst {
     Scalar(V),
@@ -96,6 +106,35 @@ impl<'a> FnGen<'a> {
                 false,
             )?;
         }
+        let dst_field = fields.len().wrapping_sub(1);
+        // Buffers handed over by the host are recorded per thread (R-6p-11), so a worker
+        // cannot free one. In a module that tracks them, workers park the old elements in a
+        // zeroed array and this thread drops them after the join.
+        let park = match &dst {
+            Some(Dst::Owned { elem, .. }) if self.m.track_handoffs && self.is_ext(elem) => {
+                let lt = lty(elem);
+                let (size, align) = g9_node_layout(self, &lt)?;
+                let none = self.op(format!("icmp eq i64 {count}, 0"))?;
+                let slots = self.op(format!("select i1 {none}, i64 1, i64 {count}"))?;
+                let bytes = self.op(format!("mul i64 {slots}, {size}"))?;
+                let data = self.op(format!(
+                    "call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"
+                ))?;
+                self.ins(format!(
+                    "call void @llvm.memset.p0.i64(ptr {data}, i8 0, i64 {bytes}, i1 false)"
+                ))?;
+                fields.push("ptr".into());
+                Some(Park {
+                    field: fields.len() - 1,
+                    elem: elem.clone(),
+                    lt,
+                    data,
+                    bytes,
+                    align: align.to_string(),
+                })
+            }
+            _ => None,
+        };
         let ty = need_ty(expr_ty(&p.call))?;
         let element = if !fallible {
             ty
@@ -134,8 +173,12 @@ impl<'a> FnGen<'a> {
                 Dst::Scalar(a) => (ARR, self.agg(a)?),
                 Dst::Owned { ptr, .. } => ("ptr", ptr.clone()),
             };
-            let ptr = g9_gep(self, &ctx_ty, &ctx, fields.len() - 1)?;
+            let ptr = g9_gep(self, &ctx_ty, &ctx, dst_field)?;
             self.ins(format!("store {ty} {raw}, ptr {ptr}"))?;
+        }
+        if let Some(park) = &park {
+            let ptr = g9_gep(self, &ctx_ty, &ctx, park.field)?;
+            self.ins(format!("store ptr {}, ptr {ptr}", park.data))?;
         }
         for (step, ret, extra) in [
             ("init", "void", ""),
@@ -232,7 +275,7 @@ impl<'a> FnGen<'a> {
                     }
                 }
                 if let Some(dst) = &dst {
-                    let ptr = g9_gep(&mut g, &ctx_ty, "%ctx", fields.len() - 1)?;
+                    let ptr = g9_gep(&mut g, &ctx_ty, "%ctx", dst_field)?;
                     match dst {
                         Dst::Scalar(dst) => {
                             let sl = g.array_slot(ptr, "array")?;
@@ -243,7 +286,14 @@ impl<'a> FnGen<'a> {
                         }
                         Dst::Owned { elem, .. } => {
                             let header = g.op(format!("load ptr, ptr {ptr}"))?;
-                            g.vec_slot_replace(&header, elem, &index.a, value)?;
+                            let parked = match &park {
+                                Some(park) => {
+                                    let p = g9_gep(&mut g, &ctx_ty, "%ctx", park.field)?;
+                                    Some(g.op(format!("load ptr, ptr {p}"))?)
+                                }
+                                None => None,
+                            };
+                            g.vec_slot_replace(&header, elem, &index.a, value, parked.as_deref())?;
                         }
                     }
                 }
@@ -290,6 +340,19 @@ impl<'a> FnGen<'a> {
         let words = self.op(format!("lshr i64 {rounded}, 3"))?;
         let status = self.op(format!("call i8 @pruv_g7_v2_for(ptr {prefix}_cbs, ptr {ctx}, i64 {count}, i64 {workers}, i64 {words}, ptr {weights}, i64 {limit})"))?;
         self.end_temps()?;
+        if let Some(park) = park {
+            g9_vec_each(self, &count, &mut |g, i| {
+                let cell = g.op(format!(
+                    "getelementptr inbounds {}, ptr {}, i64 {i}",
+                    park.lt, park.data
+                ))?;
+                g.drop_agg_slot(&park.elem, &cell)
+            })?;
+            self.ins(format!(
+                "call void @pruv_node_free_v1(ptr {}, i64 {}, i64 {})",
+                park.data, park.bytes, park.align
+            ))?;
+        }
         if fallible {
             let ok = self.op(format!("icmp ne i8 {status}, 0"))?;
             let success = self.label("joined");

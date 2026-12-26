@@ -1,0 +1,29 @@
+// R-6i-1 with R-6p-11: workers replace slots that hold a buffer taken from the host
+fn label(i: i64) -> String ! alloc {
+  let s: String = string_from("ok");
+  return move s;
+}
+
+fn read(i: i64, bad: i64) -> Result<String> ! alloc {
+  if i == bad { return Err(i); }
+  let s: String = label(i);
+  return Ok(move s);
+}
+
+fn fill(bad: i64, inout v: Vec<String>) -> Result<i64> ! alloc
+  requires len(v) == 1
+  ensures len(v) == 1
+{
+  par for i in 0..1 workers 1 { v[i] = read(i, bad)?; }
+  return Ok(1);
+}
+
+pub fn run(take s: String, bad: i64) -> i64 ! alloc {
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, move s);
+  let r: Result<i64> = fill(bad, inout v);
+  match r {
+    Ok(n) => { return n; }
+    Err(e) => { return 0 - 1; }
+  }
+}

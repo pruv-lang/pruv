@@ -223,10 +223,6 @@ impl Checker {
             {
                 return Err(terr(line, col, "parallel_slot", "expected a writable array, or a Vec of String or plain records, indexed by the parallel binder with matching element type", "").into());
             }
-            if owned {
-                // the worker that writes a slot drops its old value
-                self.use_drop_effects(&ty);
-            }
             self.expect_index(index, &inner, false)?;
         } else if ty != unitt() {
             return Err(terr(

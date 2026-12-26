@@ -5974,8 +5974,9 @@ or a writable `Vec<E>` whose element `E` is `String` or a plain record: a
 struct made of integers, `bool`, `f64`, `String`, scalar buffers (`[i64]`,
 `[u8]`, `[u16]`, `[bool]`) and other such records, with no host handle and no
 borrow. Other element types are `type/parallel_slot`. Each item call returns an
-owned `E` (or `Result<E>` with `?`), as hand Rust writes disjoint
-`&mut Vec<E>` slots from scoped threads.
+owned `E`, or `Result<E>` with `?` where the language has that `Result` (`String`
+or a record without owned fields), as hand Rust writes disjoint `&mut Vec<E>`
+slots from scoped threads.
 
 ```pruv
 fn heads(n: i64, inout out: Vec<String>) -> () ! alloc
@@ -5989,9 +5990,14 @@ A slot always holds a live value. The worker that writes a slot drops its old
 value once, before moving the result in; a slot that is not written keeps its
 old value. After an error the vector therefore mixes new and old values, all of
 them owned by it, and nothing leaks or is dropped twice. A live `ref` view into
-the destination is `type/borrow_conflict`. Tests:
+the destination is `type/borrow_conflict`. On LLVM, in a module that tracks
+buffers taken from the host (R-6p-11), only the calling thread can release one:
+workers move old values into a temporary array that the caller drops after the
+join. Tests:
 [accept](tests/spec/par_for_owned.pruv),
 [runtime, both backends, allocation balance](tests/runtime/par_owned.pruv),
+[taken buffer in a slot](tests/runtime/par_owned_take.pruv),
+[stop after replacing it](tests/runtime/par_owned_stop.pruv),
 rejected: [nested vector element](tests/spec/par_for_owned_elem.pruv),
 [claim about the suffix](tests/spec/par_for_owned_suffix.pruv),
 [claim about cells after an error](tests/spec/par_for_owned_try.pruv),

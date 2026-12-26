@@ -188,16 +188,21 @@ mod pruv_g7_for {
                     if let Some(w) = weight { q.admission.enter(w); }
                     let result = item(i as i64);
                     if result.is_err() { q.stopped.store(true, Release); }
+                    let failed = match result {
+                        Ok(value) => {
+                            if let Some(ptr) = q.output {
+                                // SAFETY: Claim is private to run, single-use, and disjoint.
+                                // The output length was checked before spawning, and the
+                                // slot holds a live value: assigning drops it here, once.
+                                unsafe { *ptr.add(i) = value; }
+                            }
+                            None
+                        }
+                        Err(e) => Some(e),
+                    };
+                    // The old slot value is gone before its budget is handed on.
                     if let Some(w) = weight { q.admission.leave(w); }
-                    match result {
-                        Ok(value) => if let Some(ptr) = q.output {
-                            // SAFETY: Claim is private to run, single-use, and disjoint.
-                            // The output length was checked before spawning, and the
-                            // slot holds a live value: assigning drops it here, once.
-                            unsafe { *ptr.add(i) = value; }
-                        },
-                        Err(e) => return Some((i,e)),
-                    }
+                    if let Some(e) = failed { return Some((i,e)); }
                 }
                 start = q.claim()?;
             }
