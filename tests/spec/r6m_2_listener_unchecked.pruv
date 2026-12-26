@@ -1,0 +1,11 @@
+// spec: R-6m-2 reject
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+
+pub fn first(stop: Stop, host: str) -> i64 ! net, alloc
+{
+  let l: Listener = net_listen(host, 0);
+  let s: Socket = net_accept_for(l, 100, stop);
+  let r: Result<i64> = net_close(move s);
+  let r1: Result<i64> = net_listener_close(move l);
+  return 0;
+}

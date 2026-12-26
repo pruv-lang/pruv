@@ -1,0 +1,1 @@
+{"flags":["--rust-extern","pruv_fs=adapter"],"gen_contains":["pruv_net_connect_for","pruv_net_accept_for","mod pruv_net_stop"]}

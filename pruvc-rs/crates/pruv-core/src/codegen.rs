@@ -906,7 +906,7 @@ fn pruv_net_lclose(mut l: pruv_Listener) -> ::std::result::Result<i64, i64> {
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_net_wf(s: &pruv_Socket) -> bool {
-    s.error >= 0 && s.error <= 6 && (s.buf.len() as u64) <= (1u64 << 40) && (s.error == 0 || (!s.write_open && s.buf.is_empty() && !s.eof))
+    s.error >= 0 && s.error <= 7 && (s.buf.len() as u64) <= (1u64 << 40) && (s.error == 0 || (!s.write_open && s.buf.is_empty() && !s.eof))
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_net_lwf(l: &pruv_Listener) -> bool {
@@ -2649,6 +2649,7 @@ struct Gen<'a> {
     proc_hook: String,
     /// G10 net: the program uses Socket / Listener / net_* (the Socket / Listener runtime is emitted)
     net: bool,
+    net_stop: bool,
     /// G10 net: compile-time PRUV_NET_TEST_HOOK (test-only fault line of the Socket / Listener runtime)
     net_hook: String,
     ev: bool,
@@ -3000,6 +3001,7 @@ impl<'a> Gen<'a> {
                 || prog.types.iter().any(|d| d.name() == "LiveProcess"),
             proc_hook: std::env::var("PRUV_PROC_TEST_HOOK").unwrap_or_default(),
             net: crate::foreign::first_net_use(prog).is_some(),
+            net_stop: crate::foreign::uses_net_stop(prog),
             net_hook: std::env::var("PRUV_NET_TEST_HOOK").unwrap_or_default(),
             ev: crate::foreign::first_async_use(prog).is_some(),
             async_hook: std::env::var("PRUV_ASYNC_TEST_HOOK").unwrap_or_default(),
@@ -3537,6 +3539,10 @@ impl<'a> Gen<'a> {
         }
         if self.ev {
             self.out.push(async_prelude(&self.async_hook));
+        }
+        if self.net_stop {
+            let clock = !(self.proc || self.ev);
+            crate::foreign_codegen::add_net_stop(&mut self.out, self.ev, clock);
         }
         if self.proc {
             self.out

@@ -6,6 +6,8 @@
 
 mod capture;
 pub use capture::*;
+mod net;
+pub use net::uses_net_stop;
 mod resources;
 
 use crate::ast::*;
@@ -53,7 +55,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 181] = [
+pub const CATALOG_NAMES: [&str; 183] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -205,8 +207,10 @@ pub const CATALOG_NAMES: [&str; 181] = [
     "ev_now_ms",
     "net_listen",
     "net_accept",
+    "net_accept_for",
     "net_listener_close",
     "net_connect",
+    "net_connect_for",
     "net_write_str",
     "net_write_bytes",
     "net_shutdown_write",
@@ -452,7 +456,6 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
     let fs = || vec!["fs".to_string()];
     let proc = || vec!["proc".to_string()];
     let proc_alloc = || vec!["proc".to_string(), "alloc".to_string()];
-    let net_alloc = || vec!["net".to_string(), "alloc".to_string()];
     let tp_t = || vec![tp("T", None)];
     let tp_kv = || vec![tp("K", Some("Element")), tp("V", None)];
     let mut f = match name {
@@ -1610,143 +1613,7 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             effects: vec![],
             tparams: vec![],
         },
-        "net_listen" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![
-                p("host", GType::str(), false),
-                p("port", GType::i64(), false),
-            ],
-            ret: listener_t(),
-            effects: net_alloc(),
-            tparams: vec![],
-        },
-        "net_accept" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![p("l", listener_t(), false)],
-            ret: socket_t(),
-            effects: net_alloc(),
-            tparams: vec![],
-        },
-        "net_listener_close" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![p("l", listener_t(), true)],
-            ret: GType::result(),
-            effects: net_alloc(),
-            tparams: vec![],
-        },
-        "net_connect" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![
-                p("host", GType::str(), false),
-                p("port", GType::i64(), false),
-            ],
-            ret: socket_t(),
-            effects: net_alloc(),
-            tparams: vec![],
-        },
-        "net_write_str" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![p("s", socket_t(), true), p("text", GType::str(), false)],
-            ret: socket_t(),
-            effects: net_alloc(),
-            tparams: vec![],
-        },
-        "net_write_bytes" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![
-                p("s", socket_t(), true),
-                p("data", GType::array_u8(), false),
-            ],
-            ret: socket_t(),
-            effects: net_alloc(),
-            tparams: vec![],
-        },
-        "net_shutdown_write" | "net_read_all" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![p("s", socket_t(), true)],
-            ret: socket_t(),
-            effects: net_alloc(),
-            tparams: vec![],
-        },
-        "net_set_timeout" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![p("s", socket_t(), true), p("ms", GType::i64(), false)],
-            ret: socket_t(),
-            effects: net_alloc(),
-            tparams: vec![],
-        },
-        "net_read" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![p("s", socket_t(), true), p("max", GType::i64(), false)],
-            ret: socket_t(),
-            effects: net_alloc(),
-            tparams: vec![],
-        },
-        "net_bytes" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![p("s", socket_t(), false)],
-            ret: GType::array_u8(),
-            effects: alloc(),
-            tparams: vec![],
-        },
-        "net_close" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![p("s", socket_t(), true)],
-            ret: GType::result(),
-            effects: net_alloc(),
-            tparams: vec![],
-        },
-        "net_ok" | "net_write_open" | "net_eof" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![p("s", socket_t(), false)],
-            ret: GType::bool(),
-            effects: vec![],
-            tparams: vec![],
-        },
-        "net_error" | "net_size" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![p("s", socket_t(), false)],
-            ret: GType::i64(),
-            effects: vec![],
-            tparams: vec![],
-        },
-        "net_byte" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![p("s", socket_t(), false), p("i", GType::i64(), false)],
-            ret: GType::i64(),
-            effects: vec![],
-            tparams: vec![],
-        },
-        "net_listener_ok" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![p("l", listener_t(), false)],
-            ret: GType::bool(),
-            effects: vec![],
-            tparams: vec![],
-        },
-        "net_listener_error" | "net_listener_port" => CatFn {
-            requires: vec![],
-            ensures: vec![],
-            params: vec![p("l", listener_t(), false)],
-            ret: GType::i64(),
-            effects: vec![],
-            tparams: vec![],
-        },
+        n if n.starts_with("net_") => net::catalog(n)?,
         // contract-only observers
         "map_lookup" => CatFn {
             requires: vec![],

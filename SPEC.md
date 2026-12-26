@@ -6549,6 +6549,8 @@ like `Process`: every handle, including a failed one, must end in `net_close` or
 | `net_listen(host: str, port: i64) -> Listener` | net, alloc | requires `0 <= port <= 65535` (0 = OS-chosen); ok and `net_listener_port` the bound port, or error 1 or 2 and port 0 |
 | `net_accept(l: Listener) -> Socket` | net, alloc | borrows `l`; requires `net_listener_ok(l)`; ok and write-open, or error 5. Blocks |
 | `net_connect(host: str, port: i64) -> Socket` | net, alloc | requires `1 <= port <= 65535`; ok and write-open, or error 1 or 2 |
+| `net_connect_for(host: str, port: i64, timeout_ms: i64, flag) -> Socket` | net, alloc | `net_connect` under a time limit and a stop flag (R-6m-2): requires `1 <= port <= 65535`, `-1 <= timeout_ms <= 86400000`; error 1, 2, 6 or 7 |
+| `net_accept_for(l: Listener, timeout_ms: i64, flag) -> Socket` | net, alloc | `net_accept` under a time limit and a stop flag (R-6m-2): borrows `l`; requires `net_listener_ok(l)`, `-1 <= timeout_ms <= 86400000`; error 5, 6 or 7 |
 | `net_write_str/write_bytes(take s, ...) -> Socket` | net, alloc | requires ok and write-open; writes everything |
 | `net_shutdown_write(take s) -> Socket` | net, alloc | requires ok and write-open; half-close, reading continues |
 | `net_set_timeout(take s, ms: i64) -> Socket` | net, alloc | requires ok, `0 <= ms <= 86400000` (0 = none); read and write timeout |
@@ -6558,8 +6560,9 @@ like `Process`: every handle, including a failed one, must end in `net_close` or
 | `net_close(take s)`, `net_listener_close(take l) -> Result<i64>` | net, alloc | no requires; release; `Ok(0)` or `Err(first error)` |
 | `net_ok(s)`, `net_error(s)`, `net_write_open(s)`, `net_eof(s)`, `net_size(s)`, `net_byte(s, i)`, `net_listener_ok(l)`, `net_listener_error(l)`, `net_listener_port(l)` | none | observers, usable in code and contracts; `net_byte` requires `0 <= i < net_size(s)` and returns 0..255 |
 
-`net_error` is `0..6`: 0 none, 1 bad input (empty host, NUL), 2 connect or listen failed, 3 read, 4 write,
-shutdown or set_timeout, 5 accept, 6 a timeout set by `net_set_timeout` expired. The first error is kept; a
+`net_error` is `0..7`: 0 none, 1 bad input (empty host, NUL), 2 connect or listen failed, 3 read, 4 write,
+shutdown or set_timeout, 5 accept, 6 a time limit expired (`net_set_timeout`, or the `timeout_ms` of R-6m-2), 7 the stop flag was set
+(R-6m-2). The first error is kept; a
 failed update closes the write side and empties the buffer, so only `net_close` remains allowed. Observers never
 query the OS: data becomes visible only at the next effect operation. `net_read_all` does not close the write
 side; a peer that waits for our EOF needs `net_shutdown_write` first. TLS, UDP, HTTP, DNS, async and
@@ -6567,6 +6570,21 @@ multiplexing are not part of this slice.
 
 - R-6m-1 A `net_read` whose `max` is not proved to be in `1..=2^40` is `verify/call_requires`. Tests:
   [accept](tests/spec/r6m_1_read_max_ok.pruv), [reject](tests/spec/r6m_1_read_max_zero.pruv).
+- R-6m-2 **Time limit and stop.** `net_connect_for` and `net_accept_for` take a `::pruv_fs::Cancel`
+  (`pub trusted rust type Stop = "::pruv_fs::Cancel";`, with `--rust-extern pruv_fs=PATH`), the same stop flag
+  that files and processes use. `timeout_ms` is -1 (no limit) or `0..=86400000` and covers the whole
+  operation: name resolution and every address. A connect with limit 0 ends with error 6. A flag set before
+  the call ends it with 7 without opening a socket; a flag set from another thread ends a blocked connect or
+  accept with 7. The listener stays usable and blocking afterwards.
+  The returned socket keeps the flag: a blocked `net_read`, `net_read_all` or write ends with 7 when it is
+  set, and `net_set_timeout` keeps its meaning. A socket handed to an event loop (§6n) leaves the flag behind,
+  and plain `net_accept` and `net_connect` sockets have none.
+  A name lookup cannot be interrupted: after a stop or a time limit it finishes on its own thread, so repeated retries against a silent name server
+  keep one thread each until the system gives up.
+  These two operations need the Rust backend; the LLVM backend rejects the program (`codegen/unsupported_type`)
+  as it does every trusted rust type. Tests: [accept](tests/spec/r6m_2_stop_ok.pruv),
+  [accept Node](tests/spec/r6m_2_stop_napi.pruv), [reject limit](tests/spec/r6m_2_limit_range.pruv),
+  [reject listener](tests/spec/r6m_2_listener_unchecked.pruv), [reject LLVM](tests/spec/r6m_2_llvm.pruv).
 
 ```
 pub fn ask(host: str, port: i64, q: [u8]) -> Result<i64> ! net, alloc
