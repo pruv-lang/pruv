@@ -1622,6 +1622,7 @@ trusted rust fn close_write(take f: WriteFile, inout err: i64) -> () ! fs ensure
 trusted rust fn copy_stream(inout src: ReadFile, inout dst: WriteFile, cancel: Cancel, inout err: i64) -> () ! fs ensures true = "::pruv_fs::copy_stream";
 trusted rust fn rename_exclusive(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_exclusive";
 trusted rust fn rename_replace(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_replace";
+trusted rust fn rename_replace_nosync(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_replace_nosync";
 trusted rust fn rename(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename";
 trusted rust fn sync_file(inout f: WriteFile, inout err: i64) -> () ! fs ensures true = "::pruv_fs::sync_file";
 trusted rust fn sync_dir(path: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::sync_dir";
@@ -1714,6 +1715,9 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
   and is never emulated by a copy. On Windows a read-only target, or a target another process
   holds open without delete sharing (antivirus, indexers, editors), gives 2 where Unix succeeds;
   the caller decides whether to clear the attribute or retry.
+  `rename_replace_nosync` is the same move without MOVEFILE_WRITE_THROUGH, so Windows does not
+  wait for it to reach the disk; on Unix the two are identical. Use it where the previous code
+  asked for no durability, such as a plain replacing rename in a bulk restore.
 - R-6d-8p `rename` — Move a file, link or folder to `dst` on the same file system, never by copying.
   Unix uses rename(2): a file or link source replaces a file or link at `dst`, a folder source replaces
   only an empty folder, and a folder never replaces a file. Windows uses MoveFileExW with flags zero
