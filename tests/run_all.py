@@ -142,7 +142,7 @@ of its verdicts [kind, sorted (stage, code, file, line, col) of its JSON diagnos
 `PATH runtime -o OUT.o --variant rust [--count-allocs]` instead of clang (default: clang as before).
 
 Every test case is an independent job (name, ok, detail) run in a thread pool
-(os.cpu_count() workers); results are printed in the fixed original order as soon
+(os.cpu_count() workers, or PRUV_TEST_JOBS); results are printed in the fixed original order as soon
 as each one and all earlier ones are finished. runtime.c is compiled once per
 variant and reused; every job uses its own work file names.
 
@@ -2139,7 +2139,8 @@ def main():
                 sys.stdout.flush()
             return 0
         failed_rows = []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
+        workers = int(os.environ.get("PRUV_TEST_JOBS") or 0) or os.cpu_count() or 4
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [pool.submit(job) for job in jobs]
             try:
                 for idx, fut in enumerate(futures):  # original order, streamed
