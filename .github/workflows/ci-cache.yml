@@ -2,7 +2,7 @@
 #
 # A pull request can restore caches of main but not those of another pull request, and a push to main leaves out the jobs
 # that fill them when they already passed on its tree. Without this, every pull request after a dependency or toolchain
-# change builds z3 and all crates again (about an hour on Windows) until the nightly run. No tests run here.
+# change builds all crates again until the nightly run. No tests run here. z3 is not built (tools/ci/z3_lib.sh).
 name: ci-cache
 
 on:
@@ -15,7 +15,8 @@ on:
       - pruvc-rs/rust-toolchain.toml
       - pruvc-rs/.cargo/config.toml
       - ".github/actions/**"
-      - tools/ci/z3_windows.sh
+      - tools/ci/z3_lib.sh
+      - tools/ci/z3_lib.sha256
       - .github/workflows/ci-cache.yml
 
 # Never cancel a run: it would lose the cache it is building.

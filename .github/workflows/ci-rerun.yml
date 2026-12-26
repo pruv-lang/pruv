@@ -5,7 +5,7 @@ name: ci-rerun
 
 on:
   workflow_run:
-    workflows: [ci, ci-cache, node-bridge, regex-bridge, collate-bridge]
+    workflows: [ci, ci-cache, node-bridge, regex-bridge, collate-bridge, z3-lib]
     types: [completed]
 
 permissions:
