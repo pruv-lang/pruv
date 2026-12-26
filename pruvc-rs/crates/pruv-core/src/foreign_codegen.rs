@@ -2174,6 +2174,12 @@ const CAPTURE: &str = r#"
         }
     }
 
+    // A wait that ends before its deadline would spin, one past u32::MAX - 1 is repeated.
+    #[cfg(windows)]
+    fn wait_ms(left: ::std::time::Duration) -> u32 {
+        left.as_nanos().div_ceil(1_000_000).min((u32::MAX - 1) as u128) as u32
+    }
+
     #[cfg(windows)]
     fn wait_handles(handles: &[::std::os::windows::io::RawHandle], deadline: impl Into<Option<Instant>>, error: i64) -> Result<usize, i64> {
         use ::std::os::windows::io::RawHandle;
@@ -2184,7 +2190,7 @@ const CAPTURE: &str = r#"
         let deadline = deadline.into();
         loop {
             let ms = match deadline {
-                Some(at) => remaining(at)?.as_nanos().div_ceil(1_000_000).min((u32::MAX - 1) as u128) as u32,
+                Some(at) => wait_ms(remaining(at)?),
                 None => u32::MAX, // INFINITE
             };
             let n = handles.len() as u32;

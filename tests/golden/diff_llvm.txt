@@ -6575,8 +6575,8 @@ runtime|tests/runtime/g10p_r22_env.pruv	4 cases: ok 4	VT=d83b3d0b02ed	Vt=e7eac8c
 runtime|tests/runtime/g10p_r23_quiet.pruv	4 cases: ok 4	VT=30fe0e7338dc	Vt=6c95833df191	vT=77c86c836b52	vt=8fca7df9f7e0
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	4 cases: ok 4	VT=eb7286d2d336	Vt=d7fe57154a33	vT=d0104410c188	vt=4a4b5afb43fb
 runtime|tests/runtime/g10p_r25_isolation.pruv	4 cases: ok 4	VT=f1026a8cf989	Vt=1d1dcc14ce1e	vT=f4552a40e245	vt=1c0e4aeb6f8e
-runtime|tests/runtime/g10p_reuse.pruv	4 cases: ok 4	VT=04116bd046f2	Vt=04116bd046f2	vT=04116bd046f2	vt=04116bd046f2
-runtime|tests/runtime/g10p_run.pruv	4 cases: ok 4	VT=cbac36811fe1	Vt=cbac36811fe1	vT=71bc8948b415	vt=71bc8948b415
+runtime|tests/runtime/g10p_reuse.pruv	4 cases: ok 4	VT=2fed8aa8aebb	Vt=2fed8aa8aebb	vT=2fed8aa8aebb	vt=2fed8aa8aebb
+runtime|tests/runtime/g10p_run.pruv	4 cases: ok 4	VT=ea24e66606e5	Vt=ea24e66606e5	vT=736cd14be134	vt=736cd14be134
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	4 cases: ok 4	VT=35bfa87e2e79	Vt=35bfa87e2e79	vT=0ad11e36c0a7	vt=0ad11e36c0a7
 runtime|tests/runtime/g10p_tree.pruv	4 cases: ok 4	VT=e725096a3e56	Vt=e725096a3e56	vT=0e5623b5e553	vt=0e5623b5e553
 runtime|tests/runtime/g14a_0_field_keys.pruv	4 cases: ok 4	VT=3f387fcbcb8b	Vt=25df175d5576	vT=4b7af97daae5	vt=eb15de1779e6

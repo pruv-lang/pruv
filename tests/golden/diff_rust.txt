@@ -624,12 +624,12 @@ must_reject|tests/must_reject/g10p_indirect_par.pruv	4 cases: error effect/paral
 must_reject|tests/must_reject/g10p_live_bound.pruv	4 cases: error type/foreign_path 4	VT=fb5de960b982	Vt=fb5de960b982	vT=fb5de960b982	vt=fb5de960b982
 must_reject|tests/must_reject/g10p_live_effect.pruv	4 cases: error type/foreign_path 4	VT=fb5de960b982	Vt=fb5de960b982	vT=fb5de960b982	vt=fb5de960b982
 must_reject|tests/must_reject/g10p_live_flag.pruv	4 cases: error type/type_mismatch 4	VT=0bda5efadd41	Vt=0bda5efadd41	vT=0bda5efadd41	vt=0bda5efadd41
-must_reject|tests/must_reject/g10p_live_grace.pruv	4 cases: ok 4	VT=185222436efe	Vt=48314399afba	vT=ce91fb8802b5	vt=ce91fb8802b5
-must_reject|tests/must_reject/g10p_live_llvm.pruv	4 cases: ok 4	VT=53ab44b8fcb1	Vt=53ab44b8fcb1	vT=d01ec039c338	vt=d01ec039c338
+must_reject|tests/must_reject/g10p_live_grace.pruv	4 cases: ok 4	VT=22474dc0f097	Vt=7d7636de294c	vT=5579a6fc851f	vt=5579a6fc851f
+must_reject|tests/must_reject/g10p_live_llvm.pruv	4 cases: ok 4	VT=358b63c20fab	Vt=358b63c20fab	vT=c45bb3f90148	vt=c45bb3f90148
 must_reject|tests/must_reject/g10p_live_moved.pruv	4 cases: error type/foreign_move 4	VT=bad8c1a0cec4	Vt=bad8c1a0cec4	vT=bad8c1a0cec4	vt=bad8c1a0cec4
 must_reject|tests/must_reject/g10p_live_overwrite.pruv	4 cases: error type/proc_unconsumed 4	VT=9dddf0878bfd	Vt=9dddf0878bfd	vT=9dddf0878bfd	vt=9dddf0878bfd
 must_reject|tests/must_reject/g10p_live_reserved.pruv	4 cases: error type/reserved 4	VT=6c616376d5a2	Vt=6c616376d5a2	vT=6c616376d5a2	vt=6c616376d5a2
-must_reject|tests/must_reject/g10p_live_write_bound.pruv	4 cases: ok 4	VT=d904212516a7	Vt=10c0b37e14f8	vT=7fa2cdce1106	vt=7fa2cdce1106
+must_reject|tests/must_reject/g10p_live_write_bound.pruv	4 cases: ok 4	VT=96eecbda191d	Vt=4afd11981c6e	vT=c2a0bdbf6823	vt=c2a0bdbf6823
 must_reject|tests/must_reject/g10p_loop_local.pruv	4 cases: error type/proc_unconsumed 4	VT=176cb69c1e30	Vt=176cb69c1e30	vT=176cb69c1e30	vt=176cb69c1e30
 must_reject|tests/must_reject/g10p_loop_outer.pruv	4 cases: error type/foreign_loop_move 4	VT=786e97bfe8cd	Vt=786e97bfe8cd	vT=786e97bfe8cd	vt=786e97bfe8cd
 must_reject|tests/must_reject/g10p_main_signature.pruv	4 cases: error type/foreign_export 4	VT=72c5ff18090b	Vt=72c5ff18090b	vT=72c5ff18090b	vt=72c5ff18090b
@@ -6622,7 +6622,7 @@ runtime|tests/runtime/g10n_r16_requires_catch.pruv	4 cases: ok 4	VT=0ca5dd389925
 runtime|tests/runtime/g10n_r17_copy_contract.pruv	4 cases: ok 4	VT=4ff156270dfd	Vt=ef48c33025d7	vT=c169e27ca287	vt=ba24a20ac3b1
 runtime|tests/runtime/g10p_exec.pruv	4 cases: error type/foreign_path 4	VT=a36f3287ac3c	Vt=a36f3287ac3c	vT=a36f3287ac3c	vt=a36f3287ac3c
 runtime|tests/runtime/g10p_exec_tail.pruv	4 cases: error type/foreign_path 4	VT=a46ab0d6c06e	Vt=a46ab0d6c06e	vT=a46ab0d6c06e	vt=a46ab0d6c06e
-runtime|tests/runtime/g10p_live.pruv	4 cases: ok 4	VT=84970ebcf954	Vt=84970ebcf954	vT=25846dd823e3	vt=25846dd823e3
+runtime|tests/runtime/g10p_live.pruv	4 cases: ok 4	VT=c2ef7a0c886f	Vt=c2ef7a0c886f	vT=4fede7297353	vt=4fede7297353
 runtime|tests/runtime/g10p_pid.pruv	4 cases: ok 4	VT=176ee7e2d89c	Vt=176ee7e2d89c	vT=e18c29d23954	vt=e18c29d23954
 runtime|tests/runtime/g10p_r01_args.pruv	4 cases: ok 4	VT=fe00cbea6c1f	Vt=fc0eee457902	vT=d9c3e0aeb0a4	vt=1a6bd28dd143
 runtime|tests/runtime/g10p_r02_cwd.pruv	4 cases: ok 4	VT=66d80f91e628	Vt=b4a956631871	vT=5e0aac11aacc	vt=a11ecb66e303
@@ -6649,8 +6649,8 @@ runtime|tests/runtime/g10p_r22_env.pruv	4 cases: ok 4	VT=45256dbece47	Vt=7eee9ee
 runtime|tests/runtime/g10p_r23_quiet.pruv	4 cases: ok 4	VT=4d5bae68004f	Vt=61c9cdf419f9	vT=b6eff7ea17bc	vt=203f75b16813
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	4 cases: ok 4	VT=bb67dd6f1ec3	Vt=d0c431deddc7	vT=06a10995ae0f	vt=a82d15644f62
 runtime|tests/runtime/g10p_r25_isolation.pruv	4 cases: ok 4	VT=168ae478ea87	Vt=7cbf9e78574f	vT=9d5cc2fea9a9	vt=454440f46086
-runtime|tests/runtime/g10p_reuse.pruv	4 cases: ok 4	VT=3e28a582e58a	Vt=3e28a582e58a	vT=431d9f7279a3	vt=431d9f7279a3
-runtime|tests/runtime/g10p_run.pruv	4 cases: ok 4	VT=a858c57ba1fa	Vt=17f33f7513f6	vT=85d877246abf	vt=85d877246abf
+runtime|tests/runtime/g10p_reuse.pruv	4 cases: ok 4	VT=683a8c51601e	Vt=683a8c51601e	vT=284caff8600b	vt=284caff8600b
+runtime|tests/runtime/g10p_run.pruv	4 cases: ok 4	VT=8c109c64d5fd	Vt=89038221e61d	vT=caeb6fd9a55e	vt=caeb6fd9a55e
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	4 cases: ok 4	VT=c286f98f5be5	Vt=c286f98f5be5	vT=c70f8eadb086	vt=c70f8eadb086
 runtime|tests/runtime/g10p_tree.pruv	4 cases: ok 4	VT=f72759485bee	Vt=f72759485bee	vT=2fdad8d1de6f	vt=2fdad8d1de6f
 runtime|tests/runtime/g14a_0_field_keys.pruv	4 cases: ok 4	VT=71e212ccb4d5	Vt=b386e86268fc	vT=0627ec6b6719	vt=5e76545ca083
