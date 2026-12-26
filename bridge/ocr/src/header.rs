@@ -1,7 +1,7 @@
 //! Leptonica reports dimensions as signed 32-bit out parameters.
 use std::ptr::null_mut;
 
-extern "C" {
+unsafe extern "C" {
     fn pixReadHeaderMem(
         data: *const u8,
         len: usize,
