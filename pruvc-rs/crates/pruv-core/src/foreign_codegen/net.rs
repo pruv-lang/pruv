@@ -26,7 +26,7 @@ fn net_stop_runtime(clock: bool) -> String {
     );
     let handles = part(
         CAPTURE,
-        "    #[cfg(windows)]\n    fn wait_handles",
+        "    #[cfg(windows)]\n    fn wait_ms",
         "    trait CaptureSink",
     );
     let runtime = include_str!("../net_stop.rs")
@@ -189,5 +189,6 @@ mod tests {
         assert!(ev.contains("buf:Vec::new(),stop:None}"));
         assert!(net_stop_runtime(true).contains("mod pruv_clock"));
         assert!(net_stop_runtime(false).contains("fn wait_handles"));
+        assert!(net_stop_runtime(false).contains("fn wait_ms"));
     }
 }
