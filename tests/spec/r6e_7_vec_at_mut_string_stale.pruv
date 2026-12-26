@@ -1,0 +1,12 @@
+// spec: R-6e-7 reject
+// The slot length after the arm is the grown one, not the old one.
+fn f() -> i64 ! alloc
+  ensures result == 2
+{
+  let mut v: Vec<String> = vec_push::<String>(vec_new::<String>(), string_from("ab"));
+  match vec_at_mut::<String>(inout v, 0) {
+    Some(s) => { s = string_push_str(move s, "cd"); }
+    None => { }
+  }
+  return len(vec_get::<String>(v, 0));
+}

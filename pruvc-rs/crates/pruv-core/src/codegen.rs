@@ -9759,14 +9759,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
         }
         if let Expr::Var(x) = e {
-            if self.refs.contains(&x.name) || self.try_values.contains_key(&x.name) {
+            let slot = self.inouts.contains(&x.name) && x.ty.as_deref() == Some("string");
+            if !slot && (self.refs.contains(&x.name) || self.try_values.contains_key(&x.name)) {
                 return self.e(e); // A buffer payload view is already a reference
             }
             if self.inouts.contains(&x.name) {
                 return Ok(format!("&*{}", x.name)); // G5: a shared reborrow of an inout parameter
             }
-            // A checked subview binds its input before evaluating the range.
-            // Borrow owned take parameters so the range can still read them.
+            // A checked subview binds its input first: borrow owned take parameters so the range can read them
             if !self.params.contains(&x.name)
                 || self.take_arrays.contains(&x.name)
                 || self.take_params.contains(&x.name)

@@ -1,0 +1,27 @@
+// R-6e-6: a holder record inside another record (`C { b: B { a: A, .. }, .. }`) as a read parameter, a take
+// parameter and a result on both back ends.
+pub struct A { labels: Vec<String> }
+pub struct B { a: A, n: Option<usize> }
+pub struct C { b: B, own: Vec<String> }
+
+fn one(x: str) -> Vec<String> ! alloc requires len(x) <= 100 {
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from(x));
+  return move v;
+}
+
+pub fn make_c(k: str) -> C ! alloc requires len(k) <= 100 {
+  let a: A = A { labels: one(k) };
+  let b: B = B { a: move a, n: Some::<usize>(3) };
+  return C { b: move b, own: one("o") };
+}
+
+pub fn score_c(c: C) -> i64 requires len(c.b.a.labels) <= 100 && len(c.own) <= 100 {
+  let mut s: i64 = len(c.b.a.labels) * 100 + len(c.own) * 10;
+  match c.b.n { Some(v) => { if v < 10 { s = s + i64(v); } }, None => { s = s + 9; } }
+  return s;
+}
+
+pub fn take_c(take c: C) -> i64 requires len(c.own) <= 100 {
+  return len(c.own);
+}

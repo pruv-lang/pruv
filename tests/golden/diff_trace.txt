@@ -342,6 +342,11 @@ inference|tests/inference/inf_rej_prefix_wrong_post.pruv	1 case: obl=11 1	defaul
 inference|tests/inference/inf_rej_range_wrong.pruv	1 case: obl=8 1	default=a7f7f20c80fd
 inference|tests/inference/inf_sum.pruv	1 case: obl=8 1	default=d364c4dc1589
 inference|tests/inference/inf_sum_offset.pruv	1 case: obl=16 1	default=8525029cd16b
+must_reject|tests/must_reject/b09lang_holder_str_field.pruv	1 case: obl=0 1	default=cc940a9a53bf
+must_reject|tests/must_reject/b09lang_string_slot_live_view.pruv	1 case: obl=0 1	default=71ef816ab0d4
+must_reject|tests/must_reject/b09lang_string_slot_move_out.pruv	1 case: obl=0 1	default=3c37dcaca5f9
+must_reject|tests/must_reject/b09lang_string_slot_root_in_arm.pruv	1 case: obl=0 1	default=736928767940
+must_reject|tests/must_reject/b09lang_vec_at_mut_bool.pruv	1 case: obl=0 1	default=5fb0acd47048
 must_reject|tests/must_reject/bm25f_borrow.pruv	1 case: obl=0 1	default=c83b25e2e234
 must_reject|tests/must_reject/bm25f_moved.pruv	1 case: obl=0 1	default=401411029c1b
 must_reject|tests/must_reject/bm25g_shared.pruv	1 case: obl=0 1	default=37aa4690aa9e
@@ -681,7 +686,6 @@ must_reject|tests/must_reject/g17_word_native_enum_option.pruv	1 case: obl=0 1	d
 must_reject|tests/must_reject/g17_word_native_enum_record.pruv	1 case: obl=1 1	default=af1357c67b43
 must_reject|tests/must_reject/g18_option_enum_u32_result.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/g18_option_record_contract.pruv	1 case: obl=2 1	default=7a92dbbf34e4
-must_reject|tests/must_reject/g19_native_holder_in_record.pruv	1 case: obl=0 1	default=70f06c00f9bb
 must_reject|tests/must_reject/g19_native_holder_option_result.pruv	1 case: obl=0 1	default=f0df57cdc9ff
 must_reject|tests/must_reject/g19_vec_option_record_field.pruv	1 case: obl=0 1	default=55f5b95b2c26
 must_reject|tests/must_reject/g1_array_of_struct.pruv	1 case: obl=0 1	default=972eed6a8d83
@@ -2747,6 +2751,8 @@ must_reject|tests/must_reject/vl_conflict.pruv	1 case: obl=0 1	default=0d8794d71
 must_reject|tests/must_reject/vl_result.pruv	1 case: obl=0 1	default=cf2cbf4879e6
 must_reject|tests/must_reject/vl_source.pruv	1 case: obl=0 1	default=85cb5464e05c
 must_reject|tests/must_reject/vl_store.pruv	1 case: obl=0 1	default=b45f76c914a2
+runtime|tests/runtime/b09lang_rt_holder_entry.pruv	1 case: obl=10 1	default=07d8084bccf8
+runtime|tests/runtime/b09lang_rt_nested.pruv	1 case: obl=209 1	default=6b7b7a38295d
 runtime|tests/runtime/borrow_containers.pruv	1 case: obl=95 1	default=bd5343c3e3c4
 runtime|tests/runtime/cd_ensures_prev.pruv	1 case: obl=4 1	default=a60aa83edc05
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: obl=0 1	default=c0f6163aeb7a

@@ -613,7 +613,6 @@ struct Checker {
     collection_records: std::cell::RefCell<HashSet<String>>,
     nested_records: HashSet<String>,
     holder_records: HashSet<String>,
-    native_holders: HashSet<String>,
     read_context: Option<usize>,
     statement_call: Option<usize>,
     borrowed_text: Option<usize>,
@@ -2589,7 +2588,6 @@ impl Checker {
             collection_records: Default::default(),
             nested_records: HashSet::new(),
             holder_records: HashSet::new(),
-            native_holders: HashSet::new(),
             read_context: None,
             statement_call: None,
             borrowed_text: None,
@@ -2801,7 +2799,7 @@ impl Checker {
             }
         }
         self.tt = TypeTable::new(&prog.types);
-        self.add_native_holders();
+        self.close_holders(true);
         let propagate = self.compute_resources(&prog.types);
         self.resolve_types(prog, napi_states)?;
         graph?;
@@ -4911,20 +4909,12 @@ impl Checker {
                             },
                         );
                     self.check_type(f.line, f.col, if nested_option { &ft.args[0] } else { &ft })?;
-                    let holder_field = self.holder_records.contains(d.name())
-                        && !self.holder_records.contains(&ft.name)
-                        && self.nested_child_type(&ft);
-                    // A record the entry classifier lays out natively (direct record
-                    // fields) may hold a nested-collection record as a direct field beside any entry
-                    // field form (`Option<usize>`, `Vec<R>`), not only beside the holder-record field set. Still one
-                    // level, as for a holder: the child is not itself a holder.
-                    let native_holder_field =
-                        self.native_holders.contains(d.name()) && self.native_holder_child(&ft);
+                    let holder_field =
+                        self.holder_records.contains(d.name()) && self.nested_child_type(&ft);
                     if crate::llvmgen::host_record(&self.tt, d.name()).is_none()
                         && crate::llvmgen::host_field_enum(&self.tt, d.name()).is_none()
                         && !self.state_collection(&ft)
                         && !holder_field
-                        && !native_holder_field
                         && !(ft.name == "option"
                             && crate::llvmgen::host_record_any(&self.tt, d.name()).is_some())
                         && self.depends_on_nested_record(&ft)
@@ -5451,82 +5441,85 @@ impl Checker {
                     .then(|| name.clone())
             })
             .collect();
-        self.holder_records = self
-            .decls
-            .iter()
-            .filter_map(|(name, decl)| {
-                let TypeDecl::Struct(d) = decl else {
-                    return None;
-                };
-                (d.tparams.is_empty()
-                    && !self.nested_records.contains(name)
-                    && d.fields
-                        .iter()
-                        .any(|f| self.nested_child_type(&GType::from_key(&f.ty)))
-                    && d.fields.iter().all(|f| {
-                        let ty = GType::from_key(&f.ty);
-                        self.nested_child_type(&ty)
-                            || crate::gtype::key_is_owned_field(&f.ty, &self.tt)
-                            || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
-                            || is_value(&ty, &|n| self.value_decl(n))
-                    }))
-                .then(|| name.clone())
-            })
-            .collect();
-        self.nested_records
-            .extend(self.holder_records.iter().cloned());
+        self.holder_records.clear();
+        self.close_holders(false);
     }
 
-    /// A non-generic record that holds a
-    /// nested-collection record (not a holder) as a direct field, and that the entry classifier lays out natively
-    /// (`host_record_any`: `Option<usize>`, `Vec<R>`, .. beside it), is a holder record like the R-6e-6 ones, so every
-    /// holder rule (no deeper nesting, no `Option` / `Result` payload, map keys) applies to it. Needs the type table.
-    fn add_native_holders(&mut self) {
-        self.native_holders = self
-            .decls
-            .iter()
-            .filter_map(|(name, decl)| {
-                let TypeDecl::Struct(d) = decl else {
-                    return None;
-                };
-                (d.tparams.is_empty()
-                    && !self.holder_records.contains(name)
-                    && d.fields
-                        .iter()
-                        .any(|f| self.native_holder_child(&GType::from_key(&f.ty)))
-                    && crate::llvmgen::host_record_any(&self.tt, name).is_some())
-                .then(|| name.clone())
-            })
-            .collect();
-        self.holder_records
-            .extend(self.native_holders.iter().cloned());
-        self.nested_records
-            .extend(self.native_holders.iter().cloned());
+    /// A non-generic record with a direct field of a nested-collection record is a *holder record* (R-6e-6); a
+    /// holder may be such a field itself, so this runs to a fixed point and any depth of plain nested structs works.
+    /// Its other fields are leaf fields, unless `native` (needs the type table) and the entry classifier lays the
+    /// record out natively (`host_record_any`), which also admits the child inside an `Option`.
+    fn close_holders(&mut self, native: bool) {
+        loop {
+            let more: Vec<String> =
+                self.decls
+                    .iter()
+                    .filter_map(|(name, decl)| {
+                        let TypeDecl::Struct(d) = decl else {
+                            return None;
+                        };
+                        if !d.tparams.is_empty() || self.holder_records.contains(name) {
+                            return None;
+                        }
+                        let types = || d.fields.iter().map(|f| (f, GType::from_key(&f.ty)));
+                        let plain = types().any(|(_, ty)| self.holder_child(&ty))
+                            && types().all(|(f, ty)| {
+                                self.holder_child(&ty) || self.holder_leaf_field(name, &f.ty, 0)
+                            });
+                        let native = native && types().any(|(_, ty)| {
+                            self.nested_child_type(&ty)
+                                || matches!((ty.name.as_str(), ty.args.as_slice()), ("option", [p])
+                                    if ty.owner.is_none()
+                                        && self.nested_child_type(p)
+                                        && !self.holder_records.contains(&p.name))
+                        })
+                            && crate::llvmgen::host_record_any(&self.tt, name).is_some();
+                        (plain || native).then(|| name.clone())
+                    })
+                    .collect();
+            if more.is_empty() {
+                return;
+            }
+            self.nested_records.extend(more.iter().cloned());
+            self.holder_records.extend(more);
+        }
     }
 
-    fn native_holder_child(&self, ty: &GType) -> bool {
-        let child = match (ty.name.as_str(), ty.args.as_slice()) {
-            ("option", [payload]) if ty.owner.is_none() => payload,
-            _ => ty,
-        };
-        child.owner.is_none()
-            && child.args.is_empty()
-            && self.nested_records.contains(&child.name)
-            && !self.holder_records.contains(&child.name)
-    }
-
+    /// A plain (non-generic) struct with nested collections: a legal direct field of a holder record
     fn nested_child_type(&self, ty: &GType) -> bool {
         ty.owner.is_none()
             && ty.args.is_empty()
             && self.nested_records.contains(&ty.name)
+            && matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d)) if d.tparams.is_empty())
+    }
+
+    /// A child that makes its parent a holder outside the native layout
+    fn holder_child(&self, ty: &GType) -> bool {
+        self.nested_child_type(ty) && self.leaf_record(ty, 0)
+    }
+
+    /// A holder, or a plain struct whose fields are all holder leaf fields
+    fn leaf_record(&self, ty: &GType, depth: usize) -> bool {
+        ty.owner.is_none()
+            && ty.args.is_empty()
+            // a chain of distinct records is at most the declarations long: the bound cuts a cycle
+            && depth <= self.decls.len()
             && matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d))
-            if d.tparams.is_empty() && d.fields.iter().all(|f| {
-                let ft = GType::from_key(&f.ty);
-                crate::gtype::key_is_owned_field(&f.ty, &self.tt)
-                    || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
-                    || self.collection_records.borrow().contains(&ty.name) && self.record_map_field(&ft)
-                    || is_value(&ft, &|n| self.value_decl(n))
-            }))
+                if d.tparams.is_empty() && d.host.is_none()
+                    && (self.holder_records.contains(&ty.name)
+                        || d.fields.iter().all(|f| self.holder_leaf_field(&ty.name, &f.ty, depth + 1))))
+    }
+
+    /// A holder field that is not itself a child record: owned, buffer, record map, plain value, or a
+    /// `Vec` / `VecDeque` of i64, bool or leaf records. `str` and `[bool]` stay out: a holder is an owned aggregate
+    fn holder_leaf_field(&self, record: &str, key: &str, depth: usize) -> bool {
+        let ty = GType::from_key(key);
+        crate::gtype::key_is_owned_field(key, &self.tt)
+            || matches!(key, "array" | "array_u8" | "array_u16")
+            || self.collection_records.borrow().contains(record) && self.record_map_field(&ty)
+            || is_value(&ty, &|n| self.value_decl(n))
+            || matches!((ty.name.as_str(), ty.args.as_slice()), ("vec" | "vecdeque", [e])
+                if ty.owner.is_none() && (*e == i64t() || *e == boolt() || self.leaf_record(e, depth)))
     }
 
     fn depends_on_nested_record(&self, ty: &GType) -> bool {
@@ -8761,9 +8754,9 @@ impl Checker {
                 }
                 // IW: a struct inout parameter is the caller's storage, so `x = e` replaces it whole (Rust `*x = e`)
                 let struct_inout = v.kind == "inout" && !s.deref && self.is_struct(&v.ty);
-                // An inout String is the caller's buffer; `s = e` stores into it (Rust `*s = e`), and the
-                // builder form `s = string_push_str(move s, t)` grows it in place
-                let string_inout = v.kind == "inout"
+                // An inout String (or mutable collection String slot) is borrowed: `s = e` stores into it (Rust
+                // `*s = e`), and the builder form `s = string_push_str(move s, t)` grows it in place
+                let string_inout = matches!(v.kind, "inout" | "map_inout")
                     && !s.deref
                     && v.ty.owner.is_none()
                     && v.ty.to_key() == "string";
@@ -19798,8 +19791,10 @@ impl Checker {
         }
         if cat.is_some() && n == "vec_at_mut" {
             let elem = &targs.as_ref().unwrap()[0];
-            // A `Vec<Option<s>>` element of a scalar `s` is written in place as well
+            // A `Vec<Option<s>>` element of a scalar `s` is written in place as well, and a `String`
+            // element so it can grow in place (`v[i].push_str(..)`)
             if !crate::intwidth::is_wide_arg(&elem.name)
+                && elem.to_key() != "string"
                 && !self.collection_aggregate(elem)
                 && !self.recursive_vec_element(elem)
                 && !elem.is_text_option()
