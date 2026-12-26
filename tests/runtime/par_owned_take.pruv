@@ -18,6 +18,23 @@ fn fill(bad: i64, inout v: Vec<String>) -> Result<i64> ! alloc
   return Ok(1);
 }
 
+struct Head { name: String, bytes: [u8] }
+
+fn head(i: i64) -> Head ! alloc {
+  let b: [u8] = alloc(1, 0);
+  let n: String = label(i);
+  return Head { name: move n, bytes: move b };
+}
+
+// a record element whose two buffers both came from the host
+pub fn record(take s: String, take b: [u8]) -> i64 ! alloc {
+  let mut v: Vec<Head> = vec_new::<Head>();
+  let h: Head = Head { name: move s, bytes: move b };
+  v = vec_push::<Head>(move v, move h);
+  par for i in 0..1 workers 1 { v[i] = head(i); }
+  return len(v);
+}
+
 pub fn run(take s: String, bad: i64) -> i64 ! alloc {
   let mut v: Vec<String> = vec_new::<String>();
   v = vec_push::<String>(move v, move s);

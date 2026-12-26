@@ -5993,7 +5993,7 @@ them owned by it, and nothing leaks or is dropped twice. A live `ref` view into
 the destination is `type/borrow_conflict`. On LLVM, in a module that tracks
 buffers taken from the host (R-6p-11), only the calling thread can release one:
 workers move old values into a temporary array that the caller drops after the
-join. Tests:
+join (those values stay allocated until then, outside the `budget` bound). Tests:
 [accept](tests/spec/par_for_owned.pruv),
 [runtime, both backends, allocation balance](tests/runtime/par_owned.pruv),
 [taken buffer in a slot](tests/runtime/par_owned_take.pruv),
