@@ -29,14 +29,16 @@ log=$out/../output
 
 version=$(sed -En 's/^#define Z3_FULL_VERSION[^0-9]*([0-9.]+).*/\1/p' "$out/include/z3_version.h")
 [ -n "$version" ] || { echo "no Z3 version in $out/include/z3_version.h" >&2; exit 1; }
-crate=$(tr -d '\r' < Cargo.lock | grep -A1 '^name = "z3-src"$' | sed -En 's/^version = "(.*)"/\1/p')
+crate=${name#z3-}
+crate=${crate%%-*}  # the z3-src version
 
 mkdir -p "$stage/lib"
 cp -R "$out/include" "$stage/"
 # CMake installs into lib or lib64 depending on the system.
 cp "$out"/lib*/*z3* "$stage/lib/" 2>/dev/null || true
-library=$(ls "$stage"/lib/libz3.a "$stage"/lib/libz3-static.lib 2>/dev/null | head -1)
-[ -n "$library" ] || { echo "no static Z3 library under $out" >&2; exit 1; }
+library=$stage/lib/libz3.a
+[ -f "$library" ] || library=$stage/lib/libz3-static.lib
+[ -f "$library" ] || { echo "no static Z3 library under $out" >&2; exit 1; }
 
 links=$(tr -d '\r' < "$log" | sed -En 's/^cargo::?rustc-link-lib=(.*)$/"\1"/p' | paste -sd, -)
 [ -n "$links" ] || { echo "z3-sys named no library to link" >&2; exit 1; }

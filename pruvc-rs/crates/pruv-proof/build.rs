@@ -85,7 +85,7 @@ fn main() {
 }
 
 /// M3_C4_SPEC §2 version lock: the linked Z3 must be 5.3.3.0, either the vendored z3-src 503.3.0 build
-/// (public builds and CI) or the same source prebuilt once and selected by a `[target.<triple>.z3]` build-script
+/// (public builds) or the same source prebuilt once and selected by a `[target.<triple>.z3]` build-script
 /// override in ~/.cargo/config.toml: tools/build_local_z3.sh on a developer machine, tools/ci/z3_lib.sh in CI.
 /// z3-sys (`links = "z3"`) passes its version as DEP_Z3_VERSION_*; the override also passes `prebuilt`,
 /// whose header, stamp and archive hash are checked here so a different or replaced library fails the build.

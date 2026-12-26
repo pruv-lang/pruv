@@ -2,7 +2,7 @@
 #
 # Needed only when the z3-src or z3-sys version in Cargo.lock, tools/ci/z3_build.sh or pruvc-rs/.cargo/config.toml
 # change. Run it on the branch with that change, then put the SHA-256 lines it prints into tools/ci/z3_lib.sha256:
-# - push the commit to a branch named z3-lib/<anything> (the branch may be deleted afterwards), or
+# - push the commit to a branch named z3-lib/<anything> (delete it only after the run has finished), or
 # - once this file is on main: gh workflow run z3-lib.yml --ref <branch>.
 # A published release is never overwritten. A pull request cannot run this workflow, so a fork cannot write what later
 # runs download; and nothing is used without the pinned hash.

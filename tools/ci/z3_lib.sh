@@ -9,7 +9,7 @@
 #
 # Usage: tools/ci/z3_lib.sh name           the asset for this machine and these sources
 #        tools/ci/z3_lib.sh tag            the release that holds it
-#        tools/ci/z3_lib.sh use PREFIX     unpack it into PREFIX and link it
+#        tools/ci/z3_lib.sh use PREFIX     unpack it under PREFIX and link it
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 pins=tools/ci/z3_lib.sha256
@@ -19,7 +19,7 @@ fail() { echo "::error::$*" >&2; exit 1; }
 lock_version() {
   tr -d '\r' < "$root/pruvc-rs/Cargo.lock" | grep -A1 "^name = \"$1\"\$" | sed -En 's/^version = "(.*)"/\1/p'
 }
-# Everything that changes the built library: the z3 sources, what z3-sys reports, the build script and the C flags.
+# What a change of the built library comes from: the z3 sources, what z3-sys reports, the build script and the C flags.
 tag() {
   local recipe
   recipe=$({ lock_version z3-sys; cat "$root/tools/ci/z3_build.sh" "$root/pruvc-rs/.cargo/config.toml"; } |
@@ -50,6 +50,9 @@ case ${1:-} in
       fail "cannot download the pinned Z3 library $url (run the job again if GitHub was unreachable)"
     got=$(sha256sum "$download/$asset" | cut -d' ' -f1)
     [ "$got" = "$want" ] || fail "$url has SHA-256 $got, $pins pins $want; not using it"
+    # A directory per library: cargo sees only the override text, so a new library has to have a new path, or a cached
+    # z3-sys would keep linking the old one.
+    prefix=$prefix/${want:0:16}
     rm -rf "$prefix"
     mkdir -p "$prefix"
     (cd "$prefix" && tar -xzf - < "$download/$asset")

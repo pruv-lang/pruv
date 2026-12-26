@@ -2,7 +2,7 @@
 # Build the pinned Z3 (z3-src 503.3.0, runtime 5.3.3.0) once per developer machine, outside the repo,
 # so local worktrees can link it instead of rebuilding the vendored copy in every target directory.
 #
-# Public builds and CI keep the vendored build (pruv-proof's Cargo.toml is unchanged). Only a machine
+# Public builds keep the vendored build (pruv-proof's Cargo.toml is unchanged). Only a machine
 # that adds the build-script override printed at the end to ~/.cargo/config.toml uses this copy.
 # pruv-proof/build.rs fails the build if the linked Z3 is not 5.3.3 or the prebuilt stamp is wrong
 # (docs/M3_C4_SPEC.md section 2).
