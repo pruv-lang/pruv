@@ -1716,8 +1716,8 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
   holds open without delete sharing (antivirus, indexers, editors), gives 2 where Unix succeeds;
   the caller decides whether to clear the attribute or retry.
   `rename_replace_nosync` is the same move without MOVEFILE_WRITE_THROUGH, so Windows does not
-  wait for it to reach the disk; on Unix the two are identical. Use it where the previous code
-  asked for no durability, such as a plain replacing rename in a bulk restore.
+  wait for it to reach the disk; on Unix the two are identical. Use it where the caller needs no
+  durability, such as a plain replacing rename in a bulk restore.
 - R-6d-8p `rename` — Move a file, link or folder to `dst` on the same file system, never by copying.
   Unix uses rename(2): a file or link source replaces a file or link at `dst`, a folder source replaces
   only an empty folder, and a folder never replaces a file. Windows uses MoveFileExW with flags zero
