@@ -21,7 +21,7 @@ runs:
       with:
         workspaces: pruvc-rs
         # One cache per OS for all jobs.
-        prefix-key: z3cache-cold
+        prefix-key: v3-rust
         shared-key: pruvc
         save-if: ${{ inputs.save-cargo }}
         # Not cache-on-failure: a run cancelled in the middle of the build would save a partial target dir under the

@@ -32,7 +32,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: C:\llvm
-        key: llvm-22.1.8-x86_64-pc-windows-msvc-z3cache-cold
+        key: llvm-22.1.8-x86_64-pc-windows-msvc
 
     - name: Download LLVM 22 (Windows)
       if: runner.os == 'Windows' && steps.llvm-cache.outputs.cache-hit != 'true'
