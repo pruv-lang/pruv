@@ -10,7 +10,7 @@
 
 - AI now writes a lot of code, but it is hard to trust code that AI wrote. Having humans read and review everything breaks down as scale grows.
 - Contracts and proofs (Dafny, SPARK, Liquid Haskell) have existed for a long time. They did not spread only because they were too tedious for humans to write. If AI does this tedious work instead, the obstacle disappears.
-- Being close to machine code does not make things fast. The more the compiler knows, the stronger the optimization. A proof is the strongest information a compiler can get.
+- People read only the promises, so the promises should say what the code does, not only that it stays in range. Speed is the evidence that proof carries no tax: a check that is proved is erased.
 
 Target sentence: **"A language where code written by AI has almost no bugs, is as fast as Rust, and whose performance does not collapse as the code grows."**
 
@@ -18,7 +18,7 @@ The final shape is a **general-purpose standalone language** like Rust. It has i
 Sitting on top of an existing language (§5) is the first way to spread, not a limit of the language.
 
 **Scope goal: whole applications, not only a few core functions.** An application's own code (state, rules, files, processes, network, screen logic) should be writable in proven Pruv. Borrowed components start as Rust libraries with a "trusted contract" attached and are replaced with Pruv implementations starting from the small pieces that are dangerous if wrong (parsers, path and permission checks, protocols, document conversion). The OS entry points stay outside. For huge components only the core may be proven, with the rest left in safe mode (checks during execution).
-- The reason for replacing is not speed but "a guarantee of not being wrong". The speed target is "the same as Rust, or partly faster thanks to proofs" (see the C path).
+- The reason for replacing is not speed but "a guarantee of not being wrong". The speed target is "the same as Rust" (1.0x hand-written Rust is the floor); going below it is worth work only where a check is confirmed to block optimization in a loop.
 
 ## 2. Design principles
 

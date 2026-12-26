@@ -11,10 +11,10 @@ read SPEC.md and check.
 1. **Identity.** An AI writes the code, a person reads only the promises (`requires`/`ensures`), and the compiler proves
    those promises with z3. The goal: a language in which AI-written code has almost no bugs, runs as fast as Rust, and
    does not lose performance as the code grows.
-2. **A proof is speed.** Range and overflow checks are removed once proved (`get_unchecked`). The more the compiler knows,
-   the stronger the optimisation, and a proof is the strongest information it can get. The speed target is "equal to hand
-   Rust, or faster thanks to the proofs": 1.0x hand Rust is the floor, not the ceiling. Always look for runtime checks that
-   safe Rust performs (bounds, input validation, branches known from invariants) that a proof can remove.
+2. **People read the promises; a proof costs no speed.** The weight is on promises that state behaviour (what the result
+   is), not only that the code stays in range. Speed is the evidence that a proof carries no tax: range and overflow checks
+   are removed once proved (`get_unchecked`), and 1.0x hand Rust is the floor. Work on going below 1.0x is spent only on
+   loops where a check is confirmed to block optimisation (for example with `bench/perf/remarks.py`).
 3. **Add to Rust, do not just imitate it.** Proved correctness, one way to do things, effects visible in signatures, no
    null, exceptions, implicit conversions or globals, costs (allocation, copies) visible in the syntax, and a compiler that
    talks to the AI through JSON errors and counterexamples.
@@ -51,7 +51,7 @@ read SPEC.md and check.
 ## Performance baseline
 
 1. The baseline is hand Rust doing the same job. For both time and memory, 1.0x hand Rust is the floor; 1.1x is not an
-   allowance. The aim is to go below 1.0x by removing checks with proofs.
+   allowance. Go after less than 1.0x only where a check is confirmed to block optimisation in a loop.
 2. If a cell is slower than hand Rust, fix the source, library, host or compiler. Noise is not a fixed band: measure both
    sides alternately on the same machine several times and call it noise only when the two distributions overlap. To
    record something as unfixable, show the line-by-line difference between the hand Rust and the generated Rust and why
