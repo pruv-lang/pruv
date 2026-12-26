@@ -994,7 +994,14 @@ that holds stderr cannot delay end. Drop discards them.
 ### End
 
 End sends TERM to the group, whether or not the leader has exited, also after a
-read has seen the exit. It discards output while it waits until no member of the
+read has seen the exit, and then closes stdin. So TERM is pending in the child
+before it can read the end of file. A child with one thread runs a signal handler
+before that read returns; a child with an event loop or several threads may
+still act on the end of file before its TERM handler has run. A
+write never blocks on Unix, so nothing is waiting to be written when stdin
+closes: bytes that write took are in the pipe and the child can still read them
+before the end of file, and the rest of a short write stays with the caller. A
+host does not need close_stdin before End. It discards output while it waits until no member of the
 group runs any more, or until kill_after_ms passes, then sends KILL to the group
 before reaping. The wait is on exit events: the leader's first, then one member
 at a time, listing the group again until no running member is found, so members
@@ -1006,8 +1013,8 @@ TERM. Where the group cannot be listed or a member cannot be watched (for exampl
 Linux without pidfd), End waits out kill_after_ms. A caller that wants an
 immediate end passes 0. Drop skips TERM and grace. End returns Ok(exit code or
 negative signal), Err(5) on wait failure or Err(6) on kill failure. End and drop
-may block until the leader exits when the system refuses both KILLs. Windows has
-no TERM: End terminates the Job at once, and a leader stopped this way returns
-Ok(1). Stdin that is still open is closed after KILL: before the reap on Unix,
-after it on Windows.
+may block until the leader exits when the system refuses both KILLs. With
+kill_after_ms 0, KILL comes first and stdin closes after it. Windows has no TERM:
+End terminates the Job at once, and a leader stopped this way returns Ok(1).
+Stdin that is still open is closed after the reap.
 See the [Node tests](../tests/runtime/g10p_live.cjs).

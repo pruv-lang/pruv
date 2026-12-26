@@ -330,6 +330,7 @@ async function run(dir) {
   console.log('pre-cancel, wake, resume and single consumption passed');
   await (win ? windowsExit : unixExit)(ready, pre);
   await duplex(ready);
+  if (!win) await unixStdin(ready);
 
   assert.equal(await m.first(flag(), shell, Buffer.from(say('hey'))), 3);
   const filled = await m.firstInto(flag(), shell, Buffer.from(say('hey')), 8);
@@ -380,6 +381,35 @@ function windowsGroup(file, exited) {
 p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(15)'],close_fds=False)
 f=open(${name},'w');f.write(str(os.getpid())+' '+str(p.pid));f.close()
 ${exited ? 'os._exit(29)' : `p.wait();open(${name}+'.done','w').close()`}`;
+}
+
+// R-6l-13 End: TERM is pending before stdin reaches end of file.
+async function unixStdin(ready) {
+  // Blocked in a read of stdin when End runs.
+  const seen = ready('seen'), blocked = ready('reading');
+  const s = openPipe(`exec perl -e 'alarm 20; $|=1; my $t = 0; $SIG{TERM}=sub { $t = 1 };
+    open F, ">", "${blocked}" or die; close F;
+    while (1) { my $n = sysread(STDIN, my $b, 4096); next if !defined $n; last unless $n }
+    open F, ">", "${seen}" or die; print F $t ? "term" : "eof"; close F; exit 7'`);
+  await until(() => fs.existsSync(blocked), 'the child did not start');
+  // Without end of file the child would be killed at the end of the grace.
+  assert.equal(await m.finish(s), 7);
+  assert.equal(fs.readFileSync(seen, 'utf8'), 'term');
+
+  // What a short write took is still read, up to end of file, after TERM.
+  const count = ready('count'), armed = ready('unread');
+  const full = openPipe(`exec perl -e 'alarm 20; $|=1; my ($t, $n) = (0, 0); $SIG{TERM}=sub { $t = 1 };
+    open F, ">", "${armed}" or die; close F;
+    select undef,undef,undef,0.01 until $t;
+    while (1) { my $got = sysread(STDIN, my $b, 65536); next if !defined $got; last unless $got; $n += $got }
+    open F, ">", "${count}" or die; print F $n; close F; exit 9'`);
+  await until(() => fs.existsSync(armed), 'the child did not start');
+  const big = pattern(3 * 1048576);
+  const taken = await m.send(full, big, 0);
+  assert(taken > 0 && taken < big.length, 'first write took ' + taken);
+  assert.equal(await m.finish(full), 9);
+  assert.equal(Number(fs.readFileSync(count, 'utf8')), taken);
+  console.log('TERM before end of file on stdin passed');
 }
 
 // finish ends with a grace of 3000 ms, finishNow with none.

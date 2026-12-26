@@ -747,6 +747,9 @@ impl LiveProcess {
         // keeps the group id reserved. The leader can move out of the group. A
         // rejected TERM still gets a drain.
         let _ = pruv_tree::signal(self.child.id() as i64, true, false);
+        // End of file only after TERM is pending. What the pipe holds is read
+        // first.
+        self.close_stdin();
         // The exit watched is the leader's, then that of one running member at a
         // time, until none is left.
         let mut member = None;

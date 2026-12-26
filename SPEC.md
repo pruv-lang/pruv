@@ -6217,7 +6217,8 @@ whatever a descendant holds (R-6l-5).
   inclusive, appends the stderr tail (at most 1048576 bytes) to `inout tail: [u8]`,
   whose length is at most 2^40 - 1048576, and returns Ok(exit code or negative signal), Err(5) for wait
   failure or Err(6) for kill failure. On Unix it sends TERM to the group, also
-  after the leader has exited, and discards stdout while it waits for the leader
+  after the leader has exited, then closes stdin (bytes already taken are read
+  before the end of file, a short write's rest stays with the caller) and discards stdout while it waits for the leader
   and every other member of the group to exit, for at most kill_after_ms. Then it
   kills the group and reaps. So a member that ignores TERM, whether or not it
   holds stdout, makes end block for kill_after_ms; with no other member end adds
