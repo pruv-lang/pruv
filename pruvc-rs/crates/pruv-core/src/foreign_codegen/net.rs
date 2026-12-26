@@ -100,12 +100,15 @@ fn net_stop_prelude(mut text: String) -> String {
 /// Route the socket prelude (and the event one when `ev`), the last ones
 /// pushed, through the Stop runtime and append it. Other programs keep the
 /// plain text.
-pub(crate) fn add_net_stop(out: &mut Vec<String>, ev: bool, clock: bool) {
+pub(crate) fn add_net_stop(out: &mut Vec<String>, prog: &Program, ev: bool, proc: bool) {
+    if !crate::foreign::uses_net_stop(prog) {
+        return;
+    }
     let from = out.len() - 1 - usize::from(ev);
     for text in &mut out[from..] {
         *text = net_stop_prelude(std::mem::take(text));
     }
-    out.push(net_stop_runtime(clock));
+    out.push(net_stop_runtime(!(proc || ev)));
 }
 
 impl ForeignGen {
