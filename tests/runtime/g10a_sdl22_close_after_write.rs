@@ -11,22 +11,26 @@ fn main(){
  // (900 us: the condvar wake costs about 0.35 ms over the spawn, a 1 ms poll at least 1 ms). The writer thread is
  // joined, not left: no loop thread is alive when the close returns. On unix (R-6l-5d) the write runs on the caller
  // thread and there is no writer to wait for: the same bounds hold with nothing to join.
+ // Spawns and closes alternate, so a slow stretch of the machine hits both, and the rounds go on (at least 60, at most
+ // 20 s) until the bound holds: more rounds cannot make a 1 ms poll pass, since every one of its rounds pays the quantum.
+ let limit=std::time::Duration::from_micros(900);
  let mut spawn=std::time::Duration::from_secs(100);
- for _ in 0..60 {
+ let mut best=std::time::Duration::from_secs(100);
+ let t=std::time::Instant::now();
+ let mut rounds=0;
+ while rounds<60 || (best.saturating_sub(spawn)>=limit && t.elapsed()<std::time::Duration::from_secs(20)) {
+  rounds+=1;
   let t0=std::time::Instant::now();
   let mut c=std::process::Command::new(&child).arg("echo").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
   let _=c.kill(); let _=c.wait();
   spawn=spawn.min(t0.elapsed());
- }
- let mut best=std::time::Duration::from_secs(100);
- for _ in 0..60 {
   let t0=std::time::Instant::now();
   assert_eq!(sol::close_after_write(&child,1,&data,false),1);
   best=best.min(t0.elapsed());
   assert_eq!(sol::PRUV_ASYNC_THREADS.load(std::sync::atomic::Ordering::SeqCst),0,"a loop thread outlived the close");
  }
  let over=best.saturating_sub(spawn);
- assert!(over<std::time::Duration::from_micros(900),"close polled the writer thread with a sleep: {:?} over a {:?} spawn",over,spawn);
+ assert!(over<limit,"close polled the writer thread with a sleep: {:?} over a {:?} spawn",over,spawn);
  // the waiting close (`ev_proc_close_stdin` then `ev_proc_wait`) keeps its order: the child sees end of input once the
  // writer ends and exits 0
  assert_eq!(sol::close_after_write(&child,10,&data,true),10);
