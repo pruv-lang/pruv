@@ -190,7 +190,7 @@ mod setting {
     const _: () = assert!(std::mem::size_of::<Setting>() == 432);
 
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         fn GetDynamicTimeZoneInformation(out: *mut Setting) -> u32;
     }
 

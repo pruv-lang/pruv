@@ -16,14 +16,14 @@ struct Context {
     description: Ptr,
 }
 #[link(name = "CoreFoundation", kind = "framework")]
-extern "C" {
+unsafe extern "C" {
     fn CFStringCreateWithFileSystemRepresentation(a: Ptr, s: *const c_char) -> Ptr;
     fn CFArrayCreate(a: Ptr, values: *const Ptr, n: isize, callbacks: Ptr) -> Ptr;
     fn CFRelease(value: Ptr);
     static kCFTypeArrayCallBacks: u8;
 }
 #[link(name = "CoreServices", kind = "framework")]
-extern "C" {
+unsafe extern "C" {
     fn FSEventsGetCurrentEventId() -> u64;
     fn FSEventStreamCreate(
         a: Ptr,
