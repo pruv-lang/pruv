@@ -12037,7 +12037,7 @@ impl<'a> FnGen<'a> {
             }
             self.m.unicode_ops.insert(method.into());
             let sym = format!("{}{n}", self.m.sym_pre);
-            if method == "lower_at" {
+            if method.ends_with("_at") {
                 let i = self.ev(&a[1], false)?.a;
                 return Ok(V::new(
                     vkind("char"),
@@ -12045,7 +12045,7 @@ impl<'a> FnGen<'a> {
                 ));
             }
             let value = self.op(format!("call i32 @{sym}(i32 {c})"))?;
-            if method == "lower_count" {
+            if method.ends_with("_count") {
                 return Ok(V::new(
                     Kind::I64,
                     self.op(format!("zext i32 {value} to i64"))?,
@@ -13689,8 +13689,7 @@ impl<'a> FnGen<'a> {
             ))?;
             return self.fresh(V::agg(header, "string"), owned);
         }
-        if matches!(n, "string_lowercase" | "string_nfc") {
-            let op = if n == "string_nfc" { "nfc" } else { "string" };
+        if let Some(op) = crate::unicode::string_route(n) {
             self.m.g6_v2 = true;
             self.m.vec_elems.insert(("u8".into(), false));
             let text = self.ev_text_view(arg(&e.args, 0)?)?;

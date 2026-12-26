@@ -1399,6 +1399,7 @@ must_reject|tests/must_reject/lang53_syntax.pruv	1 case: obl=0 1	--infer=a1f05c7
 must_reject|tests/must_reject/lang53_unicode_alloc.pruv	1 case: obl=0 1	--infer=8ab69c5fc127
 must_reject|tests/must_reject/lang53_unicode_arity.pruv	1 case: obl=0 1	--infer=a2856303e629
 must_reject|tests/must_reject/lang53_unicode_iter.pruv	1 case: obl=0 1	--infer=ed871ba49ccf
+must_reject|tests/must_reject/lang53_upper_alloc.pruv	1 case: obl=0 1	--infer=8ab69c5fc127
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	--infer=3450678d6a6d
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	--infer=42755673a64b
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	--infer=3f49fa8f428b

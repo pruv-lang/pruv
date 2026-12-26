@@ -7902,7 +7902,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   width is 1 through U+FFFF and 2 above that. Both widths are exact in proofs.
   [Width and truncation](tests/spec/lang53_bytes.pruv).
   [Offsets](tests/spec/lang53.pruv), [missing binder](tests/must_reject/lang53_indices.pruv).
-- R-6q-6d **Unicode classification and lowercasing.** In code, a `char` supports zero-argument
+- R-6q-6d **Unicode classification and case mapping.** In code, a `char` supports zero-argument
   predicates returning `bool`. The Rust backend and the generated LLVM Rust bindings use the
   same Rust standard library properties for `is_alphabetic()` (Alphabetic, including some
   combining marks), `is_numeric()` (General_Category Nd, Nl or No, i.e. `\p{N}`),
@@ -7926,8 +7926,11 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `for d in c.to_lowercase()` copies a scalar place once and iterates the one to three
   scalars of Rust's locale-independent `char::to_lowercase` without allocating. In loop
   invariants `index(d)` counts output scalars. This iterator is only available in a loop.
+  `for d in c.to_uppercase()` is the same loop over Rust's `char::to_uppercase` (`ß` gives `S`, `S`).
   `s.to_lowercase() -> String` on a borrowed `str` or `String` requires `! alloc`. It applies
-  Rust's full-string conversion, including contextual Greek final sigma. Both backends check
+  Rust's full-string conversion, including contextual Greek final sigma. `s.to_uppercase()` is the
+  uppercase counterpart, also a full, locale-independent mapping whose result can be longer than
+  `s`. Both backends check
   the 2^40 byte representation limit after conversion. LLVM needs the generated Rust bindings
   for these methods. Standalone LLVM object and executable targets report `codegen/foreign_target`.
   `s.nfc() -> String` borrows a UTF-8 `str` or `String` and requires `! alloc`. It returns an
@@ -7940,7 +7943,8 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   not byte length.
   [NFC effect](tests/must_reject/gapfixe2_nfc_alloc.pruv),
   [Runtime and proof](tests/spec/lang53_unicode.pruv), [wrong arity](tests/must_reject/lang53_unicode_arity.pruv),
-  [missing effect](tests/must_reject/lang53_unicode_alloc.pruv).
+  [missing effect](tests/must_reject/lang53_unicode_alloc.pruv),
+  [missing effect of `to_uppercase`](tests/must_reject/lang53_upper_alloc.pruv).
 
 - R-6q-6b **Step width is the push width.** In a `for c in P.chars()` body the step width `w`
   of R-6q-6 is the UTF-8 width of `c`: 1, 2, 3 or 4 for `c` below `0x80`, `0x800`, `0x10000` or above, the same `w`

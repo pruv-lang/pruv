@@ -6333,14 +6333,14 @@ impl<'a> FnVerifier<'a> {
                         ),
                     )));
                 }
-                if name == "pruv_unicode_lower_count" {
+                if name.ends_with("_count") {
                     let count = z
                         .func_decl(name, &[z.int_sort()], &z.int_sort())
                         .apply(&[c]);
                     self.assume(st, g, z.and(&[count.ge_i(1), count.le_i(3)]));
                     return Ok(Val::Int(count));
                 }
-                if name == "pruv_unicode_lower_at" {
+                if name.ends_with("_at") {
                     let i = arg(1)?.try_ast()?.clone();
                     let ch = z
                         .func_decl(name, &[z.int_sort(), z.int_sort()], &z.int_sort())
@@ -10498,7 +10498,7 @@ impl<'a> FnVerifier<'a> {
                 let c3 = z.forall(std::slice::from_ref(&j), &body, &[]);
                 Ok(Val::Bool(z.and(&[c1, c2, c3])))
             }
-            "string_lowercase" | "string_nfc" | "string_from_utf8_lossy" => {
+            "string_lowercase" | "string_uppercase" | "string_nfc" | "string_from_utf8_lossy" => {
                 let text = argv(0)?.try_arr()?;
                 let result = self.try_fresh(n, &Ty::User("string".into()))?;
                 let bytes = result.try_arr()?;
