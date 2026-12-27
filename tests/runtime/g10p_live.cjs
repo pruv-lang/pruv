@@ -871,24 +871,32 @@ async function loopConcurrency(ready) {
 // Output that is always ready must not starve a timer, within one call or across calls.
 async function loopFairness() {
   for (const inside of [true, false]) {
+    // Each step is printed as it ends, so that a failure or a hang says where the time went.
+    const from = Date.now();
+    const mark = what => console.log('flood inside=' + inside + ': ' + what + ' at ' + (Date.now() - from) + ' ms');
     const s = endless();
+    mark('spawned');
     assert(await within(m.loopTake(s, flag()), 'first output') > 0);
+    mark('first output');
     const stop = flag();
-    let ticks = 0, timer;
-    const ticked = new Promise(resolve => { timer = setInterval(() => { if (++ticks === 5) resolve(); }, 5); });
+    let ticks = 0, reads = 0, timer;
+    const ticked = new Promise(resolve => { timer = setInterval(() => { mark('tick'); if (++ticks === 5) resolve(); }, 5); });
     const again = async () => {
       for (;;) {
         const n = await m.loopTake(s, stop);
         if (n <= 0) return n;
+        reads++;
       }
     };
     const flood = watch(inside ? m.loopFlood(s, stop) : again());
     try { await within(ticked, 'the interval did not tick during the flood'); }
-    finally { clearInterval(timer); }
+    finally { clearInterval(timer); mark(ticks + ' ticks, ' + reads + ' reads from JS'); }
     assert(!flood.done, 'the flood ended by itself');
     stop.cancel();
     assert.equal(await within(flood.result, 'cancel during a flood'), -1);
+    mark('cancelled');
     await within(m.finish(s), 'finish');
+    mark('finished');
   }
   console.log('flood keeps timers running and is cancelled');
 }
