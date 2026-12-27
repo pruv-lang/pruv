@@ -149,6 +149,13 @@ pub(crate) fn loop_live(rs: &mut String, unix: &str) -> Option<()> {
 impl LiveProcess {
     pub(super) async fn ready(&mut self, cx: &super::super::pruv_node::reactor::LiveWait,
         buf: &mut [u8], wake: i32) -> i64 {
+        use super::super::pruv_node::reactor::{adopt, Interests, Owner};
+        if self.bound.is_none() {
+            let Some(owner) = adopt() else { return -2 };
+            self.bound = Some(Box::new(owner));
+        }
+        let owner = self.bound.as_ref().and_then(|bound| bound.downcast_ref::<Owner>());
+        let Some(link) = owner.map(|owner| owner.0.clone()) else { return -2 };
         loop {
             // With a registered fd or an observed exit, watch() in prepare
             // cannot enter its blocking waitid. EVFILT_PROC can report
@@ -182,7 +189,8 @@ impl LiveProcess {
             let unseen = !report && cx.inline() && !self.short;
             let ready = if unseen { Ok(false) } else { polling::peek(&mut fds) };
             if !report && ready == Ok(false) {
-                if cx.wait_live(fds.map(|f| (f.fd, f.events))).await { continue; }
+                let on = Interests::Read { link: link.clone(), fds: fds.map(|f| (f.fd, f.events)) };
+                if cx.wait_live(on).await { continue; }
                 // No watch (out of descriptors): what is ready is still read.
                 let ready = polling::peek(&mut fds);
                 if ready != Ok(true) { return -2; }
@@ -198,14 +206,15 @@ impl LiveProcess {
     live.push('\n');
     live.push_str(include_str!("../proc_loop_windows.rs"));
     rs.insert_str(end, &live);
-    // The Windows executor asks the proved rules what to arm and close.
-    let rules = "    mod rules {";
+    // The loop executors ask the proved rules what to arm and close. The pool
+    // read of Unix needs none of them, so they are built for it only here.
+    let rules = "    #[cfg(windows)]\n    mod rules {";
     let at = rs.find(rules)?;
     rs.replace_range(at..at + rules.len(), "    pub(crate) mod rules {");
     let at = rs.rfind("\n}\n#[allow(unused_imports)]\npub use self::pruv_impl::*;")?;
     rs.insert_str(
         at,
-        "\n#[cfg(windows)]\npub(crate) use self::pruv_exec_capture::rules as pruv_loop_rules;\n",
+        "\npub(crate) use self::pruv_exec_capture::rules as pruv_loop_rules;\n",
     );
     Some(())
 }

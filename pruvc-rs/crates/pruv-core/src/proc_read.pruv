@@ -1,5 +1,6 @@
-// Decisions of one round of a Windows live read (proc_live.rs). The host only
-// waits, reads and applies what these functions return.
+// Decisions of a live read (proc_live.rs): what a round of the Windows read
+// answers, and what an event loop arms and closes. The host only waits, reads
+// and applies what these functions return.
 
 // What a round may change in the live process.
 pub struct Watch {
@@ -122,13 +123,13 @@ pub fn live_settle(inout w: Watch, bytes: i64, code: i64, cancel: bool, exited: 
   return None;
 }
 
-// Under --napi-loop the read waits on the event loop (napi/poll_windows.rs).
-// The loop holds the pipe it adopted, or the timer that starts or pauses a
-// read. The host owns the libuv handles and the thread pool waits; these decide
-// what it does with them.
+// Under --napi-loop the read waits on the event loop (napi/poll.rs on Unix,
+// napi/poll_windows.rs). The loop keeps one hold per live process, or per timer
+// that starts or pauses a read. The host owns the libuv handles and the thread
+// pool waits; these decide what it does with them.
 pub struct Hold {
   reading: bool,  // uv_read_start without its uv_read_stop
-  waits: bool,    // thread pool waits may be registered
+  waits: bool,    // a registered wait or an armed handle may still call back
   busy: bool,     // a read is parked here
   closing: bool,  // uv_close has been called
   handles: i64,   // libuv handles held
@@ -223,7 +224,7 @@ pub fn live_woken(bytes: i64, code: i64, index: i64, stream: bool) -> i64
 
 // Teardown, one step at a time: the host does the step and asks again until 0.
 // 1: uv_read_stop. 2: unregister the thread pool waits, blocking, so none sends
-// again. 3: drop the parked read, which owns the buffer. 4: uv_close every
+// again; Unix closes the handle on stdin and stops the other poll handles. 3: drop the parked read, which owns the buffer. 4: uv_close every
 // handle. So nothing is closed while libuv may read, a wait may send or a read
 // may use the buffer, and a second request to close does nothing.
 pub fn live_close_step(inout h: Hold) -> i64
@@ -273,4 +274,98 @@ pub fn live_closed(inout h: Hold) -> bool
   }
   h.left = h.left - 1;
   return h.left == 0 && !h.reading && !h.waits && !h.busy;
+}
+
+// The poll handle of one descriptor a Unix hold watches (stdout, the wake pipe
+// of a cancel, the exit of the leader, stdin).
+pub struct Slot {
+  held: bool,   // the handle exists
+  armed: bool,  // libuv polls it
+}
+
+// A read parks and this round watches the descriptor (`wanted`) or not. `same`:
+// the handle watches the object the round names. 0: nothing to do, which costs
+// no system call. 1: uv_poll_start. 2: close the handle, open one and start.
+// 3: open and start. 4: uv_poll_stop. A read never waits on a handle that is
+// not armed, or on one that watches another object.
+pub fn live_arm(inout s: Slot, wanted: bool, same: bool) -> i64
+  ensures wanted ==> s.held && s.armed
+  ensures !wanted ==> !s.armed && s.held == old(s.held)
+  ensures (result == 2) == (wanted && old(s.held) && !same)
+  ensures (result == 3) == (wanted && !old(s.held))
+  ensures (result == 1) == (wanted && old(s.held) && same && !old(s.armed))
+  ensures (result == 4) == (!wanted && old(s.armed))
+  ensures result >= 0 && result <= 4
+{
+  if wanted {
+    if !s.held {
+      s.held = true;
+      s.armed = true;
+      return 3;
+    }
+    if !same {
+      s.armed = true;
+      return 2;
+    }
+    if !s.armed {
+      s.armed = true;
+      return 1;
+    }
+    return 0;
+  }
+  if s.armed {
+    s.armed = false;
+    return 4;
+  }
+  return 0;
+}
+
+// A poll callback. The handle stays armed only for a parked read; `failed`:
+// libuv has stopped it itself. True: the host calls uv_poll_stop, as nobody is
+// there to take the event and it would be reported again and again.
+pub fn live_fired(inout s: Slot, parked: bool, failed: bool) -> bool
+  ensures result == (old(s.armed) && !parked && !failed)
+  ensures s.armed == (old(s.armed) && parked && !failed)
+  ensures s.held == old(s.held)
+{
+  let stop: bool = s.armed && !parked && !failed;
+  s.armed = s.armed && parked && !failed;
+  return stop;
+}
+
+// A handle is given up. True: there is one, and the host calls uv_close. Then
+// and only then may the descriptor it watches be closed.
+pub fn live_unlend(inout s: Slot) -> bool
+  ensures result == old(s.held)
+  ensures !s.held && !s.armed
+{
+  let held: bool = s.held;
+  s.held = false;
+  s.armed = false;
+  return held;
+}
+
+// Before a Unix hold closes: the handle that wakes the loop (or its timer) and
+// one handle per descriptor it still has. live_close_step waits for that many
+// close callbacks, so the hold is freed only after the last.
+pub fn live_count(inout h: Hold, out: bool, wake: bool, exit: bool, room: bool) -> bool
+  ensures result
+  ensures h.handles == 1 + (if out { 1 } else { 0 }) + (if wake { 1 } else { 0 }) + (if exit { 1 } else { 0 }) + (if room { 1 } else { 0 })
+  ensures h.reading == old(h.reading) && h.waits == old(h.waits) && h.busy == old(h.busy) && h.closing == old(h.closing) && h.left == old(h.left)
+{
+  let mut n: i64 = 1;
+  if out {
+    n = n + 1;
+  }
+  if wake {
+    n = n + 1;
+  }
+  if exit {
+    n = n + 1;
+  }
+  if room {
+    n = n + 1;
+  }
+  h.handles = n;
+  return true;
 }

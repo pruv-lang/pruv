@@ -991,6 +991,39 @@ async function adoptedPoolRead(ready) {
   console.log('pool read after a loop read passed');
 }
 
+// Each call may bring another cancel: what the loop keeps for the process
+// follows it, and keeps no descriptor of an old one.
+async function loopCancels(ready) {
+  const go = ready('cancels');
+  const s = sayAfter(go, 'hello');
+  const descriptors = () => win ? 0 : fs.readdirSync('/dev/fd').length;
+  let before;
+  for (let i = 0; i < 60; i++) {
+    const stop = flag();
+    const pending = await started(m.loopNext, s, stop);
+    stop.cancel();
+    assert.equal(await within(pending.result, 'cancel ' + i), -1);
+    if (i === 3) before = descriptors();
+  }
+  await until(() => { global.gc(); return descriptors() <= before + 4; }, 'cancel descriptors leaked');
+  const first = flag();
+  const last = await started(m.loopNext, s, first);
+  fs.writeFileSync(go, '');
+  assert.equal(await within(last.result, 'read after cancels'), 5);
+  // The cancel of an earlier call no longer reaches the read that waits now.
+  const second = flag();
+  const next = await started(m.loopNext, s, second);
+  let settled = false;
+  next.result.then(() => { settled = true; });
+  first.cancel();
+  await delay(50);
+  assert(!settled, 'the cancel of an earlier call ended a later read');
+  second.cancel();
+  assert.equal(await within(next.result, 'cancel of the waiting read'), -1);
+  await within(m.finish(s), 'finish');
+  console.log('one process under many cancels passed');
+}
+
 // A worker that is terminated, or exits, runs its environment cleanup. The
 // children sleep past every limit here, so only that cleanup can end them.
 async function loopWorkers(ready) {
@@ -1041,9 +1074,15 @@ async function loopWorker() {
 // children end by the end of file on their stdin.
 async function loopExit(when, files) {
   const token = flag();
-  const states = files.map(file => pidReader(file, when === 'then'));
+  const states = files.map(file => pidReader(file, when === 'then' || when === 'idle'));
   await until(() => files.every(written), 'missing PIDs');
   const read = () => states.map(s => m.loopNext(s, token));
+  if (when === 'idle') {
+    // What the loop keeps between reads does not keep the process running.
+    await within(Promise.all(read()), 'first reads');
+    process.exitCode = 7;
+    return;
+  }
   if (when === 'then') {
     await within(Promise.all(read()), 'first reads');
     read();
@@ -1055,7 +1094,7 @@ async function loopExit(when, files) {
 }
 
 async function loopProcessExit(ready) {
-  for (const when of ['before', 'waiting', 'then']) {
+  for (const when of ['before', 'waiting', 'then', 'idle']) {
     const files = [0, 1].map(i => ready(`process-${when}-${i}`));
     const ended = spawnSync(process.execPath, [__filename, addon, 'loop-exit', when, ...files],
       {stdio: 'inherit', timeout: 10000});
@@ -1078,6 +1117,7 @@ async function loopRun(dir) {
   await loopCycles();
   await loopCollected(ready);
   await adoptedPoolRead(ready);
+  await loopCancels(ready);
   await loopWorkers(ready);
   await loopProcessExit(ready);
 }

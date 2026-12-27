@@ -227,13 +227,6 @@
     }
     const PAUSE: Interests = Interests::Later;
 
-    struct Task {
-        host: Host,
-        cx: Rc<LiveWait>,
-        op: Option<LiveOp>,
-        finish: Finish,
-    }
-
     #[repr(C)]
     struct Slot {
         // libuv's handle. Its first field is the `data` pointer it leaves to us.
@@ -275,7 +268,7 @@
         child: Option<Wait>,
         room: Option<Wait>,
         into: Option<(*mut u8, usize)>,
-        task: Option<Box<Task>>,
+        task: Option<Box<LiveRead>>,
     }
 
     impl Hold {
@@ -339,7 +332,7 @@
         }
 
         // The parked read, taken up again: libuv no longer has its buffer.
-        unsafe fn take(hold: *mut Self) -> Option<Box<Task>> {
+        unsafe fn take(hold: *mut Self) -> Option<Box<LiveRead>> {
             unsafe {
                 let uv = (*hold).host.uv;
                 if rules::live_leave(&mut (*hold).state) {
@@ -373,7 +366,7 @@
     }
 
     // A read that starts or pauses: `task` runs from a timer of its own.
-    unsafe fn later(task: Box<Task>) -> Result<(), Box<Task>> {
+    unsafe fn later(task: Box<LiveRead>) -> Result<(), Box<LiveRead>> {
         unsafe {
             let host = task.host;
             let hold = Hold::new(host, 1);
@@ -499,7 +492,7 @@
     }
 
     // Parks `task` on the hold its interests name. Err gives it back.
-    unsafe fn park(task: Box<Task>, on: Interests) -> Result<(), Box<Task>> {
+    unsafe fn park(task: Box<LiveRead>, on: Interests) -> Result<(), Box<LiveRead>> {
         let Interests::Read { link, into, handles, count, room } = on else {
             return unsafe { later(task) };
         };
@@ -603,71 +596,3 @@
         }
     }
 
-    // One turn of the read: it parks again or its answer is delivered.
-    unsafe fn run(task: Box<Task>) {
-        unsafe {
-            let env = task.host.env;
-            let Some((task, outcome)) = drive(task) else { return; };
-            let mut scope = null_mut();
-            if napi_open_handle_scope(env, &mut scope) != Status::napi_ok {
-                Env::from_raw(env).fatal_error("pruv", "cannot enter JS scope for a live read");
-                return;
-            }
-            // The callback may run .then and initiate cleanup. Release the
-            // future, including its lease guard, before entering any JS.
-            let Task { op, finish, .. } = *task;
-            drop(op);
-            finish(Some(outcome));
-            napi_close_handle_scope(env, scope);
-        }
-    }
-
-    unsafe fn drive(mut task: Box<Task>) -> Option<(Box<Task>, LiveResult)> {
-        task.cx.reads.set(0);
-        task.cx.failed.set(false);
-        loop {
-            let op = task.op.as_mut()?;
-            match checked(|| op.as_mut().poll(&mut Context::from_waker(Waker::noop()))) {
-                Ok(Poll::Pending) => {
-                    let Some(on) = task.cx.next.take() else {
-                        return Some((task, Err(napi::Error::from_reason("missing live wait"))));
-                    };
-                    let cx = task.cx.clone();
-                    match unsafe { park(task, on) } {
-                        Ok(()) => return None,
-                        Err(back) => {
-                            task = back;
-                            cx.failed.set(true);
-                        }
-                    }
-                }
-                Ok(Poll::Ready(result)) => return Some((task, result)),
-                Err(error) => return Some((task, Err(error))),
-            }
-        }
-    }
-
-    // `eager`: nothing can call the read off before its first turn, so it runs
-    // inside this call and is parked at once.
-    pub(super) fn start_live(
-        host: Host, cx: Rc<LiveWait>, eager: bool,
-        op: impl Future<Output = LiveResult> + 'static,
-        finish: impl FnOnce(Option<LiveResult>) + 'static,
-    ) -> napi::Result<()> {
-        let mut task = Box::new(Task { host, cx, op: Some(Box::pin(op)), finish: Box::new(finish) });
-        unsafe {
-            if eager {
-                let cx = task.cx.clone();
-                cx.inline.set(true);
-                let first = drive(task);
-                cx.inline.set(false);
-                let Some((mut back, outcome)) = first else {
-                    return Ok(());
-                };
-                // A read that ends at once is still delivered from the loop.
-                back.op = Some(Box::pin(std::future::ready(outcome)));
-                task = back;
-            }
-            later(task).map_err(|_| napi::Error::from_reason("live loop registration failed"))
-        }
-    }

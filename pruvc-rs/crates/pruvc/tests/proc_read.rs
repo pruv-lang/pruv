@@ -1,5 +1,5 @@
-//! proc_read.pruv decides what a Windows live read answers, and what the event
-//! loop may arm, run, close and free for one. The process runtime carries its
+//! proc_read.pruv decides what a Windows live read answers, and what an event
+//! loop may arm, run, close and free for a live process. The process runtime carries its
 //! proved Rust, checked in as proc_read_gen.rs.
 
 const SOURCE: &str = include_str!("../../pruv-core/src/proc_read.pruv");
@@ -60,6 +60,22 @@ fn a_wrong_read_rule_is_rejected() {
         ),
         // A callback of a hold being closed would run the read.
         ("return h.busy && !h.closing;", "return h.busy;"),
+        // A read would park on a handle that watches another cancel.
+        ("if !same {", "if !same && !s.armed {"),
+        // A read would park on a stopped handle and never wake.
+        ("if !s.armed {", "if !s.armed && !same {"),
+        // A handle nobody waits on would stay armed and report again and again.
+        (
+            "let stop: bool = s.armed && !parked && !failed;",
+            "let stop: bool = false;",
+        ),
+        // A handle given up would still count as held and be closed twice.
+        ("s.held = false;", "s.held = held;"),
+        // The hold would be freed before the handle on the exit is closed.
+        ("if exit {\n    n = n + 1;", "if exit {\n    n = n + 0;"),
+        ("if wake {", "if wake && out {"),
+        // A stopped watch would still count as armed, and never start again.
+        ("s.armed = false;\n    return 4;", "return 4;"),
     ] {
         assert!(SOURCE.contains(right), "{right}");
         let diagnostic = compile(&SOURCE.replacen(right, wrong, 1)).unwrap_err();
