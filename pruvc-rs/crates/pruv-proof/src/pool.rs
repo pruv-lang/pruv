@@ -24,9 +24,11 @@ pub(crate) struct FnOutcome {
 
 impl FnOutcome {
     fn needs_recheck(&self) -> bool {
-        // A speculative stage can exhaust its budget before a later proof succeeds.
+        // Time and heap pressure depend on other workers, even for speculative stages.
+        // A deterministic resource stop only needs a recheck if the function failed.
         self.panic.is_none()
             && (self.trace.wall_clock
+                || self.trace.memory_limit
                 || (self.trace.resource_limit && (!self.errors.is_empty() || self.result.is_err())))
     }
 }
@@ -389,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn timeouts_are_replaced_after_join() {
+    fn timeouts_and_memory_stops_are_replaced_after_join() {
         let main = std::thread::current().id();
         let mut seen = vec![];
         run(
@@ -397,10 +399,14 @@ mod tests {
             4,
             |i| {
                 let mut out = empty();
-                if i == 1 || i == 5 {
+                if matches!(i, 1 | 5 | 6) {
                     if std::thread::current().id() != main {
-                        out.trace.wall_clock = true;
-                        out.result = Err("discard this failure".into());
+                        if i == 6 {
+                            out.trace.note_limit(Some(sys::MEMORY_LIMIT_REASON));
+                        } else {
+                            out.trace.wall_clock = true;
+                            out.result = Err("discard this failure".into());
+                        }
                     } else {
                         out.trace.reruns = 1;
                     }
@@ -422,7 +428,7 @@ mod tests {
                 (3, 0),
                 (4, 0),
                 (5, 1),
-                (6, 0),
+                (6, 1),
                 (7, 0)
             ]
         );

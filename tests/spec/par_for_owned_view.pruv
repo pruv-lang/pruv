@@ -1,0 +1,15 @@
+// spec: R-6i-1 reject
+struct Head { bytes: [u8], at: i64 }
+
+fn head(i: i64) -> Head ! alloc {
+  let b: [u8] = alloc(1, 0);
+  return Head { bytes: move b, at: i };
+}
+
+fn run(inout out: Vec<Head>) -> i64 ! alloc
+  requires len(out) >= 2
+{
+  let first: ref Head = vec_get::<Head>(out, 0);
+  par for i in 0..2 workers 2 { out[i] = head(i); }
+  return first.at;
+}

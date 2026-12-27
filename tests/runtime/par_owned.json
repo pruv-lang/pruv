@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "alloc_balance": true, "stdout_lines": ["2340", "8", "9", "57", "6", "7", "20", "130", "7", "4950", "2340", "8", "9", "57", "6", "7", "20", "130", "7", "4950"], "stderr_contains": "live change 0", "llvm": {"stderr_contains": "live change "}}

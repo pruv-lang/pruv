@@ -213,11 +213,15 @@ impl Checker {
             self.check_iteration_borrow(line, col, name, &[])?;
             self.check_borrow(line, col, name, &[])?;
             let dst = self.lookup(line, col, name, scope, &[])?;
+            let owned = dst.ty.name == "vec"
+                && dst.ty.owner.is_none()
+                && dst.ty.args.as_slice() == std::slice::from_ref(&ty)
+                && self.par_owned_slot(&ty);
             if !matches!(index, Expr::Var(v) if v.name == p.binder)
                 || !dst.mutable && dst.kind != "inout"
-                || dst.ty.array_elem().as_ref() != Some(&ty)
+                || !owned && dst.ty.array_elem().as_ref() != Some(&ty)
             {
-                return Err(terr(line, col, "parallel_slot", "expected a writable array indexed by the parallel binder with matching element type", "").into());
+                return Err(terr(line, col, "parallel_slot", "expected a writable array, or a Vec of String or plain records, indexed by the parallel binder with matching element type", "").into());
             }
             self.expect_index(index, &inner, false)?;
         } else if ty != unitt() {
@@ -373,6 +377,30 @@ impl Checker {
             ));
         }
         Ok(c)
+    }
+
+    /// R-6i-1: owned values a worker may hand back into a `Vec` slot: a String, or a record made of
+    /// scalars, Strings, scalar buffers and such records. Host handles and borrows cannot cross threads.
+    fn par_owned_slot(&self, t: &GType) -> bool {
+        if *t == GType::from_key("string") {
+            return true;
+        }
+        if !t.args.is_empty() || t.owner.is_some() {
+            return false;
+        }
+        let Some(TypeDecl::Struct(s)) = self.decls.get(&t.name) else {
+            return false;
+        };
+        !s.is_handle()
+            && s.host.is_none()
+            && !crate::borrowed::borrowing_decl(&self.decls[&t.name])
+            && s.fields.iter().all(|f| {
+                let ft = GType::from_key(&f.ty);
+                matches!(ft.name.as_str(), "i64" | "bool" | "f64") && ft.args.is_empty()
+                    || crate::intwidth::of(&ft.name).is_some()
+                    || ft.is_array() && ft.args.is_empty()
+                    || self.par_owned_slot(&ft)
+            })
     }
 
     fn par_type_ok(&self, t: &GType) -> bool {

@@ -23,6 +23,8 @@
 //!   constructor/constructor_list are released with `del_*` right after `Z3_mk_datatypes`.
 //! - **S6 returned pointers**: whether z3-sys returns `Option<NonNull>` or a raw pointer, `nn()` turns null into a panic
 //!   and returns a non-null type of the same shape (confining version differences to one place).
+//! - **S7 solver interrupts**: only the thread-safe `Z3_solver_interrupt` uses a registered pair off its owner
+//!   thread. The owner keeps both handles live until it unregisters under the same lock held during interrupts.
 //!
 //! Wherever the real build disagrees with the z3-sys 0.22-series signatures, only this file needs fixing.
 
@@ -31,6 +33,8 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_uint};
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
+use std::sync::{Mutex, Once};
+use std::time::Duration;
 
 use z3_sys as z;
 
@@ -1651,6 +1655,46 @@ pub struct DtSort {
 // Solver
 // ---------------------------------------------------------------------------------------------
 
+/// Z3 accounts for heap allocations across all proof workers in the process.
+const MEMORY_CAP_BYTES: u64 = 2048 * 1024 * 1024;
+
+struct InFlight {
+    ctx: RawCtx,
+    solver: RawSolver,
+    cap: u64,
+    /// The watcher has passed over this check once.
+    seen: bool,
+    stopped: bool,
+}
+
+// SAFETY: S7 — the watcher may only interrupt the solver while holding CHECKS.
+// Ownership and all other uses of both handles stay on the checking thread.
+unsafe impl Send for InFlight {}
+
+static CHECKS: Mutex<Vec<InFlight>> = Mutex::new(Vec::new());
+
+fn watch_memory() {
+    loop {
+        std::thread::sleep(Duration::from_millis(20));
+        let mut checks = CHECKS.lock().unwrap();
+        if checks.is_empty() {
+            continue;
+        }
+        // SAFETY: the process-wide allocation counter can be read during parallel checks.
+        let bytes = unsafe { z::Z3_get_estimated_alloc_size() };
+        for check in checks.iter_mut() {
+            // Not in a check's first period: `Z3_solver_check` clears a cancel that arrives before it has pushed
+            // its resource limit, and then ignores later interrupts and its own timer.
+            if std::mem::replace(&mut check.seen, true) && bytes > check.cap {
+                // SAFETY: S7 — interrupt only this check. Repeat while over budget because
+                // an interrupt just before the solver enters check has no effect.
+                unsafe { z::Z3_solver_interrupt(check.ctx, check.solver) };
+                check.stopped = true;
+            }
+        }
+    }
+}
+
 pub struct Solver {
     z: Z3,
     raw: RawSolver,
@@ -1663,6 +1707,8 @@ pub struct Solver {
     /// The rlimit cap of the shared-context first check of a query with an rlimit (`SHARED_FIRST_RL`; a test
     /// lowers it with `set_shared_first_rlimit` to reach the capped-retry path with a small query).
     first_cap: u32,
+    memory_cap: u64,
+    memory_stopped: bool,
     pub(crate) shared_timeout: bool,
 }
 
@@ -1707,6 +1753,8 @@ impl Solver {
             opts: (timeout_ms, rlimit, seed),
             iso: None,
             first_cap: SHARED_FIRST_RL,
+            memory_cap: MEMORY_CAP_BYTES,
+            memory_stopped: false,
             shared_timeout: false,
         }
     }
@@ -1714,6 +1762,10 @@ impl Solver {
     /// keeps the default so its verdicts match the measured budget.
     pub fn set_shared_first_rlimit(&mut self, cap: u32) {
         self.first_cap = cap;
+    }
+    #[cfg(test)]
+    fn set_memory_cap(&mut self, bytes: u64) {
+        self.memory_cap = bytes;
     }
     pub fn add(&mut self, a: &Ast) {
         // SAFETY: S1 S2 — a is a Bool expression of the same context.
@@ -1766,6 +1818,9 @@ impl Solver {
     }
     /// z3py `Solver.reason_unknown()`.
     pub fn reason_unknown(&self) -> String {
+        if self.memory_stopped {
+            return MEMORY_LIMIT_REASON.to_string();
+        }
         // SAFETY: S1 S4.
         unsafe {
             match &self.iso {
@@ -1774,8 +1829,32 @@ impl Solver {
             }
         }
     }
+    fn check_raw(&mut self, ctx: RawCtx, solver: RawSolver) -> Sat {
+        static WATCHER: Once = Once::new();
+        WATCHER.call_once(|| {
+            std::thread::spawn(watch_memory);
+        });
+        CHECKS.lock().unwrap().push(InFlight {
+            ctx,
+            solver,
+            cap: self.memory_cap,
+            seen: false,
+            stopped: false,
+        });
+        // SAFETY: S1 S5 S7 — the caller owns this live pair until we unregister it.
+        let result = match unsafe { z::Z3_solver_check(ctx, solver) } as i32 {
+            LBOOL_TRUE => Sat::Sat,
+            LBOOL_FALSE => Sat::Unsat,
+            _ => Sat::Unknown,
+        };
+        let mut checks = CHECKS.lock().unwrap();
+        let index = checks.iter().position(|c| c.solver == solver).unwrap();
+        let check = checks.swap_remove(index);
+        self.memory_stopped = check.stopped && result == Sat::Unknown;
+        result
+    }
+
     pub fn check(&mut self) -> Sat {
-        // SAFETY: S1 — reads the lbool via `as i32` (works for both enum and integer alias).
         self.drop_iso();
         // check in the shared context first and copy the query into a fresh one only when that check
         // is not decided. A sat or unsat answer does not depend on the context, so only an unknown one can be the
@@ -1795,14 +1874,12 @@ impl Solver {
         if capped {
             set_limits(&self.z, self.raw, first, first_rl);
         }
-        let r = unsafe { z::Z3_solver_check(self.z.raw(), self.raw) } as i32;
+        let r = self.check_raw(self.z.raw(), self.raw);
         if capped {
             set_limits(&self.z, self.raw, full, rl);
         }
-        match r {
-            LBOOL_TRUE => return Sat::Sat,
-            LBOOL_FALSE => return Sat::Unsat,
-            _ => {}
+        if r != Sat::Unknown {
+            return r;
         }
         // An attempt reports one result, as verify.py's single check does. Only a timeout or a cancel (rlimit)
         // in the shared context can be the perturbation, so only those are retried; an unknown the shared check
@@ -1811,10 +1888,9 @@ impl Solver {
         // query reports the copy's result and reason. The reason text of an unknown can still differ from verify.py
         // (its context has another history: inf_budget reads `canceled` there and `max. resource limit exceeded`
         // here); tests/diff_trace.py treats that as same_unknown when the query text is identical.
-        // SAFETY: S1 S4.
         // A stop at the first-check rlimit cap is retried like a timeout. z3 reports an rlimit stop as `canceled`
         // (the `canceled` test below) or as "max. resource limit exceeded" / "Resource limits hit in push", so match case-insensitively.
-        let why = unsafe { take_string(z::Z3_solver_get_reason_unknown(self.z.raw(), self.raw)) };
+        let why = self.reason_unknown();
         let capped_stop = first_rl != rl && resource_exhausted(&why);
         self.shared_timeout = wall_timeout(&why);
         if !(self.shared_timeout || why.contains("canceled") || capped_stop) {
@@ -1840,15 +1916,10 @@ impl Solver {
             let tz = Z3::new();
             let ts = mk_solver_raw(&tz, t, r, sd);
             if read_back(&tz, ts, &text) {
-                // SAFETY: S1 — as above.
-                let tr = unsafe { z::Z3_solver_check(tz.raw(), ts) } as i32;
-                if tr != LBOOL_TRUE {
+                let tr = self.check_raw(tz.raw(), ts);
+                if tr != Sat::Sat {
                     self.iso = Some((tz, ts));
-                    return if tr == LBOOL_FALSE {
-                        Sat::Unsat
-                    } else {
-                        Sat::Unknown
-                    };
+                    return tr;
                 }
             }
             // SAFETY: S1 S5 — pairs with the inc_ref in `mk_solver_raw`; `tz` is dropped after this.
@@ -1890,15 +1961,16 @@ impl Solver {
             unsafe { z::Z3_solver_assert(ic, is, nn(z::Z3_translate(self.z.raw(), a.raw, ic))) }
         }
         self.iso = Some((iz, is));
-        // SAFETY: S1 S5 — the isolated pair remains live in self.iso.
-        let r = unsafe { z::Z3_solver_check(ic, is) } as i32;
-        match r {
-            LBOOL_TRUE => Sat::Sat,
-            LBOOL_FALSE => Sat::Unsat,
-            _ => Sat::Unknown,
-        }
+        self.check_raw(ic, is)
     }
 }
+
+pub(crate) const MEMORY_LIMIT_REASON: &str = "solver memory limit reached";
+
+pub(crate) fn memory_exhausted(reason: &str) -> bool {
+    reason == MEMORY_LIMIT_REASON
+}
+
 pub(crate) fn wall_timeout(reason: &str) -> bool {
     reason.contains("timeout")
 }
@@ -2018,7 +2090,30 @@ const _: () =
 
 #[cfg(test)]
 mod tests {
-    use super::declares_printer_alias;
+    use super::{declares_printer_alias, resource_exhausted, wall_timeout, Sat, Solver, Z3};
+
+    #[test]
+    fn memory_limit_interrupt_leaves_context_usable() {
+        let ctx = Z3::new();
+        let [x3, y3, z3] = ["x", "y", "z"].map(|name| {
+            let x = ctx.int_const(name);
+            x.mul(&x).mul(&x)
+        });
+        // The rlimit only bounds the test if the interrupt does not arrive.
+        let mut solver = Solver::with_options(&ctx, 20_000, Some(10_000_000), None);
+        solver.set_memory_cap(0);
+        solver.add(&x3.add(&y3).add(&z3).eq_l(42));
+        assert_eq!(solver.check(), Sat::Unknown);
+        let reason = solver.reason_unknown();
+        assert_eq!(reason, "solver memory limit reached");
+        assert!(!wall_timeout(&reason) && !resource_exhausted(&reason));
+        assert!(solver.iso.is_none());
+
+        let mut next = Solver::new(&ctx, 20_000);
+        next.add(&ctx.bool_val(false));
+        assert_eq!(next.check(), Sat::Unsat);
+        assert!(next.iso.is_none());
+    }
 
     #[test]
     fn printer_alias_names_are_detected_only_in_declarations() {

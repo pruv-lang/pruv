@@ -5968,8 +5968,40 @@ The lower bound is the literal zero. The header evaluates the upper bound and
 worker count once. Zero or more scratch declarations may precede the optional
 budget and weight pair. The body is one ordinary Pruv call. Assignment and
 postfix `?` are independently optional. A call without assignment produces unit
-after any propagation. The destination is a writable array indexed by the
-binder alone and cannot appear in the calls or serve as the weight array.
+after any propagation. The destination is indexed by the binder alone and
+cannot appear in the calls or serve as the weight array. It is a writable array,
+or a writable `Vec<E>` whose element `E` is `String` or a plain record: a
+struct made of integers, `bool`, `f64`, `String`, scalar buffers (`[i64]`,
+`[u8]`, `[u16]`, `[bool]`) and other such records, with no host handle and no
+borrow. Other element types are `type/parallel_slot`. Each item call returns an
+owned `E`, or `Result<E>` with `?` where the language has that `Result` (`String`
+or a record without owned fields), as hand Rust writes disjoint `&mut Vec<E>`
+slots from scoped threads.
+
+```pruv
+fn heads(n: i64, inout out: Vec<String>) -> () ! alloc
+  requires 0 <= n && n <= len(out)
+{
+  par for i in 0..n workers 4 { out[i] = head(i); }
+}
+```
+
+A slot always holds a live value. The worker that writes a slot drops its old
+value once, before moving the result in; a slot that is not written keeps its
+old value. After an error the vector therefore mixes new and old values, all of
+them owned by it, and nothing leaks or is dropped twice. A live `ref` view into
+the destination is `type/borrow_conflict`. On LLVM, in a module that tracks
+buffers taken from the host (R-6p-11), only the calling thread can release one:
+workers move old values into a temporary array that the caller drops after the
+join (those values stay allocated until then, outside the `budget` bound). Tests:
+[accept](tests/spec/par_for_owned.pruv),
+[runtime, both backends, allocation balance](tests/runtime/par_owned.pruv),
+[taken buffer in a slot](tests/runtime/par_owned_take.pruv),
+[stop after replacing it](tests/runtime/par_owned_stop.pruv),
+rejected: [nested vector element](tests/spec/par_for_owned_elem.pruv),
+[claim about the suffix](tests/spec/par_for_owned_suffix.pruv),
+[claim about cells after an error](tests/spec/par_for_owned_try.pruv),
+[live view](tests/spec/par_for_owned_view.pruv).
 
 Arguments are the index, shared read-only names, literals and, in the item call
 only, `inout` scratch names. Shared values cannot be consumed or contain borrows.
@@ -5988,7 +6020,8 @@ at entry. For every index in range the item must meet its preconditions and
 termination obligations assuming the initializer postconditions for scratch,
 and preserve those postconditions.
 
-Success preserves destination length and the suffix starting at n. Each earlier
+Success preserves destination length and the suffix starting at n (for `Vec`
+destinations too). Each earlier
 cell satisfies the corresponding item postcondition. With `?`, the enclosing
 function returns a Result with the same error type. Workers stop claiming work
 on observing failure. Each worker processes its claimed indices in ascending
@@ -10120,11 +10153,12 @@ The Rust compiler and `pruv-trace-dump` accept `--jobs N` to prove up to N funct
 The flag takes precedence over `PRUV_JOBS`. Both require a positive integer (usage error, exit 2).
 The default is the available parallelism, capped at eight. Explicit counts are also capped at eight
 and at the number of functions remaining after cache lookups. `PRUV_PROOF_MEM_MB` optionally limits
-concurrency to one worker per 64 MiB, rounded down with a minimum of one. This estimates worker
-memory, not a hard process memory limit. Invalid memory settings are ignored. A single worker runs
-inline. Results are committed in function order. Parallel attempts affected by wall-clock limits
-are repeated alone before their results are committed.
-A parallel proof failure involving solver resource exhaustion is rechecked serially before reporting. Near the resource limit, a parallel proof may succeed where a serial run gives up.
+concurrency to one worker per 64 MiB, rounded down with a minimum of one. This estimate affects
+only the worker count. The process-wide Z3 heap cap stays fixed. Invalid memory settings are ignored.
+A single worker runs inline. Results are committed in function order. A function that hits a
+wall-clock or Z3 heap limit during parallel verification is checked again alone before its result
+is committed. A parallel proof failure involving deterministic resource exhaustion is also rechecked
+serially before reporting. Near the resource limit, a parallel proof may succeed where a serial run gives up.
 
 Other command-line options (both compilers unless noted): `--infer` turns on loop-invariant inference and
 `--show-inferred` (needs `--infer`) prints the per-loop inference record to stderr; `--rust-search PATH` (repeatable,
@@ -11078,7 +11112,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `verify/utf8_boundary` | verify | a `substr` cut not proved at a character boundary |
 | `verify/utf8_invalid` | verify | bytes passed to `str_from_utf8` not proved valid UTF-8 |
 | `verify/variant_domain` | verify | a `variant_field` lookup not guarded by its variant |
-| `verify/verify_resource_limit` | verify | the solver exhausted its deterministic resource budget |
+| `verify/verify_resource_limit` | verify | the solver exhausted its deterministic resource budget or reached the Z3 heap limit |
 | `verify/verify_timeout` | verify | the wall-clock safety timeout fired |
 | `verify/verify_unknown` | verify | the solver could not decide for another reason |
 | `codegen/foreign_target` | codegen | a program with foreign or file operations sent to native emission without the Rust host build |
@@ -11110,12 +11144,17 @@ G3 added the error codes `generic_syntax`, `type_parameter`, `type_arity`, `type
 
 When a solver stops without a counterexample, including on a struct invariant, trait contract or trait law,
 the three solver diagnostics above take precedence over the corresponding violation code. A verification query gets a 10M-unit shared check,
-then an isolated check with 20M units on exhaustion. A resource stop at the final exact stage can trigger two more isolated checks
+then an isolated check with 20M units on exhaustion. Exhausting that budget at the final exact stage can trigger two more isolated checks
 with seeds 1 and 2 in that order, each with 20M units. The verifier stops at the first decision. A text
 retry returning sat can also require translated assertions to recover a model. The trace records the final
 seed in `seed` when the portfolio runs. A cached proof records a hit without replaying those checks.
 Inference and speculative abstractions retain their own limits. Each verification check has a 60 s wall-clock
 safety timeout. Identical inputs can consume different resource counts on different Z3 builds.
+The Rust compiler caps the Z3 heap at 2 GiB for the whole process, shared by all jobs. It periodically
+checks estimated Z3 allocations and interrupts active checks over the cap. Process memory runs somewhat
+above the Z3 heap size. A memory stop skips isolated and alternate-seed retries for that query.
+A function stopped during a parallel run is checked again alone.
+Later proof stages of the obligation still run, and close to the cap a verdict depends on timing.
 The program may be correct; make the proof easier. What helps, in order:
 - Keep each loop invariant to one simple fact, and state a fact about one position without a quantifier when you can:
   "`last` is the last negative index before `i`" is `-1 <= last && last < i`, `last == -1 || a[last] < 0` and

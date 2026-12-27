@@ -1,0 +1,137 @@
+// R-6i-1: each worker hands back an owned value into its own Vec slot
+struct Head { name: String, bytes: [u8], at: i64 }
+
+fn label(i: i64) -> String ! alloc {
+  let s: String = string_from("item-");
+  return string_push_int(move s, i);
+}
+
+fn head(i: i64, inout tmp: [u8]) -> Head ! alloc
+  requires len(tmp) == 4 && 0 <= i && i <= 1000
+  ensures len(tmp) == 4 && len(result.bytes) == 3 && result.at == i
+{
+  tmp[0] = i % 200;
+  let mut b: [u8] = alloc(3, 0);
+  b[0] = tmp[0];
+  let n: String = label(i);
+  return Head { name: move n, bytes: move b, at: i };
+}
+
+fn init() -> [u8] ! alloc ensures len(result) == 4 { return alloc(4, 0); }
+
+fn read(i: i64, bad: i64) -> Result<String> ! alloc {
+  if i >= bad { return Err(i); }
+  let s: String = label(i);
+  return Ok(move s);
+}
+
+fn blanks(n: i64) -> Vec<String> ! alloc
+  requires 0 <= n && n <= 1000
+  ensures len(result) == n
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant len(v) == i
+    decreases n - i
+  {
+    let s: String = string_from("old-value");
+    v = vec_push::<String>(move v, move s);
+    i = i + 1;
+  }
+  return move v;
+}
+
+fn fill(n: i64, inout out: Vec<String>) -> () ! alloc
+  requires 0 <= n && n <= len(out)
+  ensures len(out) == len(old(out))
+{
+  par for i in 0..n workers 4 { out[i] = label(i); }
+}
+
+fn fill_try(n: i64, bad: i64, inout out: Vec<String>) -> Result<i64> ! alloc
+  requires 0 <= n && n <= len(out)
+  ensures len(out) == len(old(out))
+{
+  par for i in 0..n workers 4 { out[i] = read(i, bad)?; }
+  return Ok(n);
+}
+
+fn fill_heads(n: i64, ws: [i64]) -> i64 ! alloc, io
+  requires 0 <= n && n <= 1000 && len(ws) >= n
+{
+  let mut out: Vec<Head> = vec_new::<Head>();
+  let mut tmp: [u8] = alloc(4, 0);
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant len(out) == k
+    invariant len(tmp) == 4
+    decreases n - k
+  {
+    let h: Head = head(0, inout tmp);
+    out = vec_push::<Head>(move out, move h);
+    k = k + 1;
+  }
+  par for i in 0..n workers 4 scratch t: [u8] = init() budget 3 weight ws {
+    out[i] = head(i, inout t);
+  }
+  let mut i: i64 = 0;
+  let mut sum: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) == n
+    invariant 0 <= sum && sum <= i * 1000
+    decreases n - i
+  {
+    let h: ref Head = vec_get::<Head>(out, i);
+    if 0 <= h.at && h.at <= 1000 { sum = sum + h.at; }
+    i = i + 1;
+  }
+  if n > 0 {
+    let last: ref Head = vec_get::<Head>(out, n - 1);
+    print(width(string_to_str(last.name)));
+  }
+  return sum;
+}
+
+fn width(s: str) -> i64 ensures result == len(s) { return len(s); }
+
+fn total(v: Vec<String>) -> i64 {
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= i && i <= len(v)
+    decreases len(v) - i
+  {
+    let w: i64 = width(vec_get::<String>(v, i));
+    if 0 <= w && w < 1000 && 0 <= t && t < 1000000 { t = t + w; }
+    i = i + 1;
+  }
+  return t;
+}
+
+pub fn run() -> () ! alloc, io {
+  let mut a: Vec<String> = blanks(300);
+  fill(250, inout a);
+  print(total(a));
+  print(width(vec_get::<String>(a, 249)));
+  print(width(vec_get::<String>(a, 250)));
+  let mut b: Vec<String> = blanks(300);
+  let r: Result<i64> = fill_try(300, 57, inout b);
+  match r {
+    Ok(v) => { print(v); }
+    Err(e) => { print(e); }
+  }
+  print(width(vec_get::<String>(b, 0)));
+  print(width(vec_get::<String>(b, 56)));
+  let mut c: Vec<String> = blanks(20);
+  let q: Result<i64> = fill_try(20, 100, inout c);
+  match q {
+    Ok(v) => { print(v); }
+    Err(e) => { print(e); }
+  }
+  print(total(c));
+  let ws: [i64] = alloc(100, 1);
+  print(fill_heads(100, ws));
+}

@@ -166,7 +166,8 @@ mod pruv_g7_for {
         output: Option<*mut T>,
     }
     // SAFETY: run borrows the output exclusively through the scoped join.
-    // Only the owner of a unique claim writes its cells. T is never read here.
+    // Only the owner of a unique claim touches its cells (it drops the old value
+    // and writes the new one), so T only has to be Send.
     unsafe impl<T: Send> Sync for Queue<'_, T> {}
 
     impl<T> Queue<'_, T> {
@@ -177,7 +178,7 @@ mod pruv_g7_for {
         }
     }
     pub struct Claim<'a, T>(&'a Queue<'a,T>, usize);
-    impl<T: Copy> Claim<'_, T> {
+    impl<T> Claim<'_, T> {
         pub fn items<E>(self, mut item: impl FnMut(i64) -> Result<T, E>) -> Option<(usize,E)> {
             let Self(q, mut start) = self;
             loop {
@@ -187,22 +188,28 @@ mod pruv_g7_for {
                     if let Some(w) = weight { q.admission.enter(w); }
                     let result = item(i as i64);
                     if result.is_err() { q.stopped.store(true, Release); }
+                    let failed = match result {
+                        Ok(value) => {
+                            if let Some(ptr) = q.output {
+                                // SAFETY: Claim is private to run, single-use, and disjoint.
+                                // The output length was checked before spawning, and the
+                                // slot holds a live value: assigning drops it here, once.
+                                unsafe { *ptr.add(i) = value; }
+                            }
+                            None
+                        }
+                        Err(e) => Some(e),
+                    };
+                    // The old slot value is gone before its budget is handed on.
                     if let Some(w) = weight { q.admission.leave(w); }
-                    match result {
-                        Ok(value) => if let Some(ptr) = q.output {
-                            // SAFETY: Claim is private to run, single-use, and disjoint.
-                            // The output length was checked before spawning.
-                            unsafe { ptr.add(i).write(value); }
-                        },
-                        Err(e) => return Some((i,e)),
-                    }
+                    if let Some(e) = failed { return Some((i,e)); }
                 }
                 start = q.claim()?;
             }
         }
     }
 
-    pub fn run<T: Copy + Send, E: Send>(n: i64, workers: i64, weights: Option<&[i64]>, budget: i64,
+    pub fn run<T: Send, E: Send>(n: i64, workers: i64, weights: Option<&[i64]>, budget: i64,
         output: Option<&mut [T]>, worker: impl Fn(Claim<'_,T>) -> Option<(usize,E)> + Sync) -> Result<(), E> {
         assert!(n >= 0 && (1..=256).contains(&workers) && budget >= 1);
         let n = usize::try_from(n).unwrap();

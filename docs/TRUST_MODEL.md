@@ -225,8 +225,8 @@ If `pruvc-rs` verifies a program (verification on, no `--no-verify`) and the tru
   LLVM backend does not write this file yet" (SPEC.md §6d). `--trust-report` is available for every backend
   (docs/G4B_SPEC.md:277-279).
 - **Near solver limits, the cache and parallelism can affect whether a build passes.** The solver gives up when it
-  reaches a cap on work or a time limit. Near either limit, one build can accept a correct program and another can
-  reject it. Two factors affect how much work the solver needs.
+  reaches a cap on work, a time limit or a 2 GiB cap on the Z3 heap (SPEC.md §7). Near any of these, one build can
+  accept a correct program and another can reject it. Two factors affect how much work the solver needs.
   - With `--jobs N`, the verifier proves up to N functions at once. "Near the resource limit, a parallel proof may
     succeed where a serial run gives up" (SPEC.md §7 "Native output (`--emit`)").
   - When the cache supplies an answer, the solver skips that check. Skipping it can change how much work the solver

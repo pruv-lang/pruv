@@ -218,6 +218,7 @@ fn assigned(s: &Stmt) -> Option<&str> {
         Stmt::Assign(a) => Some(&a.name),
         Stmt::FieldAssign(a) => Some(&a.name),
         Stmt::IndexAssign(a) => Some(&a.name),
+        Stmt::ParFor(p) => p.slot_name(),
         _ => None,
     }
 }

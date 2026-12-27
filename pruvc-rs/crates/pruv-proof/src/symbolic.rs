@@ -906,6 +906,18 @@ impl Arr {
             None => Ty::I64,
         }
     }
+    /// The type to re-create this value with new contents. G6: an element type without a legacy
+    /// array type (a Vec<X>, X not a parameter) is re-created as a Vec.
+    pub fn fresh_ty(&self) -> Ty {
+        match (&self.elem, &self.ety) {
+            (Elem::Abs, Some(e))
+                if self.fix.is_none() && e.owner.is_none() && *e != GType::f64() =>
+            {
+                Ty::Inst(GType::new("vec", vec![e.clone()]))
+            }
+            _ => self.array_ty(),
+        }
+    }
     /// The array type of this value (to make a fresh one of the same shape).
     pub fn array_ty(&self) -> Ty {
         if let Some(f) = &self.fix {
@@ -3585,16 +3597,7 @@ impl<'a> FnVerifier<'a> {
                     h.env.set(n, nv);
                 }
                 Val::Arr(old_arr) => {
-                    // G6: an element type without a legacy array type (a Vec<X>, X not a parameter) is re-created as a Vec
-                    let fty = match (&old_arr.elem, &old_arr.ety) {
-                        (Elem::Abs, Some(e))
-                            if old_arr.fix.is_none() && e.owner.is_none() && *e != GType::f64() =>
-                        {
-                            Ty::Inst(GType::new("vec", vec![e.clone()]))
-                        }
-                        _ => old_arr.array_ty(),
-                    };
-                    let nv = self.try_fresh(n, &fty)?;
+                    let nv = self.try_fresh(n, &old_arr.fresh_ty())?;
                     let mut a = nv.try_arr()?.clone();
                     if a.fix.is_some() {
                         // The length of a fixed array is the constant N (set by try_fresh); its elements keep

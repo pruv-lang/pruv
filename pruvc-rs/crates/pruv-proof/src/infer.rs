@@ -655,7 +655,7 @@ fn pushes_only(stmts: &[Stmt], w: &str, pushes: &mut usize) -> bool {
                     .iter()
                     .all(|a| a.binders.iter().all(|b| b != w) && pushes_only(&a.body, w, pushes))
         }
-        Stmt::ParFor(p) => p.exprs().all(|c| reads_only(c, w)),
+        Stmt::ParFor(p) => p.slot_name() != Some(w) && p.exprs().all(|c| reads_only(c, w)),
         Stmt::Par(p) => p.calls.iter().all(|c| reads_only(c, w)),
         Stmt::Break(_) | Stmt::Continue(_) => true,
     })
