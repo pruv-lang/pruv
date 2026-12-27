@@ -18,9 +18,15 @@
         next: Cell<Option<Interests>>,
         failed: Cell<bool>,
         reads: Cell<u8>,
+        // The turn taken inside the call that started the read.
+        inline: Cell<bool>,
     }
 
     impl LiveWait {
+        pub(crate) fn inline(&self) -> bool {
+            self.inline.get()
+        }
+
         pub(crate) async fn turn(&self) -> bool {
             if self.reads.get() == 32 && !self.pause().await {
                 return false;
@@ -55,6 +61,80 @@
     struct LiveHandle {
         storage: Storage,
         owner: *mut LiveTask,
+        fd: i32,
+    }
+
+    // Stopped poll handles, one per descriptor number, kept for the next read:
+    // a new handle per read costs its setup and its close on every message.
+    // A stopped handle watches nothing, so its number may be closed and reused.
+    struct Idle {
+        polls: std::collections::HashMap<i32, *mut LiveHandle>,
+        close: unsafe extern "C" fn(H, Callback),
+        hook: napi_async_cleanup_hook_handle,
+        closing: usize,
+    }
+    thread_local! {
+        static IDLE: std::cell::RefCell<std::collections::HashMap<usize, *mut Idle>> =
+            Default::default();
+    }
+
+    // The handles of this environment, or null when it is being torn down (the
+    // map then holds null until a later environment at this address starts).
+    unsafe fn idle(h: Host) -> *mut Idle {
+        let key = h.env as usize;
+        if let Some(idle) = IDLE.with(|all| all.borrow().get(&key).copied()) {
+            return idle;
+        }
+        let idle = Box::into_raw(Box::new(Idle {
+            polls: Default::default(),
+            close: h.close,
+            hook: null_mut(),
+            closing: 0,
+        }));
+        if napi_add_async_cleanup_hook(h.env, Some(idle_cleanup), h.env.cast(), &raw mut (*idle).hook)
+            != Status::napi_ok
+        {
+            drop(Box::from_raw(idle));
+            return null_mut();
+        }
+        IDLE.with(|all| all.borrow_mut().insert(key, idle));
+        idle
+    }
+
+    unsafe fn idle_done(idle: *mut Idle) {
+        let hook = (*idle).hook;
+        drop(Box::from_raw(idle));
+        napi_remove_async_cleanup_hook(hook);
+    }
+
+    unsafe extern "C" fn idle_closed(raw: H) {
+        let handle = Box::from_raw(raw.cast::<LiveHandle>());
+        let idle = handle.owner.cast::<Idle>();
+        (*idle).closing -= 1;
+        if (*idle).closing == 0 {
+            idle_done(idle);
+        }
+    }
+
+    unsafe extern "C" fn idle_cleanup(_: napi_async_cleanup_hook_handle, data: H) {
+        // A task torn down after this hook closes its own handles.
+        let Some(idle) = IDLE.with(|all| all.borrow_mut().insert(data as usize, null_mut()))
+        else {
+            return;
+        };
+        if idle.is_null() {
+            return;
+        }
+        let polls = std::mem::take(&mut (*idle).polls);
+        if polls.is_empty() {
+            idle_done(idle);
+            return;
+        }
+        (*idle).closing = polls.len();
+        for raw in polls.into_values() {
+            (*raw).owner = idle.cast();
+            ((*idle).close)(raw.cast(), idle_closed);
+        }
     }
     struct LiveTask {
         host: Host,
@@ -122,13 +202,21 @@
             Box::into_raw(Box::new(LiveHandle {
                 storage: [MaybeUninit::uninit(); 32],
                 owner,
+                fd: -1,
             }))
         }
 
         unsafe fn stop(&mut self) {
             for raw in std::mem::replace(&mut self.polls, [null_mut(); 4]) {
-                if !raw.is_null() {
-                    (self.host.stop)(raw.cast());
+                if raw.is_null() {
+                    continue;
+                }
+                (self.host.stop)(raw.cast());
+                let idle = idle(self.host);
+                if !idle.is_null() && !(*idle).polls.contains_key(&(*raw).fd) {
+                    (*idle).polls.insert((*raw).fd, raw);
+                } else {
+                    self.pending += 1;
                     (self.host.close)(raw.cast(), live_closed);
                 }
             }
@@ -163,13 +251,21 @@
                     }
                     fd = self.wake.as_ref().unwrap().as_raw_fd();
                 }
-                let raw = Self::handle((*self.timer).owner);
-                if (h.init)(h.event, raw.cast(), fd) != 0 {
-                    drop(Box::from_raw(raw));
-                    return false;
-                }
+                let idle = idle(h);
+                let kept = if idle.is_null() { None } else { (*idle).polls.remove(&fd) };
+                let raw = if let Some(raw) = kept {
+                    (*raw).owner = (*self.timer).owner;
+                    raw
+                } else {
+                    let raw = Self::handle((*self.timer).owner);
+                    if (h.init)(h.event, raw.cast(), fd) != 0 {
+                        drop(Box::from_raw(raw));
+                        return false;
+                    }
+                    (*raw).fd = fd;
+                    raw
+                };
                 self.polls[i] = raw;
-                self.pending += 1;
                 // poll(2) POLLOUT = 4, libuv UV_WRITABLE = 2.
                 let mask = if events & 4 != 0 { 2 } else { 1 };
                 if (h.start)(raw.cast(), mask, live_wake) != 0 { return false; }
@@ -200,11 +296,21 @@
         }
     }
 
+    // `eager`: nothing can call the read off before its first turn, so it runs
+    // now and its descriptors are watched at once. On macOS a loop turn with no
+    // timeout and nothing to report takes about 14 us.
     pub(super) fn start_live(
-        host: Host, cx: Rc<LiveWait>, op: impl Future<Output = LiveResult> + 'static,
+        host: Host, cx: Rc<LiveWait>, eager: bool,
+        op: impl Future<Output = LiveResult> + 'static,
         finish: impl FnOnce(Option<LiveResult>) + 'static,
     ) -> napi::Result<()> {
         unsafe {
+            IDLE.with(|all| {
+                let mut all = all.borrow_mut();
+                if all.get(&(host.env as usize)).is_some_and(|idle| idle.is_null()) {
+                    all.remove(&(host.env as usize));
+                }
+            });
             let task = Box::into_raw(Box::new(LiveTask {
                 host, cx, op: Some(Box::pin(op)), finish: Some(Box::new(finish)),
                 timer: null_mut(), polls: [null_mut(); 4], wake: None,
@@ -218,10 +324,24 @@
             }
             (*task).timer = timer;
             (*task).pending = 1;
-            if napi_add_async_cleanup_hook(host.env, Some(live_cleanup), task.cast(),
-                &raw mut (*task).hook) != Status::napi_ok
-                || (host.arm)(timer.cast(), live_tick, 0, 0) != 0
-            {
+            let mut registered = napi_add_async_cleanup_hook(host.env, Some(live_cleanup),
+                task.cast(), &raw mut (*task).hook) == Status::napi_ok;
+            // A read that ends at once is still delivered from the loop.
+            let mut later = !eager;
+            if registered && eager {
+                let cx = (*task).cx.clone();
+                cx.inline.set(true);
+                let first = (*task).drive();
+                cx.inline.set(false);
+                if let Some(outcome) = first {
+                    (*task).op = Some(Box::pin(std::future::ready(outcome)));
+                    later = true;
+                }
+            }
+            if registered && later {
+                registered = (host.arm)(timer.cast(), live_tick, 0, 0) == 0;
+            }
+            if !registered {
                 drop((*task).close());
                 return Err(napi::Error::from_reason("live loop registration failed"));
             }
