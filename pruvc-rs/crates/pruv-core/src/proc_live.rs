@@ -389,89 +389,52 @@ impl LiveProcess {
         }
     }
 
-    // What a wait watches for stdin: the end of the write in flight.
-    fn room(&self) -> Option<RawHandle> {
-        let input = self.input.as_ref().filter(|input| self.short || input.closing)?;
-        Some(input.event())
-    }
-
-    // The write in flight is over: -4 for a short write, nothing for a close.
-    fn took(&mut self) -> Option<i64> {
-        if self.input.as_ref().is_some_and(|input| input.closing) {
-            self.input = None;
-        }
-        ::std::mem::take(&mut self.short).then_some(-4)
-    }
-
+    // Each round waits or reads once; rules::live_settle decides what it answers
+    // and what is let go of.
     pub(super) fn read(&mut self, buf: &mut [u8], wake: RawHandle) -> i64 {
         loop {
             self.settle_close();
-            let room = self.room();
-            let Some(pipe) = &self.stdout else { break };
-            if buf.is_empty() {
-                break;
-            }
-            let child = (!self.told).then(|| self.child.as_raw_handle());
-            let mut handles = [wake; 3];
-            let mut count = 1;
-            for handle in [child, room].into_iter().flatten() {
-                handles[count] = handle;
-                count += 1;
-            }
-            let (code, n, stopped) = apc::read(pipe.as_raw_handle(), buf, &handles[..count]);
-            // Bytes that arrived before a cancellation are already out of the pipe.
-            if n != 0 {
-                return i64::from(n);
-            }
-            let woken = stopped == Some(0);
-            let exited = child.is_some() && stopped == Some(1);
-            let took = room.is_some() && stopped == Some(count - 1);
-            match code {
-                0 => {}
-                // Every writer has closed the pipe.
-                109 | 232 | 233 => self.stdout = None,
-                _ if !woken && !exited && !took => return -2,
-                _ => {}
-            }
-            if woken {
-                return -1;
-            }
-            // The leader exited and something else still holds stdout open.
-            if exited && self.stdout.is_some() {
-                self.told = true;
-                return -3;
-            }
-            if took && self.stdout.is_some() {
-                if let Some(code) = self.took() {
-                    return code;
-                }
-            }
-        }
-        loop {
-            self.settle_close();
-            let room = self.room();
-            // With stdout still open (no room for its bytes) the exit of the
-            // leader is reported once, as -3.
             let open = self.stdout.is_some();
-            let child = (!(open && self.told)).then(|| self.child.as_raw_handle());
+            let closing = self.input.as_ref().is_some_and(|input| input.closing);
+            let room = self.input.as_ref().filter(|_| rules::live_watch_room(self.short, closing));
+            let room = room.map(input::Input::event);
+            let child = rules::live_watch_child(open, self.told).then(|| self.child.as_raw_handle());
             let mut handles = [wake; 3];
             let mut count = 1;
             for handle in [child, room].into_iter().flatten() {
                 handles[count] = handle;
                 count += 1;
             }
-            match wait_handles(&handles[..count], None, 5) {
-                Ok(0) => return -1,
-                Ok(1) if child.is_some() => {
-                    self.told |= open;
-                    return if open { -3 } else { 0 };
+            let handles = &handles[..count];
+            // The bytes read, the error code and the index of the handle that ended it.
+            let (n, code, index) = match &self.stdout {
+                Some(pipe) if !buf.is_empty() => {
+                    let (code, n, stopped) = apc::read(pipe.as_raw_handle(), buf, handles);
+                    (i64::from(n), i64::from(code), stopped.map_or(-1, |i| i as i64))
                 }
-                Ok(_) => {
-                    if let Some(code) = self.took() {
-                        return code;
-                    }
-                }
-                Err(_) => return -2,
+                _ => match wait_handles(handles, None, 5) {
+                    Ok(index) => (0, 0, index as i64),
+                    Err(code) => (0, code, -1),
+                },
+            };
+            let seen = rules::live_woke(index, child.is_some(), room.is_some());
+            let mut watch = rules::Watch {
+                open,
+                told: self.told,
+                short: self.short,
+                closing,
+            };
+            let answer = rules::live_settle(&mut watch, n, code, seen.cancel, seen.exited, seen.room);
+            if !watch.open {
+                self.stdout = None;
+            }
+            if closing && !watch.closing {
+                self.input = None;
+            }
+            self.told = watch.told;
+            self.short = watch.short;
+            if let Some(answer) = answer {
+                return answer;
             }
         }
     }
