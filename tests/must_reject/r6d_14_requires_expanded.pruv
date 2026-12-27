@@ -1,0 +1,13 @@
+// A requires cannot reach a deterministic trusted fn through an expanded body either
+trusted deterministic rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
+fn windows() -> bool { return is_windows(); }
+fn a() -> bool
+  ensures result == windows()
+{
+  return is_windows();
+}
+fn f() -> i64
+  requires windows()
+{
+  return 0;
+}

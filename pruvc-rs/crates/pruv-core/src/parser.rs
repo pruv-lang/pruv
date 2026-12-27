@@ -2854,6 +2854,7 @@ impl Parser<'_> {
             } else if self.peek(0).kind == Kind::Id && self.peek(0).val == "trusted" {
                 // G6: `trusted rust fn name(..) -> T ensures .. = "::path";`
                 let t = self.peek(0).clone();
+                let det = usize::from(self.at_ident("deterministic", 1)); // R-6d-14, fns only
                 if self.at_ident("rust", 1) && (self.at("struct", 2) || self.at("type", 2)) {
                     // R-6d-4: `trusted rust struct Name { .. } = "::path";` declares a host Rust record
                     self.bump();
@@ -2919,19 +2920,20 @@ impl Parser<'_> {
                         "keep it private and expose it through a public Pruv function with explicit contracts",
                     ));
                 }
-                if !(self.peek(1).kind == Kind::Id
-                    && self.peek(1).val == "rust"
-                    && self.at("fn", 2))
-                {
+                if !(self.at_ident("rust", 1 + det) && self.at("fn", 2 + det)) {
                     return Err(self.foreign_syntax(
                         &t,
                         "expected `rust fn` after `trusted`",
                         "write `trusted rust fn name(..) -> T ensures .. = \"::path\";`",
                     ));
                 }
-                self.bump();
-                self.bump();
-                let f = self.function(Some(t))?;
+                for _ in 0..2 + det {
+                    self.bump();
+                }
+                let mut f = self.function(Some(t))?;
+                f.foreign
+                    .iter_mut()
+                    .for_each(|i| i.deterministic = det == 1);
                 self.fn_pub.push(false);
                 p.functions.push(f);
                 self.items.push(Item::Fn(p.functions.len() - 1));
@@ -4692,12 +4694,12 @@ impl Parser<'_> {
                 ForeignKind::Direct
             };
             self.expect(";")?;
-            let path = String::from_utf8_lossy(&decode_str_lit(&pt.val)).into_owned();
             info = Some(ForeignInfo {
-                path,
+                path: String::from_utf8_lossy(&decode_str_lit(&pt.val)).into_owned(),
                 line: pt.line,
                 col: pt.col,
                 kind,
+                deterministic: false,
             });
             body = Vec::new();
         } else {

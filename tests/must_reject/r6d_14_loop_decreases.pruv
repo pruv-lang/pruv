@@ -1,0 +1,14 @@
+// A loop measure is not a proof-only clause either
+trusted deterministic rust fn smaller(a: i64, b: i64) -> i64 ensures true = "::std::cmp::min";
+fn f(n: i64) -> i64
+  requires 0 <= n && n <= 10
+{
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    decreases n - i + smaller(1, 2) - smaller(1, 2)
+  {
+    i = i + 1;
+  }
+  return i;
+}

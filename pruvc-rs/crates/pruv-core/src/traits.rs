@@ -713,6 +713,7 @@ pub(crate) fn finish(p: &mut Program) -> R<()> {
                 line: f.line,
                 col: f.col,
                 kind: ForeignKind::Internal,
+                deterministic: false,
             });
             f.body.clear();
         }

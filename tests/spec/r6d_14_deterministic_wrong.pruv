@@ -1,0 +1,11 @@
+// spec: R-6d-14 reject
+// The symbol is per argument value: a result for one text says nothing about another
+trusted deterministic rust fn text_nfc(text: str) -> String ! alloc ensures true = "::pruv_text::nfc";
+
+fn same_place(a: str, b: str) -> bool ! alloc
+  ensures result ==> string_eq(text_nfc(a),text_nfc(b))
+{
+  let left: String = text_nfc(a);
+  let right: String = text_nfc(a);
+  return string_eq(left,right);
+}

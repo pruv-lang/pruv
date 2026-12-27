@@ -1,0 +1,30 @@
+// spec: R-6-2j accept
+// Records are [size byte][size bytes]... A recursive function states its own step in its ensures
+// (proved by induction on decreases), and a caller walks a loop with one step per application.
+fn total(data: [u8], at: i64) -> i64
+  requires 0 <= at && at <= len(data)+256 && len(data) <= 65536
+  ensures at >= len(data) ==> result == 0
+  ensures at < len(data) ==> 0 <= result && result <= len(data)-at+255
+  ensures at < len(data) ==> result == data[at] + total(data,at+1+data[at])
+  decreases len(data)+256-at
+{
+  if at >= len(data) { return 0; }
+  return data[at] + total(data,at+1+data[at]);
+}
+
+fn accepts(data: [u8], budget: i64) -> bool
+  requires len(data) <= 65536
+  ensures result ==> total(data,0) <= budget
+{
+  let mut at: i64 = 0;
+  let mut sum: i64 = 0;
+  while at < len(data)
+    invariant 0 <= at && at <= len(data)+256 && 0 <= sum && sum <= at
+    invariant sum + total(data,at) == total(data,0)
+    decreases len(data)+256-at
+  {
+    sum = sum + data[at];
+    at = at + 1 + data[at];
+  }
+  return sum <= budget;
+}

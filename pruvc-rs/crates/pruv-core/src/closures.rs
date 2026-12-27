@@ -150,6 +150,7 @@ fn generated(
             line,
             col,
             kind: ForeignKind::Internal,
+            deterministic: false,
         }),
         body: body.unwrap_or_default(),
         borrow_from: None,

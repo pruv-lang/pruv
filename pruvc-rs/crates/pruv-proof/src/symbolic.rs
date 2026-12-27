@@ -1343,6 +1343,12 @@ fn opq_parts(args: &[Val]) -> R<Vec<Ast>> {
     Ok(out)
 }
 
+/// Whether the expression applies the function `name`
+fn applies(e: &Expr, name: &str) -> bool {
+    matches!(e, Expr::Call(c) if c.name == name)
+        || e.children(ast::ChildMode::All).any(|k| applies(k, name))
+}
+
 /// The argument values of a call, read back from the callee environment in parameter order.
 fn args_of(cenv: &Env, f: &ast::Function) -> Vec<Val> {
     f.params.iter().map(|p| cenv.get(&p.name).clone()).collect()
@@ -1607,6 +1613,8 @@ pub struct FnVerifier<'a> {
     pub(crate) opq_fns: HashMap<String, FuncDecl>,
     /// R-6-2h: loop or recursive function name -> its ensures-symbol `ens!F`.
     ens_fns: HashMap<String, FuncDecl>,
+    /// R-6-2j: functions whose ensures are being instantiated (one level per application)
+    ens_busy: HashSet<String>,
     sort_key_fns: HashMap<String, FuncDecl>,
     /// R-6o-5: the opaque functions whose revealed body (an equation pushed by `opq_occ`) reads an
     /// aggregate; a goal applying one of them while it is revealed starts at the lemma stage, as an aggregate goal
@@ -2352,6 +2360,7 @@ impl<'a> FnVerifier<'a> {
             qstack: Vec::new(),
             opq_fns: HashMap::new(),
             ens_fns: HashMap::new(),
+            ens_busy: HashSet::new(),
             sort_key_fns: HashMap::new(),
             opq_agg: HashSet::new(),
             view_sums: HashMap::new(),
@@ -7873,7 +7882,7 @@ impl<'a> FnVerifier<'a> {
     }
 
     /// R-6-2h: the application `ens!F(args)` of a function a contract may not expand (loops, mutable
-    /// lets, recursion). With `fact`, the ground fact `ranges(args) && requires_F(args) ==> range(app) && ensures_F(args,
+    /// lets, recursion, R-6d-14 deterministic trusted fns). With `fact`, the ground fact `ranges(args) && requires_F(args) ==> range(app) && ensures_F(args,
     /// app)` is pushed once per application on the path (quantified over the open binders when an argument names one).
     /// F's verified, terminating, effect-free body is the witness that the fact holds for every such argument.
     fn ens_app(
@@ -7885,28 +7894,28 @@ impl<'a> FnVerifier<'a> {
         fact: bool,
     ) -> R<Val> {
         let parts = opq_parts(args)?;
-        let boolr = f.ret == "bool";
-        if !self.ens_fns.contains_key(&f.name) {
-            let dom: Vec<Sort> = parts.iter().map(|t| t.sort()).collect();
-            let rs = if boolr {
-                self.z.bool_sort()
-            } else {
-                self.z.int_sort()
-            };
-            let fd = self.z.func_decl(&format!("ens!{}", f.name), &dom, &rs);
-            self.ens_fns.insert(f.name.clone(), fd);
-        }
-        let app = self.ens_fns[&f.name].apply(&parts);
-        let res = if boolr {
-            Val::Bool(app.clone())
-        } else {
-            Val::Int(app.clone())
+        let dom: Vec<Sort> = parts.iter().map(|t| t.sort()).collect();
+        let res = match Ty::from_name(&f.ret) {
+            Ty::Bool => Val::Bool(self.ens_symbol(&f.name, "", &dom, self.z.bool_sort(), &parts)),
+            // A String result is two symbols, its bytes and its length
+            Ty::User(n) if n == "string" => {
+                let int = self.z.int_sort();
+                let bytes = self.z.array_sort(&int, &int);
+                let a = self.ens_symbol(&f.name, "", &dom, bytes, &parts);
+                let len = self.ens_symbol(&f.name, ".len", &dom, int, &parts);
+                Val::Arr(Arr::new(a, len, format!("ens!{}", f.name), Elem::U8))
+            }
+            _ => Val::Int(self.ens_symbol(&f.name, "", &dom, self.z.int_sort(), &parts)),
         };
-        let key = (app.id(), vec![u32::MAX]);
-        if !fact || st.app_ids.contains(&key) {
+        let id = match &res {
+            Val::Arr(a) => a.a.id(),
+            other => other.try_ast()?.id(),
+        };
+        let key = (id, vec![u32::MAX]);
+        // R-6-2j: one level per application: inside F's own ensures, F gets no further facts
+        if !fact || st.app_ids.contains(&key) || self.ens_busy.contains(&f.name) {
             return Ok(res);
         }
-        std::rc::Rc::make_mut(&mut st.app_ids).insert(key);
         let mut cenv = Env::default();
         for (p, a) in f.params.iter().zip(args.iter()) {
             cenv.set(&p.name, a.clone());
@@ -7915,32 +7924,93 @@ impl<'a> FnVerifier<'a> {
         for r in &f.requires {
             ant.push(self.ev_ast(r, st, g, false, &cenv)?);
         }
-        cenv.set("result", res.clone());
-        let mut cons = Vec::new();
-        if !boolr {
-            cons.push(in_int_range(&self.z, &app, expr_int_width(Some(&f.ret))));
-        }
-        for en in &f.ensures {
-            cons.push(self.ev_ast(en, st, g, false, &cenv)?);
-        }
-        if cons.is_empty() {
+        if !self.ens_induction(f, st, g, &cenv, &mut ant)? {
             return Ok(res);
         }
-        let c = self.z.and(&cons);
-        let fact = if ant.is_empty() {
-            c
-        } else {
-            self.z.and(&ant).implies(&c)
-        };
-        if parts
+        std::rc::Rc::make_mut(&mut st.app_ids).insert(key);
+        cenv.set("result", res.clone());
+        let ty = Ty::from_name(&f.ret);
+        let mut cons = Vec::new();
+        // The contents of a String are quantified facts, pushed apart so that dropping them keeps the rest
+        let mut repr = Vec::new();
+        match &res {
+            Val::Int(v) => cons.push(in_int_range(&self.z, v, expr_int_width(Some(&f.ret)))),
+            Val::Arr(a) => {
+                cons.push(a.n.ge_i(0));
+                cons.push(a.n.le_i(MAX_LEN));
+                repr.extend(self.wf_of_val(&ty, &res)?);
+                repr.extend(self.str_utf8(&Ty::Str, &res));
+            }
+            _ => {}
+        }
+        // A quantified fact that applies F again would match itself without end
+        let bound = parts
             .iter()
-            .any(|t| self.qstack.iter().any(|q| t.occurs(q)))
-        {
-            st.pc.push(self.z.forall(&self.qstack, &fact, &[]));
-        } else {
-            st.pc.push(fact);
+            .any(|t| self.qstack.iter().any(|q| t.occurs(q)));
+        self.ens_busy.insert(f.name.clone());
+        let ensured: R<Vec<Ast>> = f
+            .ensures
+            .iter()
+            .filter(|en| !(bound && applies(en, &f.name)))
+            .map(|en| self.ev_ast(en, st, g, false, &cenv))
+            .collect();
+        self.ens_busy.remove(&f.name);
+        cons.extend(ensured?);
+        for part in [cons, repr].iter().filter(|part| !part.is_empty()) {
+            let c = self.z.and(part);
+            let fact = if ant.is_empty() {
+                c
+            } else {
+                self.z.and(&ant).implies(&c)
+            };
+            if bound {
+                st.pc.push(self.z.forall(&self.qstack, &fact, &[]));
+            } else {
+                st.pc.push(fact);
+            }
         }
         Ok(res)
+    }
+
+    fn ens_symbol(
+        &mut self,
+        name: &str,
+        part: &str,
+        dom: &[Sort],
+        range: Sort,
+        args: &[Ast],
+    ) -> Ast {
+        let key = format!("ens!{}{}", name, part);
+        if !self.ens_fns.contains_key(&key) {
+            let fd = self.z.func_decl(&key, dom, &range);
+            self.ens_fns.insert(key.clone(), fd);
+        }
+        self.ens_fns[&key].apply(args)
+    }
+
+    /// R-6-2j: inside the proof of F (or of a member of its recursive group), F's ensures hold only for
+    /// arguments of a strictly smaller measure (the induction hypothesis). Adds that condition to `ant`;
+    /// false when there is no measure to compare with, so the application gets no facts.
+    fn ens_induction(
+        &mut self,
+        f: &'a ast::Function,
+        st: &mut State,
+        g: &[Ast],
+        cenv: &Env,
+        ant: &mut Vec<Ast>,
+    ) -> R<bool> {
+        let Some(sf) = self.f else { return Ok(true) };
+        let group = self.program.scc_id.get(&f.name);
+        if sf.name != f.name && (group.is_none() || group != self.program.scc_id.get(&sf.name)) {
+            return Ok(true);
+        }
+        let (Some(d), Some(m0)) = (&f.decreases, self.m0.clone()) else {
+            return Ok(false);
+        };
+        let m = self.ev_ast(d, st, g, false, cenv)?;
+        ant.push(m.ge_i(0));
+        ant.push(m.lt(&m0));
+        Ok(true)
     }
 
     /// R-6-2h: every integer argument of an ensures-symbol application lies in its parameter's range.
@@ -8251,7 +8321,10 @@ impl<'a> FnVerifier<'a> {
             // R-6-2h: F is deterministic (no effects, values in), so a code call is the symbol a
             // contract application of F denotes
             let app = self.ens_app(f, &args_of(&cenv, f), st, g, false)?;
-            let eq = res.try_ast()?.eq(app.try_ast()?);
+            let eq = match (&res, &app) {
+                (Val::Arr(a), Val::Arr(b)) => self.z.and(&[a.n.eq(&b.n), a.a.eq(&b.a)]),
+                _ => res.try_ast()?.eq(app.try_ast()?),
+            };
             self.assume(st, g, eq);
         }
         cenv.set("result", res.clone());
@@ -13194,6 +13267,10 @@ impl<'a> FnVerifier<'a> {
             }
         }
         b.pc = kept;
+        // R-6-2h: a dropped ensures fact is pushed again by the next application in the loop
+        if !dropped.is_empty() {
+            std::rc::Rc::make_mut(&mut b.app_ids).retain(|(_, g)| g.as_slice() != [u32::MAX]);
+        }
         dropped
     }
 
