@@ -21,7 +21,8 @@ trusted rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
 trusted rust fn is_absolute(win: bool, path: str) -> bool ensures true = "::pruv_fs::is_absolute";
 trusted rust fn join(win: bool, a: str, b: str) -> String ! alloc
   ensures len(result) <= len(a) + len(b) + 5
-  ensures len(a) + len(b) + 5 > 1099511627776 ==> len(result) == 0 = "::pruv_fs::join";
+  ensures len(a) + len(b) + 5 > 1099511627776 ==> len(result) == 0
+  ensures !win && len(a) > 0 && a[0] == 47 && len(a) + len(b) + 5 <= 1099511627776 ==> len(result) > 0 && result[0] == 47 = "::pruv_fs::join";
 trusted rust fn resolve(win: bool, a: str, b: str, inout err: i64) -> String ! fs, alloc
   ensures (err == 0) == (len(result) > 0)
   ensures len(a) + len(b) + 4 > 1099511627776 ==> err == 2 = "::pruv_fs::resolve";
