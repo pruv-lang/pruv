@@ -144,7 +144,8 @@ impl LiveProcess {
         loop {
             // With a registered fd or an observed exit, watch() in prepare
             // cannot enter its blocking waitid. EVFILT_PROC can report
-            // ESRCH before the leader is waitable on Darwin.
+            // ESRCH before the leader is waitable on Darwin. After a failed
+            // registration, prepare() retries and may wait out that exit.
             #[cfg(target_os = "macos")]
             if !self.observed && self.exit.fd.is_none() {
                 match self.exit.start(self.child.id()) {
