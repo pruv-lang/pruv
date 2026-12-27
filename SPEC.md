@@ -1511,6 +1511,10 @@ trusted rust fn last_os_error() -> i64 ! fs ensures true = "::pruv_fs::last_os_e
   the listing. From `bridge/fs`, run
   `pruvc kind.pruv --emit rs -o src/kind_generated.rs`. The filesystem integration test checks it.
   `realpath` follows links and returns an absolute canonical path. Paths use the host grammar.
+  A `str` is UTF-8, so a canonical path that is not (arbitrary bytes on Linux, an unpaired
+  surrogate on Windows) is refused: error 2, an empty string and `last_os_error` 0, as for
+  `readlink` and `opened_path`. There is no byte-returning variant: every path argument here is a
+  `str` or must be UTF-8, so such a path could not be passed back to any of these operations.
 - `open_read` owns a read-only file and refuses a final link with error 3. It uses O_NOFOLLOW on
   macOS and Linux and opens the reparse point itself on Windows and checks that handle, so a link put
   at the path meanwhile is never followed. A Windows file under a reparse point that is not a link (deduplicated

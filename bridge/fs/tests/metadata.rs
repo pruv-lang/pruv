@@ -277,6 +277,22 @@ fn readdir_lossy_names() {
     assert_eq!(err, 0);
     names.sort();
     assert_eq!(names, ["bad\u{FFFD}.json", "summary.json"]);
+    // A path result cannot be lossy: it is refused.
+    let link = dir.join("link");
+    std::os::unix::fs::symlink(dir.join(std::ffi::OsStr::from_bytes(b"bad\xff.json")), &link)
+        .unwrap();
+    let link = link.to_str().unwrap();
+    let refused = |text: String, err: i64| {
+        assert_eq!(text, "");
+        assert_eq!((err, last_os_error()), (READ_FAILED, 0));
+    };
+    let text = realpath(link, &mut err);
+    refused(text, err);
+    let text = readlink(link, &mut err);
+    refused(text, err);
+    let file = fs::File::open(link).unwrap();
+    let text = opened_path(&file, &mut err);
+    refused(text, err);
 }
 
 #[test]
