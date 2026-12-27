@@ -1467,17 +1467,19 @@ trusted rust fn last_os_error() -> i64 ! fs ensures true = "::pruv_fs::last_os_e
 
 - Each operation with an `inout err` overwrites it. Zero means success, 1 means not found,
   2 covers other failures (including a `realpath` result that is not UTF-8), 3 means a link
-  was refused at read open, 4 means already exists (any operation that reports it) and 5 means
-  the stream copy observed cancellation.
+  was refused at read open, 4 means already exists (any operation that reports it), 5 means
+  cancellation was observed and 6 means the disk is full (any operation that reports it).
   Failure returns `None` for optional results, an empty string for paths or an empty vector
   for directory contents. Check the error before treating an empty listing as success.
+- Error 6 is `ENOSPC` on Unix and `ERROR_DISK_FULL` (112) or `ERROR_HANDLE_DISK_FULL` (39) on
+  Windows. Any call that writes can report it, including `sync_file` and `close_write`, and
+  partial output can remain. A used-up quota is error 2 when the OS reports it as one (`EDQUOT`,
+  122 on Linux and 69 on macOS, or `ERROR_DISK_QUOTA_EXCEEDED`, 1295, on Windows). Some quotas
+  are reported as a full disk and give 6, such as NTFS user quotas and XFS project quotas.
 - `last_os_error` is the OS error number (errno, or the Win32 code on Windows) behind a call
-  that has just reported error 1–4 on this thread, and 0 when that failure had no OS code, such as
-  a refused argument. Read it right after that call: after a success it holds no meaning, and it says
-  nothing about error 5 or about the per-item errors of `lstat_many` and `readdir_many`. A full disk is
-  error 2 with `ENOSPC` (28 on Linux and macOS) or, on Windows, `ERROR_DISK_FULL` (112) or
-  `ERROR_HANDLE_DISK_FULL` (39). A used-up quota can report `EDQUOT` instead (122 on Linux,
-  69 on macOS). Any call that writes can report it, including `sync_file` and `close_write`.
+  that has just reported error 1–4 or 6 on this thread, and 0 when that failure had no OS code, such
+  as a refused argument. Read it right after that call: after a success it holds no meaning, and it
+  says nothing about error 5 or about the per-item errors of `lstat_many` and `readdir_many`.
 - On Windows every `bridge/fs` call that takes a path hands the OS what Node's
   `path.win32.toNamespacedPath` returns for it (also available as `namespaced`), as Node's own fs
   does: the path is resolved as text against the working directory, then a drive path gets the

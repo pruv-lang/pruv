@@ -30,6 +30,7 @@ pub const READ_FAILED: i64 = 2;
 pub const IS_LINK: i64 = 3;
 pub const EXISTS: i64 = 4;
 pub const CANCELLED: i64 = 5;
+pub const NO_SPACE: i64 = 6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Info {
@@ -159,6 +160,8 @@ fn output<T>(result: io::Result<T>, err: &mut i64) -> Option<T> {
             match e.kind() {
                 io::ErrorKind::NotFound => NOT_FOUND,
                 io::ErrorKind::AlreadyExists => EXISTS,
+                // ENOSPC; Windows ERROR_DISK_FULL and ERROR_HANDLE_DISK_FULL.
+                io::ErrorKind::StorageFull => NO_SPACE,
                 _ => READ_FAILED,
             }
         }
@@ -928,7 +931,10 @@ fn positioned<T>(
         let saved = output(file.stream_position(), err)?;
         let result = read(file, err);
         if file.seek(SeekFrom::Start(saved)).is_err() {
-            refuse(err);
+            // Keep the class of a transfer that already failed, such as a full disk.
+            if *err == 0 {
+                refuse(err);
+            }
             return None;
         }
         result
@@ -1716,6 +1722,41 @@ pub fn temp_suffix(err: &mut i64) -> String {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn full_disk_has_its_own_class() {
+        // (OS code, class): quota stays an ordinary failure.
+        #[cfg(target_os = "linux")]
+        let cases = [(28, NO_SPACE), (122, READ_FAILED)];
+        #[cfg(target_os = "macos")]
+        let cases = [(28, NO_SPACE), (69, READ_FAILED)];
+        #[cfg(windows)]
+        let cases = [(112, NO_SPACE), (39, NO_SPACE), (1295, READ_FAILED)];
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        for (code, class) in cases {
+            let mut err = 0;
+            output::<()>(Err(io::Error::from_raw_os_error(code)), &mut err);
+            assert_eq!((err, last_os_error()), (class, i64::from(code)));
+        }
+    }
+
+    // Linux's /dev/full refuses every write with ENOSPC.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn writes_report_a_full_disk() {
+        let open = || WriteFile(OpenOptions::new().write(true).open("/dev/full").unwrap());
+        let mut file = open();
+        let mut err = 0;
+        write_all(&mut file, b"x", &mut err);
+        assert_eq!((err, last_os_error()), (NO_SPACE, 28));
+        err = 0;
+        write_at(&mut file, 0, b"x", &mut err);
+        assert_eq!((err, last_os_error()), (NO_SPACE, 28));
+        err = 0;
+        let mut input = File::open("Cargo.toml").unwrap();
+        copy_stream(&mut input, &mut open(), &new_cancel(-1), &mut err);
+        assert_eq!((err, last_os_error()), (NO_SPACE, 28));
+    }
 
     #[test]
     fn signed_nanos() {
