@@ -177,7 +177,7 @@ it can never be silently dropped.
   Tests: `tests/runtime/lgaps18_word_mask.pruv`; must_reject `lgaps18_word_mask_past` (a byte outside the word),
   `lgaps18_word_mask_partial` (a mask without one high bit), `lgaps18_word_mask_stale` (a write after the load).
 - `eq_range(a, i, b, j, n)`: `a` and `b` of one type, `[i64]`, `[u8]` or `[u16]` (R-6p-4), or each a byte operand, `[u8]`,
-  `str` or a string literal, mixed freely (R-6b-4) (else `type_mismatch`); `i, j, n: i64`; a
+  `str`, `String`, `Box<str>` or a string literal, mixed freely (R-6b-4) (else `type_mismatch`); `i, j, n: i64`; a
   `bool`, true iff `a[i+k] == b[j+k]` for every `k` in `0..n` (true for `n == 0`). In a contract it is
   R-6-2f; the name is reserved. The verifier must prove, in this order, `0 <= i`, `0 <= j`, `0 <= n`, `i + n <= len(a)`,
   `j + n <= len(b)` (`verify` error `index_oob`). It then knows the result exactly: `r == forall k in 0..n: a[i+k] ==
@@ -740,7 +740,10 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   from releasing or overwriting the bytes while keeping the text.
   For an owned `String` with replacement semantics, `string_from_utf8_lossy(b: [u8]) -> String ! alloc`
   uses Rust's `String::from_utf8_lossy` replacement boundaries (U+FFFD). The output is empty exactly for
-  empty input and must fit the string representation limit. LLVM counts output bytes before allocation, then
+  empty input and must fit the string representation limit. When `utf8_valid(b)` holds (always for the bytes of a
+  `str`), the result has the input's bytes: `len(result) == len(b)` and `result[k] == b[k]`. Otherwise only the
+  emptiness and length-limit facts are known
+  ([valid input](tests/spec/b09str_lossy_valid.pruv), [unproved without it](tests/spec/b09str_lossy_invalid.pruv)). LLVM counts output bytes before allocation, then
   copies valid runs and writes replacement characters directly into the final runtime buffer. This works in
   [standalone objects and executables](tests/standalone/s18_lang55_lossy.pruv) without Rust bindings.
   Tests cover [valid and invalid bytes, subviews and empty aliases](tests/spec/lang54.pruv),
@@ -748,8 +751,9 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   [live binder](tests/spec/lang54_binder.pruv), [element type](tests/spec/lang54_wrong.pruv),
   [unproved success](tests/spec/lang54_proof.pruv) and [missing alloc](tests/spec/lang54_lossy.pruv).
 - R-6b-4 **Byte ranges of `str`.** `eq_range(a, i, b, j, n)` takes `str` operands with the meaning it has on
-  `[u8]`: each of `a` and `b` is a `[u8]`, a `str` or a string literal (any mix), and the call compares the UTF-8 bytes
-  `a[i..i+n]` and `b[j..j+n]`. A string literal operand is borrowed as its static bytes (no `alloc`, as for
+  `[u8]`: each of `a` and `b` is a `[u8]`, a `str`, a `String`, a `Box<str>` or a string literal (any mix), and the
+  call compares the UTF-8 bytes `a[i..i+n]` and `b[j..j+n]`. An owned text operand is only read (borrowed, no
+  allocation or move). A string literal operand is borrowed as its static bytes (no `alloc`, as for
   `find_byte`). Indices are byte offsets and need not be char boundaries (the bytes are compared, nothing is sliced as
   text). The bounds obligations and the exact result fact are those of `eq_range` over the byte lengths, so a proof
   can use `a[i + k] == b[j + k]` after a true result. A `[u16]` or `[i64]` operand against a byte operand is
@@ -759,7 +763,9 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   (a `str` is stored as bytes). Tests: [accept](tests/spec/r6b_4_eq_range_str.pruv),
   [element type](tests/spec/r6b_4_eq_range_str_type.pruv), [literal against `[i64]`](tests/spec/r6b_4_eq_range_str_lit.pruv),
   [bounds](tests/spec/r6b_4_eq_range_str_oob.pruv), runtime on both backends
-  `tests/runtime/r6b_4_rt_eq_range_str.pruv`.
+  `tests/runtime/r6b_4_rt_eq_range_str.pruv`. Owned text: [accept](tests/spec/b09str_eq_range_string.pruv),
+  [element type](tests/spec/b09str_eq_range_string_type.pruv), runtime on both backends
+  `tests/runtime/b09str_rt_eq_range_string.pruv`.
 - R-6b-5 **A position after an ASCII byte is a char boundary.** In valid UTF-8 a continuation byte
   (`128..=191`) follows only a byte `>= 128`, so for a `str` `s` and `0 < i < len(s)`, `s[i - 1] < 128` implies
   `is_char_boundary(s, i)`. The verifier adds this disjunct to its boundary formula (used by `is_char_boundary`,

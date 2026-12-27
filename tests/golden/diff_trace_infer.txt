@@ -2753,6 +2753,7 @@ must_reject|tests/must_reject/vl_source.pruv	1 case: obl=0 1	--infer=56aa5c63635
 must_reject|tests/must_reject/vl_store.pruv	1 case: obl=0 1	--infer=3099bef923ae
 runtime|tests/runtime/b09lang_rt_holder_entry.pruv	1 case: obl=10 1	--infer=b817b2b33994
 runtime|tests/runtime/b09lang_rt_nested.pruv	1 case: obl=225 1	--infer=c4e8119c333c
+runtime|tests/runtime/b09str_rt_eq_range_string.pruv	1 case: obl=40 1	--infer=28d8f47d6697
 runtime|tests/runtime/borrow_containers.pruv	1 case: obl=165 1	--infer=f2b857a0216d
 runtime|tests/runtime/cd_ensures_prev.pruv	1 case: obl=4 1	--infer=1dc3ddfa016b
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: obl=0 1	--infer=a887fdcb74d6

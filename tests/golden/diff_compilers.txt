@@ -2838,6 +2838,8 @@ runtime|runtime/b09lang_rt_holder_entry [--no-verify]	2 cases: exit 2	llvm=cf1a5
 runtime|runtime/b09lang_rt_holder_entry [default]	2 cases: exit 2	llvm=53e5364ac182	rust=54971252ce22
 runtime|runtime/b09lang_rt_nested [--no-verify]	2 cases: exit 2	llvm=41db15a154ca	rust=206dfd7812e3
 runtime|runtime/b09lang_rt_nested [default]	2 cases: exit 2	llvm=30ee59095f92	rust=c18577e252db
+runtime|runtime/b09str_rt_eq_range_string [--no-verify]	2 cases: exit 2	llvm=e0fb6c61c5d9	rust=1958cc9aaee3
+runtime|runtime/b09str_rt_eq_range_string [default]	2 cases: exit 2	llvm=d275d1a499a8	rust=495da1c65558
 runtime|runtime/borrow_containers [--no-verify]	2 cases: exit 2	llvm=af355062f86d	rust=5b835a6512d7
 runtime|runtime/borrow_containers [default]	2 cases: exit 2	llvm=5abac75a4fdb	rust=aa37da5f475a
 runtime|runtime/cd_ensures_prev [--no-verify]	2 cases: exit 2	llvm=bb5579806b7d	rust=5b58d3dd3977

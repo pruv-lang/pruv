@@ -9689,7 +9689,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
         }
         let r = self.arr_ref(e)?;
-        if !matches!(e, Expr::StrLit(_)) && crate::check::expr_ty(e).as_deref() == Some("str") {
+        if !matches!(e, Expr::StrLit(_)) && crate::check::is_text_value(e) {
             // a plain path borrows in place (hand `a.as_bytes()`); a temporary is bound first so it lives
             if r.chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '&')

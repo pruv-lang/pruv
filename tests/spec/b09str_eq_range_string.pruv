@@ -1,0 +1,28 @@
+// spec: R-6b-4 accept
+// A `String` (or `Box<str>`) is a byte operand of `eq_range` in contracts and code, borrowed like a `str`.
+struct Named { name: String }
+
+pub fn head(p: str) -> String ! alloc
+  ensures len(result) <= len(p) && eq_range(result, 0, p, 0, len(result))
+{
+  return string_from(p);
+}
+
+fn has_demo(s: String) -> bool
+  ensures result ==> len(s) >= 4 && s[0] == 100 && s[3] == 111
+{
+  return len(s) >= 4 && eq_range(s, 0, "demo", 0, 4);
+}
+
+fn same_name(r: Named, k: [u8]) -> bool
+  ensures result ==> len(k) == len(r.name) && (forall i in 0..len(k): k[i] == r.name[i])
+{
+  return len(k) == len(r.name) && eq_range(k, 0, r.name, 0, len(k));
+}
+
+fn boxed(b: Box<str>, s: String) -> bool
+  requires len(b) >= 2 && len(s) >= 2
+  ensures result ==> b[1] == s[1]
+{
+  return eq_range(b, 0, s, 0, 2);
+}

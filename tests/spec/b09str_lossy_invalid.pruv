@@ -1,0 +1,7 @@
+// spec: R-6b-1a reject
+// Without `utf8_valid` an invalid byte becomes U+FFFD (three bytes), so the length is not the input's.
+fn keep(b: [u8]) -> String ! alloc
+  ensures len(result) == len(b)
+{
+  return string_from_utf8_lossy(b);
+}

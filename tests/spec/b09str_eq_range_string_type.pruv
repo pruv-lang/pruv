@@ -1,0 +1,7 @@
+// spec: R-6b-4 reject
+// A `String` is a byte operand: it does not compare against `[i64]`.
+fn bad(s: String, xs: [i64]) -> bool
+  requires len(s) >= 1 && len(xs) >= 1
+{
+  return eq_range(s, 0, xs, 0, 1);
+}
