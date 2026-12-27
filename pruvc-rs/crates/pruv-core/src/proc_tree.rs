@@ -485,7 +485,7 @@ mod pruv_tree {
     // ESRCH for a process that has exited.
     #[cfg(target_os = "macos")]
     fn drained(group: u32) -> bool {
-        members(group).unwrap_or_default().into_iter().all(|pid| {
+        members(group, group).unwrap_or_default().into_iter().all(|pid| {
             start_id(pid as i32).is_none() && io::Error::last_os_error().raw_os_error() == Some(ESRCH)
         })
     }
@@ -567,29 +567,29 @@ mod pruv_tree {
     // The processes of a group other than its leader, or None when they cannot
     // be listed. Linux leaves zombies out; macOS lists them.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    pub(super) fn members(group: u32) -> Option<Vec<u32>> {
+    pub(super) fn members(group: u32, present: u32) -> Option<Vec<u32>> {
         // One scan is not a snapshot: a member that exits during it can leave a
         // child the scan has passed. So an empty one is repeated if that could be.
-        match scan(group)? {
-            (found, true) if found.is_empty() => Some(scan(group)?.0),
+        match scan(group, present)? {
+            (found, true) if found.is_empty() => Some(scan(group, present)?.0),
             (found, _) => Some(found),
         }
     }
 
     // The running members, and whether a process exited around the scan.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    fn scan(group: u32) -> Option<(Vec<u32>, bool)> {
+    fn scan(group: u32, present: u32) -> Option<(Vec<u32>, bool)> {
         unsafe extern "C" { fn getpgid(pid: i32) -> i32; }
         let mut stat = [0; 2049];
         let mut found = Vec::new();
-        let (mut leader, mut exited) = (false, false);
+        let (mut shown, mut exited) = (false, false);
         for entry in ::std::fs::read_dir("/proc").ok()? {
             let name = entry.ok()?.file_name();
             let Some(pid) = name.to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
             // Another group costs one system call: only the stat of the leader
             // and of a member is read. A failed call leaves it to the read.
             let other = unsafe { getpgid(pid as i32) };
-            if pid != group && other >= 0 && other as u32 != group { continue; }
+            if pid != group && pid != present && other >= 0 && other as u32 != group { continue; }
             let Some(mut fields) = stat_fields(pid as i32, &mut stat) else {
                 match raw(pid as i64, false, 0) {
                     // It went away since the listing.
@@ -605,18 +605,19 @@ mod pruv_tree {
             let pgrp = fields.nth(1).and_then(|pgrp| pgrp.parse::<u32>().ok());
             // Field 20: a main thread that exited before the others also reads Z.
             let threads = fields.nth(14).and_then(|n| n.parse::<u32>().ok());
-            if pid == group {
-                leader = true;
-            } else if pgrp == Some(group) {
+            if pid == present {
+                shown = true;
+            }
+            if pid != group && pgrp == Some(group) {
                 if state != Some("Z") || threads > Some(1) { found.push(pid); } else { exited = true; }
             }
         }
-        // The unreaped leader is there to be seen, or /proc shows too little.
-        leader.then_some((found, exited))
+        // `present` is there to be seen, or /proc shows too little.
+        shown.then_some((found, exited))
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn members(group: u32) -> Option<Vec<u32>> {
+    pub(super) fn members(group: u32, _: u32) -> Option<Vec<u32>> {
         unsafe extern "C" { fn proc_listpgrppids(group: i32, pids: *mut u32, bytes: i32) -> i32; }
         let mut pids = vec![0u32; 64];
         loop {
@@ -633,7 +634,7 @@ mod pruv_tree {
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
-    pub(super) fn members(_: u32) -> Option<Vec<u32>> { None }
+    pub(super) fn members(_: u32, _: u32) -> Option<Vec<u32>> { None }
 
     #[cfg(target_os = "linux")]
     fn start_id(pid: i32) -> Option<String> {

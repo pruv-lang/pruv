@@ -1,4 +1,5 @@
-// The Unix leader remains waitable until the last signal to its process group.
+// The Unix leader remains waitable until the last signal to its process group by
+// number. Linux reaps it earlier only to signal the group through its pidfd.
 use self::tail::Tail;
 #[cfg(unix)]
 use self::polling::Fd;
@@ -17,6 +18,9 @@ pub struct LiveProcess {
     exit: ExitWatch,
     #[cfg(unix)]
     observed: bool,
+    // The leader is reaped: its number no longer names the group.
+    #[cfg(target_os = "linux")]
+    released: bool,
     // A read has returned -3; the exit of the leader is not watched again.
     told: bool,
     // A write took less than it was given. A read that would otherwise wait
@@ -67,6 +71,8 @@ pub(super) fn spawn_live(
         exit: ExitWatch::default(),
         #[cfg(unix)]
         observed: false,
+        #[cfg(target_os = "linux")]
+        released: false,
         told: false,
         short: false,
         tail: None,
@@ -532,6 +538,21 @@ fn watch_member(pid: u32) -> Result<Option<::std::os::fd::OwnedFd>, ()> {
     }
 }
 
+// Signals the process group the pidfd's process leads or led
+// (PIDFD_SIGNAL_PROCESS_GROUP): 0, or the errno.
+#[cfg(target_os = "linux")]
+fn signal_group(pidfd: i32, sig: i32) -> i32 {
+    use ::std::os::raw::c_long;
+    unsafe extern "C" {
+        fn syscall(number: c_long, ...) -> c_long;
+    }
+    let none = ::std::ptr::null::<u8>();
+    if unsafe { syscall(424, pidfd, sig, none, 4u32) } == 0 {
+        return 0;
+    }
+    io::Error::last_os_error().raw_os_error().unwrap_or(-1)
+}
+
 #[cfg(unix)]
 impl LiveProcess {
     // What a wait watches for stdin after a short write: room (POLLOUT).
@@ -718,13 +739,41 @@ impl LiveProcess {
         }
     }
 
+    // Whether the group has no process left, asked without listing /proc. The
+    // leader's pidfd holds the group's identity, so once the leader is reaped a
+    // signal through it reaches this group or nothing, never a later group with
+    // the same number. Without that signal (before Linux 6.9, or no pidfd) the
+    // leader stays unreaped and only the listing tells.
+    #[cfg(target_os = "linux")]
+    fn group_empty(&mut self) -> bool {
+        if !self.observed || self.exit.waiter.is_some() {
+            return false;
+        }
+        let Some(fd) = self.exit.fd.as_ref().map(AsRawFd::as_raw_fd) else {
+            return false;
+        };
+        if !self.released {
+            // Reap only once the kernel is known to have the signal.
+            if !matches!(signal_group(fd, 0), 0 | 3) || self.child.wait().is_err() {
+                return false;
+            }
+            self.released = true;
+        }
+        signal_group(fd, 0) == 3 // ESRCH
+    }
+
     // A watch on a member of the group that still runs, once the leader has
     // exited. None: no member is left. Err: one may be left unwatched.
     fn straggler(&self, deadline: Instant) -> Result<Option<::std::os::fd::OwnedFd>, ()> {
         let mut seen = Vec::new();
+        // The listing has to show the unreaped leader, or else this process.
+        #[cfg(target_os = "linux")]
+        let present = if self.released { ::std::process::id() } else { self.child.id() };
+        #[cfg(not(target_os = "linux"))]
+        let present = self.child.id();
         loop {
             let mut new = false;
-            for pid in pruv_tree::members(self.child.id()).ok_or(())? {
+            for pid in pruv_tree::members(self.child.id(), present).ok_or(())? {
                 if let Some(watch) = watch_member(pid)? {
                     return Ok(Some(watch));
                 }
@@ -770,6 +819,10 @@ impl LiveProcess {
         ];
         while Instant::now() < deadline {
             if fds[0].fd < 0 && !unwatched {
+                #[cfg(target_os = "linux")]
+                if self.group_empty() {
+                    break;
+                }
                 match self.straggler(deadline) {
                     Ok(None) => break,
                     Ok(Some(watch)) => fds[0] = input(member.insert(watch).as_raw_fd()),
@@ -809,6 +862,15 @@ impl LiveProcess {
         let observed = self.observed;
         #[cfg(windows)]
         let observed = false;
+        #[cfg(target_os = "linux")]
+        let killed = if self.released {
+            // kill(-pgid) could reach a later group by now; the pidfd cannot.
+            let fd = self.exit.fd.as_ref().map(AsRawFd::as_raw_fd);
+            fd.is_some_and(|fd| matches!(signal_group(fd, 9), 0 | 3))
+        } else {
+            kill_group(&mut self.child, &tree, observed)
+        };
+        #[cfg(not(target_os = "linux"))]
         let killed = kill_group(&mut self.child, &tree, observed);
         // Closing the Job kills what a failed termination left.
         #[cfg(windows)]
