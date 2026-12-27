@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 use crate::symbolic::{Env, FnVerifier, Pos, State, Val};
-use crate::sys::{resource_exhausted, wall_timeout, Ast, Sat, Solver, ZModel};
+use crate::sys::{memory_exhausted, resource_exhausted, wall_timeout, Ast, Sat, Solver, ZModel};
 
 /// The `run_attempt` stage of the abstract attempt over registered FP terms and its rlimit.
 const FP_ABSTRACT: u8 = 9;
@@ -92,6 +92,8 @@ fn dump_query(dir: &std::path::Path, head: &str, body: &str, result: Sat, reason
 fn unknown_diagnostic(reason: &str) -> (&'static str, &str) {
     if wall_timeout(reason) {
         ("verify_timeout", "wall-clock safety timeout")
+    } else if memory_exhausted(reason) {
+        ("verify_resource_limit", reason)
     } else if resource_exhausted(reason) {
         ("verify_resource_limit", "solver resource limit exhausted")
     } else {
@@ -159,6 +161,7 @@ pub(crate) enum QueryMode {
 pub struct Trace {
     pub reruns: u64,
     pub(crate) wall_clock: bool,
+    pub(crate) memory_limit: bool,
     pub(crate) resource_limit: bool,
     pub(crate) query_mode: QueryMode,
     pub obligations: Vec<Obligation>,
@@ -179,6 +182,7 @@ impl Default for Trace {
             record: true,
             reruns: 0,
             wall_clock: false,
+            memory_limit: false,
             resource_limit: false,
             query_mode: QueryMode::Lookup,
             cache: None,
@@ -190,6 +194,7 @@ impl Trace {
     pub(crate) fn note_limit(&mut self, reason: Option<&str>) {
         if let Some(why) = reason {
             self.wall_clock |= wall_timeout(why);
+            self.memory_limit |= memory_exhausted(why);
             self.resource_limit |= resource_exhausted(why);
         }
     }
@@ -197,27 +202,15 @@ impl Trace {
     /// The same recording as `diff_py_adapter.trace_result`.
     pub fn adapter() -> Trace {
         Trace {
-            obligations: Vec::new(),
             adapter: true,
-            record: true,
-            reruns: 0,
-            wall_clock: false,
-            resource_limit: false,
-            query_mode: QueryMode::Lookup,
-            cache: None,
+            ..Trace::default()
         }
     }
     /// No recording (when no trace is given to verify_program).
     pub fn off() -> Trace {
         Trace {
-            obligations: Vec::new(),
-            adapter: true,
             record: false,
-            reruns: 0,
-            wall_clock: false,
-            resource_limit: false,
-            query_mode: QueryMode::Lookup,
-            cache: None,
+            ..Trace::adapter()
         }
     }
 
@@ -1611,6 +1604,11 @@ mod diagnostic_tests {
 
     #[test]
     fn distinct_solver_stops() {
+        let memory = crate::sys::MEMORY_LIMIT_REASON;
+        assert_eq!(
+            unknown_diagnostic(memory),
+            ("verify_resource_limit", memory)
+        );
         for why in [
             "canceled",
             "max. resource limit exceeded",
