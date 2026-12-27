@@ -4623,6 +4623,11 @@ runtime|runtime/p9b_rt_proven [--proven-entries]	2 cases: exit 2	llvm=0155787dcc
 runtime|runtime/p9b_rt_small [default]	2 cases: exit 2	llvm=75236f624d40	rust=35034af3592d
 runtime|runtime/p9b_rt_vec_rec [--no-verify]	2 cases: exit 2	llvm=82a4d8210ad9	rust=ce614e7772c9
 runtime|runtime/p9b_rt_vec_rec [default]	2 cases: exit 2	llvm=0d20156fc7f2	rust=65736614b72b
+runtime|runtime/par_owned [--no-verify]	2 cases: exit 2	llvm=cebb4fa766bb	rust=df5e0f56b520
+runtime|runtime/par_owned [default]	2 cases: exit 2	llvm=923c195bf98b	rust=6fe2bfcb3ed4
+runtime|runtime/par_owned_stop	2 cases: exit 2	llvm=96220f2dd6b8	rust=cad9d4788e60
+runtime|runtime/par_owned_take [--no-verify]	2 cases: exit 2	llvm=56460f2dae89	rust=672f00612f28
+runtime|runtime/par_owned_take [default]	2 cases: exit 2	llvm=f5fc8efe4edc	rust=4d10efe3aa51
 runtime|runtime/perf15_literal [default]	2 cases: exit 2	llvm=f668ee48a38c	rust=09cb457874a3
 runtime|runtime/qb_across_requires [default]	2 cases: exit 2	llvm=88b67bcaf58b	rust=6ee5c5bba606
 runtime|runtime/qb_budget_edge [--no-verify]	2 cases: exit 2	llvm=1253dfc77faa	rust=dacb3481ba1c
