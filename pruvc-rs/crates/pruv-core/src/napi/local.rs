@@ -85,7 +85,9 @@
             LocalPromise::Worker(_) => null_mut(),
         };
         let call = LocalCall { context, signal, aborted: abort_bit.clone(), promise: resolver, delivery };
-        let registered = reactor::start_live(host, cx, async move {
+        // A signal may abort before the first turn and leave the lease untouched.
+        let eager = call.signal.is_none();
+        let registered = reactor::start_live(host, cx, eager, async move {
             // Cancellation before the first tick leaves the lease untouched.
             if abort_bit.get() { return Err(super::super::cancelled()); }
             op.await.map(|v| Box::new(v) as Payload)

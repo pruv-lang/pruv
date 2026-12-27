@@ -165,11 +165,11 @@ impl LiveProcess {
                 Ok(round) => round,
                 Err(code) => return code,
             };
+            // Watch before looking: a reply is rarely there yet, and a loop
+            // turn taken without its descriptors watched is time lost.
+            if !report && !cx.wait_live(fds.map(|f| (f.fd, f.events))).await { return -2; }
             let ready = polling::peek(&mut fds);
-            if !report && ready == Ok(false) {
-                if !cx.wait_live(fds.map(|f| (f.fd, f.events))).await { return -2; }
-                continue;
-            }
+            if !report && ready == Ok(false) { continue; }
             if let Some(code) = self.act(buf, &fds, ready) { return code; }
         }
     }
