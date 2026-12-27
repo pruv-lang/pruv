@@ -21,22 +21,27 @@ entry:
 
 define internal void @pruv_record_length(ptr %data, i64 %len) {
 entry:
-  %first = load ptr, ptr @pruv_handoffs
+  ; a record whose block is being moved by another branch has a null address
+  %empty = icmp eq ptr %data, null
+  br i1 %empty, label %done, label %start
+start:
+  %first = call ptr @pruv_handoff_head()
   br label %loop
 loop:
-  %r = phi ptr [%first, %entry], [%prev, %next]
+  %r = phi ptr [%first, %start], [%prev, %next]
   %end = icmp eq ptr %r, null
   br i1 %end, label %done, label %check
 check:
-  %v = load %pruv.handoff, ptr %r
-  %tag = extractvalue %pruv.handoff %v, 3
+  %tp = getelementptr %pruv.handoff, ptr %r, i32 0, i32 3
+  %tag = load i64, ptr %tp
   %rec = icmp eq i64 %tag, 0
-  %p = extractvalue %pruv.handoff %v, 1
+  %dp = getelementptr %pruv.handoff, ptr %r, i32 0, i32 1
+  %p = load atomic ptr, ptr %dp monotonic, align 8
   %same = icmp eq ptr %p, %data
   %found = and i1 %rec, %same
   br i1 %found, label %update, label %next
 next:
-  %prev = extractvalue %pruv.handoff %v, 0
+  %prev = load ptr, ptr %r
   br label %loop
 update:
   %l = getelementptr %pruv.record, ptr %r, i32 0, i32 1

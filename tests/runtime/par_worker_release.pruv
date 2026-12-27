@@ -1,0 +1,32 @@
+// R-6i-1: a `par` or `par for` worker ends with its call, so the small blocks it freed are released
+// with it, not left in its thread's free cache.
+fn init() -> [u8] ! alloc {
+  let b: [u8] = alloc(64, 0);
+  return move b;
+}
+
+fn item(i: i64, inout s: [u8]) -> i64 {
+  if len(s) > 0 {
+    s[0] = 1;
+  }
+  return i;
+}
+
+// The old block is freed on the branch's thread.
+fn renew(inout a: [u8]) -> () ! alloc {
+  a = alloc(48, 0);
+}
+
+pub fn run(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 1000
+{
+  let mut out: [i64] = alloc(n, 0);
+  par for i in 0..n workers 4 scratch s: [u8] = init() { out[i] = item(i, inout s); }
+  let mut x: [u8] = init();
+  let mut y: [u8] = init();
+  par {
+    renew(inout x);
+    renew(inout y);
+  }
+  return len(out);
+}

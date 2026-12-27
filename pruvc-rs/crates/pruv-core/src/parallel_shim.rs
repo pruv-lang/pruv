@@ -48,6 +48,7 @@ mod pruv_g7_shim {
     // Only descriptors cross threads: compiler disjointness excludes mutable aliases;
     // shared inputs are immutable. Synchronous joins keep every stack context alive.
     unsafe impl ::std::marker::Send for SendJob {}
+    unsafe extern "C" { fn pruv_thread_release_v1(); }
     impl SendJob {
         unsafe fn run(self) { unsafe { (self.0.callback)(self.0.ctx) } }
     }
@@ -65,6 +66,7 @@ mod pruv_g7_shim {
                         WAIT
                         PANIC
                         unsafe { job.run() };
+                        unsafe { pruv_thread_release_v1() };
                     }) {
                         ::std::result::Result::Ok(h) => handles.push(h),
                         ::std::result::Result::Err(_) => { spawn_failed = true; break; }
@@ -261,6 +263,7 @@ mod pruv_g7_for_bridge {
     impl Context {
         fn ptr(&self) -> *mut u8 { self.0 }
     }
+    unsafe extern "C" { fn pruv_thread_release_v1(); }
 
     #[unsafe(no_mangle)]
     unsafe extern "C" fn pruv_g7_v2_for(cbs: *const Callbacks, ctx: *mut u8, n: i64, w: i64,
@@ -286,6 +289,7 @@ mod pruv_g7_for_bridge {
                     Err(())
                 });
                 unsafe { (cbs.fini)(ctx.ptr(), local); }
+                unsafe { pruv_thread_release_v1(); }
                 batch
             })
         }));

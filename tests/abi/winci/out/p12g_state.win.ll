@@ -211,6 +211,9 @@ bad:
 ; on growth. Records live on the wrapper stack and own no additional storage.
 %pruv.handoff = type { ptr, ptr, i64, i64 }
 @pruv_handoffs = internal thread_local global ptr null
+; A `par` branch runs on its own thread. It holds the records of the thread that started it here, so a branch
+; that moves or frees a handed-off block keeps that record current. Only the owner's list is ever cleaned up.
+@pruv_handoffs_outer = internal thread_local global ptr null
 @pruv_handoff_registered = internal thread_local global i1 false
 declare i32 @atexit(ptr)
 
@@ -243,29 +246,61 @@ link:
   ret void
 }
 
-define internal void @pruv_handoff_update(ptr %old, ptr %new, i64 %bytes) {
+define internal ptr @pruv_handoff_head() {
 entry:
-  %first = load ptr, ptr @pruv_handoffs
+  %own = load ptr, ptr @pruv_handoffs
+  %outer = load ptr, ptr @pruv_handoffs_outer
+  %none = icmp eq ptr %own, null
+  %head = select i1 %none, ptr %outer, ptr %own
+  ret ptr %head
+}
+
+; Call before anything that may free `old`: finds its record and clears the address, so the record cannot be
+; matched again once the allocator gives that address to another branch. `put` stores the new block.
+define internal ptr @pruv_handoff_take(ptr %old) {
+entry:
   %fresh = icmp eq ptr %old, null
-  br i1 %fresh, label %done, label %loop
+  br i1 %fresh, label %none, label %start
+start:
+  %first = call ptr @pruv_handoff_head()
+  br label %loop
 loop:
-  %r = phi ptr [ %first, %entry ], [ %prev, %next ]
+  %r = phi ptr [ %first, %start ], [ %prev, %next ]
   %end = icmp eq ptr %r, null
-  br i1 %end, label %done, label %check
+  br i1 %end, label %none, label %check
 check:
   %slot = getelementptr %pruv.handoff, ptr %r, i32 0, i32 1
-  %data = load ptr, ptr %slot
+  %data = load atomic ptr, ptr %slot monotonic, align 8
   %same = icmp eq ptr %old, %data
   br i1 %same, label %found, label %next
 next:
   %prev = load ptr, ptr %r
   br label %loop
 found:
-  store ptr %new, ptr %slot
+  store atomic ptr null, ptr %slot monotonic, align 8
+  ret ptr %r
+none:
+  ret ptr null
+}
+
+define internal void @pruv_handoff_put(ptr %r, ptr %new, i64 %bytes) {
+entry:
+  %none = icmp eq ptr %r, null
+  br i1 %none, label %done, label %set
+set:
+  %slot = getelementptr %pruv.handoff, ptr %r, i32 0, i32 1
+  store atomic ptr %new, ptr %slot monotonic, align 8
   %n = getelementptr %pruv.handoff, ptr %r, i32 0, i32 2
   store i64 %bytes, ptr %n
   br label %done
 done:
+  ret void
+}
+
+define internal void @pruv_handoff_update(ptr %old, ptr %new, i64 %bytes) {
+entry:
+  %r = call ptr @pruv_handoff_take(ptr %old)
+  call void @pruv_handoff_put(ptr %r, ptr %new, i64 %bytes)
   ret void
 }
 
@@ -966,6 +1001,7 @@ start:
   %t4 = extractvalue { ptr, i64, i64 } %t3, 0
   %t5 = extractvalue { ptr, i64, i64 } %t3, 1
   %t6 = extractvalue { ptr, i64, i64 } %t3, 2
+  call void @pruv_handoff_update(ptr %t4, ptr null, i64 0)
   call void @pruv_free_v2_nn(ptr %t4, i64 %t6, i64 1, i64 1)
   ret void
 }

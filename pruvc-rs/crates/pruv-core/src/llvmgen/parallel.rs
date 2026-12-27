@@ -317,9 +317,9 @@ impl<'a> FnGen<'a> {
         })
     }
 
-    /// Buffers handed over by the host are recorded per thread (R-6p-11), so a worker
-    /// cannot free one. In a module that tracks them, workers park the old elements in a
-    /// zeroed array and this thread drops them after the join.
+    /// Buffers handed over by the host are recorded per thread (R-6p-11), and a `par for`
+    /// worker does not see this thread's records. In a module that tracks them, workers park the
+    /// old elements in a zeroed array and this thread drops them after the join.
     fn par_for_park(
         &mut self,
         dst: Option<&Dst>,
@@ -406,6 +406,12 @@ impl<'a> FnGen<'a> {
         let jobs = self.tmp();
         let jt = format!("[{} x %pruv_g7_job]", st.calls.len());
         self.allocas.push(format!("{} = alloca {}", jobs, jt));
+        // Each branch thread gets this thread's handoff records (owned_handoff.ll).
+        let handoffs = self
+            .m
+            .track_handoffs
+            .then(|| self.op("call ptr @pruv_handoff_head()".into()));
+        let handoffs = handoffs.transpose()?;
         for (i, call) in st.calls.iter().enumerate() {
             let Expr::Call(call) = call else {
                 return Err("invalid par call".into());
@@ -450,6 +456,8 @@ impl<'a> FnGen<'a> {
             if self.cost {
                 self.cost_call(&call.name, &cost_args)?;
             }
+            let params = fields.len();
+            fields.extend(handoffs.iter().map(|h| ("ptr", h.clone())));
             let n = self.m.par_types.len();
             let ct = format!("%pruv_g7_ctx_{}", n);
             let cb = format!("@pruv_g7_cb_{}", n);
@@ -480,7 +488,9 @@ impl<'a> FnGen<'a> {
                     j, ct, j
                 ));
                 tr.push(format!("  %v{} = load {}, ptr %p{}", j, ty, j));
-                if *ty == "i8" {
+                if j == params {
+                    tr.push(format!("  store ptr %v{j}, ptr @pruv_handoffs_outer"));
+                } else if *ty == "i8" {
                     tr.push(format!("  %b{} = icmp ne i8 %v{}, 0", j, j));
                     args.push(format!("i1 %b{}", j));
                 } else {

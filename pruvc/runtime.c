@@ -429,7 +429,8 @@ static int64_t *pruv_raw_alloc(int64_t len, int zeroed) {
  * same byte count and alignment (zeroed for the _zeroed entry). A block keeps the layout it was allocated with,
  * so a reused block may still be adopted by Rust (Vec::from_raw_parts) or freed by the host with that layout.
  * Under -DPRUV_COUNT_ALLOCS a reuse counts as an allocation and a parked free as a free, so the balance line
- * is unchanged. Parked blocks are not released at thread exit (at most PRUV_FC_BUDGET bytes per thread). */
+ * is unchanged. A `par` / `par for` worker releases its cache before it ends (pruv_thread_release_v1); a host
+ * thread that ends keeps its parked blocks (at most PRUV_FC_BUDGET bytes per thread). */
 #define PRUV_FC_MAX_BYTES 1024
 #define PRUV_FC_SLOTS 4
 #define PRUV_FC_BUDGET 65536
@@ -473,6 +474,22 @@ static inline int pruv_fc_park(void *p, uint64_t bytes, int64_t align) {
     c->n++;
     pruv_fc_parked += bytes;
     return 1;
+}
+
+/* Releases what this thread parked; those blocks are already counted as freed. */
+void pruv_thread_release_v1(void) {
+    for (int k = 0; k < PRUV_FC_MAX_BYTES / 8; k++) {
+        pruv_fc_class *c = &pruv_fc[k];
+        while (c->n > 0) {
+            c->n--;
+#ifdef PRUV_RUST_ALLOCATOR
+            pruv_host_free_v2(c->p[c->n], 1, c->bytes[c->n], c->align[c->n]);
+#else
+            free(c->p[c->n]);
+#endif
+        }
+    }
+    pruv_fc_parked = 0;
 }
 
 int64_t *pruv_alloc(int64_t len, int64_t value) {

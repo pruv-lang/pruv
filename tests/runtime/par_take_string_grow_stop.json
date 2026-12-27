@@ -1,0 +1,7 @@
+{
+  "backends": ["rust", "llvm"],
+  "flags": ["--no-verify", "--trust-callers"],
+  "trust_driver": "par_take_string_grow_stop.rs",
+  "exit": 101,
+  "stderr_contains": "index"
+}

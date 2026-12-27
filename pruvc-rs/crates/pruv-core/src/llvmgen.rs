@@ -3,6 +3,7 @@
 //! Rule: mutable state (temp numbers, label numbers, scopes, temp-free lists, contract environment) is changed in the same order as in Python.
 //! Python's None is imitated by the string "None" (the default of V's a/b).
 
+mod handoff;
 mod parallel;
 mod vec_slot;
 
@@ -5666,11 +5667,18 @@ impl<'a> FnGen<'a> {
         let overflow = self.op(format!("extractvalue {{ i64, i1 }} {prod}, 1"))?;
         self.guard(&overflow, failure, true)?;
         let old = self.op(format!("mul i64 {cap}, {size}"))?;
+        let tracked = self.m.track_handoffs
+            && (vec_scalar(elem) || elem == "u8" || self.m.record_handoffs.contains(elem));
         let dst = if deque {
             let dst = self.op(format!(
                 "call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"
             ))?;
             vec.move_into(self, lt, &dst)?;
+            if tracked {
+                self.ins(format!(
+                    "call void @pruv_handoff_update(ptr {data}, ptr {dst}, i64 {bytes})"
+                ))?;
+            }
             let free = self.label("vfreeold");
             let done = self.label("vready");
             self.condbr(&empty, &done, &free)?;
@@ -5684,17 +5692,8 @@ impl<'a> FnGen<'a> {
             self.ins(format!("store i64 0, ptr {hp}"))?;
             dst
         } else {
-            self.op(format!(
-                "call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"
-            ))?
+            self.node_realloc(tracked, data, &old, &bytes, &align.to_string())?
         };
-        if self.m.track_handoffs
-            && (vec_scalar(elem) || elem == "u8" || self.m.record_handoffs.contains(elem))
-        {
-            self.ins(format!(
-                "call void @pruv_handoff_update(ptr {data}, ptr {dst}, i64 {bytes})"
-            ))?;
-        }
         let grown = self.cur.clone();
         self.ins(format!("store ptr {dst}, ptr {ptr}"))?;
         let cp = g9_gep(self, header, ptr, 2)?;
@@ -8286,6 +8285,7 @@ impl<'a> FnGen<'a> {
 
     fn regrow_block(&mut self, src: &V, cnt: &V, v: &V) -> R<(String, String)> {
         let cap = capof(src);
+        let record = self.take_array_handoff(src)?;
         let q = if src.ty.as_deref() == Some(ARRAY_BOOL) {
             let z = self.op(format!("zext i1 {} to i64", v.a))?;
             self.m.regrow_u8 = true;
@@ -8316,24 +8316,8 @@ impl<'a> FnGen<'a> {
         };
         let gt = self.op(format!("icmp sgt i64 {}, {}", cnt.a, cap))?;
         let nc = self.op(format!("select i1 {}, i64 {}, i64 {}", gt, cnt.a, cap))?;
-        self.update_array_handoff(src, &q, &nc)?;
+        self.put_array_handoff(record, src, &q, &nc)?;
         Ok((q, nc))
-    }
-
-    fn update_array_handoff(&mut self, src: &V, data: &str, cap: &str) -> R<()> {
-        if self.m.tuple_handoffs || self.m.enum_handoffs && src.ty.as_deref() == Some(ARRAY_U8) {
-            let size = buffer_size(src);
-            let bytes = if size == 1 {
-                cap.to_owned()
-            } else {
-                self.op(format!("mul i64 {cap}, {size}"))?
-            };
-            self.ins(format!(
-                "call void @pruv_handoff_update(ptr {}, ptr {data}, i64 {bytes})",
-                src.a
-            ))?;
-        }
-        Ok(())
     }
 
     fn truncate_guard(&mut self, old_len: &str, new_len: &str) -> R<()> {
@@ -8517,11 +8501,12 @@ impl<'a> FnGen<'a> {
         let ty = elem_ir(&src);
         let size = buffer_size(&src);
         self.m.raw_regrow = true;
+        let record = self.take_array_handoff(&src)?;
         let newptr = self.op(format!(
             "call ptr @pruv_regrow_v2(ptr {}, i64 {cap}, i64 {newcap}, i64 {size}, i64 {size})",
             src.a
         ))?;
-        self.update_array_handoff(&src, &newptr, &newcap)?;
+        self.put_array_handoff(record, &src, &newptr, &newcap)?;
         self.ins(format!("store ptr {newptr}, ptr {}", slot.a))?;
         self.ins(format!("store i64 {newcap}, ptr {}", need_c(&slot.c)?))?;
         self.br(&done)?;
@@ -12622,10 +12607,9 @@ impl<'a> FnGen<'a> {
                     }
                 }
             }
-            // An owned local array at its last use (move_src) keeps its block with length m; as the Rust
-            // backend's truncate move, a block left more than half unused is shrunk to m (pruv_shrink_v2 returns the
-            // block unchanged when the target is the cap, frees it and returns NULL only when the target is 0, and
-            // panics if a shrinking realloc fails, so the recorded cap is always the block's real cap)
+            // An owned local array at its last use (move_src) keeps its block with length m; as the Rust backend's
+            // truncate move, a block left more than half unused is shrunk to m (pruv_shrink_v2 returns it unchanged
+            // for target == cap, frees it for target 0, panics on a failed realloc: the cap stays the real one)
             if let Expr::Var(xv) = arg(a, 0)? {
                 if self.moving.contains(&xv.name) {
                     self.take_array(&xv.name)?;
@@ -12635,11 +12619,12 @@ impl<'a> FnGen<'a> {
                     let nc = self.op(format!("select i1 {}, i64 {}, i64 {}", cut, m.a, cap))?;
                     self.m.shrink = true;
                     let sz = buffer_size(&src);
+                    let record = self.take_array_handoff(&src)?;
                     let p = self.op(format!(
                         "call ptr @pruv_shrink_v2(ptr {}, i64 {}, i64 {}, i64 {}, i64 {})",
                         src.a, cap, nc, sz, sz
                     ))?;
-                    self.update_array_handoff(&src, &p, &nc)?;
+                    self.put_array_handoff(record, &src, &p, &nc)?;
                     let mut rv = V::with_b(Kind::Arr, p, m.a.clone());
                     rv.ty = src.ty.clone();
                     rv.layout = src.layout;
@@ -14105,14 +14090,7 @@ impl<'a> FnGen<'a> {
             let small = self.op(format!("icmp ult i64 {newcap}, 8"))?;
             newcap = self.op(format!("select i1 {small}, i64 8, i64 {newcap}"))?;
         }
-        let fresh = self.op(format!(
-            "call ptr @pruv_node_realloc_v1(ptr {data}, i64 {cap}, i64 {newcap}, i64 1)"
-        ))?;
-        if self.m.track_handoffs {
-            self.ins(format!(
-                "call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {newcap})"
-            ))?;
-        }
+        let fresh = self.node_realloc(self.m.track_handoffs, &data, &cap, &newcap, "1")?;
         self.br(&ready)?;
         self.place(&ready);
         let dst = self.op(format!("phi ptr [{data}, %{old}], [{fresh}, %{grow}]"))?;
@@ -14962,14 +14940,9 @@ impl<'a> FnGen<'a> {
                 }
                 let old = self.op(format!("mul i64 {cap}, {size}"))?;
                 let bytes = self.op(format!("mul i64 {want}, {size}"))?;
-                let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?;
-                if self.m.track_handoffs
-                    && (vec_scalar(elem) || self.m.record_handoffs.contains(elem))
-                {
-                    self.ins(format!(
-                        "call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {bytes})"
-                    ))?;
-                }
+                let tracked = self.m.track_handoffs
+                    && (vec_scalar(elem) || self.m.record_handoffs.contains(elem));
+                let fresh = self.node_realloc(tracked, &data, &old, &bytes, &align)?;
                 let a = self.op(format!("insertvalue {ARR} {value}, ptr {fresh}, 0"))?;
                 let b = self.op(format!("insertvalue {ARR} {a}, i64 {want}, 2"))?;
                 self.ins(format!("store {ARR} {b}, ptr {p}"))?;
@@ -15046,12 +15019,9 @@ impl<'a> FnGen<'a> {
                 }
                 let old = self.op(format!("mul i64 {cap}, {size}"))?;
                 let bytes = self.op(format!("mul i64 {want}, {size}"))?;
-                let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?;
-                if self.m.track_handoffs && (!record || self.m.record_handoffs.contains(elem)) {
-                    self.ins(format!(
-                        "call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {bytes})"
-                    ))?;
-                }
+                let tracked =
+                    self.m.track_handoffs && (!record || self.m.record_handoffs.contains(elem));
+                let fresh = self.node_realloc(tracked, &data, &old, &bytes, &align)?;
                 let a = self.op(format!("insertvalue {ARR} {value}, ptr {fresh}, 0"))?;
                 let grown_value = self.op(format!("insertvalue {ARR} {a}, i64 {want}, 2"))?;
                 let grown = self.cur.clone();
@@ -24053,9 +24023,8 @@ fn gen_llvm_body(
         .flat_map(|(f, _)| &f.params)
         .filter(|p| p.take)
     {
-        // A taken [u8] block is tracked through the body's frees and regrowths as an enum's [u8] field is
-        if p.ty == "array_u8" {
-            m.enum_handoffs = true;
+        if p.ty == "array_u8" || p.ty == "string" {
+            m.enum_handoffs = true; // tracked like an enum's [u8] field; a String's block can become one
         }
         if let Some(e) = host_vec_enum(&tt, &p.ty) {
             m.record_handoffs.insert(e.name.clone());
@@ -24096,6 +24065,7 @@ fn gen_llvm_body(
                         || host_tuple(&tt, &p.ty).is_some())
             }) && is_host_abi_fn(f, &tt, explicit, hosts.get(i).copied().unwrap_or(false))
         });
+    m.enum_handoffs &= m.track_handoffs; // no records, no handoff functions to call
     if let Some(x) = &prog.explicit {
         for (f, mk) in prog.functions.iter().zip(x.fns.iter()) {
             m.fn_disp
