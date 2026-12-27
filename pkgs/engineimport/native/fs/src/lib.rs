@@ -17,6 +17,7 @@ pub const READ_FAILED: i64 = 2;
 pub const IS_LINK: i64 = 3;
 pub const EXISTS: i64 = 4;
 pub const CANCELLED: i64 = 5;
+pub const NO_SPACE: i64 = 6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Info {
@@ -82,6 +83,7 @@ fn output<T>(result: io::Result<T>, err: &mut i64) -> Option<T> {
         Ok(_) => 0,
         Err(e) if e.kind() == io::ErrorKind::NotFound => NOT_FOUND,
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => EXISTS,
+        Err(e) if e.kind() == io::ErrorKind::StorageFull => NO_SPACE,
         Err(_) => READ_FAILED,
     };
     result.ok()
