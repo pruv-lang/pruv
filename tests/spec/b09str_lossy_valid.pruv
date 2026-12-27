@@ -1,0 +1,15 @@
+// spec: R-6b-1a accept
+// Valid UTF-8 comes back byte for byte: the result promises the input when `utf8_valid` holds, and a `str` source
+// is valid already.
+fn keep(b: [u8]) -> String ! alloc
+  requires utf8_valid(b)
+  ensures len(result) == len(b) && eq_range(result, 0, b, 0, len(b))
+{
+  return string_from_utf8_lossy(b);
+}
+
+fn same_text(s: str) -> String ! alloc
+  ensures len(result) == len(s) && (forall k in 0..len(result): result[k] == s[k])
+{
+  return string_from_utf8_lossy(str_bytes(s));
+}

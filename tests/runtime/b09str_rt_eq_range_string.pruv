@@ -1,0 +1,29 @@
+// R-6b-4: `eq_range` on `String` / `Box<str>` operands compares UTF-8 bytes (offsets need not be char boundaries),
+// borrows a place, takes a temporary, and stays usable afterwards; a `requires` compares them at run time.
+struct Named { name: String }
+
+fn bit(x: bool) -> i64 {
+  if x { return 1; }
+  return 0;
+}
+
+fn prefix_len(s: String, p: String) -> i64
+  requires len(p) <= len(s) && eq_range(s, 0, p, 0, len(p))
+{
+  return len(s) - len(p);
+}
+
+fn run() -> () ! io, alloc {
+  let s: String = string_from("héllo");
+  let r: Named = Named { name: string_from("héllo") };
+  let h: String = string_from("h");
+  print(bit(eq_range(s, 0, "h", 0, 1)));
+  print(bit(eq_range(s, 2, r.name, 2, 2)));
+  print(bit(eq_range("é", 0, s, 1, 2)));
+  print(bit(eq_range(s, 0, string_from("hx"), 0, 2)));
+  print(bit(eq_range(string_from("llo"), 0, s, 3, 3)));
+  let b: Box<str> = string_into_boxed_str(string_from("héllo"));
+  print(bit(eq_range(b, 0, s, 0, len(s))));
+  print(prefix_len(s, h));
+  print(len(s) + len(r.name));
+}

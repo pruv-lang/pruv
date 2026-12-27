@@ -13060,9 +13060,9 @@ impl<'a> FnGen<'a> {
         }
         if n == "eq_range" {
             // a[i..i+n] == b[j..j+n]; source order a, i, b, j, n
-            let av = self.ev(arg(a, 0)?, false)?;
+            let av = self.ev_byte_range(arg(a, 0)?)?;
             let iv = self.ev(arg(a, 1)?, false)?;
-            let bv = self.ev(arg(a, 2)?, false)?;
+            let bv = self.ev_byte_range(arg(a, 2)?)?;
             let jv = self.ev(arg(a, 3)?, false)?;
             let cnt = self.ev(arg(a, 4)?, false)?;
             if av.k != Kind::Arr || bv.k != Kind::Arr {
@@ -15507,11 +15507,25 @@ impl<'a> FnGen<'a> {
         {
             return Ok(v);
         }
+        self.text_bytes_view(v)
+    }
+
+    /// The `str` view of a text value's bytes.
+    fn text_bytes_view(&mut self, v: V) -> R<V> {
         let (data, len) = self.string_bytes(v)?;
         let mut view = V::with_b(Kind::Arr, data, len);
         view.ty = Some(STR.into());
         view.layout = "i8";
         Ok(view)
+    }
+
+    /// An `eq_range` operand: an owned text (`String`, `Box<str>`, place or temporary) compares its bytes.
+    fn ev_byte_range(&mut self, e: &Expr) -> R<V> {
+        let v = self.ev(e, false)?;
+        if !matches!(expr_ty(e).as_deref(), Some("string" | "boxed_str")) {
+            return Ok(v);
+        }
+        self.text_bytes_view(v)
     }
 
     /// R-6w-9: a view value `if` (`let s: ref str = if c { a } else { b }`): branch + join through a
@@ -17655,7 +17669,7 @@ impl<'a> FnGen<'a> {
                     // R-6-2f: a[i..i+n] == b[j..j+n] in a run-time requires; outside the operands it is
                     // undefined, as the contract domain says
                     let size = |e: &Expr| match expr_ty(e).as_deref() {
-                        Some("array_u8" | "str" | "string") | None => Some(1usize),
+                        Some("array_u8" | "str" | "string" | "boxed_str") | None => Some(1usize),
                         Some("array_u16") => Some(2),
                         Some("array" | "array_i64") => Some(8),
                         _ => None,

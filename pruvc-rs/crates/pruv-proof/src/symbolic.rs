@@ -460,7 +460,10 @@ fn uses_utf8(f: &ast::Function, funcs: &HashMap<String, &ast::Function>) -> bool
     let uses = |e: &Expr| {
         contains(e, &|c| {
             predicate(c)
-                || matches!(c.name.as_str(), "str_from_utf8" | "str_from_utf8_view")
+                || matches!(
+                    c.name.as_str(),
+                    "str_from_utf8" | "str_from_utf8_view" | "string_from_utf8_lossy"
+                )
                 || (c.name == "subview"
                     && c.ty.as_deref() == Some("str")
                     && match c.args.first() {
@@ -3390,6 +3393,26 @@ impl<'a> FnVerifier<'a> {
         if let Some(valid) = self.str_utf8(ty, value) {
             self.assume_utf8_valid(st, g, valid);
         }
+    }
+
+    /// The byte facts of a new text built from `text`: it is UTF-8, and `string_from_utf8_lossy` returns valid
+    /// input byte for byte (Rust borrows it, LLVM copies one run).
+    fn assume_text_result(
+        &self,
+        st: &mut State,
+        g: &[Ast],
+        op: &str,
+        text: &Arr,
+        result: &Val,
+    ) -> R<()> {
+        self.assume_str_utf8(st, g, &Ty::Str, result);
+        if op == "string_from_utf8_lossy" {
+            let bytes = result.try_arr()?;
+            let valid = self.model.utf8_valid(&text.n, &text.a);
+            let same = self.z.and(&[bytes.n.eq(&text.n), bytes.a.eq(&text.a)]);
+            self.assume(st, g, valid.implies(&same));
+        }
+        Ok(())
     }
 
     /// The W fact of one str value on the path under `g` (guarded and deduplicated).
@@ -10271,7 +10294,7 @@ impl<'a> FnVerifier<'a> {
                         bytes.n.eq(&z.int(0)).eq(&text.n.eq(&z.int(0))),
                     ]),
                 );
-                self.assume_str_utf8(st, g, &Ty::Str, &result);
+                self.assume_text_result(st, g, n, text, &result)?;
                 Ok(result)
             }
             "string_replace" => {

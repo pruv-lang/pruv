@@ -19,6 +19,8 @@ pub fn separator(win: bool) -> String ! alloc
 fn push_sep(take s: String, win: bool) -> String ! alloc
   requires len(s) < 1099511627776
   ensures len(result) == len(s) + 1
+  ensures forall i in 0..len(s): result[i] == s[i]
+  ensures len(s) == 0 && !win ==> result[0] == 47
 {
   if win { return string_push_str(move s, "\\"); }
   return string_push_str(move s, "/");
@@ -194,6 +196,7 @@ fn trim_end(win: bool, p: str, root: i64) -> i64
 
 fn last_start(win: bool, p: str, root: i64, end: i64) -> i64
   ensures result > root ==> is_sep(win, p[result - 1])
+  ensures forall k in result..end: !is_sep(win, p[k])
   requires 0 <= root && root <= end && end <= len(p) && is_char_boundary(p, root)
   ensures root <= result && result <= end && is_char_boundary(p, result)
   ensures result > root ==> is_char_boundary(p, result - 1)
@@ -201,6 +204,7 @@ fn last_start(win: bool, p: str, root: i64, end: i64) -> i64
   let mut i: i64 = end;
   while i > root && !is_sep(win, p[i - 1])
     invariant root <= i && i <= end
+    invariant forall k in i..end: !is_sep(win, p[k])
     decreases i
   { i = i - 1; }
   return i;
@@ -208,6 +212,8 @@ fn last_start(win: bool, p: str, root: i64, end: i64) -> i64
 
 pub fn dirname(win: bool, p: str) -> String ! alloc
   ensures len(result) > 0 && len(result) <= len(p) + 1
+  ensures string_eq(result,".") || (!win && string_eq(result,"//"))
+    || (len(result) <= len(p) && (forall k in 0..len(result): result[k] == p[k]))
 {
   let root: i64 = root_len(win, p);
   let i: i64 = last_start(win, p, root, trim_end(win, p, root));
@@ -221,6 +227,7 @@ pub fn dirname(win: bool, p: str) -> String ! alloc
 
 pub fn basename(win: bool, p: str) -> String ! alloc
   ensures len(result) <= len(p)
+  ensures forall i in 0..len(result): result[i] != 47 && (win ==> result[i] != 92)
 {
   let mut start: i64 = 0;
   if win && drive(p) { start = 2; }
@@ -280,6 +287,7 @@ pub fn under_home(win: bool, home: str, real: str) -> bool
 fn split(win: bool, p: str) -> (String, bool, i64) ! alloc
   ensures len(result.0) <= result.2 && result.2 <= len(p) && is_char_boundary(p, result.2)
   ensures !result.1 ==> len(result.0) <= 2
+  ensures !win ==> len(result.0) == 0 && result.2 == 0 && result.1 == (len(p) > 0 && p[0] == 47)
 {
   if win {
     let u: Share = unc(p);
@@ -337,6 +345,7 @@ fn normalize(win: bool, take device: String, abs: bool, p: str, trailing: bool) 
   requires len(device) + len(p) + 2 <= 1099511627776
   ensures len(result) <= len(device) + len(p) + 2
   ensures len(result) > 0
+  ensures !win && abs && len(device) == 0 ==> result[0] == 47
 {
   let base: i64 = len(device);
   let spans: Vec<Span> = parts(win, p, abs);
@@ -346,6 +355,7 @@ fn normalize(win: bool, take device: String, abs: bool, p: str, trailing: bool) 
   let mut k: i64 = 0;
   while k < len(spans)
     invariant 0 <= k && k <= len(spans)
+    invariant !win && abs && base == 0 ==> len(out) > 0 && out[0] == 47
     invariant k == 0 ==> len(out) <= base + 1
     invariant k > 0 ==> len(out) <= base + spans[k - 1].hi + 1
     invariant k > 0 || len(spans) == 0 ==> len(out) > 0
@@ -425,6 +435,7 @@ fn plain_posix(p: str) -> bool
 fn joined(win: bool, raw: str) -> String ! alloc
   requires len(raw) + 4 <= 1099511627776
   ensures len(result) <= len(raw) + 4
+  ensures !win && len(raw) > 0 && raw[0] == 47 ==> len(result) > 0 && result[0] == 47
 {
   if !win && plain_posix(raw) { return string_from(raw); }
   if win && reserved_component(raw) { return raw.replace("/", "\\"); }
@@ -445,6 +456,7 @@ fn joined(win: bool, raw: str) -> String ! alloc
 fn join_pair(win: bool, first: str, second: str) -> String ! alloc
   requires len(first) + len(second) + 5 <= 1099511627776
   ensures len(result) <= len(first) + len(second) + 5
+  ensures !win && len(first) > 0 && first[0] == 47 ==> len(result) > 0 && result[0] == 47
 {
   if len(second) == 0 { return collapse(win, first, first); }
   let mut raw: String = string_with_capacity(len(first) + len(second) + 1);
@@ -457,6 +469,7 @@ fn join_pair(win: bool, first: str, second: str) -> String ! alloc
 fn collapse(win: bool, raw: str, first: str) -> String ! alloc
   requires len(raw) + 4 <= 1099511627776
   ensures len(result) <= len(raw) + 4
+  ensures !win && len(raw) > 0 && raw[0] == 47 ==> len(result) > 0 && result[0] == 47
 {
   if win {
     let lead: i64 = skip(raw, 0);
@@ -480,6 +493,7 @@ pub fn fits(a: i64, b: i64, reserve: i64) -> bool
 pub fn join(win: bool, a: str, b: str) -> String ! alloc
   ensures len(result) <= len(a) + len(b) + 5
   ensures len(a) + len(b) + 5 > 1099511627776 ==> len(result) == 0
+  ensures !win && len(a) > 0 && a[0] == 47 && len(a) + len(b) + 5 <= 1099511627776 ==> len(result) > 0 && result[0] == 47
 {
   if !fits(len(a), len(b), 5) { return string_new(); }
   if len(a) == 0 { return join_pair(win, b, ""); }

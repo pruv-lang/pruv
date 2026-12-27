@@ -261,6 +261,11 @@ fn field_label(d: &str, vname: Option<&str>, field: &str) -> String {
     }
 }
 
+/// A checked borrowed or owned text, whose UTF-8 bytes a byte builtin reads.
+pub(crate) fn is_text_value(e: &Expr) -> bool {
+    matches!(expr_ty(e).as_deref(), Some("str" | "string" | "boxed_str"))
+}
+
 /// The checked type key of an expression (None before the checker has seen it).
 pub(crate) fn expr_ty(e: &Expr) -> &Ty {
     match e {
@@ -18933,9 +18938,10 @@ impl Checker {
             "eq_range" => {
                 // R-6-2f: in a contract it means forall k in 0..n: a[i+k] == b[j+k]
                 arity(5)?;
-                // R-6b-4: byte operands, each `[u8]` or `str` (UTF-8 bytes, hand Rust `as_bytes()`),
+                // R-6b-4: byte operands, each `[u8]`, `str` or `String` (UTF-8 bytes, hand Rust `as_bytes()`),
                 // may mix; a string literal is borrowed as its static bytes (no alloc), as in find_byte.
-                let is_bytes_op = |t: &GType| *t == GType::array_u8() || *t == strt();
+                let is_bytes_op =
+                    |t: &GType| *t == GType::array_u8() || *t == strt() || t.is_owned_text();
                 let lit0 = matches!(e.args[0], Expr::StrLit(_));
                 let lit2 = matches!(e.args[2], Expr::StrLit(_));
                 if lit0 || lit2 {
@@ -18952,7 +18958,7 @@ impl Checker {
                                 l0,
                                 c0,
                                 "type_mismatch",
-                                format!("expected [u8] or str, found {}", tn(&t)),
+                                format!("expected [u8], str, String or Box<str>, found {}", tn(&t)),
                                 "",
                             ));
                         }
@@ -18964,7 +18970,7 @@ impl Checker {
                     self.expect(&mut e.args[4], &i64t(), scope, c, None)?;
                     return Ok(boolt());
                 }
-                let at = self.expect_array(&mut e.args[0], scope, c, false)?;
+                let at = self.expr(&mut e.args[0], scope, c)?;
                 if is_bytes_op(&at) {
                     self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
                     let bt = self.expr(&mut e.args[2], scope, c)?;
@@ -18974,7 +18980,7 @@ impl Checker {
                             l0,
                             c0,
                             "type_mismatch",
-                            format!("expected [u8] or str, found {}", tn(&bt)),
+                            format!("expected [u8], str, String or Box<str>, found {}", tn(&bt)),
                             "",
                         ));
                     }
@@ -18983,6 +18989,7 @@ impl Checker {
                     return Ok(boolt());
                 }
                 // Both operands must have the same concrete integer buffer type.
+                let at = self.check_array_type(&e.args[0], false, at)?;
                 if !is_concrete_int_buffer(&at) {
                     let (l0, c0) = (e.args[0].line(), e.args[0].col());
                     return Err(terr(
