@@ -6370,7 +6370,8 @@ whatever a descendant holds (R-6l-5).
   after the leader has exited, then closes stdin (bytes already taken are read
   before the end of file, a short write's rest stays with the caller) and discards stdout while it waits for the leader
   and every other member of the group to exit, for at most kill_after_ms. Then it
-  kills the group and reaps. So a member that ignores TERM, whether or not it
+  kills the group and reaps (on Linux 6.9 or later the leader may be reaped
+  first, and the group is killed through the leader's pidfd). So a member that ignores TERM, whether or not it
   holds stdout, makes end block for kill_after_ms; with no other member end adds
   no wait; and a process that had already left the group gets no signal and does
   not delay end. kill_after_ms 0 waits for nothing: end sends KILL at once, with

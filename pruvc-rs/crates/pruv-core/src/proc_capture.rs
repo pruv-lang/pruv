@@ -160,6 +160,12 @@ mod pruv_exec_capture {
         //@pipe
     }
 
+    // The decisions of a live read: proc_read.pruv, proved and checked in as Rust.
+    #[cfg(windows)]
+    mod rules {
+        //@rules
+    }
+
     // A read completes through an APC, as std reads a child's pipe. Completion through
     // an event costs a child that writes many small pieces about 40% more time. The
     // live read and the bounded capture both read this way.

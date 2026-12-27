@@ -24,6 +24,14 @@ pub(crate) fn capture_runtime(prog: &Program) -> Option<String> {
             .as_str(),
         )
         .replace(
+            "//@rules",
+            if live {
+                include_str!("../proc_read_gen.rs")
+            } else {
+                ""
+            },
+        )
+        .replace(
             "//@exec",
             if exec {
                 include_str!("../proc_exec.rs")

@@ -1,0 +1,123 @@
+// Decisions of one round of a Windows live read (proc_live.rs). The host only
+// waits, reads and applies what these functions return.
+
+// What a round may change in the live process.
+pub struct Watch {
+  open: bool,     // stdout is still held
+  told: bool,     // -3 has been reported
+  short: bool,    // the last write took less than it was given
+  closing: bool,  // stdin is to be let go of once its last write is over
+}
+
+// Which of the watched handles ended a wait.
+pub struct Seen {
+  cancel: bool,
+  exited: bool,
+  room: bool,
+}
+
+// The exit of the leader is watched until -3 has been reported with stdout
+// still held. After that only the end of stdout or a cancel ends the read.
+pub fn live_watch_child(open: bool, told: bool) -> bool
+  ensures result == !(open && told)
+{
+  return !(open && told);
+}
+
+// Room in stdin is watched only while somebody waits for the write in flight.
+pub fn live_watch_room(short: bool, closing: bool) -> bool
+  ensures result == (short || closing)
+{
+  return short || closing;
+}
+
+// The handles are [cancel, child if watched, room if watched]. An index
+// outside them (a failed wait, or no handle signalled) names none.
+pub fn live_woke(index: i64, child: bool, room: bool) -> Seen
+  ensures result.cancel == (index == 0)
+  ensures result.exited == (child && index == 1)
+  ensures result.room == (room && ((child && index == 2) || (!child && index == 1)))
+{
+  let mut room_at: i64 = 1;
+  if child {
+    room_at = 2;
+  }
+  return Seen { cancel: index == 0, exited: child && index == 1, room: room && index == room_at };
+}
+
+// The error codes that mean every writer has closed the pipe: broken pipe,
+// no data and pipe not connected.
+pub fn live_ended(code: i64) -> bool
+  ensures result == (code == 109 || code == 232 || code == 233)
+{
+  return code == 109 || code == 232 || code == 233;
+}
+
+// The answer of a round, or None to wait again. `bytes` and `code` are the
+// read's (0 and 0 for a wait with no read). The answers are the byte count,
+// -1 cancelled, -2 failed, -3 the leader exited while stdout is held,
+// -4 stdin has room again after a short write, 0 ended.
+pub fn live_settle(inout w: Watch, bytes: i64, code: i64, cancel: bool, exited: bool, room: bool) -> Option<i64>
+  // Bytes already read win over everything and change nothing.
+  ensures bytes > 0 ==> is_some(result) && some_val(result) == bytes
+  ensures bytes > 0 ==> w.open == old(w.open) && w.told == old(w.told) && w.short == old(w.short) && w.closing == old(w.closing)
+  // Then a cancel. It is never waited past.
+  ensures bytes <= 0 && cancel ==> is_some(result) && some_val(result) == -1
+  ensures !is_some(result) ==> !cancel && bytes <= 0
+  // A cancel is never made up: an end of pipe must not read as one.
+  ensures is_some(result) && some_val(result) == -1 ==> cancel
+  // stdout is let go of exactly at the end of its pipe.
+  ensures bytes <= 0 ==> w.open == (old(w.open) && !(code == 109 || code == 232 || code == 233))
+  // -3 once, for an exit seen while stdout is held.
+  ensures bytes <= 0 && !cancel && exited && w.open && !old(w.told) ==> is_some(result) && some_val(result) == -3
+  ensures is_some(result) && some_val(result) == -3 ==> exited && w.open && !old(w.told) && w.told
+  ensures old(w.told) ==> w.told
+  ensures w.told && !old(w.told) ==> is_some(result) && some_val(result) == -3
+  // 0 once the leader has exited and stdout is gone.
+  ensures bytes <= 0 && !cancel && exited && !w.open ==> is_some(result) && some_val(result) == 0
+  ensures is_some(result) && some_val(result) == 0 ==> !cancel && exited && !w.open
+  // -4 once for a short write.
+  ensures bytes <= 0 && !cancel && !exited && room && old(w.short) ==> is_some(result) && some_val(result) == -4
+  ensures is_some(result) && some_val(result) == -4 ==> room && old(w.short) && !w.short
+  ensures w.short != old(w.short) ==> is_some(result) && some_val(result) == -4
+  ensures w.closing != old(w.closing) ==> room && !w.closing
+  ensures bytes <= 0 && !cancel && !exited && room ==> !w.closing
+  // -2 only for a failure that no watched handle explains.
+  ensures is_some(result) && some_val(result) == -2 ==> !cancel && !exited && !room && code != 0 && code != 109 && code != 232 && code != 233
+  ensures bytes <= 0 && !cancel && !exited && !room && code != 0 && code != 109 && code != 232 && code != 233 ==> is_some(result) && some_val(result) == -2
+  // A round with nothing to report waits.
+  ensures bytes <= 0 && !cancel && !exited && !room && code == 0 ==> !is_some(result)
+  // Nothing else is ever answered.
+  ensures is_some(result) ==> some_val(result) == bytes || (some_val(result) >= -4 && some_val(result) <= 0)
+{
+  if bytes > 0 {
+    return Some(bytes);
+  }
+  let over: bool = live_ended(code);
+  if over {
+    w.open = false;
+  }
+  if code != 0 && !over && !cancel && !exited && !room {
+    return Some(-2);
+  }
+  if cancel {
+    return Some(-1);
+  }
+  if exited {
+    if !w.open {
+      return Some(0);
+    }
+    if !w.told {
+      w.told = true;
+      return Some(-3);
+    }
+  }
+  if room {
+    w.closing = false;
+    if w.short {
+      w.short = false;
+      return Some(-4);
+    }
+  }
+  return None;
+}

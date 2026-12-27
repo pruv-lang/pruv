@@ -1,4 +1,5 @@
-// The Unix leader remains waitable until the last signal to its process group.
+// The Unix leader remains waitable until the last signal to its process group by
+// number. Linux reaps it earlier only to signal the group through its pidfd.
 use self::tail::Tail;
 #[cfg(unix)]
 use self::polling::Fd;
@@ -17,6 +18,9 @@ pub struct LiveProcess {
     exit: ExitWatch,
     #[cfg(unix)]
     observed: bool,
+    // The leader is reaped: its number no longer names the group.
+    #[cfg(target_os = "linux")]
+    released: bool,
     // A read has returned -3; the exit of the leader is not watched again.
     told: bool,
     // A write took less than it was given. A read that would otherwise wait
@@ -67,6 +71,8 @@ pub(super) fn spawn_live(
         exit: ExitWatch::default(),
         #[cfg(unix)]
         observed: false,
+        #[cfg(target_os = "linux")]
+        released: false,
         told: false,
         short: false,
         tail: None,
@@ -123,7 +129,9 @@ mod tail {
                 .stack_size(1 << 16)
                 .spawn(move || {
                     let (mut kept, mut ring) = (Vec::new(), Ring::new(0, cap as i64));
-                    let mut buf = [0u8; 8192];
+                    // As large as a grown pipe, so a flood costs a poll and a
+                    // read per pipe full rather than per 8 KiB.
+                    let mut buf = vec![0u8; 1 << 16];
                     let fd = input(pipe.as_raw_fd());
                     let mut fds = [fd, input(stopped.as_raw_fd())];
                     let mut left = LAST;
@@ -140,7 +148,8 @@ mod tail {
                         if fds[1].revents != 0 && polling::peek(&mut [fd]) != Ok(true) {
                             break;
                         }
-                        match pipe.read(&mut buf) {
+                        let room = left.min(buf.len());
+                        match pipe.read(&mut buf[..room]) {
                             Ok(0) => break,
                             Ok(n) => {
                                 ring.append(&mut kept, &buf[..n], true);
@@ -380,89 +389,52 @@ impl LiveProcess {
         }
     }
 
-    // What a wait watches for stdin: the end of the write in flight.
-    fn room(&self) -> Option<RawHandle> {
-        let input = self.input.as_ref().filter(|input| self.short || input.closing)?;
-        Some(input.event())
-    }
-
-    // The write in flight is over: -4 for a short write, nothing for a close.
-    fn took(&mut self) -> Option<i64> {
-        if self.input.as_ref().is_some_and(|input| input.closing) {
-            self.input = None;
-        }
-        ::std::mem::take(&mut self.short).then_some(-4)
-    }
-
+    // Each round waits or reads once; rules::live_settle decides what it answers
+    // and what is let go of.
     pub(super) fn read(&mut self, buf: &mut [u8], wake: RawHandle) -> i64 {
         loop {
             self.settle_close();
-            let room = self.room();
-            let Some(pipe) = &self.stdout else { break };
-            if buf.is_empty() {
-                break;
-            }
-            let child = (!self.told).then(|| self.child.as_raw_handle());
-            let mut handles = [wake; 3];
-            let mut count = 1;
-            for handle in [child, room].into_iter().flatten() {
-                handles[count] = handle;
-                count += 1;
-            }
-            let (code, n, stopped) = apc::read(pipe.as_raw_handle(), buf, &handles[..count]);
-            // Bytes that arrived before a cancellation are already out of the pipe.
-            if n != 0 {
-                return i64::from(n);
-            }
-            let woken = stopped == Some(0);
-            let exited = child.is_some() && stopped == Some(1);
-            let took = room.is_some() && stopped == Some(count - 1);
-            match code {
-                0 => {}
-                // Every writer has closed the pipe.
-                109 | 232 | 233 => self.stdout = None,
-                _ if !woken && !exited && !took => return -2,
-                _ => {}
-            }
-            if woken {
-                return -1;
-            }
-            // The leader exited and something else still holds stdout open.
-            if exited && self.stdout.is_some() {
-                self.told = true;
-                return -3;
-            }
-            if took && self.stdout.is_some() {
-                if let Some(code) = self.took() {
-                    return code;
-                }
-            }
-        }
-        loop {
-            self.settle_close();
-            let room = self.room();
-            // With stdout still open (no room for its bytes) the exit of the
-            // leader is reported once, as -3.
             let open = self.stdout.is_some();
-            let child = (!(open && self.told)).then(|| self.child.as_raw_handle());
+            let closing = self.input.as_ref().is_some_and(|input| input.closing);
+            let room = self.input.as_ref().filter(|_| rules::live_watch_room(self.short, closing));
+            let room = room.map(input::Input::event);
+            let child = rules::live_watch_child(open, self.told).then(|| self.child.as_raw_handle());
             let mut handles = [wake; 3];
             let mut count = 1;
             for handle in [child, room].into_iter().flatten() {
                 handles[count] = handle;
                 count += 1;
             }
-            match wait_handles(&handles[..count], None, 5) {
-                Ok(0) => return -1,
-                Ok(1) if child.is_some() => {
-                    self.told |= open;
-                    return if open { -3 } else { 0 };
+            let handles = &handles[..count];
+            // The bytes read, the error code and the index of the handle that ended it.
+            let (n, code, index) = match &self.stdout {
+                Some(pipe) if !buf.is_empty() => {
+                    let (code, n, stopped) = apc::read(pipe.as_raw_handle(), buf, handles);
+                    (i64::from(n), i64::from(code), stopped.map_or(-1, |i| i as i64))
                 }
-                Ok(_) => {
-                    if let Some(code) = self.took() {
-                        return code;
-                    }
-                }
-                Err(_) => return -2,
+                _ => match wait_handles(handles, None, 5) {
+                    Ok(index) => (0, 0, index as i64),
+                    Err(code) => (0, code, -1),
+                },
+            };
+            let seen = rules::live_woke(index, child.is_some(), room.is_some());
+            let mut watch = rules::Watch {
+                open,
+                told: self.told,
+                short: self.short,
+                closing,
+            };
+            let answer = rules::live_settle(&mut watch, n, code, seen.cancel, seen.exited, seen.room);
+            if !watch.open {
+                self.stdout = None;
+            }
+            if closing && !watch.closing {
+                self.input = None;
+            }
+            self.told = watch.told;
+            self.short = watch.short;
+            if let Some(answer) = answer {
+                return answer;
             }
         }
     }
@@ -528,6 +500,21 @@ fn watch_member(pid: u32) -> Result<Option<::std::os::fd::OwnedFd>, ()> {
         None if !pruv_tree::alive(pid as i64) => Ok(None),
         None => Err(()),
     }
+}
+
+// Signals the process group the pidfd's process leads or led
+// (PIDFD_SIGNAL_PROCESS_GROUP): 0, or the errno.
+#[cfg(target_os = "linux")]
+fn signal_group(pidfd: i32, sig: i32) -> i32 {
+    use ::std::os::raw::c_long;
+    unsafe extern "C" {
+        fn syscall(number: c_long, ...) -> c_long;
+    }
+    let none = ::std::ptr::null::<u8>();
+    if unsafe { syscall(424, pidfd, sig, none, 4u32) } == 0 {
+        return 0;
+    }
+    io::Error::last_os_error().raw_os_error().unwrap_or(-1)
 }
 
 #[cfg(unix)]
@@ -716,13 +703,43 @@ impl LiveProcess {
         }
     }
 
+    // Whether the group has no process left, asked without listing /proc. The
+    // leader's pidfd holds the group's identity, so once the leader is reaped a
+    // signal through it reaches this group or nothing, never a later group with
+    // the same number. Without that signal (before Linux 6.9, or no pidfd) the
+    // leader stays unreaped and only the listing tells.
+    #[cfg(target_os = "linux")]
+    fn group_empty(&mut self) -> bool {
+        if !self.observed || self.exit.waiter.is_some() {
+            return false;
+        }
+        let Some(fd) = self.exit.fd.as_ref().map(AsRawFd::as_raw_fd) else {
+            return false;
+        };
+        if !self.released {
+            // Reap only once the kernel is known to have the signal.
+            if !matches!(signal_group(fd, 0), 0 | 3)
+                || !matches!(self.child.try_wait(), Ok(Some(_)))
+            {
+                return false;
+            }
+            self.released = true;
+        }
+        signal_group(fd, 0) == 3 // ESRCH
+    }
+
     // A watch on a member of the group that still runs, once the leader has
     // exited. None: no member is left. Err: one may be left unwatched.
     fn straggler(&self, deadline: Instant) -> Result<Option<::std::os::fd::OwnedFd>, ()> {
         let mut seen = Vec::new();
+        // The listing has to show the unreaped leader, or else this process.
+        #[cfg(target_os = "linux")]
+        let present = if self.released { ::std::process::id() } else { self.child.id() };
+        #[cfg(not(target_os = "linux"))]
+        let present = self.child.id();
         loop {
             let mut new = false;
-            for pid in pruv_tree::members(self.child.id()).ok_or(())? {
+            for pid in pruv_tree::members(self.child.id(), present).ok_or(())? {
                 if let Some(watch) = watch_member(pid)? {
                     return Ok(Some(watch));
                 }
@@ -768,6 +785,10 @@ impl LiveProcess {
         ];
         while Instant::now() < deadline {
             if fds[0].fd < 0 && !unwatched {
+                #[cfg(target_os = "linux")]
+                if self.group_empty() {
+                    break;
+                }
                 match self.straggler(deadline) {
                     Ok(None) => break,
                     Ok(Some(watch)) => fds[0] = input(member.insert(watch).as_raw_fd()),
@@ -807,6 +828,17 @@ impl LiveProcess {
         let observed = self.observed;
         #[cfg(windows)]
         let observed = false;
+        #[cfg(target_os = "linux")]
+        let killed = if self.released {
+            // kill(-pgid) could reach a later group by now; the pidfd cannot.
+            // EPERM, members that take no signal, is success: the unreaped
+            // leader took kill(-pgid) for them.
+            let fd = self.exit.fd.as_ref().map(AsRawFd::as_raw_fd);
+            fd.is_some_and(|fd| matches!(signal_group(fd, 9), 0 | 1 | 3))
+        } else {
+            kill_group(&mut self.child, &tree, observed)
+        };
+        #[cfg(not(target_os = "linux"))]
         let killed = kill_group(&mut self.child, &tree, observed);
         // Closing the Job kills what a failed termination left.
         #[cfg(windows)]

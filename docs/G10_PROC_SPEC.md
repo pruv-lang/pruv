@@ -987,8 +987,8 @@ keep reading until 0.
 With stderr_cap above 0 the handle reads stderr on a thread of its own with a
 small stack, so the child never waits on stderr, whether or not the caller is
 reading. It keeps the last stderr_cap bytes. End appends them to tail after the
-group is dead: these are the last bytes that were in the pipe when the leader was
-reaped, plus at most 1 MiB from a writer outside the group, so a descendant
+group is dead: these are the last bytes that were in the pipe when the group was
+dead, plus at most 1 MiB from a writer outside the group, so a descendant
 that holds stderr cannot delay end. Drop discards them.
 
 ### End
@@ -1003,7 +1003,10 @@ closes: bytes that write took are in the pipe and the child can still read them
 before the end of file, and the rest of a short write stays with the caller. A
 host does not need close_stdin before End. It discards output while it waits until no member of the
 group runs any more, or until kill_after_ms passes, then sends KILL to the group
-before reaping. The wait is on exit events: the leader's first, then one member
+before reaping. On Linux 6.9 or later the leader may be reaped first, and the
+group is then asked and killed through the leader's pidfd, which never reaches
+a later group with the same number; a group with no process left is not listed.
+The wait is on exit events: the leader's first, then one member
 at a time, listing the group again until no running member is found, so members
 started during the grace are seen too. A group with nothing but its leader adds
 no wait. A member that ignores TERM makes End take kill_after_ms, whether or not

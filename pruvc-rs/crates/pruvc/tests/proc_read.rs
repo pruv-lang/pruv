@@ -1,0 +1,53 @@
+//! proc_read.pruv decides what a Windows live read answers. The process runtime
+//! carries its proved Rust, checked in as proc_read_gen.rs.
+
+const SOURCE: &str = include_str!("../../pruv-core/src/proc_read.pruv");
+const CHECKED_IN: &str = include_str!("../../pruv-core/src/proc_read_gen.rs");
+
+/// The generated Rust, or the diagnostic.
+fn compile(source: &str) -> Result<String, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("proc_read.pruv");
+    let output = dir.path().join("proc_read_gen.rs");
+    std::fs::write(&input, source).unwrap();
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_pruvc"))
+        .arg(&input)
+        .args(["--emit", "rs", "-o"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    if !run.status.success() {
+        return Err(format!(
+            "{}{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        ));
+    }
+    Ok(std::fs::read_to_string(output).unwrap())
+}
+
+#[test]
+fn checked_in_read_rules_are_fresh() {
+    let generated = compile(SOURCE).unwrap();
+    assert!(
+        generated == CHECKED_IN,
+        "proc_read_gen.rs is stale; in pruvc-rs/crates/pruv-core/src run: \
+         pruvc proc_read.pruv -o proc_read_gen.rs --emit rs"
+    );
+}
+
+#[test]
+fn a_wrong_read_rule_is_rejected() {
+    for (right, wrong) in [
+        // A cancel taken before bytes already out of the pipe would drop them.
+        ("if bytes > 0 {", "if bytes > 0 && !cancel {"),
+        // The exit of the leader would be reported again.
+        ("if !w.told {", "if true {"),
+        // An end of pipe would be reported as a cancel.
+        ("if cancel {", "if cancel || over && !exited && !room {"),
+    ] {
+        assert!(SOURCE.contains(right), "{right}");
+        let diagnostic = compile(&SOURCE.replacen(right, wrong, 1)).unwrap_err();
+        assert!(diagnostic.contains("\"code\": \"ensures\""), "{diagnostic}");
+    }
+}

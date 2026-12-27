@@ -181,6 +181,10 @@ pub fn loop_flood(inout s: S, flag: Stop) -> i64 ! proc
     kill = "let killed = tree.kill(child).is_ok();"
     assert text.count(kill) == 1
     text = text.replace(kill, kill + " let killed = killed && !crate::FAIL_KILL.swap(false, ::std::sync::atomic::Ordering::AcqRel);")
+    # Linux KILL through the pidfd of a reaped leader does not come that way.
+    kill = "matches!(signal_group(fd, 9), 0 | 1 | 3)"
+    assert text.count(kill) == 1
+    text = text.replace(kill, "(" + kill + " && !crate::FAIL_KILL.swap(false, ::std::sync::atomic::Ordering::AcqRel))")
     out.write_text(text + gate + """
 static FAIL_KILL: ::std::sync::atomic::AtomicBool = ::std::sync::atomic::AtomicBool::new(false);
 #[napi_derive::napi(js_name = "failNextKill")]
