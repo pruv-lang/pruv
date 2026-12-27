@@ -759,10 +759,19 @@ fn container(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth: i64
     if pos < end && input[pos] == close { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 10 }); }
   }
 }
+// A large tape is reserved once: a tape that grows by doubling leaves the outgrown blocks in the allocator (macOS
+// keeps hundreds of MB after repeated parses of a few MB). A complete document has at most one record per two
+// bytes, so this covers it; pages the parse never writes use no physical memory. Small inputs keep the doubling growth.
+fn reserve_tape(input: [u8], inout tape: [i64]) -> () ! alloc
+  requires len(input) <= crate::json::MAX_INPUT && len(tape) == 0
+  ensures len(tape) == 0
+{
+  if len(input) < 65536 { arr_reserve(inout tape, 192); } else { arr_reserve(inout tape, 3 * len(input) + 3); }
+}
+
 // Parse one root and consume its trailing whitespace (hand `parse`).
-// The tape reserves 32 records (192 words) up front, as the json hand `parse`
-// (`Vec::with_capacity(32 * WIDTH)`), then grows inside the append. Without the reserve a short JSONL line
-// grows from an empty tape through about five reallocations.
+// A small input reserves 32 records (192 words) up front, as the json hand `parse`, then grows inside the append.
+// Without the reserve a short JSONL line grows from an empty tape through about five reallocations.
 fn scan_records(input: [u8], inout tape: [i64], max_records: i64, max_depth: i64) -> Result<(), crate::lex::Fault> ! alloc
   requires 0 <= max_records && max_records <= crate::json::MAX_RECORDS
   requires 1 <= max_depth && max_depth <= 128
@@ -784,7 +793,7 @@ fn scan_records(input: [u8], inout tape: [i64], max_records: i64, max_depth: i64
   ensures is_ok(result) ==> first_child(tape)
   ensures is_ok(result) ==> sibling_chain(tape)
 {
-  arr_reserve(inout tape, 192);
+  reserve_tape(input, inout tape);
   let n: i64 = len(input);
   let mut pos: i64 = 0;
   record(input, inout pos, inout tape, -1, 0, false, max_records, max_depth)?;
@@ -1053,7 +1062,7 @@ fn scan_records_json(input: [u8], inout tape: [i64]) -> Result<(), crate::lex::F
   ensures is_ok(result) ==> first_child(tape)
   ensures is_ok(result) ==> sibling_chain(tape)
 {
-  arr_reserve(inout tape, 192);
+  reserve_tape(input, inout tape);
   let n: i64 = len(input);
   let mut pos: i64 = 0;
   record_json(input, inout pos, inout tape, -1, 0, false)?;
@@ -1082,7 +1091,7 @@ fn scan_object_records(input: [u8], inout tape: [i64]) -> Result<(), crate::lex:
   ensures is_ok(result) ==> first_child(tape)
   ensures is_ok(result) ==> sibling_chain(tape)
 {
-  arr_reserve(inout tape, 192);
+  reserve_tape(input, inout tape);
   let n: i64 = len(input);
   let mut pos: i64 = 0;
   crate::lex::skip_whitespace(input, inout pos, n);
