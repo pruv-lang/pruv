@@ -249,7 +249,9 @@ fn parse(input: &[u8]) -> ParseResult<Vec<i64>> {
     if input.len() > MAX_INPUT {
         return Err((0, 1));
     }
-    let mut parser = Parser { input, pos: 0, tape: output(32 * WIDTH) };
+    // Same capacity rule as the Pruv `reserve_tape`: a large tape is reserved once (at most one record per two bytes).
+    let capacity = if input.len() < 65536 { 32 * WIDTH } else { 3 * input.len() + 3 };
+    let mut parser = Parser { input, pos: 0, tape: output(capacity) };
     let result = parser.record(-1, 0, false).and_then(|()| {
         parser.whitespace();
         if parser.pos == input.len() { Ok(()) } else { Err((parser.pos, 11)) }
