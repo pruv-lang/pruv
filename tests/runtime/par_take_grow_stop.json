@@ -1,0 +1,9 @@
+{
+  "backends": ["rust", "llvm"],
+  "flags": ["--no-verify", "--trust-callers"],
+  "trust_driver": "par_take_grow_stop.rs",
+  "exit": 101,
+  "stderr_contains": "index",
+  "alloc_balance": true,
+  "alloc_taken": 2
+}

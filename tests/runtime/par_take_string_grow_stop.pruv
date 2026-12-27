@@ -1,0 +1,22 @@
+// R-6p-11: a taken String converted to [u8] keeps its block on the take handoff while it grows,
+// here in `par` branches. The stop after the join frees every taken block once.
+fn grow(inout xs: [u8]) -> () ! alloc {
+  arr_push(inout xs, 3);
+}
+
+fn at(a: [i64], k: i64) -> i64 {
+  return a[k];
+}
+
+pub fn run(take s: String, take t: String, k: i64) -> i64 ! alloc {
+  let u: str = string_into_str(move s);
+  let v: str = string_into_str(move t);
+  let mut x: [u8] = str_into_bytes(move u);
+  let mut y: [u8] = str_into_bytes(move v);
+  par {
+    grow(inout x);
+    grow(inout y);
+  }
+  let c: [i64] = alloc(1, 0);
+  return at(c, k);
+}

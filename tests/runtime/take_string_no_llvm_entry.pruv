@@ -1,0 +1,13 @@
+// R-6p-11: `f` takes a String but has no LLVM host entry (`Raw` has no LLVM ABI), so the module keeps no
+// handoff records and the body must not update any.
+pub struct Raw { xs: [i64], k: i64 }
+
+pub fn f(take s: String, r: Raw) -> i64 ! alloc {
+  let u: str = string_into_str(move s);
+  let b: [u8] = str_into_bytes(move u);
+  return len(b);
+}
+
+pub fn one() -> i64 {
+  return 1;
+}

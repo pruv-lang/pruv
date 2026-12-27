@@ -3528,6 +3528,9 @@ runtime|tests/runtime/p9b_rt_vec_rec.pruv	1 case: obl=60 1	--infer=eee6dc0effb9
 runtime|tests/runtime/par_owned.pruv	1 case: obl=181 1	--infer=26a28879a081
 runtime|tests/runtime/par_owned_stop.pruv	1 case: obl=5 1	--infer=24a1b61f81ac
 runtime|tests/runtime/par_owned_take.pruv	1 case: obl=11 1	--infer=0fe870726e52
+runtime|tests/runtime/par_take_grow_stop.pruv	1 case: obl=3 1	--infer=6e27f0665d2d
+runtime|tests/runtime/par_take_string_grow_stop.pruv	1 case: obl=3 1	--infer=5eb6eebd5d6d
+runtime|tests/runtime/par_worker_release.pruv	1 case: obl=9 1	--infer=7d53b682f66d
 runtime|tests/runtime/perf15_literal.pruv	1 case: obl=10 1	--infer=d636d74550aa
 runtime|tests/runtime/qb_across_requires.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/qb_budget_edge.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
@@ -3799,5 +3802,6 @@ runtime|tests/runtime/sort_pairs.pruv	1 case: obl=2 1	--infer=fccb81a93a2d
 runtime|tests/runtime/t0_r01_len_i64.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/t0_r02_len_str.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/t0_r03_len_edge.pruv	1 case: obl=1 1	--infer=4adf654f3fb9
+runtime|tests/runtime/take_string_no_llvm_entry.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/text_span.pruv	1 case: obl=21 1	--infer=78bad6358e20
 runtime|tests/runtime/wasm32_rt_sizes.pruv	1 case: obl=47 1	--infer=21b9b231d51d

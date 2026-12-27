@@ -5951,7 +5951,10 @@ The Rust backend uses scoped threads. LLVM keeps branch bodies in LLVM and emits
 private callbacks with stack contexts; its generated `--rust-bindings` file
 contains the synchronous Rust thread bridge. Emit IR and bindings, compile the
 IR with the usual Pruv runtime, and link with a Rust host. Native `--emit exe` and
-`--emit obj` reject `par` with `codegen/parallel_target`.
+`--emit obj` reject `par` with `codegen/parallel_target`. On LLVM a branch may move or free a buffer the host
+handed over (R-6p-11), and the caller's record of it follows
+([stop after growth in two branches](tests/runtime/par_take_grow_stop.pruv)); `par` and `par for` workers release
+the blocks they freed when they end ([allocation count](tests/runtime/par_worker_release.pruv)).
 
 ### Parallel indexed calls (R-6i-1)
 

@@ -1,0 +1,20 @@
+// R-6p-11: a `par` branch runs on its own thread, and the buffer it grows is still on the caller's
+// take handoff. A stop after the join frees every taken block once, at its current address.
+fn grow(inout xs: [u8]) -> () ! alloc {
+  arr_push(inout xs, 3);
+}
+
+fn at(a: [i64], k: i64) -> i64 {
+  return a[k];
+}
+
+pub fn run(take a: [u8], take b: [u8], k: i64) -> i64 ! alloc {
+  let mut x: [u8] = move a;
+  let mut y: [u8] = move b;
+  par {
+    grow(inout x);
+    grow(inout y);
+  }
+  let c: [i64] = alloc(1, 0);
+  return at(c, k);
+}

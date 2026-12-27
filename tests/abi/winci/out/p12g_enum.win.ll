@@ -217,6 +217,9 @@ bad:
 ; on growth. Records live on the wrapper stack and own no additional storage.
 %pruv.handoff = type { ptr, ptr, i64, i64 }
 @pruv_handoffs = internal thread_local global ptr null
+; A `par` branch runs on its own thread. It holds the records of the thread that started it here, so a branch
+; that moves or frees a handed-off block keeps that record current. Only the owner's list is ever cleaned up.
+@pruv_handoffs_outer = internal thread_local global ptr null
 @pruv_handoff_registered = internal thread_local global i1 false
 declare i32 @atexit(ptr)
 
@@ -249,29 +252,61 @@ link:
   ret void
 }
 
-define internal void @pruv_handoff_update(ptr %old, ptr %new, i64 %bytes) {
+define internal ptr @pruv_handoff_head() {
 entry:
-  %first = load ptr, ptr @pruv_handoffs
+  %own = load ptr, ptr @pruv_handoffs
+  %outer = load ptr, ptr @pruv_handoffs_outer
+  %none = icmp eq ptr %own, null
+  %head = select i1 %none, ptr %outer, ptr %own
+  ret ptr %head
+}
+
+; Call before anything that may free `old`: finds its record and clears the address, so the record cannot be
+; matched again once the allocator gives that address to another branch. `put` stores the new block.
+define internal ptr @pruv_handoff_take(ptr %old) {
+entry:
   %fresh = icmp eq ptr %old, null
-  br i1 %fresh, label %done, label %loop
+  br i1 %fresh, label %none, label %start
+start:
+  %first = call ptr @pruv_handoff_head()
+  br label %loop
 loop:
-  %r = phi ptr [ %first, %entry ], [ %prev, %next ]
+  %r = phi ptr [ %first, %start ], [ %prev, %next ]
   %end = icmp eq ptr %r, null
-  br i1 %end, label %done, label %check
+  br i1 %end, label %none, label %check
 check:
   %slot = getelementptr %pruv.handoff, ptr %r, i32 0, i32 1
-  %data = load ptr, ptr %slot
+  %data = load atomic ptr, ptr %slot monotonic, align 8
   %same = icmp eq ptr %old, %data
   br i1 %same, label %found, label %next
 next:
   %prev = load ptr, ptr %r
   br label %loop
 found:
-  store ptr %new, ptr %slot
+  store atomic ptr null, ptr %slot monotonic, align 8
+  ret ptr %r
+none:
+  ret ptr null
+}
+
+define internal void @pruv_handoff_put(ptr %r, ptr %new, i64 %bytes) {
+entry:
+  %none = icmp eq ptr %r, null
+  br i1 %none, label %done, label %set
+set:
+  %slot = getelementptr %pruv.handoff, ptr %r, i32 0, i32 1
+  store atomic ptr %new, ptr %slot monotonic, align 8
   %n = getelementptr %pruv.handoff, ptr %r, i32 0, i32 2
   store i64 %bytes, ptr %n
   br label %done
 done:
+  ret void
+}
+
+define internal void @pruv_handoff_update(ptr %old, ptr %new, i64 %bytes) {
+entry:
+  %r = call ptr @pruv_handoff_take(ptr %old)
+  call void @pruv_handoff_put(ptr %r, ptr %new, i64 %bytes)
   ret void
 }
 
@@ -318,22 +353,27 @@ entry:
 
 define internal void @pruv_record_length(ptr %data, i64 %len) {
 entry:
-  %first = load ptr, ptr @pruv_handoffs
+  ; a record whose block is being moved by another branch has a null address
+  %empty = icmp eq ptr %data, null
+  br i1 %empty, label %done, label %start
+start:
+  %first = call ptr @pruv_handoff_head()
   br label %loop
 loop:
-  %r = phi ptr [%first, %entry], [%prev, %next]
+  %r = phi ptr [%first, %start], [%prev, %next]
   %end = icmp eq ptr %r, null
   br i1 %end, label %done, label %check
 check:
-  %v = load %pruv.handoff, ptr %r
-  %tag = extractvalue %pruv.handoff %v, 3
+  %tp = getelementptr %pruv.handoff, ptr %r, i32 0, i32 3
+  %tag = load i64, ptr %tp
   %rec = icmp eq i64 %tag, 0
-  %p = extractvalue %pruv.handoff %v, 1
+  %dp = getelementptr %pruv.handoff, ptr %r, i32 0, i32 1
+  %p = load atomic ptr, ptr %dp monotonic, align 8
   %same = icmp eq ptr %p, %data
   %found = and i1 %rec, %same
   br i1 %found, label %update, label %next
 next:
-  %prev = extractvalue %pruv.handoff %v, 0
+  %prev = load ptr, ptr %r
   br label %loop
 update:
   %l = getelementptr %pruv.record, ptr %r, i32 0, i32 1
@@ -2193,21 +2233,22 @@ fail.6:
   unreachable
 ok.5:
   %t19 = mul i64 %t4, %t13
-  %t20 = call ptr @pruv_node_realloc_v1(ptr %t2, i64 %t19, i64 %t17, i64 %t15)
-  call void @pruv_handoff_update(ptr %t2, ptr %t20, i64 %t17)
-  store ptr %t20, ptr %v
-  %t21 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 2
-  store i64 %t11, ptr %t21
+  %t20 = call ptr @pruv_handoff_take(ptr %t2)
+  %t21 = call ptr @pruv_node_realloc_v1(ptr %t2, i64 %t19, i64 %t17, i64 %t15)
+  call void @pruv_handoff_put(ptr %t20, ptr %t21, i64 %t17)
+  store ptr %t21, ptr %v
+  %t22 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 2
+  store i64 %t11, ptr %t22
   br label %vpush.4
 vpush.4:
-  %t22 = phi ptr [ %t2, %ok.1 ], [ %t20, %ok.5 ]
-  %t23 = getelementptr inbounds %pruv_t_Item, ptr %t22, i64 %t3
-  %t24 = load %pruv_t_Item, ptr %x
-  store %pruv_t_Item %t24, ptr %t23
-  %t25 = add i64 %t3, 1
-  %t26 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 1
-  store i64 %t25, ptr %t26
-  call void @pruv_record_length(ptr %t22, i64 %t25)
+  %t23 = phi ptr [ %t2, %ok.1 ], [ %t21, %ok.5 ]
+  %t24 = getelementptr inbounds %pruv_t_Item, ptr %t23, i64 %t3
+  %t25 = load %pruv_t_Item, ptr %x
+  store %pruv_t_Item %t25, ptr %t24
+  %t26 = add i64 %t3, 1
+  %t27 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 1
+  store i64 %t26, ptr %t27
+  call void @pruv_record_length(ptr %t23, i64 %t26)
   ret void
 }
 
@@ -2301,20 +2342,21 @@ fail.6:
   unreachable
 ok.5:
   %t19 = mul i64 %t4, %t13
-  %t20 = call ptr @pruv_node_realloc_v1(ptr %t2, i64 %t19, i64 %t17, i64 %t15)
-  call void @pruv_handoff_update(ptr %t2, ptr %t20, i64 %t17)
-  store ptr %t20, ptr %v
-  %t21 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 2
-  store i64 %t11, ptr %t21
+  %t20 = call ptr @pruv_handoff_take(ptr %t2)
+  %t21 = call ptr @pruv_node_realloc_v1(ptr %t2, i64 %t19, i64 %t17, i64 %t15)
+  call void @pruv_handoff_put(ptr %t20, ptr %t21, i64 %t17)
+  store ptr %t21, ptr %v
+  %t22 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 2
+  store i64 %t11, ptr %t22
   br label %vpush.4
 vpush.4:
-  %t22 = phi ptr [ %t2, %ok.1 ], [ %t20, %ok.5 ]
-  %t23 = getelementptr inbounds i8, ptr %t22, i64 %t3
-  %t24 = load i8, ptr %x
-  store i8 %t24, ptr %t23
-  %t25 = add i64 %t3, 1
-  %t26 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 1
-  store i64 %t25, ptr %t26
+  %t23 = phi ptr [ %t2, %ok.1 ], [ %t21, %ok.5 ]
+  %t24 = getelementptr inbounds i8, ptr %t23, i64 %t3
+  %t25 = load i8, ptr %x
+  store i8 %t25, ptr %t24
+  %t26 = add i64 %t3, 1
+  %t27 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 1
+  store i64 %t26, ptr %t27
   ret void
 }
 
@@ -2408,20 +2450,21 @@ fail.6:
   unreachable
 ok.5:
   %t19 = mul i64 %t4, %t13
-  %t20 = call ptr @pruv_node_realloc_v1(ptr %t2, i64 %t19, i64 %t17, i64 %t15)
-  call void @pruv_handoff_update(ptr %t2, ptr %t20, i64 %t17)
-  store ptr %t20, ptr %v
-  %t21 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 2
-  store i64 %t11, ptr %t21
+  %t20 = call ptr @pruv_handoff_take(ptr %t2)
+  %t21 = call ptr @pruv_node_realloc_v1(ptr %t2, i64 %t19, i64 %t17, i64 %t15)
+  call void @pruv_handoff_put(ptr %t20, ptr %t21, i64 %t17)
+  store ptr %t21, ptr %v
+  %t22 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 2
+  store i64 %t11, ptr %t22
   br label %vpush.4
 vpush.4:
-  %t22 = phi ptr [ %t2, %ok.1 ], [ %t20, %ok.5 ]
-  %t23 = getelementptr inbounds i64, ptr %t22, i64 %t3
-  %t24 = load i64, ptr %x
-  store i64 %t24, ptr %t23
-  %t25 = add i64 %t3, 1
-  %t26 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 1
-  store i64 %t25, ptr %t26
+  %t23 = phi ptr [ %t2, %ok.1 ], [ %t21, %ok.5 ]
+  %t24 = getelementptr inbounds i64, ptr %t23, i64 %t3
+  %t25 = load i64, ptr %x
+  store i64 %t25, ptr %t24
+  %t26 = add i64 %t3, 1
+  %t27 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 1
+  store i64 %t26, ptr %t27
   ret void
 }
 

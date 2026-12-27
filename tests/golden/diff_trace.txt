@@ -3528,6 +3528,9 @@ runtime|tests/runtime/p9b_rt_vec_rec.pruv	1 case: obl=28 1	default=66c4e2ac0b05
 runtime|tests/runtime/par_owned.pruv	1 case: obl=93 1	default=73fc2cfd95f9
 runtime|tests/runtime/par_owned_stop.pruv	1 case: obl=5 1	default=75ae73956bc5
 runtime|tests/runtime/par_owned_take.pruv	1 case: obl=11 1	default=5227fe1a59ad
+runtime|tests/runtime/par_take_grow_stop.pruv	1 case: obl=3 1	default=255c19ee4160
+runtime|tests/runtime/par_take_string_grow_stop.pruv	1 case: obl=3 1	default=3dc35a126e8b
+runtime|tests/runtime/par_worker_release.pruv	1 case: obl=9 1	default=f162b7b7f57e
 runtime|tests/runtime/perf15_literal.pruv	1 case: obl=10 1	default=5637b1d4ae2f
 runtime|tests/runtime/qb_across_requires.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/qb_budget_edge.pruv	1 case: obl=0 1	default=c0f6163aeb7a
@@ -3799,5 +3802,6 @@ runtime|tests/runtime/sort_pairs.pruv	1 case: obl=2 1	default=c14f452374e2
 runtime|tests/runtime/t0_r01_len_i64.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/t0_r02_len_str.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/t0_r03_len_edge.pruv	1 case: obl=1 1	default=6f3716b281b3
+runtime|tests/runtime/take_string_no_llvm_entry.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/text_span.pruv	1 case: obl=21 1	default=68f1f89d5566
 runtime|tests/runtime/wasm32_rt_sizes.pruv	1 case: obl=47 1	default=9052b0e65b87
