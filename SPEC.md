@@ -10483,8 +10483,9 @@ It implies the lane of `--napi-parallel` and conflicts with the other mode flags
 `proc_live_read`, as a whole statement (`x = ..`, `let x = ..`, `return ..`, `match` head). It and the functions it
 calls use no other `proc` operation than `proc_live_write` and `proc_live_close_stdin`, call no trusted function with
 an effect other than `alloc`, use no `par`, and neither create, move nor drop a LiveProcess. Anything else is
-`codegen/napi_glue`, naming function, line and operation. All code between waits runs on the JS thread. After 32 reads
-without a wait, the next read lets the event loop run first. Windows, and hosts without libuv 1.48 or pidfd, use
+`codegen/napi_glue`, naming function, line and operation. All code between waits runs on the JS thread. On macOS, with no delivery
+AbortSignal, the entry runs up to its first wait inside the call; otherwise it starts on a later loop turn, and an
+abort before that leaves the state untouched. After 32 reads without a wait, the next read lets the event loop run first. Windows, and hosts without libuv 1.48 or pidfd, use
 the R-7-9j pool with the same results. No inout `[u8]` output (R-7-9h) and no `--also-llvm`.
 
 R-7-9h A cooperative R-7-9e worker entry may fill one `inout out: [u8]` parameter

@@ -158,18 +158,28 @@ impl LiveProcess {
                         }
                         Err(_) => return -2,
                     },
-                    Err(_) => return -2,
+                    // prepare() retries it, and reads what is ready if it fails.
+                    Err(_) => {}
                 }
             }
             let (mut fds, report) = match self.prepare(buf.is_empty(), wake) {
                 Ok(round) => round,
                 Err(code) => return code,
             };
-            // Watch before looking: a reply is rarely there yet, and a loop
-            // turn taken without its descriptors watched is time lost.
-            if !report && !cx.wait_live(fds.map(|f| (f.fd, f.events))).await { return -2; }
-            let ready = polling::peek(&mut fds);
-            if !report && ready == Ok(false) { continue; }
+            // Inside the starting call, watch without looking: a reply is
+            // rarely there yet, and what is ready now is delivered by a later
+            // loop turn either way. Later turns look first. So does a short
+            // write: a command that is reading makes room at once.
+            let unseen = !report && cx.inline() && !self.short;
+            let ready = if unseen { Ok(false) } else { polling::peek(&mut fds) };
+            if !report && ready == Ok(false) {
+                if cx.wait_live(fds.map(|f| (f.fd, f.events))).await { continue; }
+                // No watch (out of descriptors): what is ready is still read.
+                let ready = polling::peek(&mut fds);
+                if ready != Ok(true) { return -2; }
+                if let Some(code) = self.act(buf, &fds, ready) { return code; }
+                continue;
+            }
             if let Some(code) = self.act(buf, &fds, ready) { return code; }
         }
     }

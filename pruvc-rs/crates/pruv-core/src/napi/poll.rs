@@ -18,9 +18,15 @@
         next: Cell<Option<Interests>>,
         failed: Cell<bool>,
         reads: Cell<u8>,
+        // The turn taken inside the call that started the read.
+        inline: Cell<bool>,
     }
 
     impl LiveWait {
+        pub(crate) fn inline(&self) -> bool {
+            self.inline.get()
+        }
+
         pub(crate) async fn turn(&self) -> bool {
             if self.reads.get() == 32 && !self.pause().await {
                 return false;
@@ -291,8 +297,8 @@
     }
 
     // `eager`: nothing can call the read off before its first turn, so it runs
-    // now and its descriptors are watched at once. A loop turn with a 0 ms timer
-    // and nothing to report costs about 14 us on macOS.
+    // now and its descriptors are watched at once. On macOS a loop turn with no
+    // timeout and nothing to report takes about 14 us.
     pub(super) fn start_live(
         host: Host, cx: Rc<LiveWait>, eager: bool,
         op: impl Future<Output = LiveResult> + 'static,
@@ -323,7 +329,11 @@
             // A read that ends at once is still delivered from the loop.
             let mut later = !eager;
             if registered && eager {
-                if let Some(outcome) = (*task).drive() {
+                let cx = (*task).cx.clone();
+                cx.inline.set(true);
+                let first = (*task).drive();
+                cx.inline.set(false);
+                if let Some(outcome) = first {
                     (*task).op = Some(Box::pin(std::future::ready(outcome)));
                     later = true;
                 }
