@@ -10,7 +10,7 @@
                 let version: unsafe extern "C" fn() -> u32 = resolve!(c"uv_version");
                 Some(unsafe { version() })
             }
-            version() >= Some(0x013000)
+            version() >= Some(UV_FLOOR)
         });
         host(env).filter(|_| yields)
     }

@@ -963,6 +963,26 @@ async function loopCollected(ready) {
   console.log('collection during a pending read passed');
 }
 
+// A process the loop has read is then read on the pool, through the same pipe.
+async function adoptedPoolRead(ready) {
+  const go = ready('adopted');
+  const s = sayAfter(go, 'hello');
+  const stop = flag();
+  const first = await started(m.loopNext, s, stop);
+  stop.cancel();
+  assert.equal(await within(first.result, 'cancelled loop read'), -1);
+  const halt = flag();
+  const cancelled = await started(m.next, s, halt);
+  halt.cancel();
+  assert.equal(await within(cancelled.result, 'cancelled pool read'), -1);
+  const pooled = await started(m.next, s, flag());
+  fs.writeFileSync(go, '');
+  assert.equal(await within(pooled.result, 'pool read after a loop read'), 5);
+  assert.equal(m.liveByte(s, 1), 104);
+  await within(m.finish(s), 'finish');
+  console.log('pool read after a loop read passed');
+}
+
 // A worker that is terminated, or exits, runs its environment cleanup. The
 // children sleep past every limit here, so only that cleanup can end them.
 async function loopWorkers(ready) {
@@ -1049,6 +1069,7 @@ async function loopRun(dir) {
   await loopReentry(ready);
   await loopCycles();
   await loopCollected(ready);
+  await adoptedPoolRead(ready);
   await loopWorkers(ready);
   await loopProcessExit(ready);
 }

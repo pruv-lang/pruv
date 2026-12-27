@@ -72,6 +72,7 @@
         timer_init: unsafe extern "C" fn(*mut uv_loop_s, H) -> i32,
         timer_start: unsafe extern "C" fn(H, Callback, u64, u64) -> i32,
         close: unsafe extern "C" fn(H, Callback),
+        translate: unsafe extern "C" fn(i32) -> i32,
     }
 
     // libuv handles and requests live in opaque aligned slots of this size.
@@ -79,8 +80,7 @@
 
     fn load_uv() -> Option<Uv> {
         let version: unsafe extern "C" fn() -> u32 = resolve!(c"uv_version");
-        // The same floor as the other hosts.
-        if unsafe { version() } < 0x013000 {
+        if unsafe { version() } < UV_FLOOR {
             return None;
         }
         let handle: unsafe extern "C" fn(i32) -> usize = resolve!(c"uv_handle_size");
@@ -105,6 +105,7 @@
             timer_init: resolve!(c"uv_timer_init"),
             timer_start: resolve!(c"uv_timer_start"),
             close: resolve!(c"uv_close"),
+            translate: resolve!(c"uv_translate_sys_error"),
         })
     }
 
@@ -419,7 +420,7 @@
         let host = HOST.get()?;
         let uv = host.uv;
         unsafe {
-            let hold = Hold::new(host, 1 + i64::from(stdout.is_some()));
+            let hold = Hold::new(host, 1);
             let wake = Slot::new(hold);
             if (uv.async_init)(host.event, wake.cast(), woken) != 0 {
                 drop(Box::from_raw(wake));
@@ -441,13 +442,12 @@
             (*hold).link = Some(link.clone());
             let ready = Hold::hooked(hold) && {
                 // A registration on the leader, which signals once and for good.
-                (*hold).state.waits = true;
+                rules::live_watch(&mut (*hold).state);
                 (*hold).child = Wait::new(child, &link);
                 (*hold).child.is_some()
             };
             // Last, so that a failure leaves the pipe as it was.
             if !ready || !stdout.is_none_or(|pipe| open_pipe(hold, pipe)) {
-                (*hold).state.handles = 1;
                 Hold::close(hold);
                 return None;
             }
@@ -471,9 +471,10 @@
             let raw = copy.into_raw_handle();
             let fd = (uv.open_osfhandle)(raw);
             let opened = fd >= 0 && (uv.pipe_open)(pipe.cast(), fd) == 0;
-            // libuv keeps the descriptor it opened, except one of the standard
-            // three, whose handle it duplicates.
-            if fd >= 0 && (!opened || fd <= 2) {
+            // libuv keeps the descriptor it opened. For one of the standard
+            // three it takes a duplicate and uv_fs_close leaves the descriptor
+            // open; Node holds those three from its start.
+            if fd >= 0 && !opened {
                 let mut request: Storage = [MaybeUninit::zeroed(); 64];
                 (uv.fs_close)(null_mut(), request.as_mut_ptr().cast(), fd, null_mut());
                 (uv.fs_cleanup)(request.as_mut_ptr().cast());
@@ -488,6 +489,7 @@
                 return false;
             }
             (*hold).pipe = pipe;
+            rules::live_piped(&mut (*hold).state);
             true
         }
     }
@@ -557,12 +559,15 @@
         unsafe {
             let hold = Slot::owner(pipe);
             if let Some(link) = &(*hold).link {
-                // UV_EOF is the closed pipe (ERROR_BROKEN_PIPE); any other
-                // failure is reported as one that is not.
-                let (bytes, code) = match n {
-                    n if n > 0 => (n as i64, 0),
-                    -4095 => (0, 109),
-                    _ => (0, 1),
+                // libuv renames the Windows errors of a closed pipe. They go back
+                // to their numbers, for the rule of the pool read to judge; any
+                // other failure is reported as one that is not an end.
+                let uv = (*hold).host.uv;
+                let (bytes, code) = if n > 0 {
+                    (n as i64, 0)
+                } else {
+                    let closed = [109, 232, 233].into_iter().find(|&c| (uv.translate)(c) as isize == n);
+                    (0, closed.map_or(1, i64::from))
                 };
                 link.bytes.store(bytes, Ordering::Relaxed);
                 link.code.store(code, Ordering::Relaxed);
@@ -574,6 +579,10 @@
     unsafe extern "C" fn woken(handle: H) {
         unsafe {
             let hold = Slot::owner(handle);
+            // libuv clears its pending flag with a plain store: it is ordered
+            // before the read of `gone`, so that a send merged into this wake is
+            // not lost.
+            std::sync::atomic::fence(Ordering::SeqCst);
             if (*hold).link.as_ref().is_some_and(|link| link.gone.load(Ordering::Acquire)) {
                 Hold::close(hold);
                 return;

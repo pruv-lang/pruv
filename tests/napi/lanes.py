@@ -177,6 +177,10 @@ pub fn loop_flood(inout s: S, flag: Stop) -> i64 ! proc
     marker = "let signalled = unsafe { WaitForMultipleObjectsEx(count, stop.as_ptr(), 0, u32::MAX, 1) };"
     assert text.count(marker) == 1
     text = text.replace(marker, "crate::LIVE_WAITS.fetch_add(1, ::std::sync::atomic::Ordering::Release); " + marker)
+    # So does the pool read of a pipe the loop has adopted, on its own event.
+    marker = "let first = unsafe { WaitForMultipleObjects(count as u32, handles.as_ptr(), 0, u32::MAX) };"
+    assert text.count(marker) == 1
+    text = text.replace(marker, "crate::LIVE_WAITS.fetch_add(1, ::std::sync::atomic::Ordering::Release); " + marker)
     # Always send the real KILL. Only fault its reported result.
     kill = "let killed = tree.kill(child).is_ok();"
     assert text.count(kill) == 1

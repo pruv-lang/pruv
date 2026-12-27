@@ -108,6 +108,20 @@ pub fn live_park(h: &mut Hold, stream: bool) -> i64 {
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline(always)]
+pub fn live_watch(h: &mut Hold) -> bool {
+    h.waits = true;
+    return true;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
+pub fn live_piped(h: &mut Hold) -> bool {
+    h.handles = 2i64;
+    return true;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
 pub fn live_leave(h: &mut Hold) -> bool {
     let stop: bool = (*h).reading;
     h.busy = false;
@@ -166,7 +180,7 @@ pub fn live_closed(h: &mut Hold) -> bool {
         return false;
     }
     h.left = ((*h).left - 1i64);
-    return ((*h).left == 0i64);
+    return (((((*h).left == 0i64) && (!(*h).reading)) && (!(*h).waits)) && (!(*h).busy));
 }
 
 }

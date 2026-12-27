@@ -1,3 +1,6 @@
+    // The oldest libuv the loop executors run on (1.48).
+    pub(super) const UV_FLOOR: u32 = 0x013000;
+
     // What a parked read and its loop executor share. `Interests` is what the
     // read waits for, `PAUSE` a wait for one later turn of the loop.
     #[derive(Default)]

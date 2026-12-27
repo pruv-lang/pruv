@@ -49,7 +49,15 @@ fn a_wrong_read_rule_is_rejected() {
         // Handles would be closed while libuv may still ask for the buffer.
         ("if h.reading {", "if h.reading && !h.busy {"),
         // The hold would be freed before the last close callback.
-        ("return h.left == 0;", "return h.left <= 1;"),
+        (
+            "return h.left == 0 && !h.reading && !h.waits && !h.busy;",
+            "return h.left <= 1 && !h.reading && !h.waits && !h.busy;",
+        ),
+        // The hold would be freed with a step of the teardown still to do.
+        (
+            "return h.left == 0 && !h.reading && !h.waits && !h.busy;",
+            "return h.left == 0;",
+        ),
         // A callback of a hold being closed would run the read.
         ("return h.busy && !h.closing;", "return h.busy;"),
     ] {
