@@ -262,6 +262,12 @@ impl ForeignGen {
                 ),
                 ("reachable".to_string(), J::B(self.called.contains(&f.name))),
             ]));
+            if info.deterministic {
+                // R-6d-14: determinism is part of what the reader of this list trusts
+                if let Some(J::O(entry)) = trusted.last_mut() {
+                    entry.push(("deterministic".to_string(), J::B(true)));
+                }
+            }
         }
         let catalog: Vec<J> = self
             .catalog

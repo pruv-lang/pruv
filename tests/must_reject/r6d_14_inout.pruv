@@ -1,0 +1,3 @@
+// A deterministic trusted fn takes values only
+trusted deterministic rust fn fill(inout out: [u8]) -> i64 ensures true = "::host::fill";
+fn main() -> i64 { return 0; }

@@ -1,0 +1,25 @@
+// spec: R-6d-2a accept
+// The index proof leans on pick being deterministic, through a verified function: the read stays checked
+trusted deterministic rust fn pick(a: i64, b: i64) -> i64 ensures true = "::std::cmp::min";
+
+fn top(x: i64) -> i64
+  requires 0 <= x && x <= 8
+  ensures 0 <= result
+{
+  let mut n: i64 = 0;
+  for i in 0..pick(x, 8) {
+    n = x;
+  }
+  let r: i64 = pick(x, n);
+  if r < 0 { return 0; }
+  return r;
+}
+
+fn read(v: Vec<i64>, x: i64) -> i64
+  requires len(v) >= 1 && len(v) < 100 && 0 <= x && x <= 8
+  ensures top(x) == top(x)
+{
+  let a: i64 = top(x);
+  let b: i64 = top(x);
+  return vec_get::<i64>(v, a - b);
+}

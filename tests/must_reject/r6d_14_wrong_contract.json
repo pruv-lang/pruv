@@ -1,0 +1,1 @@
+{"stage": "verify", "code": "ensures", "flags": ["--rust-extern", "pruv_text=adapter"]}

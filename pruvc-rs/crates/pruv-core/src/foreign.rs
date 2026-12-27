@@ -1851,6 +1851,9 @@ pub fn check_foreign_decl(
             "declare one concrete trusted rust fn per type",
         ));
     }
+    if f.deterministic() {
+        crate::determinism::check_signature(f)?;
+    }
     let ret = GType::from_key(&f.ret);
     let record = |key: &str| match types.decl(key) {
         Some(crate::ast::TypeDecl::Struct(s)) => Some(s),

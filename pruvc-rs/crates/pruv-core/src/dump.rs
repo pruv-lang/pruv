@@ -678,6 +678,9 @@ fn function(f: &Function) -> Json {
         if fo.kind == ForeignKind::CheckEach {
             foreign.push(("check_each".to_string(), Json::Bool(true)));
         }
+        if fo.deterministic {
+            foreign.push(("deterministic".to_string(), Json::Bool(true)));
+        }
         fields.push(("foreign", Json::Obj(foreign)));
     }
     if let Some(d) = &f.cost {

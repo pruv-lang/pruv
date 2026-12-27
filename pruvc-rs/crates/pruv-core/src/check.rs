@@ -11,6 +11,7 @@ mod live;
 mod resources;
 
 use crate::ast::*;
+use crate::determinism;
 use crate::diagnostic::PruvError;
 use crate::foreign::{
     catalog_fn, check_foreign_decl, check_ownership, is_async_observer, is_async_op, is_catalog,
@@ -337,7 +338,7 @@ pub(crate) fn cap_first(s: &str, upper: bool) -> String {
     }
 }
 
-fn terr(
+pub(crate) fn terr(
     line: i64,
     col: i64,
     code: &str,
@@ -531,8 +532,10 @@ struct FuncInfo {
     ret: GType,
     effects: Vec<String>,
     tparams: Vec<TParam>,
-    /// G6: a `trusted rust fn` (cannot be called in a contract)
+    /// G6: a `trusted rust fn` (cannot be called in a contract unless `deterministic`)
     foreign: bool,
+    /// R-6d-14: a `trusted deterministic rust fn`; a contract application of it is its symbol
+    deterministic: bool,
     /// An `opaque fn` (a contract call stays an uninterpreted application until `reveal`)
     opaque: bool,
     pred: bool,
@@ -701,8 +704,8 @@ struct Checker {
     x_sym: HashSet<String>,
     /// Named sort keys; those reaching a trusted function get `trusted_key`.
     sort_keys: Vec<String>,
-    /// R-6-2h: (caller, F, line, col) of each ensures-symbol application
-    x_sym_apps: Vec<(String, String, i64, i64, HashSet<String>)>,
+    /// R-6-2h: (caller, F, line, col, argument names, F in its own ensures) of each ensures-symbol application
+    x_sym_apps: Vec<(String, String, i64, i64, HashSet<String>, bool)>,
     /// R-6-2h: off while x_auto builds code-call facts, so an ensures symbol never makes an unrelated caller's fact
     x_sym_off: bool,
     /// R-6-2h: one graph over code calls (trusted ones too), contract expansions and ensures-symbol applications
@@ -2490,6 +2493,7 @@ impl Checker {
                     effects: f.effects.clone(),
                     tparams: f.tparams.clone(),
                     foreign: f.foreign.is_some(),
+                    deterministic: f.deterministic(),
                     opaque: f.opaque,
                     pred: f.pred,
                     lemma: f.lemma,
@@ -2900,6 +2904,8 @@ impl Checker {
         {
             return Ok(());
         }
+        // Before the cycle check, so a misplaced deterministic fn is reported as that
+        determinism::check_positions(prog)?;
         // A generic trait call reaches its stub; the stub reaches every impl of that method
         let last = |n: &str| n.rsplit("::").next().unwrap_or(n).to_string();
         let mut stub_edges: Vec<(String, String)> = Vec::new();
@@ -2992,13 +2998,26 @@ impl Checker {
             .filter(|key| reach(key).iter().any(|n| trusted.contains(n.as_str())))
             .cloned()
             .collect();
+        // R-6d-14: a deterministic trusted fn keeps an application a function of its arguments
+        let opaque_trusted: HashSet<&str> = prog
+            .functions
+            .iter()
+            .filter(|f| f.trusted() && !f.deterministic())
+            .map(|f| f.name.as_str())
+            .collect();
+        let measured: HashSet<&str> = prog
+            .functions
+            .iter()
+            .filter(|f| f.decreases.is_some())
+            .map(|f| f.name.as_str())
+            .collect();
         let mut applied: HashSet<String> = HashSet::new();
         let reqs: HashMap<&str, &Vec<Expr>> = prog
             .functions
             .iter()
             .map(|f| (f.name.as_str(), &f.requires))
             .collect();
-        for (caller, n, line, col, names) in &self.x_sym_apps {
+        for (caller, n, line, col, names, own) in &self.x_sym_apps {
             // The run-time requires copy F's requires with the arguments in place, so an argument
             // must not use a name that F's requires binds
             for req in reqs.get(n.as_str()).into_iter().flat_map(|v| v.iter()) {
@@ -3009,12 +3028,16 @@ impl Checker {
                 }
             }
             let r = reach(n);
-            if r.contains(caller) {
+            // R-6-2j: induction on the measure justifies F in its own ensures
+            if r.contains(caller) && !(*own && measured.contains(n.as_str())) {
                 return Err(terr(*line, *col, "call_in_contract",
                     format!("function {} cannot be applied in a contract of {}: its own proof reaches this application (a cycle)", n, caller),
                     "state the property without applying the function to itself, or split the function"));
             }
-            let mut bad: Vec<&String> = r.iter().filter(|m| trusted.contains(m.as_str())).collect();
+            let mut bad: Vec<&String> = r
+                .iter()
+                .filter(|m| opaque_trusted.contains(m.as_str()))
+                .collect();
             bad.sort();
             if let Some(t) = bad.first() {
                 return Err(terr(*line, *col, "call_in_contract",
@@ -3023,6 +3046,7 @@ impl Checker {
             }
             applied.insert(n.clone());
         }
+        determinism::check_self_binders(prog, &applied)?;
         for f in prog.functions.iter_mut() {
             f.ens_sym = applied.contains(&f.name);
             f.trusted_key = trusted_keys.contains(&f.name);
@@ -16223,6 +16247,7 @@ impl Checker {
             effects: Vec::new(),
             tparams: Vec::new(),
             foreign: false,
+            deterministic: false,
             opaque: false,
             pred: false,
             lemma: false,
@@ -17185,13 +17210,14 @@ impl Checker {
                     ),
                 ));
             }
-            if r.is_some()
-                && !f.opaque
-                && !f.pred
-                && !f.lemma
-                && f.foreign.is_none()
-                && !f.body.is_empty()
-                && x_sym_sig(f, &self.tt)
+            if f.deterministic()
+                || r.is_some()
+                    && !f.opaque
+                    && !f.pred
+                    && !f.lemma
+                    && f.foreign.is_none()
+                    && !f.body.is_empty()
+                    && x_sym_sig(f, &self.tt)
             {
                 self.x_sym.insert(f.name.clone());
             }
@@ -19441,6 +19467,7 @@ impl Checker {
                 effects: cf.effects.clone(),
                 tparams: cf.tparams.clone(),
                 foreign: false,
+                deterministic: false,
                 opaque: false,
                 pred: false,
                 lemma: false,
@@ -19450,7 +19477,7 @@ impl Checker {
         } else {
             match self.funcs.get(&n) {
                 Some(f) => {
-                    if c && f.foreign {
+                    if c && f.foreign && !f.deterministic {
                         return Err(terr(
                             line,
                             col,
@@ -20095,7 +20122,8 @@ impl Checker {
                 "a lemma body calls only lemmas and catalog builtins without effects",
             ));
         }
-        if c && !f.effects.is_empty() {
+        // R-6d-14: a deterministic trusted fn may allocate; its application is a value, not a call
+        if c && !f.effects.is_empty() && !f.deterministic {
             return Err(terr(
                 line,
                 col,
@@ -20169,10 +20197,12 @@ impl Checker {
                 busy.sort();
                 for b in busy {
                     self.x_sym_apps
-                        .push((b, n.clone(), line, col, names.clone()));
+                        .push((b, n.clone(), line, col, names.clone(), false));
                 }
+                // R-6-2j: F in its own ensures, written there (not through an expanded body)
+                let own = self.ckind == "ensures" && self.x_busy.is_empty() && self.cur_name == n;
                 self.x_sym_apps
-                    .push((self.cur_name.clone(), n.clone(), line, col, names));
+                    .push((self.cur_name.clone(), n.clone(), line, col, names, own));
                 e.opaque_c = true;
                 e.ens_c = true;
                 return Ok(substitute(&f.ret, &m));
@@ -20244,7 +20274,7 @@ fn x_has_quant(e: &Expr) -> bool {
 }
 
 // Contract expansion needs variable references only, without call or binder names.
-fn x_names(e: &Expr, names: &mut HashSet<String>) {
+pub(crate) fn x_names(e: &Expr, names: &mut HashSet<String>) {
     e.walk(&mut |node| {
         if let Expr::Var(v) = node {
             names.insert(v.name.clone());
@@ -20660,33 +20690,16 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
 /// R-6-2h: the signature of a function a contract may apply as its ensures-symbol: not generic, values
 /// in (no inout or take), scalar, array, str or Vec<String> parameters, a bool or integer result, no cost clause.
 fn x_sym_sig(f: &Function, tt: &TypeTable) -> bool {
-    let ok = [
-        i64t(),
-        boolt(),
-        GType::from_key("usize"),
-        GType::array(),
-        GType::array_u8(),
-        GType::array_u16(),
-        GType::array_bool(),
-        strt(),
-        GType::from_key("vec<string>"),
-    ];
-    let ret = GType::from_key(&f.ret);
     f.tparams.is_empty()
         && f.cost.is_none()
         && f.params.iter().all(|p| {
             p.mode_pos.is_none() && !p.take && {
-                let ty = GType::from_key(&p.ty);
-                ok.contains(&ty)
-                    || ty.int_width().is_some_and(|w| !w.is_char())
+                determinism::x_value(&p.ty)
+                    || p.ty == "vec<string>"
                     || crate::llvmgen::fieldless_enum(tt, &p.ty)
             }
         })
-        && (ret == i64t()
-            || ret == boolt()
-            || ret
-                .int_width()
-                .is_some_and(|w| !w.is_char() && w.bits <= 64))
+        && determinism::x_scalar(&f.ret)
 }
 
 /// R-6-2e: the body of a function with `requires` R expands as `if R { body } else { return U; }`,

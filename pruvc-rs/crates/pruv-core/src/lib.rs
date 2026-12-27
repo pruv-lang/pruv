@@ -26,6 +26,7 @@ pub mod check;
 pub mod closures;
 pub mod codegen;
 pub mod contract_warn;
+mod determinism;
 pub mod diagnostic;
 pub mod dump;
 mod elem_touch;

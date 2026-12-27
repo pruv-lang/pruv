@@ -1416,7 +1416,7 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
         .functions
         .iter()
         .enumerate()
-        .map(|(i, f)| (f.name.clone(), g4.fn_meta[i].is_pub))
+        .map(|(i, f)| (f.name.clone(), g4.fn_meta[i].is_pub || f.deterministic())) // R-6d-14
         .collect();
     for it in &items {
         match *it {

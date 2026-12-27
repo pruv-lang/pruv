@@ -1,0 +1,9 @@
+// A recursive call whose measure does not decrease is rejected, so no induction rests on it
+fn f(n: i64) -> i64
+  requires 0 <= n && n <= 10
+  ensures result == f(n) || result == 0
+  decreases n
+{
+  if n == 0 { return 0; }
+  return f(n);
+}

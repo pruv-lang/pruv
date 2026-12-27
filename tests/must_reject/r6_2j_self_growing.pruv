@@ -1,0 +1,8 @@
+// An application with a larger measure gets no facts, so a chain upwards proves nothing
+fn f(n: i64) -> i64
+  requires 0 <= n && n <= 10
+  ensures n < 10 ==> result == f(n+1)
+  decreases n
+{
+  return 3;
+}

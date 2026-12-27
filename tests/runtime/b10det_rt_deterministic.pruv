@@ -1,0 +1,41 @@
+// R-6d-14 / R-6-2j: a deterministic trusted fn and a recursive definition run unchanged on both backends
+trusted deterministic rust fn smaller(a: i64, b: i64) -> i64
+  ensures result <= a && result <= b && (result == a || result == b)
+  = "::std::cmp::min";
+
+fn total(data: [u8], at: i64) -> i64
+  requires 0 <= at && at <= len(data) && len(data) <= 4096
+  ensures at >= len(data) ==> result == 0
+  ensures at < len(data) ==> 0 <= result && result <= (len(data)-at)*255
+  ensures at < len(data) ==> result == data[at] + total(data, at+1)
+  decreases len(data) - at
+{
+  if at >= len(data) { return 0; }
+  return data[at] + total(data, at+1);
+}
+
+fn capped(data: [u8], cap: i64) -> i64
+  requires len(data) <= 4096
+  ensures result == smaller(total(data, 0), cap)
+{
+  let mut at: i64 = 0;
+  let mut sum: i64 = 0;
+  while at < len(data)
+    invariant 0 <= at && at <= len(data) && 0 <= sum && sum <= at*255
+    invariant sum + total(data, at) == total(data, 0)
+    decreases len(data) - at
+  {
+    sum = sum + data[at];
+    at = at + 1;
+  }
+  return smaller(sum, cap);
+}
+
+fn run() -> () ! io, alloc {
+  let mut data: [u8] = alloc(3, 97);
+  data[1] = 98;
+  data[2] = 99;
+  print(total(data, 0));
+  print(capped(data, 100));
+  print(capped(data, 1000));
+}

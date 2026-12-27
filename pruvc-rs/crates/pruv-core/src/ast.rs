@@ -968,6 +968,8 @@ pub enum ForeignKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForeignInfo {
     pub path: String,
+    /// R-6d-14: declared `trusted deterministic rust fn`; proof-only contracts may apply it
+    pub deterministic: bool,
     pub line: i64,
     pub col: i64,
     pub kind: ForeignKind,
@@ -1546,6 +1548,11 @@ impl Function {
             .is_some_and(|f| f.kind != ForeignKind::Internal)
     }
 
+    /// R-6d-14: equal arguments give equal results, so proof-only contracts may apply the function
+    pub fn deterministic(&self) -> bool {
+        self.foreign.as_ref().is_some_and(|f| f.deterministic)
+    }
+
     /// R-6d-2a: no unchecked postcondition or mutable state can supply a bound proof.
     pub(crate) fn assumes_nothing(&self) -> bool {
         fn scalar(ty: &str) -> bool {
@@ -1555,6 +1562,8 @@ impl Function {
         self.foreign
             .as_ref()
             .is_some_and(|f| f.kind == ForeignKind::Direct)
+            // R-6d-14: a proof can lean on equal results for equal arguments, also through a verified function
+            && !self.deterministic()
             && self.borrow_from.is_none()
             && self.ret_refine.is_none()
             && (self.ret == "unit" || scalar(&self.ret))
@@ -1895,6 +1904,9 @@ fn trusted_assumption_exclusions() {
     f.foreign.as_mut().unwrap().kind = ForeignKind::CheckEach;
     assert!(!f.assumes_nothing());
     f.foreign.as_mut().unwrap().kind = ForeignKind::Direct;
+    f.foreign.as_mut().unwrap().deterministic = true;
+    assert!(!f.assumes_nothing());
+    f.foreign.as_mut().unwrap().deterministic = false;
     f.params[0].ty = "Cancel".into();
     assert!(!f.assumes_nothing());
     f.params[0].ty = "i64".into();

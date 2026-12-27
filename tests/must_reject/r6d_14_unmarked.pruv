@@ -1,0 +1,8 @@
+// Determinism is opt-in: an unmarked trusted fn stays out of contracts
+trusted rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
+
+fn f() -> bool
+  ensures result == is_windows()
+{
+  return is_windows();
+}

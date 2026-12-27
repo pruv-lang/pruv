@@ -1,0 +1,8 @@
+// An application at the same arguments gets no facts: the ensures cannot assume itself
+fn f(n: i64) -> i64
+  requires 0 <= n && n <= 10
+  ensures f(n) == 7 && result == f(n) + 0
+  decreases n
+{
+  return 3;
+}

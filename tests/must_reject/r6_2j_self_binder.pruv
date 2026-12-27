@@ -1,0 +1,9 @@
+// A self-application that takes a quantifier's variable would keep producing new applications
+fn steps(n: i64) -> i64
+  requires 0 <= n && n <= 1000
+  ensures forall i in 0..n: steps(i) <= result
+  decreases n
+{
+  if n == 0 { return 0; }
+  return steps(n-1) + 1;
+}
