@@ -148,7 +148,8 @@ mod tail {
                         if fds[1].revents != 0 && polling::peek(&mut [fd]) != Ok(true) {
                             break;
                         }
-                        match pipe.read(&mut buf) {
+                        let room = left.min(buf.len());
+                        match pipe.read(&mut buf[..room]) {
                             Ok(0) => break,
                             Ok(n) => {
                                 ring.append(&mut kept, &buf[..n], true);
@@ -754,7 +755,9 @@ impl LiveProcess {
         };
         if !self.released {
             // Reap only once the kernel is known to have the signal.
-            if !matches!(signal_group(fd, 0), 0 | 3) || self.child.wait().is_err() {
+            if !matches!(signal_group(fd, 0), 0 | 3)
+                || !matches!(self.child.try_wait(), Ok(Some(_)))
+            {
                 return false;
             }
             self.released = true;
@@ -865,8 +868,10 @@ impl LiveProcess {
         #[cfg(target_os = "linux")]
         let killed = if self.released {
             // kill(-pgid) could reach a later group by now; the pidfd cannot.
+            // EPERM, members that take no signal, is success: the unreaped
+            // leader took kill(-pgid) for them.
             let fd = self.exit.fd.as_ref().map(AsRawFd::as_raw_fd);
-            fd.is_some_and(|fd| matches!(signal_group(fd, 9), 0 | 3))
+            fd.is_some_and(|fd| matches!(signal_group(fd, 9), 0 | 1 | 3))
         } else {
             kill_group(&mut self.child, &tree, observed)
         };
