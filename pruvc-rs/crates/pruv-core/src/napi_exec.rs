@@ -487,18 +487,35 @@ pub(super) mod exec {
         }
     }
 
-    fn promise<J>(env: &Env) -> napi::Result<(PromiseRaw<'static, J>, Resolver)> {
-        // Explicitly owned references can be deleted during teardown without JS.
-        let slot = Rc::new(RefCell::new(None));
-        let weak = Rc::downgrade(&slot);
-        let executor =
-            env.create_function_from_closure::<(), (), _>("pruvExecutor", move |call| {
-                let slot = weak
-                    .upgrade()
-                    .ok_or_else(|| Error::from_reason("Pruv executor expired"))?;
-                if slot.borrow().is_some() {
-                    return Err(Error::from_reason("Pruv executor already called"));
-                }
+    // One executor function per environment: making a function for every promise
+    // cost more than the promise. It fills SLOT only while a promise() call waits
+    // there; each call puts back what an outer one had, so calls may nest.
+    thread_local! {
+        static EXECUTORS: RefCell<HashMap<sys::napi_env, sys::napi_ref>> = RefCell::default();
+        static SLOT: RefCell<Option<Option<Resolver>>> = const { RefCell::new(None) };
+    }
+
+    unsafe extern "C" fn forget_executor(data: *mut c_void) {
+        let env = data as sys::napi_env;
+        if let Ok(Some(reference)) = EXECUTORS.try_with(|all| all.borrow_mut().remove(&env)) {
+            sys::napi_delete_reference(env, reference);
+        }
+    }
+
+    fn executor(env: &Env) -> napi::Result<sys::napi_value> {
+        let raw = env.raw();
+        let mut value = null_mut();
+        if let Some(reference) = EXECUTORS.with(|all| all.borrow().get(&raw).copied()) {
+            check_status!(unsafe { sys::napi_get_reference_value(raw, reference, &mut value) })?;
+            return Ok(value);
+        }
+        let function =
+            env.create_function_from_closure::<(), (), _>("pruvExecutor", |call| {
+                SLOT.with(|s| match *s.borrow() {
+                    Some(None) => Ok(()),
+                    Some(Some(_)) => Err(Error::from_reason("Pruv executor already called")),
+                    None => Err(Error::from_reason("Pruv executor expired")),
+                })?;
                 let raw = call.env.raw();
                 let values = [
                     call.get::<Unknown<'_>>(0)?.raw(),
@@ -508,14 +525,30 @@ pub(super) mod exec {
                 for (value, reference) in values.into_iter().zip(&mut resolver.1) {
                     check_status!(unsafe { sys::napi_create_reference(raw, value, 1, reference) })?;
                 }
-                *slot.borrow_mut() = Some(resolver);
+                SLOT.with(|s| *s.borrow_mut() = Some(Some(resolver)));
                 Ok(())
             })?;
+        value = function.raw();
+        let mut reference = null_mut();
+        check_status!(unsafe { sys::napi_create_reference(raw, value, 1, &mut reference) })?;
+        let hooked = unsafe { sys::napi_add_env_cleanup_hook(raw, Some(forget_executor), raw.cast()) };
+        if hooked != sys::Status::napi_ok {
+            unsafe { sys::napi_delete_reference(raw, reference) };
+            check_status!(hooked)?;
+        }
+        EXECUTORS.with(|all| all.borrow_mut().insert(raw, reference));
+        Ok(value)
+    }
+
+    fn promise<J>(env: &Env) -> napi::Result<(PromiseRaw<'static, J>, Resolver)> {
+        // Explicitly owned references can be deleted during teardown without JS.
+        let executor = executor(env)?;
         let raw = env.raw();
         let mut global = null_mut();
         let mut constructor = null_mut();
         let mut value = null_mut();
-        unsafe {
+        let outer;
+        let made = unsafe {
             check_status!(sys::napi_get_global(raw, &mut global))?;
             check_status!(sys::napi_get_named_property(
                 raw,
@@ -523,17 +556,12 @@ pub(super) mod exec {
                 c"Promise".as_ptr(),
                 &mut constructor
             ))?;
-            check_status!(sys::napi_new_instance(
-                raw,
-                constructor,
-                1,
-                &executor.raw(),
-                &mut value
-            ))?;
-        }
-        let resolver = slot
-            .borrow_mut()
-            .take()
+            outer = SLOT.with(|s| s.replace(Some(None)));
+            sys::napi_new_instance(raw, constructor, 1, &executor, &mut value)
+        };
+        let resolver = SLOT.with(|s| s.replace(outer)).flatten();
+        check_status!(made)?;
+        let resolver = resolver
             .ok_or_else(|| Error::from_reason("Promise did not initialize its Pruv executor"))?;
         Ok((PromiseRaw::new(raw, value), resolver))
     }
