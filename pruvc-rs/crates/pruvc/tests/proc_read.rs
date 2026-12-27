@@ -1,5 +1,6 @@
-//! proc_read.pruv decides what a Windows live read answers. The process runtime
-//! carries its proved Rust, checked in as proc_read_gen.rs.
+//! proc_read.pruv decides what a Windows live read answers, and what the event
+//! loop may arm, run, close and free for one. The process runtime carries its
+//! proved Rust, checked in as proc_read_gen.rs.
 
 const SOURCE: &str = include_str!("../../pruv-core/src/proc_read.pruv");
 const CHECKED_IN: &str = include_str!("../../pruv-core/src/proc_read_gen.rs");
@@ -45,6 +46,12 @@ fn a_wrong_read_rule_is_rejected() {
         ("if !w.told {", "if true {"),
         // An end of pipe would be reported as a cancel.
         ("if cancel {", "if cancel || over && !exited && !room {"),
+        // Handles would be closed while libuv may still ask for the buffer.
+        ("if h.reading {", "if h.reading && !h.busy {"),
+        // The hold would be freed before the last close callback.
+        ("return h.left == 0;", "return h.left <= 1;"),
+        // A callback of a hold being closed would run the read.
+        ("return h.busy && !h.closing;", "return h.busy;"),
     ] {
         assert!(SOURCE.contains(right), "{right}");
         let diagnostic = compile(&SOURCE.replacen(right, wrong, 1)).unwrap_err();

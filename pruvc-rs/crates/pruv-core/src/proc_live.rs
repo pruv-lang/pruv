@@ -14,6 +14,9 @@ pub struct LiveProcess {
     // No read is pending between calls.
     #[cfg(windows)]
     stdout: Option<OwnedHandle>,
+    // Set once an event loop has adopted stdout.
+    #[cfg(windows)]
+    bound: Option<Bound>,
     #[cfg(unix)]
     exit: ExitWatch,
     #[cfg(unix)]
@@ -65,6 +68,8 @@ pub(super) fn spawn_live(
         stdout: child.stdout.take().map(Into::into),
         #[cfg(windows)]
         input: None,
+        #[cfg(windows)]
+        bound: None,
         child,
         tree: Some(tree),
         #[cfg(unix)]
@@ -378,6 +383,35 @@ mod input {
     }
 }
 
+// The loop's completion port then owns the pipe: ReadFileEx fails on it, so a
+// read names an event of its own.
+#[cfg(windows)]
+struct Bound {
+    event: OwnedHandle,
+    // Dropping it tells the loop to close its end.
+    hold: Box<dyn ::std::any::Any + Send>,
+}
+
+// What one round of a read watches.
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+struct Round {
+    // [cancel, child if watched, room if watched], the first `count`.
+    handles: [RawHandle; 3],
+    count: usize,
+    child: bool,
+    room: Option<RawHandle>,
+    open: bool,
+    closing: bool,
+}
+
+#[cfg(windows)]
+impl Round {
+    fn handles(&self) -> &[RawHandle] {
+        &self.handles[..self.count]
+    }
+}
+
 #[cfg(windows)]
 impl LiveProcess {
     // Lets go of a closing stdin once its last write is over.
@@ -389,51 +423,68 @@ impl LiveProcess {
         }
     }
 
-    // Each round waits or reads once; rules::live_settle decides what it answers
-    // and what is let go of.
+    fn round(&mut self, wake: RawHandle) -> Round {
+        self.settle_close();
+        let open = self.stdout.is_some();
+        let closing = self.input.as_ref().is_some_and(|input| input.closing);
+        let room = self.input.as_ref().filter(|_| rules::live_watch_room(self.short, closing));
+        let room = room.map(input::Input::event);
+        let child = rules::live_watch_child(open, self.told).then(|| self.child.as_raw_handle());
+        let mut handles = [wake; 3];
+        let mut count = 1;
+        for handle in [child, room].into_iter().flatten() {
+            handles[count] = handle;
+            count += 1;
+        }
+        Round { handles, count, child: child.is_some(), room, open, closing }
+    }
+
+    // What a round read (`n` bytes, the error code) and the handle that ended
+    // it: rules::live_settle decides the answer and what is let go of.
+    fn apply(&mut self, round: &Round, n: i64, code: i64, index: i64) -> Option<i64> {
+        let seen = rules::live_woke(index, round.child, round.room.is_some());
+        let mut watch = rules::Watch {
+            open: round.open,
+            told: self.told,
+            short: self.short,
+            closing: round.closing,
+        };
+        let answer = rules::live_settle(&mut watch, n, code, seen.cancel, seen.exited, seen.room);
+        if !watch.open {
+            self.stdout = None;
+        }
+        if round.closing && !watch.closing {
+            self.input = None;
+        }
+        self.told = watch.told;
+        self.short = watch.short;
+        answer
+    }
+
+    // Reads stdout until bytes, its end or a handle of the round: the bytes, the
+    // error code and the index of that handle. Without room or without stdout
+    // only the handles are waited for.
+    fn pipe_read(&self, buf: &mut [u8], handles: &[RawHandle]) -> (i64, i64, i64) {
+        match &self.stdout {
+            Some(pipe) if !buf.is_empty() => {
+                let (code, n, stopped) = match &self.bound {
+                    Some(bound) => event_read(pipe.as_raw_handle(), bound.event.as_raw_handle(), buf, handles),
+                    None => apc::read(pipe.as_raw_handle(), buf, handles),
+                };
+                (i64::from(n), i64::from(code), stopped.map_or(-1, |i| i as i64))
+            }
+            _ => match wait_handles(handles, None, 5) {
+                Ok(index) => (0, 0, index as i64),
+                Err(code) => (0, code, -1),
+            },
+        }
+    }
+
     pub(super) fn read(&mut self, buf: &mut [u8], wake: RawHandle) -> i64 {
         loop {
-            self.settle_close();
-            let open = self.stdout.is_some();
-            let closing = self.input.as_ref().is_some_and(|input| input.closing);
-            let room = self.input.as_ref().filter(|_| rules::live_watch_room(self.short, closing));
-            let room = room.map(input::Input::event);
-            let child = rules::live_watch_child(open, self.told).then(|| self.child.as_raw_handle());
-            let mut handles = [wake; 3];
-            let mut count = 1;
-            for handle in [child, room].into_iter().flatten() {
-                handles[count] = handle;
-                count += 1;
-            }
-            let handles = &handles[..count];
-            // The bytes read, the error code and the index of the handle that ended it.
-            let (n, code, index) = match &self.stdout {
-                Some(pipe) if !buf.is_empty() => {
-                    let (code, n, stopped) = apc::read(pipe.as_raw_handle(), buf, handles);
-                    (i64::from(n), i64::from(code), stopped.map_or(-1, |i| i as i64))
-                }
-                _ => match wait_handles(handles, None, 5) {
-                    Ok(index) => (0, 0, index as i64),
-                    Err(code) => (0, code, -1),
-                },
-            };
-            let seen = rules::live_woke(index, child.is_some(), room.is_some());
-            let mut watch = rules::Watch {
-                open,
-                told: self.told,
-                short: self.short,
-                closing,
-            };
-            let answer = rules::live_settle(&mut watch, n, code, seen.cancel, seen.exited, seen.room);
-            if !watch.open {
-                self.stdout = None;
-            }
-            if closing && !watch.closing {
-                self.input = None;
-            }
-            self.told = watch.told;
-            self.short = watch.short;
-            if let Some(answer) = answer {
+            let round = self.round(wake);
+            let (n, code, index) = self.pipe_read(buf, round.handles());
+            if let Some(answer) = self.apply(&round, n, code, index) {
                 return answer;
             }
         }
@@ -470,6 +521,57 @@ impl LiveProcess {
         }
         self.settle_close();
     }
+}
+
+// One read of a pipe bound to a completion port, as apc::read: the error code,
+// the bytes read and the index of the handle of `stop` that cancelled it. The
+// low bit of the event keeps the completion off the port.
+#[cfg(windows)]
+fn event_read(
+    pipe: RawHandle,
+    event: RawHandle,
+    buf: &mut [u8],
+    stop: &[RawHandle],
+) -> (u32, u32, Option<usize>) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn ReadFile(h: RawHandle, buf: *mut u8, n: u32, done: *mut u32, op: *mut overlapped::Overlapped) -> i32;
+        fn CancelIoEx(h: RawHandle, op: *mut overlapped::Overlapped) -> i32;
+        fn GetOverlappedResult(h: RawHandle, op: *mut overlapped::Overlapped, done: *mut u32, wait: i32) -> i32;
+        fn WaitForMultipleObjects(n: u32, h: *const RawHandle, all: i32, ms: u32) -> u32;
+    }
+    fn code() -> u32 {
+        io::Error::last_os_error().raw_os_error().unwrap_or(-1) as u32
+    }
+    let mut op = overlapped::Overlapped::default();
+    op.event = (event as usize | 1) as RawHandle;
+    // The kernel writes through `op` and `buf` until GetOverlappedResult has
+    // returned the end of the read, which every path below waits for.
+    let at: *mut overlapped::Overlapped = &mut op;
+    let len = buf.len().min(u32::MAX as usize) as u32;
+    let mut stopped = None;
+    if unsafe { ReadFile(pipe, buf.as_mut_ptr(), len, ::std::ptr::null_mut(), at) } == 0 {
+        match code() {
+            // ERROR_IO_PENDING
+            997 => {
+                let mut handles = [event; 4];
+                handles[..stop.len()].copy_from_slice(stop);
+                let count = stop.len() + 1;
+                let first = unsafe { WaitForMultipleObjects(count as u32, handles.as_ptr(), 0, u32::MAX) };
+                if first as usize != stop.len() {
+                    // A failed wait gives an index outside `stop`.
+                    stopped = Some(first as usize);
+                    unsafe { CancelIoEx(pipe, at) };
+                }
+            }
+            // ERROR_MORE_DATA still completes.
+            234 => {}
+            error => return (error, 0, None),
+        }
+    }
+    let mut n = 0;
+    let ok = unsafe { GetOverlappedResult(pipe, at, &mut n, 1) };
+    (if ok == 0 { code() } else { 0 }, n, stopped)
 }
 
 #[cfg(unix)]

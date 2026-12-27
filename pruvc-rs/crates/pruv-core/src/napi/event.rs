@@ -289,7 +289,7 @@ pub(super) fn specialize(
         let text = &rs[*start..];
         let end = text.find("\n}").ok_or_else(failed)?;
         let lifted = output::lift(&text[..end + 2], key, &known, true).ok_or_else(failed)?;
-        writeln!(code, "{}\n#[allow(unused_mut,unused_variables,unused_parens,unused_assignments,dead_code,non_snake_case)]\n{lifted}", output::TARGET).unwrap();
+        writeln!(code, "{}\n#[allow(unused_mut,unused_variables,unused_parens,unused_assignments,dead_code,non_snake_case)]\n{lifted}", output::LIVE_TARGET).unwrap();
         known.insert(key.to_owned());
         Ok(())
     };
@@ -328,10 +328,13 @@ impl Emitter<'_> {
         let looping = self.emitted.contains("#live_loop");
         let output = self.emitted.contains("#output_reactor");
         let cfg = output::TARGET;
+        // A live read waits on the loop of more hosts than a command does.
+        let alarm = if looping { output::LIVE_TARGET } else { cfg };
         if !self.emitted.contains("#output_alarm") {
             writeln!(
                 self.records,
-                "{cfg}\n    mod output_alarm {{\n{}    }}",
+                // Windows takes only the symbol lookup from it.
+                "{alarm}\n    #[cfg_attr(windows, allow(dead_code))]\n    mod output_alarm {{\n{}    }}",
                 output::UV
             )
             .unwrap();
@@ -343,11 +346,21 @@ impl Emitter<'_> {
         }
         self.records.push_str(include_str!("host.rs"));
         if looping {
+            self.records.push_str(include_str!("live_wait.rs"));
             self.records.push_str(include_str!("poll.rs"));
         }
         if output {
             self.records.push_str(include_str!("../napi_reactor.rs"));
         }
         self.records.push_str("}\n\n");
+        if looping {
+            writeln!(
+                self.records,
+                "#[cfg(windows)]\npub(super) mod reactor {{\n    use super::*;\n{}{}}}\n",
+                include_str!("live_wait.rs"),
+                include_str!("poll_windows.rs")
+            )
+            .unwrap();
+        }
     }
 }

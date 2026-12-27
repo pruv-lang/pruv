@@ -9,7 +9,7 @@ pub(super) const WINDOWS_PIPE: &str = r#"
             internal: usize,
             high: usize,
             offset: [u32; 2],
-            event: RawHandle,
+            pub(crate) event: RawHandle,
         }
 
         #[link(name = "kernel32")]

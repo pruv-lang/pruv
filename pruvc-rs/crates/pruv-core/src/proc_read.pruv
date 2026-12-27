@@ -121,3 +121,133 @@ pub fn live_settle(inout w: Watch, bytes: i64, code: i64, cancel: bool, exited: 
   }
   return None;
 }
+
+// Under --napi-loop the read waits on the event loop (napi/poll_windows.rs).
+// The loop holds the pipe it adopted, or the timer that starts or pauses a
+// read. The host owns the libuv handles and the thread pool waits; these decide
+// what it does with them.
+pub struct Hold {
+  reading: bool,  // uv_read_start without its uv_read_stop
+  waits: bool,    // thread pool waits may be registered
+  busy: bool,     // a read is parked here
+  closing: bool,  // uv_close has been called
+  handles: i64,   // libuv handles held
+  left: i64,      // close callbacks still to come
+}
+
+// A read parks. -1: refused, and nothing changes. 0: parked. 1: parked, and
+// the host calls uv_read_start. There is one read per hold, and a hold being
+// closed is never armed again.
+pub fn live_park(inout h: Hold, stream: bool) -> i64
+  ensures (old(h.busy) || old(h.closing) || old(h.reading)) == (result == -1)
+  ensures result == -1 ==> h.busy == old(h.busy) && h.waits == old(h.waits) && h.reading == old(h.reading)
+  ensures result >= 0 ==> h.busy && h.waits && h.reading == stream
+  ensures result >= 0 ==> (result == 1) == stream && result <= 1
+  ensures h.closing == old(h.closing) && h.handles == old(h.handles) && h.left == old(h.left)
+{
+  if h.busy || h.closing || h.reading {
+    return -1;
+  }
+  h.busy = true;
+  h.waits = true;
+  h.reading = stream;
+  if stream {
+    return 1;
+  }
+  return 0;
+}
+
+// The parked read is taken up again. True when the host calls uv_read_stop:
+// afterwards libuv no longer asks for the buffer of the read.
+pub fn live_leave(inout h: Hold) -> bool
+  ensures result == old(h.reading)
+  ensures !h.busy && !h.reading
+  ensures h.waits == old(h.waits) && h.closing == old(h.closing) && h.handles == old(h.handles) && h.left == old(h.left)
+{
+  let stop: bool = h.reading;
+  h.busy = false;
+  h.reading = false;
+  return stop;
+}
+
+// A libuv callback runs the parked read only while the hold is open.
+pub fn live_resume(h: Hold) -> bool
+  ensures result == (h.busy && !h.closing)
+{
+  return h.busy && !h.closing;
+}
+
+// What a wake does, given what libuv read (bytes and error code) and the first
+// signalled handle. 0: settle what arrived. 1: read what the pipe holds, then
+// settle, so that bytes come before any handle. -1: nothing happened, park.
+pub fn live_woken(bytes: i64, code: i64, index: i64, stream: bool) -> i64
+  ensures bytes > 0 || code != 0 ==> result == 0
+  ensures bytes <= 0 && code == 0 && index < 0 ==> result == -1
+  ensures bytes <= 0 && code == 0 && index >= 0 && stream ==> result == 1
+  ensures bytes <= 0 && code == 0 && index >= 0 && !stream ==> result == 0
+{
+  if bytes > 0 || code != 0 {
+    return 0;
+  }
+  if index < 0 {
+    return -1;
+  }
+  if stream {
+    return 1;
+  }
+  return 0;
+}
+
+// Teardown, one step at a time: the host does the step and asks again until 0.
+// 1: uv_read_stop. 2: unregister the thread pool waits, blocking, so none sends
+// again. 3: drop the parked read, which owns the buffer. 4: uv_close every
+// handle. So nothing is closed while libuv may read, a wait may send or a read
+// may use the buffer, and a second request to close does nothing.
+pub fn live_close_step(inout h: Hold) -> i64
+  ensures old(h.reading) ==> result == 1 && !h.reading
+  ensures !old(h.reading) && old(h.waits) ==> result == 2 && !h.waits
+  ensures !old(h.reading) && !old(h.waits) && old(h.busy) ==> result == 3 && !h.busy
+  ensures !old(h.reading) && !old(h.waits) && !old(h.busy) && !old(h.closing) ==> result == 4 && h.closing && h.left == old(h.handles)
+  ensures !old(h.reading) && !old(h.waits) && !old(h.busy) && old(h.closing) ==> result == 0 && h.closing && h.left == old(h.left)
+  ensures result == 4 ==> !h.reading && !h.waits && !h.busy
+  ensures result != 4 ==> h.closing == old(h.closing) && h.left == old(h.left)
+  ensures result != 1 ==> h.reading == old(h.reading)
+  ensures result != 2 ==> h.waits == old(h.waits)
+  ensures result != 3 ==> h.busy == old(h.busy)
+  ensures h.handles == old(h.handles)
+{
+  if h.reading {
+    h.reading = false;
+    return 1;
+  }
+  if h.waits {
+    h.waits = false;
+    return 2;
+  }
+  if h.busy {
+    h.busy = false;
+    return 3;
+  }
+  if !h.closing {
+    h.closing = true;
+    h.left = h.handles;
+    return 4;
+  }
+  return 0;
+}
+
+// One close callback has run. True when it was the last one: only then is the
+// memory of the hold and its handles freed.
+pub fn live_closed(inout h: Hold) -> bool
+  ensures result == (old(h.closing) && old(h.left) == 1)
+  ensures result ==> h.left == 0
+  ensures old(h.closing) && old(h.left) > 0 ==> h.left == old(h.left) - 1
+  ensures !(old(h.closing) && old(h.left) > 0) ==> h.left == old(h.left)
+  ensures h.reading == old(h.reading) && h.waits == old(h.waits) && h.busy == old(h.busy) && h.closing == old(h.closing) && h.handles == old(h.handles)
+{
+  if !h.closing || h.left <= 0 {
+    return false;
+  }
+  h.left = h.left - 1;
+  return h.left == 0;
+}

@@ -1663,7 +1663,11 @@ fn emit_async(emitter: &mut Emitter<'_>, tasks: usize, lanes: bool, bytes: bool,
             crate::napi_exec::emit(
                 &mut emitter.records,
                 emitter.emitted.contains("#live_loop"),
-                output::TARGET,
+                if emitter.emitted.contains("#live_loop") {
+                    output::LIVE_TARGET
+                } else {
+                    output::TARGET
+                },
             );
             if live {
                 emitter.records.push_str(include_str!("napi_live.rs"));
@@ -1671,7 +1675,7 @@ fn emit_async(emitter: &mut Emitter<'_>, tasks: usize, lanes: bool, bytes: bool,
                     writeln!(
                         emitter.records,
                         "{}\npub(super) use exec::live_ready;\nuse super::checked;",
-                        output::TARGET
+                        output::LIVE_TARGET
                     )
                     .unwrap();
                 }
