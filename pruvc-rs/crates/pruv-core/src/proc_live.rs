@@ -123,7 +123,9 @@ mod tail {
                 .stack_size(1 << 16)
                 .spawn(move || {
                     let (mut kept, mut ring) = (Vec::new(), Ring::new(0, cap as i64));
-                    let mut buf = [0u8; 8192];
+                    // As large as a grown pipe, so a flood costs a poll and a
+                    // read per pipe full rather than per 8 KiB.
+                    let mut buf = vec![0u8; 1 << 16];
                     let fd = input(pipe.as_raw_fd());
                     let mut fds = [fd, input(stopped.as_raw_fd())];
                     let mut left = LAST;
