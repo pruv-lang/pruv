@@ -9,12 +9,13 @@ The sources of truth are README.md, BLUEPRINT.md §1-§2 and SPEC.md. Before say
 read SPEC.md and check.
 
 1. **Identity.** An AI writes the code, a person reads only the promises (`requires`/`ensures`), and the compiler proves
-   those promises with z3. The goal: a language in which AI-written code has almost no bugs, runs as fast as Rust, and
-   does not lose performance as the code grows.
+   those promises with z3. The goal: a language whose compiler proves that AI-written code always meets the conditions
+   people set and whose programs run as fast as hand-written Rust and stay that fast as they grow.
 2. **People read the promises; a proof costs no speed.** The weight is on promises that state behaviour (what the result
-   is), not only that the code stays in range. Speed is the evidence that a proof carries no tax: range and overflow checks
-   are removed once proved (`get_unchecked`), and 1.0x hand Rust is the floor. Work on going below 1.0x is spent only on
-   loops where a check is confirmed to block optimisation (for example with `bench/perf/remarks.py`).
+   is), not only that the code stays in range. Speed is the evidence that a proof costs nothing at run time: range and
+   overflow checks are removed once proved (`get_unchecked`), and Pruv run time divided by hand-written Rust run time
+   for the same work must be at most 1.0. Work on going below 1.0 is spent only on loops where a check is confirmed to
+   block optimisation (for example with `bench/perf/remarks.py`).
 3. **Add to Rust, do not just imitate it.** Proved correctness, one way to do things, effects visible in signatures, no
    null, exceptions, implicit conversions or globals, costs (allocation, copies) visible in the syntax, and a compiler that
    talks to the AI through JSON errors and counterexamples.

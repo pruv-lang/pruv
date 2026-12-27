@@ -1,18 +1,29 @@
 # Pruv
 
-A programming language where AI writes the code, people read only the promises, and the compiler proves that the code
-keeps them. Checks that the proof makes unnecessary are removed, so the program runs as fast as Rust.
+Pruv is a language in which the compiler proves that AI-written code always meets the conditions people set. So
+instead of reading all the code, a person checks only those few lines of conditions. Pruv calls these conditions
+promises; other languages and tools call them contracts.
 
-**Status: prototype (v0.1).** The language still changes. It is already used in production by
+The guarantee has two levels:
+
+- **Even without promises**, the compiler accepts code only if it can prove that array reads and writes stay in
+  bounds, integer arithmetic never overflows, division by zero never occurs, and all loops and recursive calls
+  terminate.
+- **With promises**, the code also does what the promises say.
+
+Checks that the proof makes unnecessary are removed, so the program runs as fast as Rust.
+
+**Status: prototype (v0.1).** The language is still changing. It is already used in production by
 **[Lair](https://github.com/elitekid/lair)**, a desktop app for AI coding agents, with
-[about 64,000 lines of Pruv](https://github.com/elitekid/lair/tree/main/native).
+[about 83,000 lines of Pruv](https://github.com/elitekid/lair/tree/main/native).
 
 [한국어](README.ko.md) · [Language specification](SPEC.md) · [What you have to trust](docs/TRUST_MODEL.md) ·
 [Blueprint](BLUEPRINT.md) · [Discussions](https://github.com/pruv-lang/pruv/discussions)
 
 ## What it looks like
 
-A person writes or reviews the four lines between the function name and the `{`. The body can come from an AI.
+A person writes or reviews the function header: the signature line and the three promise lines below it (two
+`requires`, one `ensures`). An AI can write the body between `{` and `}`.
 
 ```rust
 pub fn discount(price: i64, percent: i64) -> i64
@@ -35,7 +46,9 @@ promise and an input that breaks it, as JSON that a coding agent can act on (som
 
 With `/ 100` it is accepted. No test had to guess the right input.
 
-Loops need one more thing, the facts that stay true on every turn (`invariant`). The AI writes those too:
+The AI writes two kinds of loop annotations. An `invariant` holds when the loop starts and after every iteration. A
+`decreases` value gets smaller on each iteration and never goes below zero, proving that the loop ends. The compiler
+proves both or rejects the code, so you don't have to review them.
 
 ```rust
 fn sum(a: [i64]) -> i64
@@ -56,8 +69,12 @@ fn sum(a: [i64]) -> i64
 }
 ```
 
-From these the compiler proves that `a[i]` is inside the array and that `s + a[i]` cannot overflow, so the loop runs
-without either check. `requires` is checked once, when the function is called from outside.
+From `requires` and `invariant`, the compiler proves that `a[i]` is in bounds and `s + a[i]` cannot overflow. The loop
+needs neither check at run time.
+
+For Pruv callers, the compiler proves `requires` at compile time. It can't see callers outside Pruv, such as Rust or
+Node, so `sum` checks `requires` once per external call before running the body. If the check fails, the body never
+runs: the call panics in Rust and throws an exception in Node.
 
 ## Try it
 
@@ -80,14 +97,29 @@ echo 'mod sum; fn main() { println!("{}", sum::sum(&[1, 2, 3])); }' > main.rs
 rustc -O main.rs && ./main                   # 6
 ```
 
-The downloads write Rust source, Node-API modules and LLVM IR text. To get object files and executables directly, build
-the compiler with LLVM 22: see [docs/BUILDING.md](docs/BUILDING.md).
+The downloaded compiler writes Rust source, Node-API modules and LLVM IR text. To get object files and executables
+directly, build the compiler with LLVM 22: see [docs/BUILDING.md](docs/BUILDING.md).
+
+## How many bugs the compiler catches
+
+We took one Pruv solution each for ten easy problems, including a sum, a maximum and a binary search. We changed one
+operator or constant at a time in a function body and left the promises untouched. We counted only the 79 changes that
+produced a wrong result in tests.
+
+The compiler rejected 73 of the 79 (92%) before the program could run. In all six cases that it accepted, a function
+returned a wrong value and had no promise specifying what it should return. Once we added those promises, the compiler
+rejected all 79.
+
+These results cover ten easy problems with one solution each. We don't know whether the rate would be the same for real
+applications.
 
 ## Benchmarks
 
-Time of a Pruv program divided by the time of hand-written Rust that does the same job with the same algorithm. Below
-1.00 means Pruv is faster. The range in brackets is the 95% confidence interval; when it includes 1.00, treat the two
-as equal.
+"Hand-written Rust" shows run time in milliseconds for a Rust program that does the same job with the same algorithm.
+Each "Pruv →" column shows the Pruv run time divided by that Rust run time. Below 1.00 means Pruv is faster.
+
+The range in parentheses is the ratio's 95% confidence interval. If it includes 1.00, the measurement can't tell which
+program is faster.
 
 | Program | Hand-written Rust | Pruv → Rust source | Pruv → LLVM |
 |---|---:|---:|---:|
@@ -103,15 +135,19 @@ as equal.
 | **Geometric mean** | | **0.95** | **0.93** |
 
 Proofs are one source of the gain: once an index is proved to be in range, the compiler drops the bounds check that Rust
-keeps. The first column is what the downloaded compiler gives you; the second needs a build with LLVM. Peak memory
-is 0.71 of Rust on bedcov, 0.92 on primes, and within about 2% of Rust on the rest.
+keeps. The "Pruv → Rust source" column is what the downloaded compiler gives you; the "Pruv → LLVM" column needs a
+compiler built with LLVM. Peak memory is 0.71 of Rust on bedcov, 0.92 on primes, and within about 2% of Rust on the
+rest.
 
 What the table does not show:
 
-- **brainfuck**: the published Rust program it was ported from is faster than both columns: it takes 0.82 of the time of the
-  hand-written Rust here. It uses arrays of enum values, which Pruv does not have yet, so the table compares with a
-  version that does without them.
-- **base64** through LLVM misses our own limit, which is to be no more than 5% slower with 95% confidence.
+- **brainfuck** was ported from a published Rust program that uses arrays of enum values. Pruv supports enums but
+  can't yet store them in arrays. So "Hand-written Rust" uses a rewrite without those arrays, with the same algorithm
+  as the Pruv version. The published program takes 0.82 times as long as the rewrite, making it faster than both Pruv
+  versions (1.01 and 0.92).
+- **base64** through LLVM misses our own limit. We want to be able to say with 95% confidence that Pruv is no more than
+  5% slower, so the upper end of the confidence interval must be at most 1.05. Here the ratio is 1.01, but the upper
+  end is 1.06.
 - **Compile time** is the price. Checking proofs takes from 0.1 to 3 seconds for most of these programs, 7 for sudoku and 13 for
   bedcov, where `rustc` needs under a second.
 - These are nine small programs on one machine, not a claim about large applications.
@@ -126,11 +162,11 @@ compiler with LLVM, then: `python3 bench/perf/run.py --pairs rs/rust,rs/llvm`.
 
 | Area | State |
 |---|---|
-| Contracts, loop invariants, termination, overflow and bounds proofs, counterexamples | Works |
+| Promises (`requires`, `ensures`), loop invariants, termination, overflow and bounds proofs, counterexamples | Works |
 | Structs, enums, pattern matching, generics, traits, closures, modules, borrowed and in-place parameters | Works |
 | Strings, bytes, `f64`, `Vec`, `HashMap`, sorting and searching | Works |
 | Files, child processes, TCP, async loops, parallel calls (`par`) | Works |
-| Calling Rust libraries; being called from Rust and Node/Electron | Works; the contract on a Rust function is trusted, not proved |
+| Calling Rust libraries; being called from Rust and Node/Electron | Works; the promise on a Rust function is trusted, not proved |
 | Output: Rust source, LLVM IR, objects, executables | Works; executables for Windows go through Rust source |
 | Finding loop invariants automatically (`--infer`) | Partial, off by default |
 | Bounds on the amount of work (`cost`) | Partial |
@@ -138,16 +174,19 @@ compiler with LLVM, then: `python3 bench/perf/run.py --pairs rs/rust,rs/llvm`.
 | Editor support, package registry, debugger integration | Not yet |
 | Stable syntax | Not yet; the language can change before 1.0 |
 
-A pull request that changes more than documentation runs the full test suite on Linux, and Windows jobs when the change
-can affect processes, async, Node-API or the Windows build. macOS runtime tests run after each merge, and every job on
-all three systems runs nightly. The plan behind the open rows is in [BLUEPRINT.md](BLUEPRINT.md).
+The plan for the features marked "Partial" or "Not yet" is in [BLUEPRINT.md](BLUEPRINT.md).
+
+We run the full Linux test suite on every pull request that changes anything besides documentation. We also run the
+Windows jobs if the change could affect processes, async, Node-API or the Windows build. The macOS runtime tests run
+after each merge into main. Every job on all three systems runs nightly.
 
 ## What a proof does and does not tell you
 
-- **It covers what the promises say, nothing more.** A missing or wrong promise is not caught. That is why people read
-  the promises.
-- **You trust the compiler.** Pruv's checker, its code generation, the Z3 solver, and rustc or LLVM are tested, not
-  proved. So are the contracts written for Rust libraries.
+- **Beyond the four built-in guarantees, a proof covers only what the promises say.** People review the promises
+  because the compiler doesn't catch missing or wrong ones.
+- **You trust the compiler and the promises on Rust libraries.** Pruv's checker and code generator, Z3 (the solver that
+  searches for proofs), and rustc or LLVM have been tested, not proved correct. The compiler does not prove promises on
+  Rust library functions; it takes them as true, so a wrong one can let incorrect code through.
 - **A correct program can be rejected** when the solver cannot find the proof. The error then says that the solver gave
   up and gives no counterexample.
 - Running out of memory or stack is not ruled out.
@@ -158,16 +197,16 @@ all three systems runs nightly. The plan behind the open rows is in [BLUEPRINT.m
 
 | | You write | Proved by | Runs as |
 |---|---|---|---|
-| **Pruv** | A small Rust-like language with contracts | Z3, helped by loop invariants and asserts | Rust source or LLVM; also Node modules |
+| **Pruv** | A small Rust-like language with promises (contracts) | Z3, helped by loop invariants and asserts | Rust source or LLVM; also Node modules |
 | [Verus](https://github.com/verus-lang/verus) | A subset of Rust with specifications and proofs | Z3, helped by proof code | Rust |
 | [Dafny](https://github.com/dafny-lang/dafny) | Its own language with contracts | An SMT solver, helped by lemmas | C#, Go, Python, Java or JavaScript |
 | [SPARK](https://docs.adacore.com/spark2014-docs/html/ug/) | A subset of Ada with contracts | SMT solvers, optionally Coq | Ada, native code |
 | [Rattle](https://github.com/anthropics/rattle) | A Rust-like language; contracts and proofs in the AnTT proof assistant | Written proofs, checked down to the machine code | x86-64 Linux programs |
 
 Pick Verus if the code has to stay Rust, SPARK if you need a tool with a long industrial record, and Rattle if the
-compiler's output must be proved too (it is a research preview). Pruv aims at everyday application code: the solver does
-most of the proof work, errors are made for coding agents, and the result drops into an existing Rust or Node project on
-macOS, Linux and Windows.
+compiler's output must be proved too (it is a research preview). Pruv targets everyday application code: the solver
+does most of the proof work, and the output fits into an existing Rust or Node project on macOS, Linux and Windows. The
+compiler gives coding agents JSON error messages that identify the broken promise and an input that breaks it.
 
 A new language has no training data. The syntax therefore stays close to Rust, and agents learn the rest from
 [SPEC.md](SPEC.md) and the compiler's errors. In an early, small experiment a model that had never seen Pruv solved 9 of
@@ -178,7 +217,8 @@ in Rust on the first try.
 
 - [Using Pruv from Node and Electron](bridge/node/README.md)
 - [Reading and indexing documents](pkgs/documents/README.md): text, CSV, spreadsheets, Word, PDF, images
-- [Ordering functions in a release library with `pruv-order`](docs/PRUV_ORDER.md)
+- [Ordering functions in a release library with `pruv-order`](docs/PRUV_ORDER.md): the tool places the functions a
+  call uses next to each other, so the call loads fewer pages of code
 - [Contributing](CONTRIBUTING.md) · [Reporting a security problem](SECURITY.md)
 
 ## License

@@ -12,24 +12,33 @@ in the fix unless you ask us not to.
 
 ## What counts
 
-Pruv's guarantees and their limits are written down in [docs/TRUST_MODEL.md](docs/TRUST_MODEL.md). In scope:
+[docs/TRUST_MODEL.md](docs/TRUST_MODEL.md) lists Pruv's guarantees and limits. Report these problems:
 
-- **Soundness bugs**: the compiler accepts (verifies) a program whose contract does not hold at run time, or verified
-  code behaves differently from what its `requires`/`ensures` say, outside the trusted parts listed in the trust model.
-  A wrong program that is accepted is a soundness bug even if no exploit is known.
-- **Unsafe generated code**: a proved-away bounds or overflow check that a reachable input can violate, memory unsafety
-  in emitted Rust or LLVM IR, or the C runtime, for a program that verified.
-- **Glue and host boundaries**: memory unsafety or contract violations in the hand-written bridges (`bridge/`,
-  `pkgs/*/adapter`) reachable from verified Pruv code.
-- **Build and supply chain**: a way to make the build use a z3, LLVM or dependency other than the pinned one without
-  failing.
+- **Soundness bugs**: The compiler accepts (verifies) a program that can break a built-in guarantee or a contract
+  (a promise expressed in `requires` and `ensures`). This counts even if no exploit is known. This category
+  excludes faults in components Pruv trusts without proving them, such as Z3, `rustc` and LLVM.
+- **Unsafe generated code**: The compiler omits a bounds or overflow check based on a proof, yet some input
+  can still cause an out-of-bounds access or overflow there. Also report memory safety bugs in the Rust or
+  LLVM IR generated for verified programs or in `pruvc/runtime.c`, the C support code linked into programs
+  built through LLVM.
+- **Hand-written bridges**: Code in `bridge/` and `pkgs/*/adapter` connects Pruv code to what lies outside the
+  language, such as Node, the file system and SQLite. Pruv does not prove this code. Report memory safety bugs
+  and contract violations that verified Pruv code can trigger in it.
+- **Build and supply chain**: Report ways to make the build succeed while it uses a Z3, an LLVM or another
+  dependency that is not the pinned one. The project pins Z3 and its Rust dependencies to exact versions. For LLVM
+  it pins the `llvm-sys` bindings, the ones made for LLVM 22, and you supply the LLVM installation itself.
 
-Out of scope: bugs in the trusted base itself (z3, rustc, LLVM) unless Pruv uses it incorrectly; programs built with
-`--no-verify`; a wrong `trusted rust fn` contract written by the program author; denial of service through very slow
-proofs (report those as normal bugs).
+The following are out of scope:
 
-Soundness bugs that cannot be abused (for example a toy program that verifies but should not) can also be reported as a
-public issue with the "Soundness bug" template.
+- Bugs in Z3, `rustc` or LLVM unless Pruv misuses them.
+- Programs built with `--no-verify`, which skips the proof.
+- Incorrect contracts in a program author's `trusted rust fn` declarations. Such a declaration names an existing
+  Rust function and states a contract for it. Pruv checks that callers satisfy its `requires` but assumes its
+  `ensures` without proving the Rust code.
+- Denial of service from slow proofs. Use the "Bug report" template.
+
+You can always report soundness bugs privately and must do so if someone could abuse the bug.
+If nobody can abuse it, you may use the public "Soundness bug" template instead.
 
 ## Supported versions
 
