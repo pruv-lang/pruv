@@ -1,0 +1,10 @@
+// R-6z-6: a par branch in the impl calls back.
+struct S { x: i64 }
+trait P { fn m(self) -> i64 ensures 1 == 2; }
+impl P for S { fn m(self) -> i64 ensures 1 == 2 { par { n(); h(); } return 0; } }
+fn n() -> () {}
+fn h() -> () ensures 1 == 2 { let x: i64 = f(); }
+fn g<T: P>(v: T) -> i64 ensures 1 == 2 { return v.m(); }
+fn f() -> i64 ensures 1 == 2 { let s: S = S { x: 0 }; return g::<S>(s); }
+
+fn bad() -> i64 ensures result == 1 { assert f() == 0; return 0; }

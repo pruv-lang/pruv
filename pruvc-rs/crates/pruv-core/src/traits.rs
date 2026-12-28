@@ -62,6 +62,22 @@ pub fn stub_parts(n: &str) -> Option<(&str, &str)> {
         .strip_prefix("pruv_trait_")?
         .split_once("__")
 }
+/// A name without its module path (traits are one module, R-6z-1).
+pub(crate) fn last_segment(n: &str) -> &str {
+    n.rsplit("::").next().unwrap_or(n)
+}
+/// The functions of `impl tr for ty` that a stub call of `m` rests on: the method and its conformance proof.
+pub(crate) fn impl_fns<'a>(
+    functions: &'a [Function],
+    tr: &str,
+    ty: &str,
+    m: &str,
+) -> impl Iterator<Item = (usize, &'a Function)> {
+    let (tr, ty) = (last_segment(tr), last_segment(ty));
+    let want = [format!("{ty}__{m}"), format!("{ty}__pruv_tc_{tr}__{m}")];
+    let wanted = move |f: &Function| want.iter().any(|w| w == last_segment(&f.name));
+    functions.iter().enumerate().filter(move |(_, f)| wanted(f))
+}
 pub fn is_synthetic(n: &str) -> bool {
     n.contains("__pruv_tc_") || n.contains("__pruv_tl_")
 }

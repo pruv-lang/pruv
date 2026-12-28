@@ -9334,6 +9334,19 @@ monomorphization a trait call is an ordinary method call.
   stubs and the conformance proofs emit nothing, so the generated code is that of ordinary methods; the Rust back end
   prints them as inherent methods, not as `impl Trait for Type`. Test: [accept](tests/spec/p14_accept.pruv).
   Must-reject copies of every reject test are in tests/must_reject/p14_*.
+- R-6z-6 **No recursion through a trait call.** A call on a bounded type parameter is followed to the impl that the
+  type argument selects, for each instance of the generic functions the program uses. A cycle of calls, closures or
+  callbacks that passes through such a call is `type/recursive_decreases`, with or without `decreases`: no measure is
+  checked across a trait call, so each `ensures` on the cycle would rest on itself. The message names the cycle
+  (`g::<S> -> <S as P>::m -> S::m -> f -> g::<S>`). Other recursion stays allowed: a generic function may recurse on
+  its own type parameter with `decreases`, an impl method may call the method on a value of the concrete type (a
+  measured call), and an impl may reach another type's impl through a generic function. To rewrite a rejected cycle,
+  call the method on a value of the concrete type, or move the shared work into a function that does not call back.
+  Tests: [accept](tests/spec/r6z_6_accept.pruv), [cycle](tests/spec/r6z_6_reject.pruv),
+  [with a measure](tests/must_reject/b11_trait_cycle_decreases.pruv),
+  [generic chain](tests/must_reject/b11_trait_cycle_chain.pruv),
+  [two traits](tests/must_reject/b11_trait_cycle_two_traits.pruv),
+  [closure](tests/must_reject/b11_trait_cycle_closure.pruv), [par](tests/must_reject/b11_trait_cycle_par.pruv).
 
 ## 6z1. Floating point: f64
 
