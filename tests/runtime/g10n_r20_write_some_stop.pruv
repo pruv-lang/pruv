@@ -1,0 +1,44 @@
+// G10 net: net_write_some and net_read_into on a socket of net_connect_for: the limit of net_set_timeout bounds one
+// call, and a stop from another thread ends a blocked one with 7.
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+
+// sends all of data under a limit of ms per call (0 = none); the result is 0, the error code, or 100 for a short send
+pub fn send_all(stop: Stop, host: str, port: i64, ms: i64, data: [u8]) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+  requires 0 <= ms && ms <= 86400000
+{
+  let mut s: Socket = net_connect_for(host, port, 5000, stop);
+  if net_ok(s) { s = net_set_timeout(move s, ms); }
+  let mut sent: i64 = 0;
+  while sent < len(data) && net_ok(s)
+    invariant 0 <= sent && sent <= len(data)
+    invariant net_ok(s) ==> net_write_open(s)
+    decreases len(data) - sent + if net_ok(s) { 1 } else { 0 }
+  {
+    let rest: ref [u8] = subview(data, sent, len(data));
+    let mut n: i64 = 0;
+    s = net_write_some(move s, rest, inout n);
+    sent = sent + n;
+  }
+  let e: i64 = net_error(s);
+  let r: Result<i64> = net_close(move s);
+  if e != 0 { return e; }
+  if sent != len(data) { return 100; }
+  return 0;
+}
+
+// reads once; the result is the number of bytes read or minus the error
+pub fn receive_one(stop: Stop, host: str, port: i64, ms: i64, inout buf: [u8]) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+  requires 0 <= ms && ms <= 86400000
+  requires 1 <= len(buf)
+{
+  let mut s: Socket = net_connect_for(host, port, 5000, stop);
+  if net_ok(s) { s = net_set_timeout(move s, ms); }
+  let mut n: i64 = 0;
+  if net_ok(s) { s = net_read_into(move s, inout buf, inout n); }
+  let e: i64 = net_error(s);
+  let r: Result<i64> = net_close(move s);
+  if e != 0 { return 0 - e; }
+  return n;
+}

@@ -136,3 +136,39 @@ fn set_mtime_does_not_follow_a_link() {
     assert_eq!(info(&path("folder")).mtime_ns, 3_000_000_000_000);
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// An existing file is emptied and keeps its mode and identity; an open that
+/// fails gives the OS error number.
+#[test]
+fn create_truncate_overwrites_in_place() {
+    let (dir, path) = folder("write_truncate");
+    let mut err = -1;
+    let mut file = create_truncate_mode(&path("f"), 0o600, &mut err).unwrap();
+    write_all(&mut file, b"first version", &mut err);
+    close_write(file, &mut err);
+    assert_eq!(err, 0);
+    chmod(&path("f"), 0o640, &mut err);
+    let before = info(&path("f"));
+
+    let mut file = create_truncate_mode(&path("f"), 0o600, &mut err).unwrap();
+    write_all(&mut file, b"two", &mut err);
+    close_write(file, &mut err);
+    assert_eq!(err, 0);
+    assert_eq!(fs::read(path("f")).unwrap(), b"two");
+    let after = info(&path("f"));
+    assert!(same_file(&before, &after));
+    assert_eq!(before.mode, after.mode);
+
+    assert!(create_truncate_mode(&path("missing/f"), 0o600, &mut err).is_none());
+    assert_eq!(err, 1);
+    assert_ne!(last_os_error(), 0);
+    // A directory: EISDIR on Unix, ERROR_ACCESS_DENIED on Windows.
+    fs::create_dir(path("d")).unwrap();
+    assert!(create_truncate_mode(&path("d"), 0o600, &mut err).is_none());
+    assert_eq!(err, 2);
+    assert_eq!(last_os_error(), if cfg!(windows) { 5 } else { 21 });
+    assert!(create_truncate_mode(&path("f"), 0o10000, &mut err).is_none());
+    assert_eq!((err, last_os_error()), (2, 0));
+    assert_eq!(fs::read(path("f")).unwrap(), b"two");
+    fs::remove_dir_all(dir).unwrap();
+}

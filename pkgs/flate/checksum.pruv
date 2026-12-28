@@ -1,0 +1,130 @@
+// Adler-32 (RFC 1950) and CRC-32 (RFC 1952). `start` continues an earlier value:
+// Adler-32 begins at 1, CRC-32 at 0, as in zlib.
+
+pub fn adler32(start: i64, data: [u8], lo: i64, hi: i64) -> i64
+  requires 0 <= start && start <= 4294967295
+  requires 0 <= lo && lo <= hi && hi <= len(data)
+  ensures 0 <= result && result <= 4294967295
+  ensures lo == hi ==> result == start
+{
+  if lo == hi { return start; }
+  let mut a: i64 = band(start, 65535);
+  let mut b: i64 = band(ushr(start, 16), 65535);
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi
+    invariant 0 <= a && a <= 65535 && 0 <= b && b <= 65535
+    decreases hi - i
+  {
+    // 5552 bytes is the longest run whose sums need no reduction in 32 bits.
+    let mut end: i64 = hi;
+    if hi - i > 5552 { end = i + 5552; }
+    let first: i64 = i;
+    while end - i >= 8
+      invariant first <= i && i <= end && end <= hi && end - first <= 5552
+      invariant 0 <= a && a <= 65535 + (i - first) * 255
+      invariant 0 <= b && b <= 65535 + (i - first) * 2000000
+      decreases end - i
+    {
+      a = a + i64(data[i]);
+      b = b + a;
+      a = a + i64(data[i + 1]);
+      b = b + a;
+      a = a + i64(data[i + 2]);
+      b = b + a;
+      a = a + i64(data[i + 3]);
+      b = b + a;
+      a = a + i64(data[i + 4]);
+      b = b + a;
+      a = a + i64(data[i + 5]);
+      b = b + a;
+      a = a + i64(data[i + 6]);
+      b = b + a;
+      a = a + i64(data[i + 7]);
+      b = b + a;
+      i = i + 8;
+    }
+    while i < end
+      invariant first <= i && i <= end && end <= hi && end - first <= 5552
+      invariant 0 <= a && a <= 65535 + (i - first) * 255
+      invariant 0 <= b && b <= 65535 + (i - first) * 2000000
+      decreases end - i
+    {
+      a = a + i64(data[i]);
+      b = b + a;
+      i = i + 1;
+    }
+    a = a % 65521;
+    b = b % 65521;
+  }
+  return b * 65536 + a;
+}
+
+// Slicing-by-8 tables: entry `v` of table `k` is the little-endian u32 at 1024 * k + 4 * v.
+pub fn crc_table() -> [u8] ! alloc
+  ensures len(result) == 8192
+{
+  let mut t: [u8] = alloc(8192, 0);
+  let mut n: i64 = 0;
+  while n < 256
+    invariant 0 <= n && n <= 256 && len(t) == 8192
+    decreases 256 - n
+  {
+    let mut c: i64 = n;
+    for k in 0..8
+      invariant 0 <= c && c <= 4294967295
+    {
+      if band(c, 1) == 1 { c = bxor(3988292384, ushr(c, 1)); } else { c = ushr(c, 1); }
+      c = band(c, 4294967295);
+    }
+    store_le(inout t, n * 4, c, 4);
+    n = n + 1;
+  }
+  let mut i: i64 = 256;
+  while i < 2048
+    invariant 256 <= i && i <= 2048 && len(t) == 8192
+    decreases 2048 - i
+  {
+    let prev: i64 = load_le(t, (i - 256) * 4, 4);
+    let low: i64 = load_le(t, band(prev, 255) * 4, 4);
+    store_le(inout t, i * 4, bxor(low, ushr(prev, 8)), 4);
+    i = i + 1;
+  }
+  return t;
+}
+
+pub fn crc32(table: [u8], start: i64, data: [u8], lo: i64, hi: i64) -> i64
+  requires len(table) == 8192
+  requires 0 <= start && start <= 4294967295
+  requires 0 <= lo && lo <= hi && hi <= len(data)
+  ensures 0 <= result && result <= 4294967295
+  ensures lo == hi ==> result == start
+{
+  if lo == hi { return start; }
+  let mut c: i64 = bxor(start, 4294967295);
+  let mut i: i64 = lo;
+  while hi - i >= 8
+    invariant lo <= i && i <= hi
+    decreases hi - i
+  {
+    let w: i64 = load_le(data, i, 8);
+    let x: i64 = bxor(c, band(w, 4294967295));
+    let y: i64 = ushr(w, 32);
+    c = bxor(load_le(table, (1792 + band(x, 255)) * 4, 4), load_le(table, (1536 + band(ushr(x, 8), 255)) * 4, 4));
+    c = bxor(c, load_le(table, (1280 + band(ushr(x, 16), 255)) * 4, 4));
+    c = bxor(c, load_le(table, (1024 + band(ushr(x, 24), 255)) * 4, 4));
+    c = bxor(c, load_le(table, (768 + band(y, 255)) * 4, 4));
+    c = bxor(c, load_le(table, (512 + band(ushr(y, 8), 255)) * 4, 4));
+    c = bxor(c, load_le(table, (256 + band(ushr(y, 16), 255)) * 4, 4));
+    c = bxor(c, load_le(table, band(ushr(y, 24), 255) * 4, 4));
+    i = i + 8;
+  }
+  while i < hi
+    invariant lo <= i && i <= hi
+    decreases hi - i
+  {
+    c = bxor(load_le(table, band(bxor(c, i64(data[i])), 255) * 4, 4), ushr(c, 8));
+    i = i + 1;
+  }
+  return band(bxor(c, 4294967295), 4294967295);
+}

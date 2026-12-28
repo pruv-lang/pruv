@@ -1,0 +1,7 @@
+// spec: R-6m-4 reject
+fn read(take s: Socket, inout buf: [u8]) -> Socket ! net, alloc
+  requires net_ok(s)
+{
+  let mut n: i64 = 0;
+  return net_read_into(move s, inout buf, inout n);
+}

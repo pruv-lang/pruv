@@ -3,6 +3,15 @@ use super::*;
 const PROC_CAPTURE: &str = include_str!("../proc_capture.rs");
 const PROC_TREE: &str = include_str!("../proc_tree.rs");
 
+/// The unix `poll` wrapper of the process runtime.
+fn polling() -> &'static str {
+    part(
+        PROC_CAPTURE,
+        "    #[cfg(unix)]\n    mod polling {",
+        "    #[cfg(windows)]\n    mod overlapped {",
+    )
+}
+
 /// The text from `from` up to `to`; the shared runtime parts live inside the
 /// process sources, so a program that only uses sockets copies them from there.
 fn part(source: &'static str, from: &str, to: &str) -> &'static str {
@@ -14,11 +23,6 @@ fn part(source: &'static str, from: &str, to: &str) -> &'static str {
 /// The runtime of net_connect_for / net_accept_for. `clock`: the program has
 /// no process or event runtime that already declares pruv_clock.
 fn net_stop_runtime(clock: bool) -> String {
-    let polling = part(
-        PROC_CAPTURE,
-        "    #[cfg(unix)]\n    mod polling {",
-        "    #[cfg(windows)]\n    mod overlapped {",
-    );
     let remaining = part(
         CAPTURE,
         "    fn remaining(deadline",
@@ -30,7 +34,7 @@ fn net_stop_runtime(clock: bool) -> String {
         "    trait CaptureSink",
     );
     let runtime = include_str!("../net_stop.rs")
-        .replace("    //@polling\n", polling)
+        .replace("    //@polling\n", polling())
         .replace(
             "    //@handles\n",
             &format!("    #[cfg(windows)]\n{remaining}{handles}"),
@@ -111,7 +115,128 @@ pub(crate) fn add_net_stop(out: &mut Vec<String>, prog: &Program, ev: bool, proc
     out.push(net_stop_runtime(!(proc || ev)));
 }
 
+/// `text` with the test-only fault line of `hook` switched on; every other `//@hook` line is dropped, so an empty or
+/// unknown hook leaves no fault path at all.
+pub(crate) fn net_hooked(text: &str, hook: &str) -> String {
+    // A stray PRUV_NET_TEST_HOOK in a build environment must not change product code; the hook is honoured only
+    // with the explicit switch PRUV_TEST_HOOKS=1 (tests/run_all.py sets both)
+    let armed = std::env::var("PRUV_TEST_HOOKS").as_deref() == Ok("1");
+    let mut out: Vec<String> = Vec::new();
+    for line in text.split('\n') {
+        let t = line.trim_start();
+        if let Some(rest) = t.strip_prefix("//@hook ") {
+            let (name, code) = match rest.find(' ') {
+                Some(i) => (&rest[..i], &rest[i + 1..]),
+                None => (rest, ""),
+            };
+            if armed && name == hook {
+                out.push(format!("{}{}", &line[..line.len() - t.len()], code));
+            }
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    out.join("\n")
+}
+
+/// The runtime of net_write_some, for a program that uses it. A socket with a
+/// Stop already waits under one limit in pruv_net_stop::Io.
+fn net_write_runtime(stop: bool, hook: &str) -> String {
+    let mut text = include_str!("../net_write.rs").replace("    //@polling\n", polling());
+    if stop {
+        let edits = [
+            (
+                "match once(st, data) {",
+                "match match s.stop.as_deref() { ::std::option::Option::Some(w) => Write::write(&mut super::pruv_net_stop::Io { st: &mut *st, stop: ::std::option::Option::Some(w) }, data), ::std::option::Option::None => once(st, data) } {",
+            ),
+            (
+                "if pruv_net_timed_out(&e) { 6 } else { 4 }",
+                "super::pruv_net_stop::code(&e, 4)",
+            ),
+        ];
+        for (from, to) in edits {
+            text = text.replace(from, to);
+        }
+    }
+    net_hooked(&text, hook)
+}
+
+/// Append the net_write_some runtime after the socket prelude.
+pub(crate) fn add_net_write(out: &mut Vec<String>, prog: &Program, hook: &str) {
+    if crate::foreign::calls_any(prog, &["net_write_some"]) {
+        out.push(net_write_runtime(crate::foreign::uses_net_stop(prog), hook));
+    }
+}
+
 impl ForeignGen {
+    /// The checked wrappers of net_write_some and net_read_into. `snap`: the entry state taken in mode all;
+    /// `keep`: the ensures that the buffer and EOF are unchanged.
+    pub(super) fn net_count_text(
+        &self,
+        op: &str,
+        name: &str,
+        snap: &[String],
+        keep: &str,
+    ) -> R<String> {
+        const S: &str = "pruv_Socket";
+        let with = |mut body: Vec<String>, last: &str| -> Vec<String> {
+            body.push(last.to_string());
+            body
+        };
+        Ok(if op == "net_write_some" {
+            let mut body = self.req_line("s.error == 0 && s.write_open", "ok(s) && open(s)");
+            body.extend(snap.iter().cloned());
+            body.push(format!(
+                "let pruv_r: {} = pruv_net_write_some(s, data, n);",
+                S
+            ));
+            body.extend(self.ens_line(
+                "(pruv_r.error == 0 || pruv_r.error == 4 || pruv_r.error == 6 || pruv_r.error == 7) && pruv_net_wf(&pruv_r)",
+                "ok(result) || err(result) == 4, 6 or 7",
+            ));
+            body.extend(self.ens_line(
+                "0 <= *n && *n <= data.len() as i64 && (if pruv_r.error != 0 { *n == 0 } else { data.is_empty() || *n > 0 })",
+                "0 <= n <= len(data); n > 0 when ok and data is not empty; n == 0 on error",
+            ));
+            body.extend(self.ens_line(
+                &format!(
+                    "pruv_r.error != 0 || (pruv_r.write_open == pruv_sw && {})",
+                    keep
+                ),
+                "write-open, buffer and EOF preserved",
+            ));
+            self.fn_text(
+                name,
+                &format!("s: {}, data: &[u8], n: &mut i64", S),
+                Some(S),
+                &with(body, "pruv_r"),
+            )
+        } else {
+            let snap_flags = snap.iter().skip(2);
+            let mut body = self.req_line("s.error == 0", "ok(s)");
+            body.extend(self.req_line("!dst.is_empty()", "len(dst) >= 1"));
+            body.extend(snap_flags.cloned());
+            body.push(format!(
+                "let pruv_r: {} = pruv_net_read_into(s, dst, n);",
+                S
+            ));
+            body.extend(self.ens_line(
+                "(pruv_r.error == 0 || pruv_r.error == 3 || pruv_r.error == 6 || pruv_r.error == 7) && pruv_net_wf(&pruv_r)",
+                "ok(result) || err(result) == 3, 6 or 7",
+            ));
+            body.extend(self.ens_line(
+                "0 <= *n && *n <= dst.len() as i64 && (if pruv_r.error != 0 { *n == 0 } else { pruv_r.buf.is_empty() && pruv_r.eof == (*n == 0) && pruv_r.write_open == pruv_sw && (!pruv_se || *n == 0) })",
+                "0 <= n <= len(dst); ok: eof(result) == (n == 0), empty buffer, write-open preserved; n == 0 on error",
+            ));
+            self.fn_text(
+                name,
+                &format!("s: {}, dst: &mut [u8], n: &mut i64", S),
+                Some(S),
+                &with(body, "pruv_r"),
+            )
+        })
+    }
+
     /// The checked wrappers of net_accept_for and net_connect_for.
     pub(super) fn net_for_text(&self, op: &str, name: &str) -> R<String> {
         const S: &str = "pruv_Socket";
@@ -190,5 +315,10 @@ mod tests {
         assert!(net_stop_runtime(true).contains("mod pruv_clock"));
         assert!(net_stop_runtime(false).contains("fn wait_handles"));
         assert!(net_stop_runtime(false).contains("fn wait_ms"));
+        let write = net_write_runtime(true, "");
+        assert!(write.contains("super::pruv_net_stop::Io {"));
+        assert!(write.contains("super::pruv_net_stop::code(&e, 4)"));
+        assert!(write.contains("fn wait("));
+        assert!(!write.contains("//@"));
     }
 }

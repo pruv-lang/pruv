@@ -115,6 +115,7 @@ OS default.
 | `net_connect(host: str, port: i64) -> Socket` | `net, alloc` | requires `1 <= port && port <= 65535`. Tries each resolved address in order. Success: `ok(result) && open(result)`, empty buffer, EOF false. Failure: error 1 (empty host or NUL in host) or 2 (resolution failed, refused, unreachable), `!open(result)`, empty buffer, EOF false |
 | `net_write_str(take s: Socket, text: str) -> Socket` | `net, alloc` | requires `ok(s) && open(s)`; write_all of the UTF-8 bytes; on success buffer, EOF and write-open are preserved; failure is error 4 |
 | `net_write_bytes(take s: Socket, data: [u8]) -> Socket` | `net, alloc` | same requires and contract; write_all of all bytes |
+| `net_write_some(take s: Socket, data: [u8], inout n: i64) -> Socket` | `net, alloc` | same requires; writes a prefix of `data` and sets `n` to its length. Success: `open(result) && 0 <= n <= len(data)`, `n >= 1` when `data` is not empty, buffer and EOF preserved. Failure: error 4, 6 or 7 and `n == 0`. One call ends within the limit of `net_set_timeout` (SPEC R-6m-3) |
 | `net_shutdown_write(take s: Socket) -> Socket` | `net, alloc` | requires `ok(s) && open(s)`; ensures `!open(result)`; on success buffer and EOF are preserved; failure is error 4 |
 | `net_connect_for(host: str, port: i64, timeout_ms: i64, flag) -> Socket` | `net, alloc` | `net_connect` with a limit over the whole operation and a `::pruv_fs::Cancel`; requires also `-1 <= timeout_ms && timeout_ms <= 86400000`. Failure: error 1, 2, 6 or 7 (SPEC R-6m-2) |
 | `net_accept_for(l: Listener, timeout_ms: i64, flag) -> Socket` | `net, alloc` | borrows `l` and `flag`; requires `lok(l)` and the same range. Failure: error 5, 6 or 7 |
@@ -130,6 +131,7 @@ timeout set with `net_set_timeout` makes a later write fail with error 6. Writes
 |---|---|---|
 | `net_read(take s: Socket, max: i64) -> Socket` | `net, alloc` | requires `ok(s)`, `0 < max && max <= M`; puts the next chunk in the public buffer |
 | `net_read_all(take s: Socket) -> Socket` | `net, alloc` | requires `ok(s)`. Reads to EOF |
+| `net_read_into(take s: Socket, inout dst: [u8], inout n: i64) -> Socket` | `net, alloc` | requires `ok(s)`, `len(dst) >= 1`. One read into `dst[0..n)`. Success: `eof == (n == 0)`, `size == 0`, write-open preserved. Failure: error 3, 6 or 7 and `n == 0` (SPEC R-6m-4) |
 | `net_bytes(s: Socket) -> [u8]` | `alloc` | independent copy of the public buffer. ensures `len(result) == size(s)` and every element equals the matching `net_byte` |
 
 `net_read` success contract:
@@ -478,6 +480,13 @@ There are no worker threads and no queues.
 - Writes use `write_all`. A write error is error 4, a write timeout is error 6, and a broken pipe is error 4
   and never aborts the process. Rust `std` already suppresses `SIGPIPE` on sockets, so the runtime does not
   install signal handlers.
+- `net_write_some` hands at most 1 MiB to one successful write. On Linux and Windows it is the std `write`: the OS
+  ends one blocking call within `SO_SNDTIMEO` (measured with slow, trickling and stalled readers). macOS starts that
+  limit again after every partial send, so a blocking call can run until everything is sent, and it ignores
+  `MSG_DONTWAIT` on a send. There, with a limit set, the socket is switched to non-blocking for the call and the only
+  wait is `poll` for writability until one deadline, taken at the start of the call. A socket with a stop flag already writes without blocking under one limit per call.
+- `net_read_into` shares the single read of `net_read` and passes it the caller's slice; it releases the public
+  buffer.
 - `net_shutdown_write` calls `shutdown(Shutdown::Write)`; failure is error 4.
 - `net_set_timeout` sets `set_read_timeout` and `set_write_timeout` to `None` for 0, otherwise to the given
   milliseconds. Error 6 is published only when a later wait actually times out. If the OS refuses to set

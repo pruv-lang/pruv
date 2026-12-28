@@ -18,6 +18,7 @@ trusted rust fn statfs_free(path: str, inout err: i64) -> i64 ! fs ensures true 
 trusted rust fn clone_file(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::clone_file";
 trusted rust fn lock_file(f: ReadFile, inout err: i64) -> bool ! fs ensures true = "::pruv_fs::lock_file";
 trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
+trusted rust fn create_truncate_mode(path: str, mode: i64, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_truncate_mode";
 
 fn check_stat(f: ReadFile) -> i64 ! fs {
   let mut err: i64 = 0;
@@ -77,6 +78,13 @@ fn check_lock_file(f: ReadFile) -> bool ! fs {
 pub fn check_create_new(path: str) -> i64 ! fs {
   let mut err: i64 = 0;
   let Some(h) = create_new(path, inout err) else { return err; };
+  close_write(move h, inout err);
+  return err;
+}
+
+pub fn check_create_truncate(path: str) -> i64 ! fs {
+  let mut err: i64 = 0;
+  let Some(h) = create_truncate_mode(path, 420, inout err) else { return err; };
   close_write(move h, inout err);
   return err;
 }

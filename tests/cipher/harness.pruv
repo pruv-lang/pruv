@@ -1,0 +1,75 @@
+// Host entries over pkgs/cipher for host.rs. An Aes value cannot cross the host boundary, so every entry takes the key
+// bytes and expands it itself. Results are byte arrays: the decrypt entries put a status first (8 bytes, big endian:
+// plaintext length + 1, or 0 for a rejected input) and then the output buffer.
+mod cipher;
+
+// One block, decrypt when dec != 0.
+pub fn aes_block(key: [u8], block: [u8], dec: i64) -> [u8] ! alloc
+  requires len(key) == 16 || len(key) == 24 || len(key) == 32
+  requires len(block) == 16
+  ensures len(result) == 16
+{
+  let aes: crate::cipher::Aes = crate::cipher::aes_new(key);
+  let mut out: [u8] = alloc(16, 0);
+  if dec != 0 {
+    crate::cipher::aes_decrypt_block(aes, block, inout out);
+  } else {
+    crate::cipher::aes_encrypt_block(aes, block, inout out);
+  }
+  return out;
+}
+
+pub fn aes_cbc_one(key: [u8], iv: [u8], data: [u8]) -> [u8] ! alloc
+  requires len(key) == 16 || len(key) == 24 || len(key) == 32
+  requires len(iv) == 16 && len(data) <= 1099511627000
+  ensures len(result) == len(data) + 8
+{
+  let aes: crate::cipher::Aes = crate::cipher::aes_new(key);
+  let mut body: [u8] = alloc(len(data), 0);
+  let r: i64 = crate::cipher::aes_cbc_decrypt(aes, iv, data, inout body);
+  let mut out: [u8] = alloc(len(data) + 8, 0);
+  store_be(inout out, 0, r + 1, 8);
+  copy_range(inout out, 8, body, 0, len(data));
+  return out;
+}
+
+pub fn aes_gcm_one(key: [u8], nonce: [u8], aad: [u8], data: [u8], tag: [u8]) -> [u8] ! alloc
+  requires len(key) == 16 || len(key) == 24 || len(key) == 32
+  requires len(nonce) >= 1 && len(nonce) <= 1099511627776 && len(aad) <= 1099511627776
+  requires len(data) <= 68719476704 && len(tag) >= 12 && len(tag) <= 16
+  ensures len(result) == len(data) + 8
+{
+  let aes: crate::cipher::Aes = crate::cipher::aes_new(key);
+  let mut body: [u8] = alloc(len(data), 0);
+  let ok: bool = crate::cipher::aes_gcm_decrypt(aes, nonce, aad, data, tag, inout body);
+  let mut out: [u8] = alloc(len(data) + 8, 0);
+  if ok {
+    store_be(inout out, 0, len(data) + 1, 8);
+  }
+  copy_range(inout out, 8, body, 0, len(data));
+  return out;
+}
+
+// One 3DES decrypt of an 8-byte block.
+pub fn des3_block(key: [u8], block: [u8]) -> [u8] ! alloc
+  requires len(key) == 24 && len(block) == 8
+  ensures len(result) == 8
+{
+  let d: crate::cipher::Des3 = crate::cipher::des3_new(key);
+  let mut out: [u8] = alloc(8, 0);
+  store_be(inout out, 0, crate::cipher::des3_decrypt_block(d, load_be(block, 0, 8)), 8);
+  return out;
+}
+
+pub fn des3_cbc_one(key: [u8], iv: [u8], data: [u8]) -> [u8] ! alloc
+  requires len(key) == 24 && len(iv) == 8 && len(data) <= 1099511627000
+  ensures len(result) == len(data) + 8
+{
+  let d: crate::cipher::Des3 = crate::cipher::des3_new(key);
+  let mut body: [u8] = alloc(len(data), 0);
+  let r: i64 = crate::cipher::des3_cbc_decrypt(d, iv, data, inout body);
+  let mut out: [u8] = alloc(len(data) + 8, 0);
+  store_be(inout out, 0, r + 1, 8);
+  copy_range(inout out, 8, body, 0, len(data));
+  return out;
+}

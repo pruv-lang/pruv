@@ -1,0 +1,6 @@
+// spec: R-6e-26 accept
+fn f() -> i64 ! alloc {
+  let mut m: HashMap<String, String> = map_new::<String, String>();
+  m = map_insert::<String, String>(move m, string_from("a"), string_from("b"));
+  return len(m);
+}

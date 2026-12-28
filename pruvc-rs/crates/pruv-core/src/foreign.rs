@@ -7,7 +7,7 @@
 mod capture;
 pub use capture::*;
 mod net;
-pub use net::uses_net_stop;
+pub use net::{calls_any, uses_net_stop};
 mod resources;
 
 use crate::ast::*;
@@ -55,7 +55,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 183] = [
+pub const CATALOG_NAMES: [&str; 185] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -213,10 +213,12 @@ pub const CATALOG_NAMES: [&str; 183] = [
     "net_connect_for",
     "net_write_str",
     "net_write_bytes",
+    "net_write_some",
     "net_shutdown_write",
     "net_set_timeout",
     "net_read",
     "net_read_all",
+    "net_read_into",
     "net_bytes",
     "net_close",
     "net_ok",

@@ -1,0 +1,19 @@
+// spec: R-6m-3 accept
+fn send(take s: Socket, data: [u8]) -> Socket ! net, alloc
+  requires net_ok(s) && net_write_open(s)
+{
+  let mut c: Socket = move s;
+  let mut sent: i64 = 0;
+  while sent < len(data) && net_ok(c)
+    invariant 0 <= sent && sent <= len(data)
+    invariant net_ok(c) ==> net_write_open(c)
+    decreases len(data) - sent + if net_ok(c) { 1 } else { 0 }
+  {
+    let rest: ref [u8] = subview(data, sent, len(data));
+    let mut n: i64 = 0;
+    c = net_write_some(move c, rest, inout n);
+    assert net_ok(c) ==> 1 <= n;
+    sent = sent + n;
+  }
+  return move c;
+}

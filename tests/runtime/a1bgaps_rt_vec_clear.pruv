@@ -1,0 +1,57 @@
+// R-6e-10: `vec_clear` drops each element of a Vec of structs or enums once, on both back ends.
+struct Turn { prompt: String, created: Option<String>, tags: Vec<i64> }
+struct Field { at: i64 }
+enum Part { Text(s: String), Gap }
+
+struct Held { turns: Vec<Turn>, fields: Vec<Field> }
+
+fn turn(p: str) -> Turn ! alloc {
+  let mut tags: Vec<i64> = vec_new::<i64>();
+  tags = vec_push::<i64>(move tags, 1);
+  return Turn { prompt: string_from(p), created: Some(string_from(p)), tags: move tags };
+}
+
+// The caller's Vec is reused: its buffer stays, its elements go.
+fn refill(inout h: Held, n: i64) -> () ! alloc
+  requires 0 <= n && n <= 9
+  ensures len(h.turns) == n && len(h.fields) == n
+{
+  vec_clear::<Turn>(inout h.turns);
+  vec_clear::<Field>(inout h.fields);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant len(h.turns) == i && len(h.fields) == i
+    decreases n - i
+  {
+    h.turns = vec_push::<Turn>(move h.turns, turn("t"));
+    h.fields = vec_push::<Field>(move h.fields, Field { at: i });
+    i = i + 1;
+  }
+}
+
+pub fn probe() -> i64 ! alloc {
+  let mut h: Held = Held { turns: vec_new::<Turn>(), fields: vec_new::<Field>() };
+  vec_clear::<Turn>(inout h.turns);
+  refill(inout h, 3);
+  refill(inout h, 2);
+  let a: i64 = len(h.turns) * 100 + len(h.fields) * 1000;
+
+  let mut parts: Vec<Part> = vec_new::<Part>();
+  parts = vec_push::<Part>(move parts, Part::Text(string_from("x")));
+  parts = vec_push::<Part>(move parts, Part::Gap);
+  vec_clear::<Part>(inout parts);
+  parts = vec_push::<Part>(move parts, Part::Text(string_from("y")));
+
+  let mut names: Vec<Option<String>> = vec_new::<Option<String>>();
+  names = vec_push::<Option<String>>(move names, Some(string_from("n")));
+  names = vec_push::<Option<String>>(move names, None);
+  vec_clear::<Option<String>>(inout names);
+
+  vec_clear::<Field>(inout h.fields);
+  let b: i64 = len(parts) * 10 + len(names) + len(h.fields);
+  vec_clear::<Turn>(inout h.turns);
+  return a + b + len(h.turns);
+}
+
+pub fn main() -> () { return; }

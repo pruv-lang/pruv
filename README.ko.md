@@ -207,7 +207,8 @@ Rattle(연구용 미리보기)이 맞다. Pruv는 평범한 응용 프로그램 
 
 - [Node와 Electron에서 쓰기](bridge/node/README.md)
 - [문서 읽기와 색인](pkgs/documents/README.md): 텍스트, CSV, 스프레드시트, Word, PDF, 그림
-- [해시와 키 유도](pkgs/digest/README.md): Pruv로 작성한 SHA-1, SHA-256, HMAC, HKDF, PBKDF2
+- [해시와 키 유도](pkgs/digest/README.md): Pruv로 작성한 SHA-1, SHA-2(256, 384, 512), HMAC, HKDF, PBKDF2
+- [저장된 데이터 복호화](pkgs/cipher/README.md): Pruv로 작성한 AES-CBC, AES-GCM, 3DES-CBC 복호화
 - [`pruv-order`로 배포용 라이브러리의 함수 순서 정하기](docs/PRUV_ORDER.md): 한 번의 호출에 함께 쓰이는 함수들을 가까이 놓아
   메모리에 올리는 코드 페이지 수를 줄인다.
 - [기여하는 법](CONTRIBUTING.md) · [보안 문제 신고](SECURITY.md)

@@ -88,6 +88,30 @@ pub(super) fn catalog(name: &str) -> Option<CatFn> {
             effects: net_alloc(),
             tparams: vec![],
         },
+        "net_write_some" => CatFn {
+            requires: vec![],
+            ensures: vec![],
+            params: vec![
+                p("s", socket_t(), true),
+                p("data", GType::array_u8(), false),
+                inout("n", GType::i64()),
+            ],
+            ret: socket_t(),
+            effects: net_alloc(),
+            tparams: vec![],
+        },
+        "net_read_into" => CatFn {
+            requires: vec![],
+            ensures: vec![],
+            params: vec![
+                p("s", socket_t(), true),
+                inout("dst", GType::array_u8()),
+                inout("n", GType::i64()),
+            ],
+            ret: socket_t(),
+            effects: net_alloc(),
+            tparams: vec![],
+        },
         "net_shutdown_write" | "net_read_all" => CatFn {
             requires: vec![],
             ensures: vec![],
@@ -174,11 +198,16 @@ pub(super) fn catalog(name: &str) -> Option<CatFn> {
 
 /// A call of net_connect_for / net_accept_for, which need the Stop runtime.
 pub fn uses_net_stop(prog: &Program) -> bool {
+    calls_any(prog, &["net_connect_for", "net_accept_for"])
+}
+
+/// A call of one of these operations anywhere in the program.
+pub fn calls_any(prog: &Program, names: &[&str]) -> bool {
     let mut found = false;
     for f in &prog.functions {
         crate::foreign_shim::walk_stmts(&f.body, &mut |node| {
             if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = node {
-                found |= c.name == "net_connect_for" || c.name == "net_accept_for";
+                found |= names.contains(&c.name.as_str());
             }
         });
     }

@@ -33,6 +33,7 @@ PORTABLE = [
     ("g10n_r08_timeouts", []),
     ("g10n_r09_broken_pipe", []),
     ("g10n_r17_copy_contract", []),
+    ("g10n_r19_write_some", []),
 ]
 
 

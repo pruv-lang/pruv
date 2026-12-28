@@ -1,0 +1,314 @@
+// DEFLATE encoding (RFC 1951) at the speed level: the fixed Huffman code and one
+// hash probe per position, as zlib-ng's "quick" strategy.
+
+pub const WIN: i64 = 65536;          // two 32 KiB halves
+pub const WIN_CAP: i64 = 65544;      // plus the slack a word load may touch
+pub const AHEAD: i64 = 262;          // the longest match and the next hash
+pub const PEND: i64 = 16384;         // compression stops here until this much is delivered
+pub const PEND_CAP: i64 = 16448;
+
+// The bit buffer in front of the pending bytes.
+pub struct Sink {
+  hold: i64,
+  n: i64,     // bits in `hold`
+  len: i64,   // bytes in the pending buffer
+}
+
+// Fixed literal and length codes, ready to be written lowest bit first.
+pub fn literal_codes(inout codes: [u16], inout bits: [u8]) -> ()
+  requires len(codes) == 288 && len(bits) == 288
+  ensures len(codes) == 288 && len(bits) == 288
+{
+  for v in 0..288
+    invariant len(codes) == 288 && len(bits) == 288
+  {
+    let mut code: i64 = 48 + v;
+    let mut n: i64 = 8;
+    if v >= 144 {
+      code = 256 + v;
+      n = 9;
+    }
+    if v >= 256 {
+      code = v - 256;
+      n = 7;
+    }
+    if v >= 280 {
+      code = v - 88;
+      n = 8;
+    }
+    codes[v] = crate::decode::reverse(code, n);
+    bits[v] = n;
+  }
+}
+
+// Code and extra bits of every match length, indexed by length - 3.
+pub fn length_codes(codes: [u16], bits: [u8], inout len_code: [u16], inout len_bits: [u8]) -> ()
+  requires len(codes) == 288 && len(bits) == 288 && len(len_code) == 256 && len(len_bits) == 256
+  ensures len(len_code) == 256 && len(len_bits) == 256
+{
+  // Later symbols win: 285 takes length 258 from the last range.
+  for sym in 257..286
+    invariant len(len_code) == 256 && len(len_bits) == 256
+  {
+    let base: i64 = crate::decode::length_of(sym, 0);
+    let extra: i64 = crate::decode::length_extra(sym);
+    let n: i64 = band(i64(bits[sym]), 15);
+    for j in 0..(1 << extra)
+      invariant len(len_code) == 256 && len(len_bits) == 256
+    {
+      let at: i64 = base + j - 3;
+      if at >= 0 && at < 256 {
+        len_code[at] = band(bor(i64(codes[sym]), wrapping_shl(j, n)), 65535);
+        len_bits[at] = n + extra;
+      }
+    }
+  }
+}
+
+// Reversed distance code and extra bit count, indexed by distance - 1 below 256
+// and by 256 + (distance - 1) / 128 above, as zlib's `_dist_code`.
+pub fn distance_codes(inout rev: [u8], inout extras: [u8]) -> ()
+  requires len(rev) == 512 && len(extras) == 512
+  ensures len(rev) == 512 && len(extras) == 512
+{
+  for code in 0..30
+    invariant len(rev) == 512 && len(extras) == 512
+  {
+    let lo: i64 = crate::decode::distance_of(code, 0) - 1;
+    let extra: i64 = crate::decode::distance_extra(code);
+    // The reversal of a 5 bit code.
+    let r: i64 = band(crate::decode::reverse(code, 5), 31);
+    for d in lo..lo + (1 << extra)
+      invariant len(rev) == 512 && len(extras) == 512
+    {
+      let mut at: i64 = d;
+      if d >= 256 { at = 256 + d / 128; }
+      if at >= 0 && at < 512 {
+        rev[at] = r;
+        extras[at] = extra;
+      }
+    }
+  }
+}
+
+// Appends the low `n` bits of `v`.
+fn put(inout k: Sink, inout pend: [u8], v: i64, n: i64) -> ()
+  requires 0 <= k.n && k.n <= 31 && 0 <= n && n <= 32 && 0 <= k.len && k.len <= len(pend) - 4
+  ensures 0 <= k.n && k.n <= 31 && old(k.len) <= k.len && k.len <= old(k.len) + 4 && len(pend) == old(len(pend))
+{
+  k.hold = bor(k.hold, wrapping_shl(v, k.n));
+  k.n = k.n + n;
+  if k.n >= 32 {
+    store_le(inout pend, k.len, k.hold, 4);
+    k.len = k.len + 4;
+    k.hold = ushr(k.hold, 32);
+    k.n = k.n - 32;
+  }
+}
+
+// Pads to a byte boundary with zero bits and moves everything into `pend`.
+fn align(inout k: Sink, inout pend: [u8]) -> ()
+  requires 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= len(pend) - 4
+  ensures k.n == 0 && old(k.len) <= k.len && k.len <= old(k.len) + 4 && len(pend) == old(len(pend))
+{
+  for i in 0..4
+    invariant len(pend) == old(len(pend)) && k.n <= 31 && old(k.len) <= k.len && k.len <= old(k.len) + i
+  {
+    if k.n > 0 {
+      pend[k.len] = band(k.hold, 255);
+      k.len = k.len + 1;
+      k.hold = ushr(k.hold, 8);
+      k.n = k.n - 8;
+    }
+  }
+  k.hold = 0;
+  k.n = 0;
+}
+
+// Opens a fixed-code block that is not the last one.
+pub fn open_block(inout k: Sink, inout pend: [u8]) -> ()
+  requires 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= len(pend) - 4
+  ensures 0 <= k.n && k.n <= 31 && old(k.len) <= k.len && k.len <= old(k.len) + 4 && len(pend) == old(len(pend))
+{
+  put(inout k, inout pend, 2, 3);
+}
+
+// A sync flush: end the block and add an empty stored block, so that everything
+// so far can be decoded and the output ends with 00 00 FF FF.
+pub fn sync_block(inout k: Sink, inout pend: [u8], open: bool) -> ()
+  requires 0 <= k.n && k.n <= 31 && k.len == 0 && len(pend) == PEND_CAP
+  ensures 0 <= k.n && k.n <= 31 && 4 <= k.len && k.len <= 16 && len(pend) == PEND_CAP
+  // The marker of a sync flush.
+  ensures pend[k.len - 4] == 0 && pend[k.len - 3] == 0 && pend[k.len - 2] == 255 && pend[k.len - 1] == 255
+{
+  if open { put(inout k, inout pend, 0, 7); }
+  put(inout k, inout pend, 0, 3);
+  align(inout k, inout pend);
+  store_le(inout pend, k.len, 4294901760, 4);
+  k.len = k.len + 4;
+}
+
+// The end of the stream: an empty last block and the trailer of the format.
+pub fn last_block(inout k: Sink, inout pend: [u8], open: bool, format: i64, check: i64, total: i64) -> ()
+  requires 0 <= k.n && k.n <= 31 && k.len == 0 && len(pend) == PEND_CAP
+  ensures 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= 24 && len(pend) == PEND_CAP
+{
+  if open { put(inout k, inout pend, 0, 7); }
+  put(inout k, inout pend, 3, 3);
+  put(inout k, inout pend, 0, 7);
+  align(inout k, inout pend);
+  if format == 1 {
+    store_be(inout pend, k.len, check, 4);
+    k.len = k.len + 4;
+  } else if format == 2 {
+    store_le(inout pend, k.len, check, 4);
+    store_le(inout pend, k.len + 4, total, 4);
+    k.len = k.len + 8;
+  }
+}
+
+// How far the bytes at `b` repeat the bytes at `a`, from 4 up to `max`.
+pub fn match_length(win: [u8], a: i64, b: i64, max: i64) -> i64
+  requires len(win) == WIN_CAP && 0 <= a && a < b && 4 <= max && max <= 258 && b <= WIN - max
+  requires forall j in 0..4: win[a + j] == win[b + j]
+  ensures 4 <= result && result <= max
+  ensures forall j in 0..result: win[a + j] == win[b + j]
+{
+  let mut n: i64 = 4;
+  while n + 8 <= max
+    invariant 4 <= n && n <= max
+    invariant forall j in 0..n: win[a + j] == win[b + j]
+    decreases max - n
+  {
+    let x: i64 = bxor(load_le(win, a + n, 8), load_le(win, b + n, 8));
+    // The lowest set bit is in the first byte that differs.
+    if x != 0 { return n + trailing_zeros(x) / 8; }
+    n = n + 8;
+  }
+  while n < max && win[a + n] == win[b + n]
+    invariant 4 <= n && n <= max
+    invariant forall j in 0..n: win[a + j] == win[b + j]
+    decreases max - n
+  {
+    n = n + 1;
+  }
+  return n;
+}
+
+// Encodes window bytes from `pos` while at least `ahead` of them are left and
+// the pending buffer has room. `head` maps a hash of four bytes to the last
+// position they were seen at; a stale entry only fails the comparison.
+pub fn compress(win: [u8], inout head: [u16], codes: [u16], bits: [u8], len_code: [u16], len_bits: [u8], dist_rev: [u8], dist_extra: [u8], inout pend: [u8], inout k: Sink, inout pos: i64, end: i64, ahead: i64) -> ()
+  requires len(win) == WIN_CAP && len(head) == 32768 && len(codes) == 288 && len(bits) == 288
+  requires len(len_code) == 256 && len(len_bits) == 256 && len(dist_rev) == 512 && len(dist_extra) == 512
+  requires len(pend) == PEND_CAP && 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= 16
+  requires 0 <= pos && pos <= end && end <= WIN && 1 <= ahead && ahead <= AHEAD
+  ensures len(head) == 32768 && len(pend) == PEND_CAP && 0 <= k.n && k.n <= 31
+  ensures old(k.len) <= k.len && k.len <= PEND + 16 && old(pos) <= pos && pos <= end
+  ensures pos == old(pos) ==> k.len == old(k.len) && end - pos < ahead
+  ensures k.len < PEND ==> end - pos < ahead
+{
+  while end - pos >= ahead && k.len < PEND
+    invariant len(head) == 32768 && len(pend) == PEND_CAP && 0 <= k.n && k.n <= 31
+    invariant old(k.len) <= k.len && k.len <= PEND + 16 && old(pos) <= pos && pos <= end
+    invariant pos == old(pos) ==> k.len == old(k.len)
+    decreases end - pos
+  {
+    if end - pos >= 4 {
+      let v: i64 = load_le(win, pos, 4);
+      let h: i64 = band(ushr(wrapping_mul(v, 2654435761), 17), 32767);
+      let c: i64 = i64(head[h]);
+      head[h] = pos;
+      if c < pos && pos - c <= 32768 && eq_range(win, c, win, pos, 4) {
+        let mut max: i64 = end - pos;
+        if max > 258 { max = 258; }
+        let n: i64 = match_length(win, c, pos, max);
+        let d: i64 = pos - c - 1;
+        let mut at: i64 = d;
+        if d >= 256 { at = 256 + ushr(d, 7); }
+        put(inout k, inout pend, i64(len_code[n - 3]), band(i64(len_bits[n - 3]), 31));
+        let extra: i64 = band(i64(dist_extra[at]), 15);
+        let tail: i64 = band(d, wrapping_shl(1, extra) - 1);
+        put(inout k, inout pend, bor(i64(dist_rev[at]), wrapping_shl(tail, 5)), 5 + extra);
+        pos = pos + n;
+        continue;
+      }
+    }
+    let byte: i64 = i64(win[pos]);
+    put(inout k, inout pend, i64(codes[byte]), band(i64(bits[byte]), 15));
+    pos = pos + 1;
+  }
+}
+
+// Drops the older half of the window.
+pub fn slide(inout win: [u8], inout head: [u16], inout pos: i64, inout end: i64) -> ()
+  requires len(win) == WIN_CAP && len(head) == 32768 && 32768 <= pos && pos <= end && end <= WIN
+  ensures len(win) == WIN_CAP && len(head) == 32768
+  ensures pos == old(pos) - 32768 && end == old(end) - 32768
+{
+  copy_range(inout win, 0, win, 32768, end - 32768);
+  for i in 0..32768
+    invariant len(head) == 32768
+  {
+    let h: i64 = i64(head[i]);
+    let mut moved: i64 = 0;
+    if h >= 32768 { moved = h - 32768; }
+    head[i] = moved;
+  }
+  pos = pos - 32768;
+  end = end - 32768;
+}
+
+// Fills the window from `input` and compresses until the output is full (1) or
+// all input has been taken in and as much as possible encoded (2).
+pub fn pump(inout s: crate::Deflate, input: [u8], inout out: [u8], flushing: bool) -> i64
+  requires crate::deflate_ok(s) && s.io.used == 0 && s.io.made == 0 && s.io.state != 0
+  ensures crate::deflate_ok(s) && s.io.format == old(s.io.format) && s.io.check == old(s.io.check)
+  ensures s.io.total == old(s.io.total) && s.io.state == old(s.io.state)
+  ensures 0 <= s.io.used && s.io.used <= len(input)
+  ensures len(out) == old(len(out)) && 0 <= s.io.made && s.io.made <= len(out)
+  ensures forall k in s.io.made..len(out): out[k] == old(out)[k]
+  ensures result == 1 || result == 2
+  ensures result == 1 ==> s.io.made == len(out) && s.io.sent < s.sink.len
+  ensures result == 2 ==> (s.io.state == 2 || s.io.used == len(input)) && s.sink.len == 0 && s.io.sent == 0
+  ensures result == 2 && flushing && s.io.state != 2 ==> s.pos == s.end
+{
+  while true
+    invariant crate::deflate_ok(s) && s.io.format == old(s.io.format) && s.io.check == old(s.io.check)
+    invariant s.io.total == old(s.io.total) && s.io.state == old(s.io.state) && s.io.state != 0
+    invariant 0 <= s.io.used && s.io.used <= len(input)
+    invariant len(out) == old(len(out)) && 0 <= s.io.made && s.io.made <= len(out)
+    invariant forall k in s.io.made..len(out): out[k] == old(out)[k]
+    decreases 2 * (len(input) - s.io.used) + (s.end - s.pos)
+  {
+    let had: i64 = s.io.made;
+    let made: i64 = crate::decode::drain(s.pend, s.sink.len, inout s.io.sent, inout out, had);
+    s.io.made = made;
+    if s.io.sent < s.sink.len { return 1; }
+    s.io.sent = 0;
+    s.sink.len = 0;
+    if s.io.state == 2 {
+      // Nothing more is taken in after the last block.
+      return 2;
+    }
+    if s.end == WIN && s.end - s.pos < AHEAD {
+      slide(inout s.win, inout s.head, inout s.pos, inout s.end);
+    }
+    let mut take: i64 = len(input) - s.io.used;
+    if take > WIN - s.end { take = WIN - s.end; }
+    copy_range(inout s.win, s.end, input, s.io.used, take);
+    s.end = s.end + take;
+    s.io.used = s.io.used + take;
+    if take > 0 { s.io.dirty = true; }
+    let mut ahead: i64 = AHEAD;
+    if flushing && s.io.used == len(input) { ahead = 1; }
+    if !s.io.open && s.end - s.pos >= ahead {
+      open_block(inout s.sink, inout s.pend);
+      s.io.open = true;
+    }
+    let before: i64 = s.pos;
+    compress(s.win, inout s.head, s.codes, s.bits, s.len_code, s.len_bits, s.dist_rev, s.dist_extra, inout s.pend, inout s.sink, inout s.pos, s.end, ahead);
+    if take == 0 && s.pos == before { return 2; }
+  }
+  return 2;
+}

@@ -157,3 +157,139 @@ pub fn pbkdf2_sha1_run(password: [u8], salt: [u8], iterations: u32, n: i64) -> [
   crate::digest::pbkdf2_hmac_sha1(password, salt, iterations, inout out);
   return out;
 }
+
+pub fn sha512_split(data: [u8], a: i64, b: i64) -> [u8] ! alloc
+  requires 0 <= a && a <= b && b <= len(data)
+  ensures len(result) == 128
+{
+  let mut h: crate::digest::Sha512 = crate::digest::sha512_new();
+  crate::digest::sha512_update(inout h, subview(data, 0, a));
+  let first: [u8; 64] = crate::digest::sha512_finish(h);
+  crate::digest::sha512_update(inout h, subview(data, a, b));
+  crate::digest::sha512_update(inout h, subview(data, b, len(data)));
+  let all: [u8; 64] = crate::digest::sha512_finish(h);
+  let mut out: [u8] = alloc(128, 0);
+  for i in 0..64
+    invariant len(out) == 128
+  {
+    out[i] = i64(first[i]);
+    out[64 + i] = i64(all[i]);
+  }
+  return out;
+}
+
+pub fn sha512_one(data: [u8]) -> [u8] ! alloc
+  ensures len(result) == 64
+{
+  let d: [u8; 64] = crate::digest::sha512_digest(data);
+  return copy(d);
+}
+
+pub fn sha512_repeat(piece: [u8], times: i64) -> [u8] ! alloc
+  requires 0 <= times && times <= 16384
+  ensures len(result) == 64
+{
+  let mut h: crate::digest::Sha512 = crate::digest::sha512_new();
+  for i in 0..times {
+    crate::digest::sha512_update(inout h, piece);
+  }
+  let d: [u8; 64] = crate::digest::sha512_finish(h);
+  return copy(d);
+}
+
+pub fn hmac_sha512_split(key: [u8], data: [u8], a: i64) -> [u8] ! alloc
+  requires 0 <= a && a <= len(data)
+  ensures len(result) == 128
+{
+  let mut m: crate::digest::HmacSha512 = crate::digest::hmac_sha512_new(key);
+  crate::digest::hmac_sha512_update(inout m, subview(data, 0, a));
+  crate::digest::hmac_sha512_update(inout m, subview(data, a, len(data)));
+  let all: [u8; 64] = crate::digest::hmac_sha512_finish(m);
+  let one: [u8; 64] = crate::digest::hmac_sha512(key, data);
+  let mut out: [u8] = alloc(128, 0);
+  for i in 0..64
+    invariant len(out) == 128
+  {
+    out[i] = i64(all[i]);
+    out[64 + i] = i64(one[i]);
+  }
+  return out;
+}
+
+pub fn pbkdf2_sha512_run(password: [u8], salt: [u8], iterations: u32, n: i64) -> [u8] ! alloc
+  requires iterations >= 1
+  requires 0 <= n && n <= 1048576
+  ensures len(result) == n
+{
+  let mut out: [u8] = alloc(n, 0);
+  crate::digest::pbkdf2_hmac_sha512(password, salt, iterations, inout out);
+  return out;
+}
+
+pub fn sha384_split(data: [u8], a: i64, b: i64) -> [u8] ! alloc
+  requires 0 <= a && a <= b && b <= len(data)
+  ensures len(result) == 96
+{
+  let mut h: crate::digest::Sha384 = crate::digest::sha384_new();
+  crate::digest::sha384_update(inout h, subview(data, 0, a));
+  let first: [u8; 48] = crate::digest::sha384_finish(h);
+  crate::digest::sha384_update(inout h, subview(data, a, b));
+  crate::digest::sha384_update(inout h, subview(data, b, len(data)));
+  let all: [u8; 48] = crate::digest::sha384_finish(h);
+  let mut out: [u8] = alloc(96, 0);
+  for i in 0..48
+    invariant len(out) == 96
+  {
+    out[i] = i64(first[i]);
+    out[48 + i] = i64(all[i]);
+  }
+  return out;
+}
+
+pub fn sha384_one(data: [u8]) -> [u8] ! alloc
+  ensures len(result) == 48
+{
+  let d: [u8; 48] = crate::digest::sha384_digest(data);
+  return copy(d);
+}
+
+pub fn sha384_repeat(piece: [u8], times: i64) -> [u8] ! alloc
+  requires 0 <= times && times <= 16384
+  ensures len(result) == 48
+{
+  let mut h: crate::digest::Sha384 = crate::digest::sha384_new();
+  for i in 0..times {
+    crate::digest::sha384_update(inout h, piece);
+  }
+  let d: [u8; 48] = crate::digest::sha384_finish(h);
+  return copy(d);
+}
+
+pub fn hmac_sha384_split(key: [u8], data: [u8], a: i64) -> [u8] ! alloc
+  requires 0 <= a && a <= len(data)
+  ensures len(result) == 96
+{
+  let mut m: crate::digest::HmacSha384 = crate::digest::hmac_sha384_new(key);
+  crate::digest::hmac_sha384_update(inout m, subview(data, 0, a));
+  crate::digest::hmac_sha384_update(inout m, subview(data, a, len(data)));
+  let all: [u8; 48] = crate::digest::hmac_sha384_finish(m);
+  let one: [u8; 48] = crate::digest::hmac_sha384(key, data);
+  let mut out: [u8] = alloc(96, 0);
+  for i in 0..48
+    invariant len(out) == 96
+  {
+    out[i] = i64(all[i]);
+    out[48 + i] = i64(one[i]);
+  }
+  return out;
+}
+
+pub fn pbkdf2_sha384_run(password: [u8], salt: [u8], iterations: u32, n: i64) -> [u8] ! alloc
+  requires iterations >= 1
+  requires 0 <= n && n <= 1048576
+  ensures len(result) == n
+{
+  let mut out: [u8] = alloc(n, 0);
+  crate::digest::pbkdf2_hmac_sha384(password, salt, iterations, inout out);
+  return out;
+}
