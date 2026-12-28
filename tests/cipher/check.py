@@ -44,8 +44,12 @@ def run(work, backend):
         objects = [project / "sol.o", project / "runtime.o"]
         subprocess.run([CLANG, "-O2", "-Wno-override-module", "-c", project / "sol.ll", "-o", objects[0]],
                        check=True)
-        # On Windows rustc links the DLL C runtime, so the C object has to use it too (as in tests/abi/winci).
-        crt = ["-fms-runtime-lib=dll", "-D_CRT_SECURE_NO_WARNINGS"] if os.name == "nt" else []
+        # On Windows the C object has to use the C runtime that rustc links: the static one with crt-static (as CI
+        # sets it), the DLL one otherwise.
+        crt = []
+        if os.name == "nt":
+            static = "+crt-static" in os.environ.get("RUSTFLAGS", "")
+            crt = ["-fms-runtime-lib=" + ("static" if static else "dll"), "-D_CRT_SECURE_NO_WARNINGS"]
         subprocess.run([CLANG, "-std=c11", "-O2", *crt, "-DPRUV_RUST_ALLOCATOR", "-c", ROOT / "pruvc/runtime.c",
                         "-o", objects[1]], check=True)
         links = "".join(f'    println!("cargo:rustc-link-arg={o.as_posix()}");\n' for o in objects)
