@@ -862,7 +862,7 @@ mod pruv_tree {
 
     impl Tree {
         pub(super) fn kill(&self, _child: &mut Child) -> io::Result<()> {
-            self.terminate()
+            self.terminate_settled()
         }
     }
 
@@ -884,8 +884,15 @@ mod pruv_tree {
 
     impl Tree {
         pub(super) fn terminate(&self) -> io::Result<()> {
-            settle(self.pid);
             checked(unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) })
+        }
+
+        // For a caller that reports the leader's status. A process has that
+        // status a while before it has ended, and ending its Job in between
+        // replaces it with the Job's, so such a leader is waited for first.
+        pub(super) fn terminate_settled(&self) -> io::Result<()> {
+            settle(self.pid);
+            self.terminate()
         }
 
         // Ends the Job and waits, at most `ms`, until no process of it is left.
@@ -896,7 +903,7 @@ mod pruv_tree {
             let job = self.job.as_raw_handle();
             let mut held = Vec::new();
             hold(job, &mut held)?;
-            self.terminate()?;
+            self.terminate_settled()?;
             let until = super::pruv_clock::Instant::now() + Duration::from_millis(ms.into());
             let mut waited = 0;
             while waited < held.len() {
@@ -1384,9 +1391,8 @@ mod pruv_tree {
         Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
     }
 
-    // A process has its exit status a while before it has ended, and ending its
-    // Job in between replaces that status with the Job's. Wait such a leader out;
-    // a running one is left to the Job.
+    // Waits, at most ENDING_MS, for a leader that has set its status and has not
+    // ended. A running one is left to the Job.
     fn settle(leader: u32) {
         let Ok(process) = open(leader.into(), PROCESS_QUERY_LIMITED_INFORMATION) else { return };
         let mut code = 0;
@@ -1401,8 +1407,6 @@ mod pruv_tree {
         // An unregistered Job gives no evidence of absence. All nonzero selectors
         // terminate forcibly on Windows.
         if group {
-            // Before the lock, which a wait must not hold.
-            if sig != 0 { settle(pid as u32); }
             let jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
             let Some(&value) = jobs.get(pid as u32) else { return 3 };
             let job = value as RawHandle;

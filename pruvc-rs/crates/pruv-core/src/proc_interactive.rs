@@ -533,7 +533,7 @@ mod pruv_interactive {
         }
         impl Console {
             pub(super) fn kill(&self) -> io::Result<()> {
-                self.job.terminate()
+                self.job.terminate_settled()
             }
             pub(super) fn poll(&mut self) -> io::Result<Option<i64>> {
                 match unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) } {

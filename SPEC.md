@@ -6475,7 +6475,8 @@ whatever a descendant holds (R-6l-5).
   no TERM. Where a member cannot be watched (for example Linux without pidfd) end
   blocks for the whole kill_after_ms. Drop sends no TERM and has no grace.
   Windows has neither: End terminates the Job (a leader that has already set its
-  exit status keeps it), waits on the member handles until
+  exit status is first waited for, at most 5000 ms, so that it returns that
+  status), waits on the member handles until
   no process of the Job is left (at most 5000 ms, else Err(6)), then closes
   stdin, so a child never reads that end of file and a write in flight is lost.
   The bound does not cover the leader, whose wait has no limit. Drop waits for
