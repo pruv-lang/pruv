@@ -1038,8 +1038,8 @@ fn net_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
                 ),
             ));
         }
-        "net_write_str" | "net_write_bytes" | "net_shutdown_write" | "net_set_timeout"
-        | "net_read" | "net_read_all" => {
+        "net_write_str" | "net_write_bytes" | "net_write_some" | "net_shutdown_write"
+        | "net_set_timeout" | "net_read" | "net_read_into" | "net_read_all" => {
             let (params, pre, arg) = match op {
                 "net_write_str" => (
                     "h: PruvH, p: *const u8, n: i64",
@@ -1050,6 +1050,16 @@ fn net_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
                     "h: PruvH, p: *const u8, n: i64",
                     "let pruv_d: &[u8] = pruv_g6_slice::<u8>(p, n); ",
                     ", pruv_d",
+                ),
+                "net_write_some" => (
+                    "h: PruvH, p: *const u8, n: i64, done: *mut i64",
+                    "let pruv_d: &[u8] = pruv_g6_slice::<u8>(p, n); let pruv_done: &mut i64 = unsafe { &mut *pruv_g6_out(done) }; ",
+                    ", pruv_d, pruv_done",
+                ),
+                "net_read_into" => (
+                    "h: PruvH, data: *mut u8, len: i64, done: *mut i64",
+                    "let pruv_len = pruv_g6_nlen(len); let pruv_dst: &mut [u8] = if pruv_len == 0 { &mut [] } else { if data.is_null() { pruv_g6_repr(\"NULL data\") } unsafe { ::std::slice::from_raw_parts_mut(data, pruv_len) } }; let pruv_done: &mut i64 = unsafe { &mut *pruv_g6_out(done) }; ",
+                    ", pruv_dst, pruv_done",
                 ),
                 "net_set_timeout" => ("h: PruvH, ms: i64", "", ", ms"),
                 "net_read" => ("h: PruvH, max: i64", "", ", max"),
@@ -1378,6 +1388,11 @@ pub fn build_shim(
             &std::env::var("PRUV_NET_TEST_HOOK").unwrap_or_default(),
         ));
     }
+    crate::foreign_codegen::add_net_write(
+        &mut out,
+        prog,
+        &std::env::var("PRUV_NET_TEST_HOOK").unwrap_or_default(),
+    );
     if crate::foreign::first_async_use(prog).is_some() {
         out.push(crate::codegen::async_prelude(
             &std::env::var("PRUV_ASYNC_TEST_HOOK").unwrap_or_default(),

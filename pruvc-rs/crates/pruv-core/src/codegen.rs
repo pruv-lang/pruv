@@ -813,8 +813,8 @@ fn pruv_net_set_timeout(mut s: pruv_Socket, ms: i64) -> pruv_Socket {
     s
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
-fn pruv_net_read_chunk(s: &mut pruv_Socket, lim: usize) -> ::std::result::Result<::std::vec::Vec<u8>, i64> {
-    // one read call into a buffer of lim bytes (retried on Interrupted); zero bytes read is EOF
+fn pruv_net_read_once(s: &mut pruv_Socket, b: &mut [u8]) -> ::std::result::Result<usize, i64> {
+    // one read call into b (retried on Interrupted); zero bytes read is EOF
     let mut forced: bool = false;
     //@hook read forced = true;
     if forced { return Err(3); }
@@ -822,19 +822,38 @@ fn pruv_net_read_chunk(s: &mut pruv_Socket, lim: usize) -> ::std::result::Result
         Some(x) => x,
         None => return Err(3),
     };
-    let mut b: ::std::vec::Vec<u8> = vec![0u8; lim];
     loop {
         match ::std::io::Read::read(&mut *st, &mut b[..]) {
-            Ok(n) => {
-                b.truncate(n);
-                return Ok(b);
-            }
+            Ok(n) => return Ok(n),
             Err(e) => {
                 if e.kind() == ::std::io::ErrorKind::Interrupted { continue; }
                 return Err(if pruv_net_timed_out(&e) { 6 } else { 3 });
             }
         }
     }
+}
+#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
+fn pruv_net_read_chunk(s: &mut pruv_Socket, lim: usize) -> ::std::result::Result<::std::vec::Vec<u8>, i64> {
+    let mut b: ::std::vec::Vec<u8> = vec![0u8; lim];
+    let n = pruv_net_read_once(s, &mut b)?;
+    b.truncate(n);
+    Ok(b)
+}
+#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
+fn pruv_net_read_into(mut s: pruv_Socket, dst: &mut [u8], n: &mut i64) -> pruv_Socket {
+    if dst.is_empty() { pruv_g6_repr("dst"); }
+    *n = 0;
+    if s.error != 0 { return s; }
+    match pruv_net_read_once(&mut s, dst) {
+        Ok(k) => {
+            // the bytes are in the caller's buffer: the public buffer is empty
+            *n = k as i64;
+            s.eof = k == 0;
+            s.buf = ::std::vec::Vec::new();
+        }
+        Err(code) => { pruv_net_fail(&mut s, code); }
+    }
+    s
 }
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_net_read(mut s: pruv_Socket, max: i64) -> pruv_Socket {
@@ -918,28 +937,9 @@ fn pruv_cnet_byte(s: &pruv_Socket, i: i128) -> i128 {
 }
 "##;
 
-/// NET_PRELUDE with the test-only fault line of `hook` switched on (Python net_prelude); every other `//@hook` line is
-/// dropped, so an empty or unknown hook leaves no fault path at all.
+/// NET_PRELUDE with the test-only fault line of `hook` switched on (Python net_prelude).
 pub fn net_prelude(hook: &str) -> String {
-    // A stray PRUV_NET_TEST_HOOK in a build environment must not change product code; the hook is honoured only
-    // with the explicit switch PRUV_TEST_HOOKS=1 (tests/run_all.py sets both)
-    let armed = std::env::var("PRUV_TEST_HOOKS").as_deref() == Ok("1");
-    let mut out: Vec<String> = Vec::new();
-    for line in NET_PRELUDE.split('\n') {
-        let t = line.trim_start();
-        if let Some(rest) = t.strip_prefix("//@hook ") {
-            let (name, code) = match rest.find(' ') {
-                Some(i) => (&rest[..i], &rest[i + 1..]),
-                None => (rest, ""),
-            };
-            if armed && name == hook {
-                out.push(format!("{}{}", &line[..line.len() - t.len()], code));
-            }
-            continue;
-        }
-        out.push(line.to_string());
-    }
-    out.join("\n")
+    crate::foreign_codegen::net_hooked(NET_PRELUDE, hook)
 }
 
 /// generated text reads the `pruv_budget` variable (a whole identifier, so a function name such
@@ -3539,6 +3539,7 @@ impl<'a> Gen<'a> {
             self.out.push(async_prelude(&self.async_hook));
         }
         crate::foreign_codegen::add_net_stop(&mut self.out, self.prog, self.ev, self.proc);
+        crate::foreign_codegen::add_net_write(&mut self.out, self.prog, &self.net_hook);
         if self.proc {
             self.out
                 .extend(crate::foreign_codegen::capture_runtime(self.prog));
@@ -10669,6 +10670,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 || ((x.name == "file_write_bytes"
                     || x.name == "proc_write_bytes"
                     || x.name == "net_write_bytes"
+                    || x.name == "net_write_some"
                     || x.name == "ev_write"
                     || x.name == "ev_proc_write"
                     || x.name == "ev_proc_write_for"

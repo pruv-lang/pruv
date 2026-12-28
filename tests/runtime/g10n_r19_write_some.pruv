@@ -1,0 +1,73 @@
+// G10 net: net_write_some takes part of the data and ends within the timeout of net_set_timeout however slowly the
+// peer reads, so a caller's loop sends everything or stops at its own deadline; net_read_into reads into the caller's
+// buffer, with EOF iff it reads nothing.
+
+// sends all of data; the result is 0, or the error code, or 100.. for a broken promise
+pub fn send_all(host: str, port: i64, ms: i64, data: [u8]) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+  requires 0 <= ms && ms <= 86400000
+{
+  let mut s: Socket = net_connect(host, port);
+  if net_ok(s) { s = net_set_timeout(move s, ms); }
+  let mut sent: i64 = 0;
+  while sent < len(data) && net_ok(s)
+    invariant 0 <= sent && sent <= len(data)
+    invariant net_ok(s) ==> net_write_open(s)
+    decreases len(data) - sent + if net_ok(s) { 1 } else { 0 }
+  {
+    let rest: ref [u8] = subview(data, sent, len(data));
+    let mut n: i64 = 0;
+    s = net_write_some(move s, rest, inout n);
+    sent = sent + n;
+  }
+  let e: i64 = net_error(s);
+  let r: Result<i64> = net_close(move s);
+  if e != 0 { return e; }
+  if sent != len(data) { return 100; }
+  return 0;
+}
+
+// reads to the end into buf again and again; the result is the number of bytes read, each equal to `fill`, or a
+// negative code
+pub fn receive(host: str, port: i64, ms: i64, fill: i64, inout buf: [u8]) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+  requires 0 <= ms && ms <= 86400000
+  requires 1 <= len(buf)
+{
+  let mut s: Socket = net_connect(host, port);
+  if net_ok(s) { s = net_set_timeout(move s, ms); }
+  let mut total: i64 = 0;
+  let mut ended: bool = false;
+  let mut wrong: bool = false;
+  let mut rounds: i64 = 0;
+  while net_ok(s) && !ended && rounds < 1000000
+    invariant 0 <= rounds && rounds <= 1000000
+    invariant 0 <= total && total <= rounds * 65536
+    invariant 1 <= len(buf) && len(buf) == old(len(buf))
+    decreases 1000000 - rounds
+  {
+    let mut n: i64 = 0;
+    s = net_read_into(move s, inout buf, inout n);
+    rounds = rounds + 1;
+    if net_ok(s) && n == 0 { ended = net_eof(s); }
+    if n <= 65536 {
+      let mut i: i64 = 0;
+      while i < n
+        invariant 0 <= i && i <= n && n <= len(buf)
+        decreases n - i
+      {
+        if buf[i] != fill { wrong = true; }
+        i = i + 1;
+      }
+      total = total + n;
+    } else {
+      wrong = true;
+    }
+  }
+  let e: i64 = net_error(s);
+  let clean: bool = net_size(s) == 0;
+  let r: Result<i64> = net_close(move s);
+  if e != 0 { return 0 - e; }
+  if wrong || !ended || !clean { return -100; }
+  return total;
+}

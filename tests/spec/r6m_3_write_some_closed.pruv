@@ -1,0 +1,7 @@
+// spec: R-6m-3 reject
+fn send(take s: Socket, data: [u8]) -> Socket ! net, alloc
+  requires net_ok(s)
+{
+  let mut n: i64 = 0;
+  return net_write_some(move s, data, inout n);
+}

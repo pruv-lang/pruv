@@ -1,0 +1,8 @@
+// spec: R-6m-4 accept
+fn read(take s: Socket, inout buf: [u8], inout n: i64) -> Socket ! net, alloc
+  requires net_ok(s) && 1 <= len(buf)
+  ensures len(buf) == old(len(buf)) && 0 <= n && n <= len(buf)
+  ensures net_ok(result) ==> (net_eof(result) == (n == 0)) && net_size(result) == 0
+{
+  return net_read_into(move s, inout buf, inout n);
+}

@@ -8241,6 +8241,8 @@ impl Checker {
                         | "vec_extend_from_slice"
                         | "ev_read_into"
                         | "ev_proc_read_into"
+                        | "net_write_some"
+                        | "net_read_into"
                         | "swap"
                         | "replace"
                 )

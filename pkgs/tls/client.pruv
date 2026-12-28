@@ -69,12 +69,22 @@ fn flush(take input: Socket, inout t: Tls, inout out: [u8], start_ns: i64, timeo
   {
     let n: i64 = tls_take(inout t, inout out);
     if n == 0 { break; }
-    let left: i64 = left_ms(start_ns, timeout_ms);
-    if left == 0 { late = true; break; }
-    s = net_set_timeout(move s, left);
-    if !net_ok(s) { break; }
-    let chunk: ref [u8] = subview(out, 0, n);
-    s = net_write_bytes(move s, chunk);
+    let mut at: i64 = 0;
+    while at < n && net_ok(s)
+      invariant 0 <= at && at <= n
+      invariant net_ok(s) ==> net_write_open(s)
+      decreases n - at + if net_ok(s) { 1 } else { 0 }
+    {
+      let left: i64 = left_ms(start_ns, timeout_ms);
+      if left == 0 { late = true; break; }
+      s = net_set_timeout(move s, left);
+      if !net_ok(s) { break; }
+      let chunk: ref [u8] = subview(out, at, n);
+      let mut k: i64 = 0;
+      s = net_write_some(move s, chunk, inout k);
+      at = at + k;
+    }
+    if late { break; }
     rounds = rounds + 1;
   }
   return move s;
@@ -82,9 +92,9 @@ fn flush(take input: Socket, inout t: Tls, inout out: [u8], start_ns: i64, timeo
 
 // Connects to host:port, requires a certificate for server_name, sends request
 // and reads the reply until close_notify. One deadline covers the call: the time
-// left is set before each socket operation, though one write to a peer that
-// reads slowly can run past it. The call ends early when stop is set. `wire`
-// bounds the bytes taken from the network.
+// left is set before each socket operation, and each one moves only what it can
+// within that time, so a slow peer cannot extend it. The call ends early when
+// stop is set. `wire` bounds the bytes taken from the network.
 pub fn exchange(stop: Stop, host: str, port: i64, server_name: str, extra_ca: [u8], request: [u8],
                 inout reply: [u8], inout pin: [u8], timeout_ms: i64, wire: i64) -> Outcome ! net, alloc, fs
   requires 1 <= port && port <= 65535
@@ -106,7 +116,9 @@ pub fn exchange(stop: Stop, host: str, port: i64, server_name: str, extra_ca: [u
   let mut s: Socket = net_connect_for(host, port, timeout_ms, stop);
   let mut out: [u8] = alloc(16384, 0);
   let mut probe: [u8] = alloc(1, 0);
-  let mut input: [u8] = alloc(0, 0);
+  // input[pos..have] is what came from the network and TLS has not taken
+  let mut input: [u8] = alloc(16384, 0);
+  let mut have: i64 = 0;
   let mut pos: i64 = 0;
   let mut received: i64 = 0;
   let mut open: i64 = 1;
@@ -118,12 +130,12 @@ pub fn exchange(stop: Stop, host: str, port: i64, server_name: str, extra_ca: [u
   let mut done: bool = false;
   while net_ok(s)
     invariant net_ok(s) ==> net_write_open(s)
-    invariant 0 <= pos && pos <= len(input) && len(input) <= 16384
+    invariant 0 <= pos && pos <= have && have <= len(input) && len(input) == 16384
     invariant 0 <= received && received <= wire && 0 <= open && open <= 1
     invariant 0 <= sent && sent <= len(request) && 0 <= got && got <= len(reply)
     invariant 0 <= fault && fault <= 9 && len(out) == 16384 && len(probe) == 1
     invariant !late && !full && !done && fault == 0
-    decreases 2 * (wire - received) + (len(input) - pos) + (len(request) - sent) + (len(reply) - got) + open
+    decreases 2 * (wire - received) + (have - pos) + (len(request) - sent) + (len(reply) - got) + open
   {
     s = flush(move s, inout t, inout out, start, timeout_ms, inout late);
     // read first: a failed send of the alert must not hide why TLS failed
@@ -156,8 +168,8 @@ pub fn exchange(stop: Stop, host: str, port: i64, server_name: str, extra_ca: [u
       if taken > 0 { sent = sent + taken; continue; }
     }
 
-    if pos < len(input) {
-      let unread: ref [u8] = subview(input, pos, len(input));
+    if pos < have {
+      let unread: ref [u8] = subview(input, pos, have);
       let used: i64 = tls_feed(inout t, unread);
       if used > 0 { pos = pos + used; continue; }
       // nothing was readable and nothing more is taken
@@ -171,17 +183,16 @@ pub fn exchange(stop: Stop, host: str, port: i64, server_name: str, extra_ca: [u
     if left == 0 { late = true; break; }
     s = net_set_timeout(move s, left);
     if !net_ok(s) { break; }
-    s = net_read(move s, 16384);
+    pos = 0;
+    s = net_read_into(move s, inout input, inout have);
     if !net_ok(s) { break; }
     if net_eof(s) {
       tls_feed_end(inout t);
       open = 0;
       continue;
     }
-    if net_size(s) > wire - received { full = true; break; }
-    input = net_bytes(s);
-    pos = 0;
-    received = received + len(input);
+    if have > wire - received { full = true; break; }
+    received = received + have;
   }
   let mut net: i64 = 0;
   if late { net = 6; } else { net = net_error(s); }

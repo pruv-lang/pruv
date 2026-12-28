@@ -294,6 +294,20 @@ pub enum PKind {
     Other,
 }
 
+/// The variable named by the inout argument `at` of a catalog call.
+fn inout_var(e: &Expr, at: usize) -> R<String> {
+    let Expr::Call(call) = e else {
+        return Err("inout: not a call".into());
+    };
+    let Some(Expr::InoutArg(arg)) = call.args.get(at) else {
+        return Err("inout: missing inout argument".into());
+    };
+    let Expr::Var(var) = arg.expr.as_ref() else {
+        return Err("inout: invalid place".into());
+    };
+    Ok(var.name.clone())
+}
+
 fn is_tag_fn(n: &str) -> bool {
     matches!(n, "some_val" | "ok_val" | "err_val")
 }
@@ -8950,6 +8964,36 @@ impl<'a> FnVerifier<'a> {
         z.and(&v)
     }
 
+    /// The inout [u8] argument `at` of a read into the caller's buffer: any bytes, same length.
+    fn havoc_u8_place(
+        &mut self,
+        e: &Expr,
+        at: usize,
+        args: &[Val],
+        st: &mut State,
+        g: &[Ast],
+    ) -> R<Arr> {
+        let var = inout_var(e, at)?;
+        let pre = args[at].try_arr()?;
+        let fresh = self.try_fresh(&var, &pre.array_ty())?;
+        let after = pre.like(fresh.try_arr()?.a.clone(), pre.n.clone(), &var);
+        self.assume(st, g, self.u8_dom(&after));
+        self.store(st, &var, Val::Arr(after.clone()), g)?;
+        Ok(after)
+    }
+
+    /// The inout i64 argument `at`: a fresh value of the type.
+    fn inout_count(&mut self, e: &Expr, at: usize, st: &mut State, g: &[Ast]) -> R<Ast> {
+        let var = inout_var(e, at)?;
+        let val = self.try_fresh(&var, &Ty::I64)?;
+        let after = val.try_ast()?.clone();
+        if let Some(w) = self.try_wf(&Ty::I64, &after)? {
+            self.assume(st, g, w);
+        }
+        self.store(st, &var, val, g)?;
+        Ok(after)
+    }
+
     fn async_call(
         &mut self,
         e: &Expr,
@@ -9246,34 +9290,13 @@ impl<'a> FnVerifier<'a> {
         }
         let ios = [args.len().saturating_sub(2), args.len().saturating_sub(1)];
         let read_count = if into {
-            let Expr::Call(call) = e else {
-                return Err("read into: not a call".into());
-            };
-            let [Expr::InoutArg(dst), Expr::InoutArg(count)] = &call.args[ios[0]..] else {
-                return Err("read into: missing inout argument".into());
-            };
-            let pre = args[ios[0]].try_arr()?;
-            let Expr::Var(dst_var) = dst.expr.as_ref() else {
-                return Err("read into: invalid destination".into());
-            };
-            let Expr::Var(count_var) = count.expr.as_ref() else {
-                return Err("read into: invalid count".into());
-            };
-            let fresh = self.try_fresh(&dst_var.name, &pre.array_ty())?;
-            let after = pre.like(fresh.try_arr()?.a.clone(), pre.n.clone(), &dst_var.name);
-            self.assume(st, g, self.u8_dom(&after));
-            let count_val = self.try_fresh(&count_var.name, &Ty::I64)?;
-            let count_after = count_val.try_ast()?.clone();
-            if let Some(w) = self.try_wf(&Ty::I64, &count_after)? {
-                self.assume(st, g, w);
-            }
+            let after = self.havoc_u8_place(e, ios[0], args, st, g)?;
+            let count_after = self.inout_count(e, ios[1], st, g)?;
             self.assume(
                 st,
                 g,
                 z.and(&[count_after.ge_i(0), count_after.le(&after.n)]),
             );
-            self.store(st, &dst_var.name, Val::Arr(after), g)?;
-            self.store(st, &count_var.name, count_val, g)?;
             Some(count_after)
         } else {
             None

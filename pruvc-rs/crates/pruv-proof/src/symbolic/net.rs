@@ -100,7 +100,7 @@ impl FnVerifier<'_> {
                 let limit = z.and(&[ms.ge_i(-1), ms.le_i(86400000)]);
                 self.proc_need(st, g, e, code, &what, limit);
             }
-            "net_write_str" | "net_write_bytes" | "net_shutdown_write" => {
+            "net_write_str" | "net_write_bytes" | "net_write_some" | "net_shutdown_write" => {
                 let p = arg(0)?.try_sock()?.clone();
                 self.proc_need(
                     st,
@@ -137,12 +137,19 @@ impl FnVerifier<'_> {
                     z.and(&[mx.gt_i(0), mx.le_i(MAX_LEN)]),
                 );
             }
+            "net_read_into" => {
+                let p = arg(0)?.try_sock()?.clone();
+                self.proc_need(st, g, e, code, &what, p.error.raw_eq(&z.int(0)));
+                let len = arg(1)?.try_arr()?.n.clone();
+                self.proc_need(st, g, e, code, &what, len.ge_i(1));
+            }
             "net_read_all" => {
                 let p = arg(0)?.try_sock()?.clone();
                 self.proc_need(st, g, e, code, &what, p.error.raw_eq(&z.int(0)));
             }
             _ => {}
         }
+        let count = self.net_count(e, n, args, st, g)?;
         let rt = rty.ok_or_else(|| "fresh: None".to_string())?;
         let res = self.try_fresh(n, &rt)?;
         if let Some(w) = self.wf_of_val(&rt, &res)? {
@@ -280,6 +287,11 @@ impl FnVerifier<'_> {
                         rp.error.raw_eq(&z.int(7)),
                     ])));
                 }
+                "net_write_some" | "net_read_into" => {
+                    let (count, len) = count.ok_or_else(|| "catalog: count".to_string())?;
+                    let p = arg(0)?.try_sock()?;
+                    facts.extend(self.net_count_facts(n, p, &rp, &count, &len));
+                }
                 _ => return Err(format!("catalog: {}", n)),
             }
         }
@@ -287,5 +299,63 @@ impl FnVerifier<'_> {
             self.assume(st, g, f);
         }
         Ok(res)
+    }
+
+    /// The inout count of a partial write or read, with the length of the array it counts into; net_read_into also
+    /// rewrites that array.
+    fn net_count(
+        &mut self,
+        e: &Expr,
+        n: &str,
+        args: &[Val],
+        st: &mut State,
+        g: &[Ast],
+    ) -> R<Option<(Ast, Ast)>> {
+        if n != "net_write_some" && n != "net_read_into" {
+            return Ok(None);
+        }
+        let len = args
+            .get(1)
+            .ok_or_else(|| "not enough values to unpack".to_string())?
+            .try_arr()?
+            .n
+            .clone();
+        if n == "net_read_into" {
+            self.havoc_u8_place(e, 1, args, st, g)?;
+        }
+        Ok(Some((self.inout_count(e, 2, st, g)?, len)))
+    }
+
+    /// What net_write_some and net_read_into promise about the socket `rp` they return for `p`.
+    fn net_count_facts(&self, n: &str, p: &SockV, rp: &SockV, count: &Ast, len: &Ast) -> Vec<Ast> {
+        let z = self.z.clone();
+        let ok = rp.error.raw_eq(&z.int(0));
+        let errors = |codes: [i64; 3]| {
+            z.and(&[
+                count.raw_eq(&z.int(0)),
+                z.or(&codes.map(|c| rp.error.raw_eq(&z.int(c)))),
+            ])
+        };
+        let mut facts = vec![z.and(&[count.ge_i(0), count.le(len)])];
+        if n == "net_write_some" {
+            facts.push(
+                ok.implies(&z.and(&[rp.write_open.eq(&p.write_open), self.net_keep_buf(rp, p)])),
+            );
+            // one write either takes something or fails
+            facts.push(z.and(&[ok.clone(), len.gt_i(0)]).implies(&count.ge_i(1)));
+            facts.push(ok.not().implies(&errors([4, 6, 7])));
+        } else {
+            facts.push(ok.implies(&z.and(&[
+                rp.write_open.eq(&p.write_open),
+                rp.buf.n.raw_eq(&z.int(0)),
+                rp.eof.eq(&count.raw_eq(&z.int(0))),
+            ])));
+            facts.push(
+                z.and(&[ok.clone(), p.eof.clone()])
+                    .implies(&count.raw_eq(&z.int(0))),
+            );
+            facts.push(ok.not().implies(&errors([3, 6, 7])));
+        }
+        facts
     }
 }

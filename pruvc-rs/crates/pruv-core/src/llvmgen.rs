@@ -15922,6 +15922,8 @@ impl<'a> FnGen<'a> {
                 | "net_accept"
                 | "net_write_str"
                 | "net_write_bytes"
+                | "net_write_some"
+                | "net_read_into"
                 | "net_shutdown_write"
                 | "net_set_timeout"
                 | "net_read"

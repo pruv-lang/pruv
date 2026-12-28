@@ -2884,6 +2884,8 @@ runtime|tests/runtime/g10n_r15_requires_exit.pruv	1 case: obl=8 1	--infer=6a0649
 runtime|tests/runtime/g10n_r16_requires_catch.pruv	1 case: obl=30 1	--infer=efb3847714fc
 runtime|tests/runtime/g10n_r17_copy_contract.pruv	1 case: obl=34 1	--infer=56ef509e3106
 runtime|tests/runtime/g10n_r18_stop.pruv	1 case: obl=0 1	--infer=c8b67deaa0da
+runtime|tests/runtime/g10n_r19_write_some.pruv	1 case: obl=358 1	--infer=d9919c337847
+runtime|tests/runtime/g10n_r20_write_some_stop.pruv	1 case: obl=0 1	--infer=b17e1ff0f6c8
 runtime|tests/runtime/g10p_exec.pruv	1 case: obl=0 1	--infer=cc547c698f80
 runtime|tests/runtime/g10p_exec_tail.pruv	1 case: obl=0 1	--infer=be850feafce8
 runtime|tests/runtime/g10p_live.pruv	1 case: obl=13 1	--infer=6967fe928afe
