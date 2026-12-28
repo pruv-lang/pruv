@@ -670,6 +670,52 @@ fn gcm_ctr_xor(aes: Aes, j0: [u8], data: [u8], inout out: [u8]) -> ()
   }
 }
 
+// The hash key H = AES(0) as two words, and the counter block J0 of this nonce in j0 (SP 800-38D steps 1 and 2).
+fn gcm_start(aes: Aes, nonce: [u8], inout j0: [u8]) -> [i64; 2]
+  requires len(nonce) >= 1 && len(nonce) <= 1099511627776 && len(j0) == 16
+{
+  let zero: [u8; 16] = [0; 16];
+  let mut hb: [u8; 16] = [0; 16];
+  aes_encrypt_block(aes, zero, inout hb);
+  let h: [i64; 2] = [get_be64(hb, 0), get_be64(hb, 8)];
+  if len(nonce) == 12 {
+    for k in 0..12 {
+      j0[k] = nonce[k];
+    }
+    j0[12] = 0;
+    j0[13] = 0;
+    j0[14] = 0;
+    j0[15] = 1;
+  } else {
+    let mut y: [i64; 2] = [0, 0];
+    ghash_update(inout y, h, nonce);
+    let z: [i64; 2] = gf_mul([y[0], y[1] ^ (len(nonce) * 8)], h);
+    put_be64(inout j0, 0, z[0]);
+    put_be64(inout j0, 8, z[1]);
+  }
+  return h;
+}
+
+// The 16-byte tag of data and aad: AES(J0) xor GHASH(aad, data, lengths).
+fn gcm_tag(aes: Aes, h: [i64; 2], j0: [u8], aad: [u8], data: [u8]) -> [u8; 16]
+  requires len(j0) == 16 && len(aad) <= 1099511627776 && len(data) <= 68719476704
+{
+  let mut s: [i64; 2] = [0, 0];
+  ghash_update(inout s, h, aad);
+  ghash_update(inout s, h, data);
+  let z: [i64; 2] = gf_mul([s[0] ^ (len(aad) * 8), s[1] ^ (len(data) * 8)], h);
+  let mut sb: [u8; 16] = [0; 16];
+  put_be64(inout sb, 0, z[0]);
+  put_be64(inout sb, 8, z[1]);
+  let mut ej: [u8; 16] = [0; 16];
+  aes_encrypt_block(aes, j0, inout ej);
+  let mut tag: [u8; 16] = [0; 16];
+  for k in 0..16 {
+    tag[k] = sb[k] ^ ej[k];
+  }
+  return tag;
+}
+
 // AES-GCM decrypt (SP 800-38D) with additional authenticated data. nonce is any non-empty length (12 is the normal one),
 // tag is 12 to 16 bytes. The tag is checked over the whole ciphertext first; only when it matches is out written with
 // the plaintext and true returned. On false out is all zeros. The comparison reads every byte of the tag.
@@ -681,37 +727,14 @@ pub fn aes_gcm_decrypt(aes: Aes, nonce: [u8], aad: [u8], data: [u8], tag: [u8], 
   requires len(out) == len(data)
   ensures !result ==> forall k in 0..len(out): out[k] == 0
 {
-  let zero: [u8; 16] = [0; 16];
-  let mut hb: [u8; 16] = [0; 16];
-  aes_encrypt_block(aes, zero, inout hb);
-  let h: [i64; 2] = [get_be64(hb, 0), get_be64(hb, 8)];
   let mut j0: [u8; 16] = [0; 16];
-  if len(nonce) == 12 {
-    for k in 0..12 {
-      j0[k] = u8(nonce[k]);
-    }
-    j0[15] = 1;
-  } else {
-    let mut y: [i64; 2] = [0, 0];
-    ghash_update(inout y, h, nonce);
-    y = gf_mul([y[0], y[1] ^ (len(nonce) * 8)], h);
-    put_be64(inout j0, 0, y[0]);
-    put_be64(inout j0, 8, y[1]);
-  }
-  let mut s: [i64; 2] = [0, 0];
-  ghash_update(inout s, h, aad);
-  ghash_update(inout s, h, data);
-  s = gf_mul([s[0] ^ (len(aad) * 8), s[1] ^ (len(data) * 8)], h);
-  let mut sb: [u8; 16] = [0; 16];
-  put_be64(inout sb, 0, s[0]);
-  put_be64(inout sb, 8, s[1]);
-  let mut ej: [u8; 16] = [0; 16];
-  aes_encrypt_block(aes, j0, inout ej);
+  let h: [i64; 2] = gcm_start(aes, nonce, inout j0);
+  let expect: [u8; 16] = gcm_tag(aes, h, j0, aad, data);
   let mut acc: i64 = 0;
   for k in 0..len(tag)
     invariant 0 <= acc && acc < 256
   {
-    acc = acc | ((i64(sb[k]) ^ i64(ej[k])) ^ tag[k]);
+    acc = acc | (i64(expect[k]) ^ tag[k]);
   }
   if acc != 0 {
     clear(inout out);
@@ -726,390 +749,18 @@ pub fn aes_gcm_decrypt(aes: Aes, nonce: [u8], aad: [u8], data: [u8], tag: [u8], 
 // bit of the standard's numbering. The permutations loop over public tables, and the S-boxes are 64-bit constants
 // read by shifting with the six input bits, so no memory is indexed by a secret and no branch depends on one.
 
-// Initial permutation: output bit j (counted from the most significant end) is input bit des_ip(j).
-#[inline(always)]
-fn des_ip(j: i64) -> i64
-  requires 0 <= j && j < 64
-  ensures 1 <= result && result <= 64
-{
-  match j {
-    0 => { return 58; }
-    1 => { return 50; }
-    2 => { return 42; }
-    3 => { return 34; }
-    4 => { return 26; }
-    5 => { return 18; }
-    6 => { return 10; }
-    7 => { return 2; }
-    8 => { return 60; }
-    9 => { return 52; }
-    10 => { return 44; }
-    11 => { return 36; }
-    12 => { return 28; }
-    13 => { return 20; }
-    14 => { return 12; }
-    15 => { return 4; }
-    16 => { return 62; }
-    17 => { return 54; }
-    18 => { return 46; }
-    19 => { return 38; }
-    20 => { return 30; }
-    21 => { return 22; }
-    22 => { return 14; }
-    23 => { return 6; }
-    24 => { return 64; }
-    25 => { return 56; }
-    26 => { return 48; }
-    27 => { return 40; }
-    28 => { return 32; }
-    29 => { return 24; }
-    30 => { return 16; }
-    31 => { return 8; }
-    32 => { return 57; }
-    33 => { return 49; }
-    34 => { return 41; }
-    35 => { return 33; }
-    36 => { return 25; }
-    37 => { return 17; }
-    38 => { return 9; }
-    39 => { return 1; }
-    40 => { return 59; }
-    41 => { return 51; }
-    42 => { return 43; }
-    43 => { return 35; }
-    44 => { return 27; }
-    45 => { return 19; }
-    46 => { return 11; }
-    47 => { return 3; }
-    48 => { return 61; }
-    49 => { return 53; }
-    50 => { return 45; }
-    51 => { return 37; }
-    52 => { return 29; }
-    53 => { return 21; }
-    54 => { return 13; }
-    55 => { return 5; }
-    56 => { return 63; }
-    57 => { return 55; }
-    58 => { return 47; }
-    59 => { return 39; }
-    60 => { return 31; }
-    61 => { return 23; }
-    62 => { return 15; }
-    63 => { return 7; }
-    _ => { return 1; }
-  }
-}
-
-// Final permutation.
-#[inline(always)]
-fn des_fp(j: i64) -> i64
-  requires 0 <= j && j < 64
-  ensures 1 <= result && result <= 64
-{
-  match j {
-    0 => { return 40; }
-    1 => { return 8; }
-    2 => { return 48; }
-    3 => { return 16; }
-    4 => { return 56; }
-    5 => { return 24; }
-    6 => { return 64; }
-    7 => { return 32; }
-    8 => { return 39; }
-    9 => { return 7; }
-    10 => { return 47; }
-    11 => { return 15; }
-    12 => { return 55; }
-    13 => { return 23; }
-    14 => { return 63; }
-    15 => { return 31; }
-    16 => { return 38; }
-    17 => { return 6; }
-    18 => { return 46; }
-    19 => { return 14; }
-    20 => { return 54; }
-    21 => { return 22; }
-    22 => { return 62; }
-    23 => { return 30; }
-    24 => { return 37; }
-    25 => { return 5; }
-    26 => { return 45; }
-    27 => { return 13; }
-    28 => { return 53; }
-    29 => { return 21; }
-    30 => { return 61; }
-    31 => { return 29; }
-    32 => { return 36; }
-    33 => { return 4; }
-    34 => { return 44; }
-    35 => { return 12; }
-    36 => { return 52; }
-    37 => { return 20; }
-    38 => { return 60; }
-    39 => { return 28; }
-    40 => { return 35; }
-    41 => { return 3; }
-    42 => { return 43; }
-    43 => { return 11; }
-    44 => { return 51; }
-    45 => { return 19; }
-    46 => { return 59; }
-    47 => { return 27; }
-    48 => { return 34; }
-    49 => { return 2; }
-    50 => { return 42; }
-    51 => { return 10; }
-    52 => { return 50; }
-    53 => { return 18; }
-    54 => { return 58; }
-    55 => { return 26; }
-    56 => { return 33; }
-    57 => { return 1; }
-    58 => { return 41; }
-    59 => { return 9; }
-    60 => { return 49; }
-    61 => { return 17; }
-    62 => { return 57; }
-    63 => { return 25; }
-    _ => { return 1; }
-  }
-}
-
-// Expansion of a 32-bit half to 48 bits.
-#[inline(always)]
-fn des_e(j: i64) -> i64
-  requires 0 <= j && j < 48
-  ensures 1 <= result && result <= 64
-{
-  match j {
-    0 => { return 32; }
-    1 => { return 1; }
-    2 => { return 2; }
-    3 => { return 3; }
-    4 => { return 4; }
-    5 => { return 5; }
-    6 => { return 4; }
-    7 => { return 5; }
-    8 => { return 6; }
-    9 => { return 7; }
-    10 => { return 8; }
-    11 => { return 9; }
-    12 => { return 8; }
-    13 => { return 9; }
-    14 => { return 10; }
-    15 => { return 11; }
-    16 => { return 12; }
-    17 => { return 13; }
-    18 => { return 12; }
-    19 => { return 13; }
-    20 => { return 14; }
-    21 => { return 15; }
-    22 => { return 16; }
-    23 => { return 17; }
-    24 => { return 16; }
-    25 => { return 17; }
-    26 => { return 18; }
-    27 => { return 19; }
-    28 => { return 20; }
-    29 => { return 21; }
-    30 => { return 20; }
-    31 => { return 21; }
-    32 => { return 22; }
-    33 => { return 23; }
-    34 => { return 24; }
-    35 => { return 25; }
-    36 => { return 24; }
-    37 => { return 25; }
-    38 => { return 26; }
-    39 => { return 27; }
-    40 => { return 28; }
-    41 => { return 29; }
-    42 => { return 28; }
-    43 => { return 29; }
-    44 => { return 30; }
-    45 => { return 31; }
-    46 => { return 32; }
-    47 => { return 1; }
-    _ => { return 1; }
-  }
-}
-
-// The permutation after the S-boxes.
-#[inline(always)]
-fn des_p(j: i64) -> i64
-  requires 0 <= j && j < 32
-  ensures 1 <= result && result <= 64
-{
-  match j {
-    0 => { return 16; }
-    1 => { return 7; }
-    2 => { return 20; }
-    3 => { return 21; }
-    4 => { return 29; }
-    5 => { return 12; }
-    6 => { return 28; }
-    7 => { return 17; }
-    8 => { return 1; }
-    9 => { return 15; }
-    10 => { return 23; }
-    11 => { return 26; }
-    12 => { return 5; }
-    13 => { return 18; }
-    14 => { return 31; }
-    15 => { return 10; }
-    16 => { return 2; }
-    17 => { return 8; }
-    18 => { return 24; }
-    19 => { return 14; }
-    20 => { return 32; }
-    21 => { return 27; }
-    22 => { return 3; }
-    23 => { return 9; }
-    24 => { return 19; }
-    25 => { return 13; }
-    26 => { return 30; }
-    27 => { return 6; }
-    28 => { return 22; }
-    29 => { return 11; }
-    30 => { return 4; }
-    31 => { return 25; }
-    _ => { return 1; }
-  }
-}
-
-// Permuted choice 1: 64 key bits to 56.
-#[inline(always)]
-fn des_pc1(j: i64) -> i64
-  requires 0 <= j && j < 56
-  ensures 1 <= result && result <= 64
-{
-  match j {
-    0 => { return 57; }
-    1 => { return 49; }
-    2 => { return 41; }
-    3 => { return 33; }
-    4 => { return 25; }
-    5 => { return 17; }
-    6 => { return 9; }
-    7 => { return 1; }
-    8 => { return 58; }
-    9 => { return 50; }
-    10 => { return 42; }
-    11 => { return 34; }
-    12 => { return 26; }
-    13 => { return 18; }
-    14 => { return 10; }
-    15 => { return 2; }
-    16 => { return 59; }
-    17 => { return 51; }
-    18 => { return 43; }
-    19 => { return 35; }
-    20 => { return 27; }
-    21 => { return 19; }
-    22 => { return 11; }
-    23 => { return 3; }
-    24 => { return 60; }
-    25 => { return 52; }
-    26 => { return 44; }
-    27 => { return 36; }
-    28 => { return 63; }
-    29 => { return 55; }
-    30 => { return 47; }
-    31 => { return 39; }
-    32 => { return 31; }
-    33 => { return 23; }
-    34 => { return 15; }
-    35 => { return 7; }
-    36 => { return 62; }
-    37 => { return 54; }
-    38 => { return 46; }
-    39 => { return 38; }
-    40 => { return 30; }
-    41 => { return 22; }
-    42 => { return 14; }
-    43 => { return 6; }
-    44 => { return 61; }
-    45 => { return 53; }
-    46 => { return 45; }
-    47 => { return 37; }
-    48 => { return 29; }
-    49 => { return 21; }
-    50 => { return 13; }
-    51 => { return 5; }
-    52 => { return 28; }
-    53 => { return 20; }
-    54 => { return 12; }
-    55 => { return 4; }
-    _ => { return 1; }
-  }
-}
-
-// Permuted choice 2: 56 bits to 48.
-#[inline(always)]
-fn des_pc2(j: i64) -> i64
-  requires 0 <= j && j < 48
-  ensures 1 <= result && result <= 64
-{
-  match j {
-    0 => { return 14; }
-    1 => { return 17; }
-    2 => { return 11; }
-    3 => { return 24; }
-    4 => { return 1; }
-    5 => { return 5; }
-    6 => { return 3; }
-    7 => { return 28; }
-    8 => { return 15; }
-    9 => { return 6; }
-    10 => { return 21; }
-    11 => { return 10; }
-    12 => { return 23; }
-    13 => { return 19; }
-    14 => { return 12; }
-    15 => { return 4; }
-    16 => { return 26; }
-    17 => { return 8; }
-    18 => { return 16; }
-    19 => { return 7; }
-    20 => { return 27; }
-    21 => { return 20; }
-    22 => { return 13; }
-    23 => { return 2; }
-    24 => { return 41; }
-    25 => { return 52; }
-    26 => { return 31; }
-    27 => { return 37; }
-    28 => { return 47; }
-    29 => { return 55; }
-    30 => { return 30; }
-    31 => { return 40; }
-    32 => { return 51; }
-    33 => { return 45; }
-    34 => { return 33; }
-    35 => { return 48; }
-    36 => { return 44; }
-    37 => { return 49; }
-    38 => { return 39; }
-    39 => { return 56; }
-    40 => { return 34; }
-    41 => { return 53; }
-    42 => { return 46; }
-    43 => { return 42; }
-    44 => { return 50; }
-    45 => { return 36; }
-    46 => { return 29; }
-    47 => { return 32; }
-    _ => { return 1; }
-  }
-}
-
 // IP of a 64-bit block.
 fn perm_ip(x: i64) -> i64
 {
+  let t: [u8; 64] = [
+    58, 50, 42, 34, 26, 18, 10, 2, 60, 52, 44, 36, 28, 20, 12, 4,
+    62, 54, 46, 38, 30, 22, 14, 6, 64, 56, 48, 40, 32, 24, 16, 8,
+    57, 49, 41, 33, 25, 17, 9, 1, 59, 51, 43, 35, 27, 19, 11, 3,
+    61, 53, 45, 37, 29, 21, 13, 5, 63, 55, 47, 39, 31, 23, 15, 7,
+  ];
   let mut o: i64 = 0;
   for j in 0..64 {
-    o = wrapping_shl(o, 1) | (ushr(x, (64 - des_ip(j)) & 63) & 1);
+    o = wrapping_shl(o, 1) | (ushr(x, (64 - i64(t[j])) & 63) & 1);
   }
   return o;
 }
@@ -1117,9 +768,15 @@ fn perm_ip(x: i64) -> i64
 // FP of a 64-bit block.
 fn perm_fp(x: i64) -> i64
 {
+  let t: [u8; 64] = [
+    40, 8, 48, 16, 56, 24, 64, 32, 39, 7, 47, 15, 55, 23, 63, 31,
+    38, 6, 46, 14, 54, 22, 62, 30, 37, 5, 45, 13, 53, 21, 61, 29,
+    36, 4, 44, 12, 52, 20, 60, 28, 35, 3, 43, 11, 51, 19, 59, 27,
+    34, 2, 42, 10, 50, 18, 58, 26, 33, 1, 41, 9, 49, 17, 57, 25,
+  ];
   let mut o: i64 = 0;
   for j in 0..64 {
-    o = wrapping_shl(o, 1) | (ushr(x, (64 - des_fp(j)) & 63) & 1);
+    o = wrapping_shl(o, 1) | (ushr(x, (64 - i64(t[j])) & 63) & 1);
   }
   return o;
 }
@@ -1127,9 +784,14 @@ fn perm_fp(x: i64) -> i64
 // E of a 32-bit half.
 fn perm_e(x: i64) -> i64
 {
+  let t: [u8; 48] = [
+    32, 1, 2, 3, 4, 5, 4, 5, 6, 7, 8, 9, 8, 9, 10, 11,
+    12, 13, 12, 13, 14, 15, 16, 17, 16, 17, 18, 19, 20, 21, 20, 21,
+    22, 23, 24, 25, 24, 25, 26, 27, 28, 29, 28, 29, 30, 31, 32, 1,
+  ];
   let mut o: i64 = 0;
   for j in 0..48 {
-    o = wrapping_shl(o, 1) | (ushr(x, (32 - des_e(j)) & 63) & 1);
+    o = wrapping_shl(o, 1) | (ushr(x, (32 - i64(t[j])) & 63) & 1);
   }
   return o;
 }
@@ -1137,9 +799,13 @@ fn perm_e(x: i64) -> i64
 // P of the 32-bit S-box output.
 fn perm_p(x: i64) -> i64
 {
+  let t: [u8; 32] = [
+    16, 7, 20, 21, 29, 12, 28, 17, 1, 15, 23, 26, 5, 18, 31, 10,
+    2, 8, 24, 14, 32, 27, 3, 9, 19, 13, 30, 6, 22, 11, 4, 25,
+  ];
   let mut o: i64 = 0;
   for j in 0..32 {
-    o = wrapping_shl(o, 1) | (ushr(x, (32 - des_p(j)) & 63) & 1);
+    o = wrapping_shl(o, 1) | (ushr(x, (32 - i64(t[j])) & 63) & 1);
   }
   return o;
 }
@@ -1147,9 +813,15 @@ fn perm_p(x: i64) -> i64
 // PC1 of a 64-bit key.
 fn perm_pc1(x: i64) -> i64
 {
+  let t: [u8; 56] = [
+    57, 49, 41, 33, 25, 17, 9, 1, 58, 50, 42, 34, 26, 18, 10, 2,
+    59, 51, 43, 35, 27, 19, 11, 3, 60, 52, 44, 36, 63, 55, 47, 39,
+    31, 23, 15, 7, 62, 54, 46, 38, 30, 22, 14, 6, 61, 53, 45, 37,
+    29, 21, 13, 5, 28, 20, 12, 4,
+  ];
   let mut o: i64 = 0;
   for j in 0..56 {
-    o = wrapping_shl(o, 1) | (ushr(x, (64 - des_pc1(j)) & 63) & 1);
+    o = wrapping_shl(o, 1) | (ushr(x, (64 - i64(t[j])) & 63) & 1);
   }
   return o;
 }
@@ -1157,86 +829,31 @@ fn perm_pc1(x: i64) -> i64
 // PC2 of the 56-bit key halves.
 fn perm_pc2(x: i64) -> i64
 {
+  let t: [u8; 48] = [
+    14, 17, 11, 24, 1, 5, 3, 28, 15, 6, 21, 10, 23, 19, 12, 4,
+    26, 8, 16, 7, 27, 20, 13, 2, 41, 52, 31, 37, 47, 55, 30, 40,
+    51, 45, 33, 48, 44, 49, 39, 56, 34, 53, 46, 42, 50, 36, 29, 32,
+  ];
   let mut o: i64 = 0;
   for j in 0..48 {
-    o = wrapping_shl(o, 1) | (ushr(x, (56 - des_pc2(j)) & 63) & 1);
+    o = wrapping_shl(o, 1) | (ushr(x, (56 - i64(t[j])) & 63) & 1);
   }
   return o;
-}
-
-// Bit idx of des_sbox_bits(4 * box + k) is bit k of the S-box output for the table index idx = row * 16 + column.
-// The S-boxes are read as 64-bit constants shifted by the (secret) index, so no memory is indexed by a secret.
-#[inline(always)]
-fn des_sbox_bits(m: i64) -> i64
-  requires 0 <= m && m < 32
-{
-  match m {
-    0 => { return -8655534125156486804; }
-    1 => { return 6812039564051777393; }
-    2 => { return -3921708158860485593; }
-    3 => { return -7338853514169144603; }
-    4 => { return -6541001490220496029; }
-    5 => { return 5167009889536018041; }
-    6 => { return 7953793888582261401; }
-    7 => { return -3952024832927688403; }
-    8 => { return 4225945908364909540; }
-    9 => { return 6814761397009930361; }
-    10 => { return -6371229909257081128; }
-    11 => { return -7609278824805984691; }
-    12 => { return 3270484024881944907; }
-    13 => { return -1721732527590960467; }
-    14 => { return -5311263682045810649; }
-    15 => { return -7362741395164515130; }
-    16 => { return -3847996662850871720; }
-    17 => { return -7824527874854531855; }
-    18 => { return 7182288547925809814; }
-    19 => { return 1920652992257448290; }
-    20 => { return -8254410314887272934; }
-    21 => { return 2001508732258464876; }
-    22 => { return -7320137964657935799; }
-    23 => { return -4334599846860975459; }
-    24 => { return 5446649020286868882; }
-    25 => { return 8701948321344547102; }
-    26 => { return -7303388500062545255; }
-    27 => { return -7399894002563733798; }
-    28 => { return -5365343947450771743; }
-    29 => { return -3373980331790922382; }
-    30 => { return 7177711296627267641; }
-    31 => { return -8654620568695452827; }
-    _ => { return 0; }
-  }
-}
-
-// Left rotation of the key halves in round i.
-#[inline(always)]
-fn des_shift(i: i64) -> i64
-  requires 0 <= i && i < 16
-  ensures result == 1 || result == 2
-{
-  match i {
-    0 => { return 1; }
-    1 => { return 1; }
-    2 => { return 2; }
-    3 => { return 2; }
-    4 => { return 2; }
-    5 => { return 2; }
-    6 => { return 2; }
-    7 => { return 2; }
-    8 => { return 1; }
-    9 => { return 2; }
-    10 => { return 2; }
-    11 => { return 2; }
-    12 => { return 2; }
-    13 => { return 2; }
-    14 => { return 2; }
-    15 => { return 1; }
-    _ => { return 1; }
-  }
 }
 
 // The Feistel function: expand r, add the round key, run the eight S-boxes, permute.
 fn des_f(r: i64, k: i64) -> i64
 {
+  let t: [i64; 32] = [
+    -8655534125156486804, 6812039564051777393, -3921708158860485593, -7338853514169144603,
+    -6541001490220496029, 5167009889536018041, 7953793888582261401, -3952024832927688403,
+    4225945908364909540, 6814761397009930361, -6371229909257081128, -7609278824805984691,
+    3270484024881944907, -1721732527590960467, -5311263682045810649, -7362741395164515130,
+    -3847996662850871720, -7824527874854531855, 7182288547925809814, 1920652992257448290,
+    -8254410314887272934, 2001508732258464876, -7320137964657935799, -4334599846860975459,
+    5446649020286868882, 8701948321344547102, -7303388500062545255, -7399894002563733798,
+    -5365343947450771743, -3373980331790922382, 7177711296627267641, -8654620568695452827,
+  ];
   let x: i64 = perm_e(r) ^ k;
   let mut o: i64 = 0;
   for i in 0..8 {
@@ -1244,7 +861,7 @@ fn des_f(r: i64, k: i64) -> i64
     let idx: i64 = (((ushr(v, 4) & 2) | (v & 1)) * 16) + (ushr(v, 1) & 15);
     let mut nib: i64 = 0;
     for b in 0..4 {
-      nib = nib | wrapping_shl(ushr(des_sbox_bits(4 * i + b), idx) & 1, b);
+      nib = nib | wrapping_shl(ushr(t[4 * i + b], idx) & 1, b);
     }
     o = wrapping_shl(o, 4) | nib;
   }
@@ -1276,11 +893,13 @@ pub struct Des3 {
 fn des_key_schedule(inout ks: [i64; 48], stage: i64, key: i64, rev: i64) -> ()
   requires 0 <= stage && stage < 3
 {
+  let t: [i64; 16] = [1, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1];
   let cd: i64 = perm_pc1(key);
   let mut c: i64 = ushr(cd, 28) & 268435455;
   let mut d: i64 = cd & 268435455;
   for i in 0..16 {
-    let s: i64 = des_shift(i);
+    let s: i64 = t[i];
+    assert s == 1 || s == 2;
     c = (wrapping_shl(c, s) | ushr(c, 28 - s)) & 268435455;
     d = (wrapping_shl(d, s) | ushr(d, 28 - s)) & 268435455;
     let k: i64 = perm_pc2(wrapping_shl(c, 28) | d);
