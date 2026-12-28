@@ -11753,14 +11753,16 @@ impl<'a> FnGen<'a> {
             }
             "f64_pow" => {
                 self.m.pow_used = true;
+                self.m.sqrt_used = true;
+                self.m.float_intrinsics = true;
                 format!(
-                    "call double @llvm.pow.f64(double {x}, double {})",
+                    "call double @pruv_f64_pow(double {x}, double {})",
                     args[1].a
                 )
             }
             "f64_ln" => {
                 self.m.log_used = true;
-                format!("call double @llvm.log.f64(double {x})")
+                format!("call double @log(double {x}) nobuiltin")
             }
             "f64_sqrt" => {
                 self.m.sqrt_used = true;
@@ -24080,6 +24082,7 @@ fn gen_llvm_body(
             }) && is_host_abi_fn(f, &tt, explicit, hosts.get(i).copied().unwrap_or(false))
         });
     m.enum_handoffs &= m.track_handoffs; // no records, no handoff functions to call
+    m.tuple_handoffs &= m.track_handoffs;
     if let Some(x) = &prog.explicit {
         for (f, mk) in prog.functions.iter().zip(x.fns.iter()) {
             m.fn_disp
@@ -24436,12 +24439,7 @@ fn gen_llvm_body(
             g6decls.push('\n');
         }
     }
-    if m.pow_used {
-        chunks.push("declare double @llvm.pow.f64(double, double)".into());
-    }
-    if m.log_used {
-        chunks.push("declare double @llvm.log.f64(double)".into());
-    }
+    chunks.extend(crate::emit_common::f64_libm_llvm(m.pow_used, m.log_used));
     if m.sqrt_used {
         chunks.push("declare double @llvm.sqrt.f64(double)".into());
     }

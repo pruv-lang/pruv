@@ -1541,6 +1541,7 @@ pub fn build_shim(
         adapters.push(coll_adapters(t)?);
     }
     out.extend(adapters.iter().map(|a| prefix_adapter(a, pre)));
+    crate::emit_common::insert_f64_libm(&mut out, 2); // R-6z1-15: contracts checked here call them too
     out.push("}".to_string());
     if crate::foreign::first_async_use(prog).is_some() {
         out.push("pub use self::pruv_g6_shim::PRUV_ASYNC_THREADS;".to_string());

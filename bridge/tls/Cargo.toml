@@ -1,0 +1,17 @@
+[package]
+name = "pruv_tls"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+ring = "=0.17.14"
+webpki-roots = "=1.0.10"
+
+[dev-dependencies]
+rcgen = { version = "=0.14.8", default-features = false, features = ["crypto", "pem", "ring"] }
+
+[profile.fast-release]
+inherits = "release"
+incremental = true

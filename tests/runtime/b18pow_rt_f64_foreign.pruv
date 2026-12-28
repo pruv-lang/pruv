@@ -1,0 +1,11 @@
+// R-6z1-15: a trusted fn's contract is checked in the binding module, which needs the same f64_pow / f64_ln
+// definitions as the program.
+trusted rust fn ident(x: f64) -> f64
+  requires f64_pow(x, 3.0) >= 0.0 && f64_ln(x) >= 0.0
+  ensures true = "::std::convert::identity";
+
+pub fn ff(x: f64) -> f64
+  requires f64_pow(x, 3.0) >= 0.0 && f64_ln(x) >= 0.0
+{
+  return ident(x);
+}

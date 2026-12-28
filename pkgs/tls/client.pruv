@@ -1,0 +1,195 @@
+// One request and its reply over TLS, on a socket with a deadline and a stop flag.
+// `::pruv_tls` (bridge/tls) is rustls as a byte-in, byte-out handle. This file
+// owns the socket, the deadline and the loop that moves bytes between them.
+// Build with --rust-extern for pruv_tls, pruv_fs and pruv_host.
+
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+trusted rust fn monotonic_ns() -> i64 ! fs ensures 0 <= result = "::pruv_host::monotonic_ns";
+
+trusted rust type Tls = "::pruv_tls::Tls" drop;
+trusted rust fn tls_client(server_name: str, extra_ca: [u8], inout err: i64) -> Option<Tls> ! alloc, fs
+  ensures err == 0 || err == 1 || err == 2 || err == 7 = "::pruv_tls::tls_client";
+trusted rust fn tls_feed(inout t: Tls, input: [u8]) -> i64 ! alloc, fs
+  ensures 0 <= result && result <= len(input) = "::pruv_tls::tls_feed";
+trusted rust fn tls_feed_end(inout t: Tls) -> () ensures true = "::pruv_tls::tls_feed_end";
+trusted rust fn tls_take(inout t: Tls, inout out: [u8]) -> i64
+  ensures 0 <= result && result <= len(out) = "::pruv_tls::tls_take";
+trusted rust fn tls_read(inout t: Tls, inout out: [u8], at: i64) -> i64
+  requires 0 <= at && at <= len(out)
+  ensures -2 <= result && result <= len(out) - at = "::pruv_tls::tls_read";
+trusted rust fn tls_write(inout t: Tls, data: [u8]) -> i64 ! alloc
+  ensures 0 <= result && result <= len(data) = "::pruv_tls::tls_write";
+trusted rust fn tls_close(inout t: Tls) -> () ! alloc ensures true = "::pruv_tls::tls_close";
+trusted rust fn tls_handshaking(t: Tls) -> bool ensures true = "::pruv_tls::tls_handshaking";
+trusted rust fn tls_error(t: Tls) -> i64
+  ensures 0 <= result && result <= 9 = "::pruv_tls::tls_error";
+trusted rust fn tls_peer_sha256(t: Tls, inout out: [u8]) -> bool
+  requires len(out) >= 32 ensures true = "::pruv_tls::tls_peer_sha256";
+
+// `ended` is success: the request was sent, the peer ended the stream with
+// close_notify and reply[0..got] is everything it sent. Otherwise net, tls or
+// full says why. A server that answers before it has read the whole request can
+// stall both sides until the deadline: the reply is read only after the send.
+pub struct Outcome {
+  net: i64,      // net_error: 6 the deadline passed, 7 stopped
+  tls: i64,      // tls_error: 1 name, 2 extra CA, 3 issuer, 4 name mismatch, 5 expired, 8 truncated
+  full: bool,    // the reply or the wire budget was too small
+  sent: i64,     // bytes of the request taken by TLS
+  got: i64,      // bytes stored in reply
+  pinned: bool,  // pin holds the SHA-256 of the peer's certificate
+  ended: bool,
+}
+
+// Milliseconds left of the whole exchange, 0 once the deadline has passed.
+fn left_ms(start_ns: i64, timeout_ms: i64) -> i64 ! fs
+  requires 0 <= start_ns && 1 <= timeout_ms && timeout_ms <= 86400000
+  ensures 0 <= result && result <= timeout_ms
+{
+  let elapsed: i64 = (monotonic_ns() - start_ns) / 1000000;
+  if elapsed >= timeout_ms { return 0; }
+  if elapsed <= 0 { return timeout_ms; }
+  return timeout_ms - elapsed;
+}
+
+// Sends what TLS has queued: handshake records, request records or an alert.
+fn flush(take input: Socket, inout t: Tls, inout out: [u8], start_ns: i64, timeout_ms: i64, inout late: bool) -> Socket
+  ! net, alloc, fs
+  requires net_ok(input) && net_write_open(input)
+  requires 0 <= start_ns && 1 <= timeout_ms && timeout_ms <= 86400000
+  ensures net_ok(result) ==> net_write_open(result)
+{
+  let mut s: Socket = move input;
+  late = false;
+  let mut rounds: i64 = 0;
+  // the handle buffers at most a few times len(out)
+  while rounds < 64 && net_ok(s)
+    invariant 0 <= rounds && rounds <= 64
+    invariant net_ok(s) ==> net_write_open(s)
+    decreases 64 - rounds
+  {
+    let n: i64 = tls_take(inout t, inout out);
+    if n == 0 { break; }
+    let left: i64 = left_ms(start_ns, timeout_ms);
+    if left == 0 { late = true; break; }
+    s = net_set_timeout(move s, left);
+    if !net_ok(s) { break; }
+    let chunk: ref [u8] = subview(out, 0, n);
+    s = net_write_bytes(move s, chunk);
+    rounds = rounds + 1;
+  }
+  return move s;
+}
+
+// Connects to host:port, requires a certificate for server_name, sends request
+// and reads the reply until close_notify. One deadline covers the call: the time
+// left is set before each socket operation, though one write to a peer that
+// reads slowly can run past it. The call ends early when stop is set. `wire`
+// bounds the bytes taken from the network.
+pub fn exchange(stop: Stop, host: str, port: i64, server_name: str, extra_ca: [u8], request: [u8],
+                inout reply: [u8], inout pin: [u8], timeout_ms: i64, wire: i64) -> Outcome ! net, alloc, fs
+  requires 1 <= port && port <= 65535
+  requires 1 <= timeout_ms && timeout_ms <= 86400000
+  requires 0 <= wire && wire <= 1099511627776
+  requires len(pin) >= 32
+  ensures 0 <= result.net && result.net <= 7 && 0 <= result.tls && result.tls <= 9
+  ensures 0 <= result.sent && result.sent <= len(request)
+  ensures 0 <= result.got && result.got <= len(reply)
+  ensures result.net != 0 || result.tls != 0 || result.full || result.ended
+  ensures result.ended ==> result.net == 0 && result.tls == 0 && !result.full && result.sent == len(request)
+{
+  let start: i64 = monotonic_ns();
+  let mut err: i64 = 0;
+  let Some(t) = tls_client(server_name, extra_ca, inout err) else {
+    if err == 0 { err = 7; }
+    return Outcome { net: 0, tls: err, full: false, sent: 0, got: 0, pinned: false, ended: false };
+  };
+  let mut s: Socket = net_connect_for(host, port, timeout_ms, stop);
+  let mut out: [u8] = alloc(16384, 0);
+  let mut probe: [u8] = alloc(1, 0);
+  let mut input: [u8] = alloc(0, 0);
+  let mut pos: i64 = 0;
+  let mut received: i64 = 0;
+  let mut open: i64 = 1;
+  let mut sent: i64 = 0;
+  let mut got: i64 = 0;
+  let mut fault: i64 = 0;
+  let mut full: bool = false;
+  let mut late: bool = false;
+  let mut done: bool = false;
+  while net_ok(s)
+    invariant net_ok(s) ==> net_write_open(s)
+    invariant 0 <= pos && pos <= len(input) && len(input) <= 16384
+    invariant 0 <= received && received <= wire && 0 <= open && open <= 1
+    invariant 0 <= sent && sent <= len(request) && 0 <= got && got <= len(reply)
+    invariant 0 <= fault && fault <= 9 && len(out) == 16384 && len(probe) == 1
+    invariant !late && !full && !done && fault == 0
+    decreases 2 * (wire - received) + (len(input) - pos) + (len(request) - sent) + (len(reply) - got) + open
+  {
+    s = flush(move s, inout t, inout out, start, timeout_ms, inout late);
+    // read first: a failed send of the alert must not hide why TLS failed
+    fault = tls_error(t);
+    if fault != 0 || late || !net_ok(s) { break; }
+
+    // plaintext that has arrived; a full reply still has to see the clean end
+    let mut n: i64 = 0;
+    if got < len(reply) {
+      n = tls_read(inout t, inout reply, got);
+      if n > 0 { got = got + n; continue; }
+    } else {
+      n = tls_read(inout t, inout probe, 0);
+      if n > 0 { full = true; break; }
+    }
+    if n == -1 {
+      // an end before the request is out is not a reply
+      if tls_handshaking(t) || sent < len(request) { fault = 8; } else { done = true; }
+      break;
+    }
+    if n == -2 {
+      fault = tls_error(t);
+      if fault == 0 { fault = 7; }
+      break;
+    }
+
+    if !tls_handshaking(t) && sent < len(request) {
+      let rest: ref [u8] = subview(request, sent, len(request));
+      let taken: i64 = tls_write(inout t, rest);
+      if taken > 0 { sent = sent + taken; continue; }
+    }
+
+    if pos < len(input) {
+      let unread: ref [u8] = subview(input, pos, len(input));
+      let used: i64 = tls_feed(inout t, unread);
+      if used > 0 { pos = pos + used; continue; }
+      // nothing was readable and nothing more is taken
+      fault = 7;
+      break;
+    }
+
+    // the handle reports truncation in tls_read after the end, so one end is enough
+    if open == 0 { fault = 8; break; }
+    let left: i64 = left_ms(start, timeout_ms);
+    if left == 0 { late = true; break; }
+    s = net_set_timeout(move s, left);
+    if !net_ok(s) { break; }
+    s = net_read(move s, 16384);
+    if !net_ok(s) { break; }
+    if net_eof(s) {
+      tls_feed_end(inout t);
+      open = 0;
+      continue;
+    }
+    if net_size(s) > wire - received { full = true; break; }
+    input = net_bytes(s);
+    pos = 0;
+    received = received + len(input);
+  }
+  let mut net: i64 = 0;
+  if late { net = 6; } else { net = net_error(s); }
+  let pinned: bool = tls_peer_sha256(t, inout pin);
+  if done && net_ok(s) {
+    tls_close(inout t);
+    s = flush(move s, inout t, inout out, start, timeout_ms, inout late);
+  }
+  let closed: Result<i64> = net_close(move s);
+  return Outcome { net: net, tls: fault, full: full, sent: sent, got: got, pinned: pinned, ended: done };
+}

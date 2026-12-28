@@ -2791,6 +2791,8 @@ runtime|tests/runtime/b09lang_rt_holder_entry.pruv	1 case: obl=10 1	--infer=b817
 runtime|tests/runtime/b09lang_rt_nested.pruv	1 case: obl=225 1	--infer=c4e8119c333c
 runtime|tests/runtime/b09str_rt_eq_range_string.pruv	1 case: obl=40 1	--infer=28d8f47d6697
 runtime|tests/runtime/b10det_rt_deterministic.pruv	1 case: obl=72 1	--infer=b7e3f1da4596
+runtime|tests/runtime/b18pow_rt_f64_foreign.pruv	1 case: obl=1 1	--infer=a47a91d2b76a
+runtime|tests/runtime/b18pow_rt_f64_pow.pruv	1 case: obl=19 1	--infer=399801f71864
 runtime|tests/runtime/borrow_containers.pruv	1 case: obl=165 1	--infer=f2b857a0216d
 runtime|tests/runtime/cd_ensures_prev.pruv	1 case: obl=4 1	--infer=1dc3ddfa016b
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
@@ -3842,5 +3844,6 @@ runtime|tests/runtime/t0_r01_len_i64.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/t0_r02_len_str.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/t0_r03_len_edge.pruv	1 case: obl=1 1	--infer=4adf654f3fb9
 runtime|tests/runtime/take_string_no_llvm_entry.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/take_tuple_no_llvm_entry.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/text_span.pruv	1 case: obl=21 1	--infer=78bad6358e20
 runtime|tests/runtime/wasm32_rt_sizes.pruv	1 case: obl=47 1	--infer=21b9b231d51d

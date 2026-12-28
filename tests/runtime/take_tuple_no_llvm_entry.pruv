@@ -1,0 +1,12 @@
+// R-6p-11: `f` takes a tuple but has no LLVM host entry (`Raw` has no LLVM ABI), so the module keeps no
+// handoff records and the body must not update any.
+pub struct Raw { xs: [i64], k: i64 }
+
+pub fn f(take p: (i64, [u8]), r: Raw) -> i64 ! alloc {
+  let (n, b): (i64, [u8]) = move p;
+  return len(b);
+}
+
+pub fn one() -> i64 {
+  return 1;
+}
