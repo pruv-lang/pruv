@@ -10441,8 +10441,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let text = self.arr_ref(&x.args[0])?;
             let method = match x.name.as_str() {
                 "string_from_utf8_lossy" => {
+                    // Valid input takes `from_utf8`, which scans ASCII a word at a time; the lossy
+                    // decoder walks every byte and only invalid input needs it.
                     return Ok(format!(
-                        r#"{{ let pruv_bytes: &[u8] = {text}; let pruv_out = ::std::string::String::from_utf8_lossy(pruv_bytes); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out.into_owned() }}"#
+                        r#"{{ let pruv_bytes: &[u8] = {text}; let pruv_out = match ::std::str::from_utf8(pruv_bytes) {{ Ok(pruv_valid) => ::std::borrow::Cow::Borrowed(pruv_valid), Err(_) => ::std::string::String::from_utf8_lossy(pruv_bytes) }}; if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out.into_owned() }}"#
                     ));
                 }
                 "string_nfc" => {
