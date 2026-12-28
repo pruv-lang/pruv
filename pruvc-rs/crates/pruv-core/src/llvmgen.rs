@@ -14488,7 +14488,10 @@ impl<'a> FnGen<'a> {
             | "vec_sort_by_key"
             | "vec_sort_unstable_by"
             | "vec_sort_unstable_by_key" => self.vec_sort(e, elem),
-            "vec_reverse" | "vec_truncate" => {
+            // `vec_clear` of elements without a `clear` helper is `vec_truncate(v, 0)`
+            "vec_reverse" | "vec_truncate" | "vec_clear"
+                if e.name != "vec_clear" || !(deque || owned_slot(elem)) =>
+            {
                 let Expr::InoutArg(place) = arg(&e.args, 0)? else {
                     return Err(IDX_ERR.to_string());
                 };
@@ -14513,15 +14516,20 @@ impl<'a> FnGen<'a> {
                         g.ins(format!("store {lt} {a}, ptr {right}"))
                     })?;
                 } else {
-                    let count = self.ev(arg(&e.args, 1)?, false)?.a;
-                    if self.m.vec_get_checked {
-                        let ok = self.op(format!("icmp sge i64 {count}, 0"))?;
-                        self.guard(
-                            &ok,
-                            Fail::RequiresFreed("vec_truncate".into(), "n >= 0".into()),
-                            false,
-                        )?;
-                    }
+                    let count = if e.name == "vec_clear" {
+                        "0".to_string()
+                    } else {
+                        let count = self.ev(arg(&e.args, 1)?, false)?.a;
+                        if self.m.vec_get_checked {
+                            let ok = self.op(format!("icmp sge i64 {count}, 0"))?;
+                            self.guard(
+                                &ok,
+                                Fail::RequiresFreed("vec_truncate".into(), "n >= 0".into()),
+                                false,
+                            )?;
+                        }
+                        count
+                    };
                     let shrink = self.op(format!("icmp ult i64 {count}, {}", vec.len))?;
                     let trim = self.label("vtruncate");
                     let done = self.label("vtruncated");
@@ -19607,6 +19615,11 @@ impl NativeVec {
     }
 }
 
+/// String and row elements own a buffer; their vector has a `clear` helper.
+fn owned_slot(elem: &str) -> bool {
+    text_slot(elem) || elem == "string" || nested_row_elem(elem).is_some()
+}
+
 fn g9_vec_texts(
     m: &mut Mod,
     tt: &TypeTable,
@@ -19622,8 +19635,8 @@ fn g9_vec_texts(
     let header = native_vec_header(deque);
     let tag = native_vec_tag(deque);
     let extended = is_ext_t(tt, elem);
-    // String and row elements own a buffer: the drop clears (each slot freed once), the clone copies each slot
-    let owned_slot = text_slot(elem) || elem == "string" || nested_row_elem(elem).is_some();
+    // the drop clears (each slot freed once), the clone copies each slot
+    let owned_slot = owned_slot(elem);
     let df = dummy_fn();
     let funcs = HashMap::new();
     let mut out = Vec::new();
@@ -20375,16 +20388,7 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         {
             Some(elem)
         }
-        "vec_clear"
-            if text_slot(elem)
-                || native_deque(ty)
-                || elem == "string"
-                || elem == VIEW_ELEM
-                || vec_scalar(elem)
-                || nested_row_elem(elem).is_some() =>
-        {
-            Some(elem)
-        }
+        "vec_clear" => Some(elem),
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // R-6e-32: a native Vec / VecDeque drain (a view list is rejected by the checker)
         "vec_drain" if elem != VIEW_ELEM && ty != "string" => Some(elem),
@@ -21481,28 +21485,19 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                             bad.push((c.line, c.col))
                         }
                         "vec_at_mut" => rust_only.push((c.line, c.col, "vec_at_mut")),
-                        "vec_truncate" | "vec_reverse"
+                        "vec_truncate" | "vec_reverse" | "vec_clear"
                             if !funcs.contains_key(c.name.as_str())
                                 && native_vec_call_elem(c).is_none() =>
                         {
                             rust_only.push((
                                 c.line,
                                 c.col,
-                                if c.name == "vec_reverse" {
-                                    "vec_reverse"
-                                } else {
-                                    "vec_truncate"
+                                match c.name.as_str() {
+                                    "vec_reverse" => "vec_reverse",
+                                    "vec_clear" => "vec_clear",
+                                    _ => "vec_truncate",
                                 },
                             ));
-                        }
-                        "vec_clear"
-                            if !c
-                                .inst
-                                .as_ref()
-                                .and_then(|i| i.args.first())
-                                .is_some_and(|t| g6_scalar(&t.to_key())) =>
-                        {
-                            rust_only.push((c.line, c.col, "vec_clear"));
                         }
                         "vec_extend_from_slice" if native_vec_call_elem(c).is_none() => {
                             rust_only.push((c.line, c.col, "vec_extend_from_slice"))

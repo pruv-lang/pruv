@@ -2458,8 +2458,10 @@ fn tree_count(t: Tree) -> i64
   field in an arm. It follows the place and alias rules of R-6e-4 and the statement rules of R-6g-1.
   Rust emits `P.clear();`, which keeps capacity and needs no `alloc`. The verifier sets the length
   to zero and preserves sibling fields and other elements of outer collections. LLVM supports clearing
-  `Vec<i64>`, `Vec<bool>`, `Vec<String>` (R-6e-31f) and `VecDeque<S>` (R-6e-25). Tests:
-  [accept](tests/spec/r6e_10_vec_clear.pruv), [reject](tests/spec/r6e_10_clear_borrowed.pruv).
+  a `Vec<T>` (an element that owns memory, a struct, enum or `Option` included, is dropped once) and
+  `VecDeque<S>` (R-6e-25). Tests:
+  [accept](tests/spec/r6e_10_vec_clear.pruv), [reject](tests/spec/r6e_10_clear_borrowed.pruv),
+  [run](tests/runtime/a1bgaps_rt_vec_clear.pruv).
 - R-6e-10b **Truncating and reversing a vector.** On a receiver of type `Vec<T>` (not
   `VecDeque`, not a `Vec<ref str>` view list) the methods `v.truncate(n)` and `v.reverse()` are the builtins
   `vec_truncate::<T>(inout v, n: i64) -> ()` and `vec_reverse::<T>(inout v) -> ()`, which may also be called
