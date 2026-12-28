@@ -14,8 +14,8 @@ mod encode;
 // OverBudget the bytes delivered so far may stop short of the budget, because a
 // match is never copied in part, and only `inflate_reset` continues from there
 // (a larger budget does not). A block marked last ends the stream and a reset
-// drops the window, so a permessage-deflate peer that ends messages that way
-// cannot keep its context (RFC 7692, 7.2.3.4).
+// drops the window; a permessage-deflate peer that ends messages that way keeps
+// its context with `inflate_continue` instead (RFC 7692, 7.2.3.4).
 //
 // Proved: what is delivered is what `check` sums, and Done means that sum and
 // the length equal the stored ones. That the decoded bytes are what was
@@ -135,6 +135,7 @@ pub fn inflate_reset(inout s: Inflate, format: i64, budget: i64) -> ()
 pub fn inflate_set_budget(inout s: Inflate, budget: i64) -> ()
   requires inflate_ok(s) && budget >= s.io.total && budget - s.io.total >= s.wpos - s.io.rpos
   ensures inflate_ok(s) && s.io.budget == budget && s.io.total == old(s.io.total)
+  ensures s.io.format == old(s.io.format) && s.io.rpos == old(s.io.rpos) && s.wpos == old(s.wpos)
 {
   s.io.budget = budget;
 }
@@ -167,7 +168,7 @@ pub fn inflate(inout s: Inflate, input: [u8], inout out: [u8]) -> Status
   ensures s.io.format == 2 ==> s.io.check == crate::checksum::crc32(s.table, old(s.io.check), out, 0, s.io.made)
   ensures result == Status::Done && s.io.format != 0 ==> s.io.check == s.io.want
   ensures result == Status::Done && s.io.format == 2 ==> s.io.total % 4294967296 == s.io.want_len
-  ensures result == Status::OutputFull ==> s.io.made == len(out)
+  ensures result == Status::OutputFull ==> s.io.made == len(out) && s.io.rpos < s.wpos
   // Asking for more input, everything decoded so far has been delivered.
   ensures result == Status::NeedInput ==> s.io.used == len(input) && s.io.rpos == s.wpos
 {
@@ -180,13 +181,82 @@ pub fn inflate(inout s: Inflate, input: [u8], inout out: [u8]) -> Status
   } else if s.io.format == 2 {
     s.io.check = crate::checksum::crc32(s.table, s.io.check, out, 0, made);
   }
-  if why == 0 { crate::decode::trailer(inout s.b, inout s.mode, inout s.io, input); }
+  return finish_call(inout s.b, inout s.mode, inout s.io, input, why);
+}
+
+// The same for a raw stream, writing from out[at] on: a message is collected in
+// one buffer over several calls. `s.io.made` counts this call's bytes.
+pub fn inflate_at(inout s: Inflate, input: [u8], inout out: [u8], at: i64) -> Status
+  requires inflate_ok(s) && s.io.format == 0 && 0 <= at && at <= len(out)
+  ensures inflate_ok(s) && s.io.format == 0 && s.io.budget == old(s.io.budget)
+  ensures 0 <= s.io.used && s.io.used <= len(input)
+  ensures 0 <= s.io.made && s.io.made <= len(out) - at && len(out) == old(len(out))
+  ensures forall k in 0..at: out[k] == old(out)[k]
+  ensures s.io.total == old(s.io.total) + s.io.made && s.io.total <= s.io.budget
+  ensures result == Status::OutputFull ==> s.io.made == len(out) - at && s.io.rpos < s.wpos
+  ensures result == Status::Done ==> s.io.rpos == s.wpos
+  ensures result == Status::NeedInput ==> s.io.used == len(input) && s.io.rpos == s.wpos
+{
+  s.b.used = 0;
+  s.io.made = at;
+  let why: i64 = crate::decode::pump(inout s, input, inout out);
+  s.io.made = s.io.made - at;
+  return finish_call(inout s.b, inout s.mode, inout s.io, input, why);
+}
+
+// What follows the pump: the trailer, the status, and the unread bytes handed back.
+fn finish_call(inout b: crate::decode::Bits, inout mode: i64, inout io: Tally, input: [u8], why: i64) -> Status
+  requires 0 <= b.n && b.n <= 63 && 0 <= b.used && b.used <= len(input) && 0 <= why && why <= 2
+  requires 0 <= mode && mode <= crate::decode::BAD_LEN
+  requires 0 <= io.format && io.format <= 2 && 0 <= io.check && io.check <= 4294967295 && 0 <= io.total
+  requires 0 <= io.want && io.want <= 4294967295 && 0 <= io.want_len && io.want_len <= 4294967295
+  requires why == 0 ==> mode >= crate::decode::TRAILER
+  requires why == 2 ==> b.used == len(input) && mode <= crate::decode::TRAILER
+  requires mode == crate::decode::TRAILER_LEN ==> io.format == 2 && io.check == io.want
+  requires mode == crate::decode::DONE ==> (io.format == 0 || io.check == io.want) && (io.format != 2 || io.total % 4294967296 == io.want_len)
+  ensures 0 <= b.n && b.n <= 63 && 0 <= mode && mode <= crate::decode::BAD_LEN
+  ensures io.format == old(io).format && io.budget == old(io).budget && io.check == old(io).check
+  ensures io.total == old(io).total && io.made == old(io).made && io.rpos == old(io).rpos
+  ensures 0 <= io.want && io.want <= 4294967295 && 0 <= io.want_len && io.want_len <= 4294967295
+  ensures mode == crate::decode::TRAILER_LEN ==> io.format == 2 && io.check == io.want
+  ensures mode == crate::decode::DONE ==> (io.format == 0 || io.check == io.want) && (io.format != 2 || io.total % 4294967296 == io.want_len)
+  ensures 0 <= io.used && io.used <= len(input)
+  ensures result == Status::Done ==> mode == crate::decode::DONE
+  ensures result == Status::OutputFull ==> why == 1
+  ensures why == 1 ==> result == Status::OutputFull
+  ensures why != 0 ==> mode == old(mode)
+  ensures why == 0 ==> mode >= crate::decode::TRAILER
+  ensures result == Status::NeedInput ==> io.used == len(input)
+{
+  if why == 0 { crate::decode::trailer(inout b, inout mode, inout io, input); }
   let mut status: Status = Status::OutputFull;
-  if why != 1 { status = status_of(s.mode); }
-  if status != Status::NeedInput { crate::decode::give_back(inout s.b); }
-  if s.b.n < 63 { s.b.hold = band(s.b.hold, wrapping_shl(1, s.b.n) - 1); }
-  s.io.used = s.b.used;
+  if why != 1 { status = status_of(mode); }
+  if status != Status::NeedInput { crate::decode::give_back(inout b); }
+  if b.n < 63 { b.hold = band(b.hold, wrapping_shl(1, b.n) - 1); }
+  io.used = b.used;
   return status;
+}
+
+// A raw stream whose last block was marked final may go on with more blocks that
+// refer back into the window (RFC 7692, 7.2.3.4): decode them as the same stream.
+pub fn inflate_continue(inout s: Inflate) -> ()
+  requires inflate_ok(s) && s.io.format == 0
+  ensures inflate_ok(s) && s.io.format == 0 && s.io.budget == old(s.io.budget) && s.io.total == old(s.io.total)
+  ensures s.io.rpos == old(s.io.rpos) && s.wpos == old(s.wpos)
+{
+  if s.mode == crate::decode::DONE {
+    // The next block starts on a byte boundary: what is left of the last byte is padding.
+    let pad: i64 = s.b.n % 8;
+    s.b.hold = ushr(s.b.hold, pad);
+    s.b.n = s.b.n - pad;
+    s.mode = crate::decode::BLOCK;
+    s.last = false;
+  }
+}
+
+// Every block begun has ended, on a byte boundary: where a sync flush leaves a stream.
+pub fn inflate_between_blocks(s: Inflate) -> bool {
+  return s.mode == crate::decode::BLOCK && s.b.n == 0;
 }
 
 // ---- compression
