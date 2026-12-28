@@ -1,0 +1,353 @@
+// DEFLATE (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952), streaming.
+// This file holds the types callers use and what is proved about them.
+mod checksum;
+mod decode;
+mod encode;
+
+// ---------------------------------------------------------------- inflate
+//
+// Make one with `inflate_new`, then call `inflate` with the input that has arrived
+// and room for output until it answers something other than NeedInput or
+// OutputFull. Whatever the input, a call never delivers more than the budget and
+// an error is never reported as Done.
+// One gzip member is read; bytes after the stream stay with the caller. After
+// OverBudget the bytes delivered so far may stop short of the budget, because a
+// match is never copied in part.
+
+pub enum Status { NeedInput, OutputFull, Done, BadData, OverBudget, BadChecksum, BadLength }
+
+// How far the stream and the last call got.
+pub struct Tally {
+  format: i64,    // 0 raw DEFLATE, 1 zlib, 2 gzip
+  budget: i64,    // never deliver more than this many bytes in total
+  total: i64,     // bytes delivered
+  used: i64,      // input bytes consumed by the last call
+  made: i64,      // output bytes written by the last call
+  rpos: i64,      // next window byte to deliver
+  check: i64,     // checksum of the delivered bytes
+  want: i64,      // check value from the trailer
+  want_len: i64,  // gzip length from the trailer
+}
+
+// One flat state, as zlib's `inflate_state` is.
+pub struct Inflate {
+  io: Tally,
+  mode: i64,
+  last: i64,
+  left: i64,      // bytes left of a stored block or the gzip extra field
+  have: i64,      // progress inside the current header field or length list
+  flags: i64,     // gzip FLG
+  hcrc: i64,      // CRC of the gzip header so far
+  nlit: i64,
+  ndist: i64,
+  ncode: i64,
+  fixed: i64,     // the tables hold the fixed code
+  wpos: i64,      // bytes in the window
+  b: crate::decode::Bits,
+  lit: [u16],        // 1024 entries, symbol * 16 + length, 0 for a longer code
+  lit_count: [u16],  // codes of each length
+  lit_sym: [u16],    // symbols in code order
+  dst: [u16],
+  dst_count: [u16],
+  dst_sym: [u16],
+  lens: [u8],        // code lengths of the block being read
+  win: [u8],
+  table: [u8],       // CRC-32
+}
+
+// Holds between any two calls.
+pub pred fn inflate_ok(s: Inflate) -> bool {
+  return crate::decode::state_ok(s) && 0 <= s.io.format && s.io.format <= 2
+    && 0 <= s.io.rpos && s.io.rpos <= s.wpos && 0 <= s.io.total && s.io.total <= s.io.budget - (s.wpos - s.io.rpos)
+    && 0 <= s.io.check && s.io.check <= 4294967295 && 0 <= s.io.want && s.io.want <= 4294967295
+    && 0 <= s.io.want_len && s.io.want_len <= 4294967295
+    && (s.mode != crate::decode::TRAILER_LEN || (s.io.format == 2 && s.io.check == s.io.want && s.io.rpos == s.wpos))
+    && (s.mode != crate::decode::DONE || s.io.rpos == s.wpos)
+    && (s.mode != crate::decode::DONE || s.io.format == 0 || s.io.check == s.io.want)
+    && (s.mode != crate::decode::DONE || s.io.format != 2 || s.io.total % 4294967296 == s.io.want_len);
+}
+
+pub fn inflate_new(format: i64, budget: i64) -> Inflate ! alloc
+  requires 0 <= format && format <= 2 && 0 <= budget
+  ensures inflate_ok(result) && result.io.format == format && result.io.budget == budget && result.io.total == 0
+{
+  let lit: [u16] = alloc(1024, 0);
+  let lit_count: [u16] = alloc(16, 0);
+  let lit_sym: [u16] = alloc(288, 0);
+  let dst: [u16] = alloc(1024, 0);
+  let dst_count: [u16] = alloc(16, 0);
+  let dst_sym: [u16] = alloc(32, 0);
+  let lens: [u8] = alloc(320, 0);
+  let win: [u8] = alloc(98576, 0);
+  let table: [u8] = crate::checksum::crc_table();
+  let mut check: i64 = 0;
+  if format == 1 { check = 1; }
+  let mut mode: i64 = crate::decode::HEAD;
+  if format == 0 { mode = crate::decode::BLOCK; }
+  let io: Tally = Tally {
+    format: format, budget: budget, total: 0, used: 0, made: 0, rpos: 0, check: check, want: 0, want_len: 0,
+  };
+  return Inflate {
+    io: io, mode: mode, last: 0, left: 0, have: 0, flags: 0, hcrc: 0, nlit: 0, ndist: 0, ncode: 0, fixed: 0, wpos: 0,
+    b: crate::decode::Bits { hold: 0, n: 0, used: 0 },
+    lit: move lit, lit_count: move lit_count, lit_sym: move lit_sym,
+    dst: move dst, dst_count: move dst_count, dst_sym: move dst_sym, lens: move lens,
+    win: move win, table: move table,
+  };
+}
+
+// A new stream on the same buffers. Nothing of the old window can be referred to.
+pub fn inflate_reset(inout s: Inflate, format: i64, budget: i64) -> ()
+  requires inflate_ok(s) && 0 <= format && format <= 2 && 0 <= budget
+  ensures inflate_ok(s) && s.io.format == format && s.io.budget == budget && s.io.total == 0
+{
+  s.io.format = format;
+  s.io.budget = budget;
+  s.io.total = 0;
+  s.io.used = 0;
+  s.io.made = 0;
+  s.io.rpos = 0;
+  s.io.want = 0;
+  s.io.want_len = 0;
+  s.io.check = 0;
+  if format == 1 { s.io.check = 1; }
+  s.mode = crate::decode::HEAD;
+  if format == 0 { s.mode = crate::decode::BLOCK; }
+  s.b.hold = 0;
+  s.b.n = 0;
+  s.b.used = 0;
+  s.last = 0;
+  s.left = 0;
+  s.have = 0;
+  s.flags = 0;
+  s.hcrc = 0;
+  s.wpos = 0;
+}
+
+// Moves the limit, for example to give every message of one stream its own.
+pub fn inflate_set_budget(inout s: Inflate, budget: i64) -> ()
+  requires inflate_ok(s) && budget >= s.io.total && budget - s.io.total >= s.wpos - s.io.rpos
+  ensures inflate_ok(s) && s.io.budget == budget && s.io.total == old(s.io.total)
+{
+  s.io.budget = budget;
+}
+
+fn status_of(mode: i64) -> Status
+  ensures result == Status::Done ==> mode == crate::decode::DONE
+  ensures mode == crate::decode::DONE ==> result == Status::Done
+  ensures result != Status::OutputFull
+  ensures result == Status::NeedInput ==> mode != crate::decode::DONE && mode != crate::decode::BAD_DATA && mode != crate::decode::OVER && mode != crate::decode::BAD_CHECK && mode != crate::decode::BAD_LEN
+{
+  if mode == crate::decode::DONE { return Status::Done; }
+  if mode == crate::decode::BAD_DATA { return Status::BadData; }
+  if mode == crate::decode::OVER { return Status::OverBudget; }
+  if mode == crate::decode::BAD_CHECK { return Status::BadChecksum; }
+  if mode == crate::decode::BAD_LEN { return Status::BadLength; }
+  return Status::NeedInput;
+}
+
+// Decodes from `input` into `out` until one of them runs out or the stream ends.
+// `s.io.used` and `s.io.made` tell how far this call got; pass the rest of the
+// input, and more output room, to the next call.
+pub fn inflate(inout s: Inflate, input: [u8], inout out: [u8]) -> Status
+  requires inflate_ok(s)
+  ensures inflate_ok(s) && s.io.format == old(s.io.format) && s.io.budget == old(s.io.budget)
+  ensures 0 <= s.io.used && s.io.used <= len(input)
+  ensures 0 <= s.io.made && s.io.made <= len(out) && len(out) == old(len(out))
+  ensures forall k in s.io.made..len(out): out[k] == old(out)[k]
+  ensures s.io.total == old(s.io.total) + s.io.made && s.io.total <= s.io.budget
+  ensures s.io.format == 1 ==> s.io.check == crate::checksum::adler32(old(s.io.check), out, 0, s.io.made)
+  ensures s.io.format == 2 ==> s.io.check == crate::checksum::crc32(s.table, old(s.io.check), out, 0, s.io.made)
+  ensures result == Status::Done && s.io.format != 0 ==> s.io.check == s.io.want
+  ensures result == Status::Done && s.io.format == 2 ==> s.io.total % 4294967296 == s.io.want_len
+  ensures result == Status::OutputFull ==> s.io.made == len(out)
+  ensures result == Status::NeedInput ==> s.io.used == len(input)
+{
+  s.b.used = 0;
+  s.io.made = 0;
+  let why: i64 = crate::decode::pump(inout s, input, inout out);
+  let made: i64 = s.io.made;
+  if s.io.format == 1 {
+    s.io.check = crate::checksum::adler32(s.io.check, out, 0, made);
+  } else if s.io.format == 2 {
+    s.io.check = crate::checksum::crc32(s.table, s.io.check, out, 0, made);
+  }
+  if why == 0 { crate::decode::trailer(inout s.b, inout s.mode, inout s.io, input); }
+  let mut status: Status = Status::OutputFull;
+  if why != 1 { status = status_of(s.mode); }
+  if status != Status::NeedInput { crate::decode::give_back(inout s.b); }
+  if s.b.n < 63 { s.b.hold = band(s.b.hold, wrapping_shl(1, s.b.n) - 1); }
+  s.io.used = s.b.used;
+  return status;
+}
+
+// ---- compression
+
+// The speed level: the fixed Huffman code and no stored blocks, so data that
+// does not compress grows by up to one eighth.
+pub enum Flush {
+  No,      // keep what helps compression
+  Sync,    // everything so far becomes decodable and the output ends with 00 00 FF FF
+  Finish,  // end the stream
+}
+
+// How far the stream and the last call got.
+pub struct Progress {
+  format: i64,  // 0 raw DEFLATE, 1 zlib, 2 gzip
+  used: i64,    // input bytes consumed by the last call
+  made: i64,    // output bytes written by the last call
+  sent: i64,    // pending bytes delivered
+  check: i64,   // checksum of the input so far
+  total: i64,   // input length so far, modulo 2^32
+  state: i64,   // 0 before the header, 1 inside the stream, 2 after the last block
+  open: i64,    // a block is open
+  dirty: i64,   // something came in since the last sync flush
+}
+
+// One flat state. The window is kept between sync flushes (context takeover).
+pub struct Deflate {
+  io: Progress,
+  sink: crate::encode::Sink,
+  pos: i64,             // next window byte to encode
+  end: i64,             // bytes in the window
+  win: [u8],
+  head: [u16],          // hash of four bytes to window position
+  pend: [u8],           // compressed bytes waiting for room
+  codes: [u16],         // fixed literal and length codes, reversed
+  bits: [u8],
+  len_code: [u16],      // code and extra bits of each match length
+  len_bits: [u8],
+  dist_rev: [u8],       // reversed distance code
+  dist_extra: [u8],
+  table: [u8],          // CRC-32
+}
+
+// Holds between any two calls.
+pub pred fn deflate_ok(s: Deflate) -> bool {
+  return len(s.win) == crate::encode::WIN_CAP && len(s.head) == 32768 && len(s.pend) == crate::encode::PEND_CAP
+    && len(s.codes) == 288 && len(s.bits) == 288 && len(s.len_code) == 256 && len(s.len_bits) == 256
+    && len(s.dist_rev) == 512 && len(s.dist_extra) == 512 && len(s.table) == 8192
+    && 0 <= s.pos && s.pos <= s.end && s.end <= crate::encode::WIN
+    && 0 <= s.sink.n && s.sink.n <= 31 && 0 <= s.sink.len && s.sink.len <= 16400
+    && 0 <= s.io.sent && s.io.sent <= s.sink.len
+    && 0 <= s.io.format && s.io.format <= 2 && 0 <= s.io.state && s.io.state <= 2
+    && 0 <= s.io.open && s.io.open <= 1 && 0 <= s.io.dirty && s.io.dirty <= 1
+    && 0 <= s.io.check && s.io.check <= 4294967295 && 0 <= s.io.total && s.io.total <= 4294967295
+    && (s.io.state != 0 || s.sink.len == 0);
+}
+
+pub fn deflate_new(format: i64) -> Deflate ! alloc
+  requires 0 <= format && format <= 2
+  ensures deflate_ok(result) && result.io.format == format && result.io.state == 0 && result.io.total == 0
+{
+  let win: [u8] = alloc(65544, 0);
+  let head: [u16] = alloc(32768, 0);
+  let pend: [u8] = alloc(16448, 0);
+  let mut codes: [u16] = alloc(288, 0);
+  let mut bits: [u8] = alloc(288, 0);
+  let mut len_code: [u16] = alloc(256, 0);
+  let mut len_bits: [u8] = alloc(256, 0);
+  let mut dist_rev: [u8] = alloc(512, 0);
+  let mut dist_extra: [u8] = alloc(512, 0);
+  crate::encode::literal_codes(inout codes, inout bits);
+  crate::encode::length_codes(codes, bits, inout len_code, inout len_bits);
+  crate::encode::distance_codes(inout dist_rev, inout dist_extra);
+  let table: [u8] = crate::checksum::crc_table();
+  let mut check: i64 = 0;
+  if format == 1 { check = 1; }
+  let io: Progress = Progress {
+    format: format, used: 0, made: 0, sent: 0, check: check, total: 0, state: 0, open: 0, dirty: 1,
+  };
+  return Deflate {
+    io: io, sink: crate::encode::Sink { hold: 0, n: 0, len: 0 }, pos: 0, end: 0,
+    win: move win, head: move head, pend: move pend, codes: move codes, bits: move bits,
+    len_code: move len_code, len_bits: move len_bits, dist_rev: move dist_rev, dist_extra: move dist_extra,
+    table: move table,
+  };
+}
+
+// A new stream on the same buffers, with nothing to refer back to.
+pub fn deflate_reset(inout s: Deflate, format: i64) -> ()
+  requires deflate_ok(s) && 0 <= format && format <= 2
+  ensures deflate_ok(s) && s.io.format == format && s.io.state == 0 && s.io.total == 0
+{
+  s.io.format = format;
+  s.io.used = 0;
+  s.io.made = 0;
+  s.io.sent = 0;
+  s.io.check = 0;
+  if format == 1 { s.io.check = 1; }
+  s.io.total = 0;
+  s.io.state = 0;
+  s.io.open = 0;
+  s.io.dirty = 1;
+  s.sink.hold = 0;
+  s.sink.n = 0;
+  s.sink.len = 0;
+  s.pos = 0;
+  s.end = 0;
+  s.head.fill(0);
+}
+
+// Compresses from `input` into `out`. On `OutputFull` call again with the rest of
+// the input, the same `flush` and more room; `s.io.used` and `s.io.made` tell how
+// far this call got. A sync flush with nothing new since the last one writes
+// nothing, as in zlib.
+pub fn deflate(inout s: Deflate, input: [u8], inout out: [u8], flush: Flush) -> Status
+  requires deflate_ok(s)
+  ensures deflate_ok(s) && s.io.format == old(s.io.format)
+  ensures 0 <= s.io.used && s.io.used <= len(input)
+  ensures 0 <= s.io.made && s.io.made <= len(out) && len(out) == old(len(out))
+  ensures forall k in s.io.made..len(out): out[k] == old(out)[k]
+  ensures s.io.format == 1 ==> s.io.check == crate::checksum::adler32(old(s.io.check), input, 0, s.io.used)
+  ensures s.io.format == 2 ==> s.io.check == crate::checksum::crc32(s.table, old(s.io.check), input, 0, s.io.used)
+  ensures s.io.total == (old(s.io.total) + s.io.used) % 4294967296
+  ensures result == Status::NeedInput || result == Status::OutputFull || result == Status::Done
+  ensures result == Status::OutputFull ==> s.io.made == len(out)
+  ensures result != Status::OutputFull ==> s.io.sent == s.sink.len
+  ensures result != Status::OutputFull && old(s.io.state) != 2 ==> s.io.used == len(input)
+  ensures flush == Flush::Finish && result != Status::OutputFull ==> result == Status::Done
+  ensures result == Status::Done ==> s.io.state == 2
+{
+  s.io.used = 0;
+  s.io.made = 0;
+  if s.io.state == 0 {
+    if s.io.format == 1 {
+      s.pend[0] = 120;
+      s.pend[1] = 1;
+      s.sink.len = 2;
+    } else if s.io.format == 2 {
+      store_le(inout s.pend, 0, 559903, 4);  // 1f 8b 08 00
+      store_le(inout s.pend, 4, 0, 4);       // no time stamp
+      s.pend[8] = 4;                         // fastest
+      s.pend[9] = 255;                       // unknown system
+      s.sink.len = 10;
+    }
+    s.io.state = 1;
+  }
+  let flushing: bool = flush != Flush::No;
+  let why: i64 = crate::encode::pump(inout s, input, inout out, flushing);
+  let used: i64 = s.io.used;
+  if s.io.format == 1 {
+    s.io.check = crate::checksum::adler32(s.io.check, input, 0, used);
+  } else if s.io.format == 2 {
+    s.io.check = crate::checksum::crc32(s.table, s.io.check, input, 0, used);
+  }
+  s.io.total = (s.io.total + used) % 4294967296;
+  if why == 1 { return Status::OutputFull; }
+  if flush == Flush::Finish && s.io.state != 2 {
+    crate::encode::last_block(inout s.sink, inout s.pend, s.io.open, s.io.format, s.io.check, s.io.total);
+    s.io.open = 0;
+    s.io.state = 2;
+  } else if flush == Flush::Sync && s.io.state == 1 && s.io.dirty == 1 {
+    crate::encode::sync_block(inout s.sink, inout s.pend, s.io.open);
+    s.io.open = 0;
+    s.io.dirty = 0;
+  }
+  let before: i64 = s.io.made;
+  let made: i64 = crate::decode::drain(s.pend, s.sink.len, inout s.io.sent, inout out, before);
+  s.io.made = made;
+  if s.io.sent < s.sink.len { return Status::OutputFull; }
+  if s.io.state == 2 { return Status::Done; }
+  return Status::NeedInput;
+}
