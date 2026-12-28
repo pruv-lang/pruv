@@ -85,9 +85,10 @@
             LocalPromise::Worker(_) => null_mut(),
         };
         let call = LocalCall { context, signal, aborted: abort_bit.clone(), promise: resolver, delivery };
-        // macOS only: its 0 ms timer turn costs a reply round trip, Linux's does
-        // not. A signal may abort before the first turn and leave the lease as is.
-        let eager = cfg!(target_os = "macos") && call.signal.is_none();
+        // macOS and Windows: a 0 ms timer turn costs a reply round trip there, on
+        // Linux it does not. A signal may abort before the first turn and leave
+        // the lease as is.
+        let eager = cfg!(any(target_os = "macos", windows)) && call.signal.is_none();
         let registered = reactor::start_live(host, cx, eager, async move {
             // Cancellation before the first tick leaves the lease untouched.
             if abort_bit.get() { return Err(super::super::cancelled()); }

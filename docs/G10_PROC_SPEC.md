@@ -938,6 +938,8 @@ means success (err 0). None means invalid input (1) or spawn failure (2).
 Read waits on stdout and the cancellation descriptor, then reads directly into
 the suffix once. Windows starts one overlapped read into the suffix and waits for
 it or the cancellation event. A cancelled read has ended before the call returns.
+A `--napi-loop` entry (SPEC R-7-9l) on Windows waits on the event loop instead: libuv
+reads into the suffix once there is data.
 If it had already received bytes, the call returns them instead of -1. At EOF
 the reader waits for the leader without reaping it. Further reads return 0
 once both conditions hold.

@@ -140,10 +140,10 @@ impl ForeignGen {
 
 // Insert the sibling inside pruv_exec_capture, where prepare and act are private.
 // The pool and every non-loop build retain the same blocking implementation.
-pub(crate) fn loop_live(rs: &mut String, target: &str) -> Option<()> {
+pub(crate) fn loop_live(rs: &mut String, unix: &str) -> Option<()> {
     let original = include_str!("../proc_live.rs");
     let end = rs.find(original)? + original.len();
-    let mut live = format!("\n{target}");
+    let mut live = format!("\n{unix}");
     live.push_str(
         r#"
 impl LiveProcess {
@@ -195,6 +195,17 @@ impl LiveProcess {
 }
 "#,
     );
+    live.push('\n');
+    live.push_str(include_str!("../proc_loop_windows.rs"));
     rs.insert_str(end, &live);
+    // The Windows executor asks the proved rules what to arm and close.
+    let rules = "    mod rules {";
+    let at = rs.find(rules)?;
+    rs.replace_range(at..at + rules.len(), "    pub(crate) mod rules {");
+    let at = rs.rfind("\n}\n#[allow(unused_imports)]\npub use self::pruv_impl::*;")?;
+    rs.insert_str(
+        at,
+        "\n#[cfg(windows)]\npub(crate) use self::pruv_exec_capture::rules as pruv_loop_rules;\n",
+    );
     Some(())
 }

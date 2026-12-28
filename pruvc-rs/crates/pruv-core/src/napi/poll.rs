@@ -1,4 +1,5 @@
     type Interests = [(i32, i16); 4];
+    const PAUSE: Interests = [(-1, 0); 4];
 
     // Before libuv 1.48 a 0 ms timer started from a timer callback runs in the
     // same pass, so chained reads would starve the loop. Use the pool there.
@@ -9,54 +10,10 @@
                 let version: unsafe extern "C" fn() -> u32 = resolve!(c"uv_version");
                 Some(unsafe { version() })
             }
-            version() >= Some(0x013000)
+            version() >= Some(UV_FLOOR)
         });
         host(env).filter(|_| yields)
     }
-    #[derive(Default)]
-    pub(crate) struct LiveWait {
-        next: Cell<Option<Interests>>,
-        failed: Cell<bool>,
-        reads: Cell<u8>,
-        // The turn taken inside the call that started the read.
-        inline: Cell<bool>,
-    }
-
-    impl LiveWait {
-        pub(crate) fn inline(&self) -> bool {
-            self.inline.get()
-        }
-
-        pub(crate) async fn turn(&self) -> bool {
-            if self.reads.get() == 32 && !self.pause().await {
-                return false;
-            }
-            self.reads.set(self.reads.get() + 1);
-            true
-        }
-
-        pub(crate) async fn pause(&self) -> bool {
-            self.wait_live([(-1, 0); 4]).await
-        }
-
-        pub(crate) async fn wait_live(&self, fds: Interests) -> bool {
-            let mut first = true;
-            std::future::poll_fn(|_| {
-                if first {
-                    first = false;
-                    self.next.set(Some(fds));
-                    Poll::Pending
-                } else {
-                    Poll::Ready(!self.failed.get())
-                }
-            }).await
-        }
-    }
-
-    type LiveResult = napi::Result<Box<dyn std::any::Any + Send>>;
-    type LiveOp = Pin<Box<dyn Future<Output = LiveResult>>>;
-    type Finish = Box<dyn FnOnce(Option<LiveResult>)>;
-
     #[repr(C)]
     struct LiveHandle {
         storage: Storage,

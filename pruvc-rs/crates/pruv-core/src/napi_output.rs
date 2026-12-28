@@ -5,6 +5,8 @@ use crate::ast::{Expr, Stmt};
 use crate::foreign_shim::{walk_stmts, Node};
 
 pub(super) const TARGET: &str = r#"#[cfg(any(target_os="macos", all(target_os="linux",any(target_arch="x86_64",target_arch="aarch64"))))]"#;
+// Where a live read can wait on the event loop (--napi-loop).
+pub(super) const LIVE_TARGET: &str = r#"#[cfg(any(target_os="windows", target_os="macos", all(target_os="linux",any(target_arch="x86_64",target_arch="aarch64"))))]"#;
 
 fn forwarding(program: &Program) -> HashSet<&str> {
     let mut ready = HashSet::new();
@@ -172,7 +174,12 @@ impl Emitter<'_> {
         // napi-rs 3.17 stores only one module_exports hook per addon.
         // Decorate this module's first function registration instead.
         if self.emitted.insert("#reactor".into()) {
-            let target = TARGET.trim_start_matches("#[cfg(").trim_end_matches(")]");
+            let target = if self.emitted.contains("#live_loop") {
+                LIVE_TARGET
+            } else {
+                TARGET
+            };
+            let target = target.trim_start_matches("#[cfg(").trim_end_matches(")]");
             attribute = format!(
                 r#"#[cfg(all(not(test), {target}))]
     #[napi_derive::module_init]

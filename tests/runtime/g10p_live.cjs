@@ -634,7 +634,7 @@ async function unixExit(ready, pre) {
 }
 
 // R-7-9l. Hosts where a loop read waits on the event loop; elsewhere it uses the pool.
-const loops = (process.platform === 'darwin' || (process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch))) &&
+const loops = (win || process.platform === 'darwin' || (process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch))) &&
   Number(process.versions.uv.split('.')[1]) >= 48;
 
 // Every wait of the loop cases has a limit.
@@ -871,24 +871,32 @@ async function loopConcurrency(ready) {
 // Output that is always ready must not starve a timer, within one call or across calls.
 async function loopFairness() {
   for (const inside of [true, false]) {
+    // Each step is printed as it ends, so that a failure or a hang says where the time went.
+    const from = Date.now();
+    const mark = what => console.log('flood inside=' + inside + ': ' + what + ' at ' + (Date.now() - from) + ' ms');
     const s = endless();
+    mark('spawned');
     assert(await within(m.loopTake(s, flag()), 'first output') > 0);
+    mark('first output');
     const stop = flag();
-    let ticks = 0, timer;
-    const ticked = new Promise(resolve => { timer = setInterval(() => { if (++ticks === 5) resolve(); }, 5); });
+    let ticks = 0, reads = 0, timer;
+    const ticked = new Promise(resolve => { timer = setInterval(() => { mark('tick'); if (++ticks === 5) resolve(); }, 5); });
     const again = async () => {
       for (;;) {
         const n = await m.loopTake(s, stop);
         if (n <= 0) return n;
+        reads++;
       }
     };
     const flood = watch(inside ? m.loopFlood(s, stop) : again());
     try { await within(ticked, 'the interval did not tick during the flood'); }
-    finally { clearInterval(timer); }
+    finally { clearInterval(timer); mark(ticks + ' ticks, ' + reads + ' reads from JS'); }
     assert(!flood.done, 'the flood ended by itself');
     stop.cancel();
     assert.equal(await within(flood.result, 'cancel during a flood'), -1);
+    mark('cancelled');
     await within(m.finish(s), 'finish');
+    mark('finished');
   }
   console.log('flood keeps timers running and is cancelled');
 }
@@ -961,6 +969,26 @@ async function loopCollected(ready) {
   assert.equal(await within(pending.result, 'read of a collected state'), 1);
   await until(() => { global.gc(); return gone(pid); }, 'a collected state leaked its child');
   console.log('collection during a pending read passed');
+}
+
+// A process the loop has read is then read on the pool, through the same pipe.
+async function adoptedPoolRead(ready) {
+  const go = ready('adopted');
+  const s = sayAfter(go, 'hello');
+  const stop = flag();
+  const first = await started(m.loopNext, s, stop);
+  stop.cancel();
+  assert.equal(await within(first.result, 'cancelled loop read'), -1);
+  const halt = flag();
+  const cancelled = await started(m.next, s, halt);
+  halt.cancel();
+  assert.equal(await within(cancelled.result, 'cancelled pool read'), -1);
+  const pooled = await started(m.next, s, flag());
+  fs.writeFileSync(go, '');
+  assert.equal(await within(pooled.result, 'pool read after a loop read'), 5);
+  assert.equal(m.liveByte(s, 1), 104);
+  await within(m.finish(s), 'finish');
+  console.log('pool read after a loop read passed');
 }
 
 // A worker that is terminated, or exits, runs its environment cleanup. The
@@ -1049,6 +1077,7 @@ async function loopRun(dir) {
   await loopReentry(ready);
   await loopCycles();
   await loopCollected(ready);
+  await adoptedPoolRead(ready);
   await loopWorkers(ready);
   await loopProcessExit(ready);
 }

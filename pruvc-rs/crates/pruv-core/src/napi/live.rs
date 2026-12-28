@@ -87,7 +87,7 @@ impl Emitter<'_> {
     ) -> String {
         let (attribute, ready) = if matches!(selected, Some(Lane::Loop)) {
             let attribute = self.reactor_attribute(name, js, ts);
-            let cfg = output::TARGET;
+            let cfg = output::LIVE_TARGET;
             let lifted = call
                 .replacen("super::pruv_impl::", "super::pruv_impl::pruv_ready_", 1)
                 .replacen('(', "(&cx, ", 1);
