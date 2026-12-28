@@ -57,6 +57,30 @@ pub fn sha1_one(data: [u8]) -> [u8] ! alloc
   return copy(d);
 }
 
+pub fn sha256_repeat(piece: [u8], times: i64) -> [u8] ! alloc
+  requires 0 <= times && times <= 16384
+  ensures len(result) == 32
+{
+  let mut h: crate::digest::Sha256 = crate::digest::sha256_new();
+  for i in 0..times {
+    crate::digest::sha256_update(inout h, piece);
+  }
+  let d: [u8; 32] = crate::digest::sha256_finish(h);
+  return copy(d);
+}
+
+pub fn sha1_repeat(piece: [u8], times: i64) -> [u8] ! alloc
+  requires 0 <= times && times <= 16384
+  ensures len(result) == 20
+{
+  let mut h: crate::digest::Sha1 = crate::digest::sha1_new();
+  for i in 0..times {
+    crate::digest::sha1_update(inout h, piece);
+  }
+  let d: [u8; 20] = crate::digest::sha1_finish(h);
+  return copy(d);
+}
+
 pub fn hmac_sha256_split(key: [u8], data: [u8], a: i64) -> [u8] ! alloc
   requires 0 <= a && a <= len(data)
   ensures len(result) == 64

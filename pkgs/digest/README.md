@@ -3,6 +3,10 @@
 SHA-1, SHA-256, HMAC, HKDF-SHA-256 and PBKDF2, written in Pruv. Add `mod digest;` to the root and pass
 `--lib pkgs/digest`. SHA-1 is broken for collisions and is here for protocols that still require it.
 
+The language also has a one-shot `sha256` built-in, and [bridge/crypto](../../bridge/crypto/src/lib.rs) offers streaming
+digests with hardware instructions; both are for the Rust back end only. This package is written in Pruv and builds on
+both back ends.
+
 ## Functions
 
 | Function | Result |
@@ -29,7 +33,7 @@ and continued. The fields of `Sha1`, `Sha256`, `HmacSha1` and `HmacSha256` are n
 ## Tested only
 
 No promise states what the digest, tag or derived key *is*: that the output is SHA-1, SHA-256, HMAC, HKDF or PBKDF2,
-and that the order of pieces does not change it, is checked by `tests/digest/` (published vectors and comparison with
+and that where a stream is split does not change it, is checked by `tests/digest/` (published vectors and comparison with
 the RustCrypto crates at length boundaries and split points, on both back ends).
 
 ## Not provided

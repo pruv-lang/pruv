@@ -402,8 +402,16 @@ pub fn hmac_sha256_new(key: [u8]) -> HmacSha256
   return HmacSha256 { inner: inner, outer: outer };
 }
 
+// The message stream advances as in sha256_update; the keyed outer stream is not touched.
 pub fn hmac_sha256_update(inout m: HmacSha256, data: [u8]) -> ()
   ensures m.inner.len == (old(m).inner.len % STREAM_MOD + u64(len(data))) % STREAM_MOD
+  ensures forall k in 0..i64(m.inner.len % 64): len(data) - i64(m.inner.len % 64) + k >= 0 ==>
+    i64(m.inner.block[k]) == data[len(data) - i64(m.inner.len % 64) + k]
+  ensures forall k in 0..i64(m.inner.len % 64): len(data) - i64(m.inner.len % 64) + k < 0 ==>
+    m.inner.block[k] == old(m).inner.block[k]
+  ensures m.outer.len == old(m).outer.len
+  ensures forall k in 0..64: m.outer.block[k] == old(m).outer.block[k]
+  ensures forall k in 0..8: m.outer.state[k] == old(m).outer.state[k]
 {
   sha256_update(inout m.inner, data);
 }
@@ -451,8 +459,16 @@ pub fn hmac_sha1_new(key: [u8]) -> HmacSha1
   return HmacSha1 { inner: inner, outer: outer };
 }
 
+// The message stream advances as in sha1_update; the keyed outer stream is not touched.
 pub fn hmac_sha1_update(inout m: HmacSha1, data: [u8]) -> ()
   ensures m.inner.len == (old(m).inner.len % STREAM_MOD + u64(len(data))) % STREAM_MOD
+  ensures forall k in 0..i64(m.inner.len % 64): len(data) - i64(m.inner.len % 64) + k >= 0 ==>
+    i64(m.inner.block[k]) == data[len(data) - i64(m.inner.len % 64) + k]
+  ensures forall k in 0..i64(m.inner.len % 64): len(data) - i64(m.inner.len % 64) + k < 0 ==>
+    m.inner.block[k] == old(m).inner.block[k]
+  ensures m.outer.len == old(m).outer.len
+  ensures forall k in 0..64: m.outer.block[k] == old(m).outer.block[k]
+  ensures forall k in 0..5: m.outer.state[k] == old(m).outer.state[k]
 {
   sha1_update(inout m.inner, data);
 }
@@ -502,10 +518,7 @@ pub fn hkdf_sha256_expand(prk: [u8], info: [u8], inout out: [u8]) -> ()
     let counter: [u8; 1] = [u8(done / 32 + 1)];
     hmac_sha256_update(inout m, counter);
     t = hmac_sha256_finish(m);
-    let mut take_n: i64 = len(out) - done;
-    if take_n > 32 {
-      take_n = 32;
-    }
+    let take_n: i64 = min(len(out) - done, 32);
     copy_at(inout out, done, t, take_n);
     done = done + take_n;
   }
@@ -565,10 +578,7 @@ pub fn pbkdf2_hmac_sha256(password: [u8], salt: [u8], iterations: u32, inout out
     for j in 0..8 {
       put_be32(inout bytes, j * 4, t[j]);
     }
-    let mut take_n: i64 = len(out) - done;
-    if take_n > 32 {
-      take_n = 32;
-    }
+    let take_n: i64 = min(len(out) - done, 32);
     copy_at(inout out, done, bytes, take_n);
     done = done + take_n;
   }
@@ -617,10 +627,7 @@ pub fn pbkdf2_hmac_sha1(password: [u8], salt: [u8], iterations: u32, inout out: 
     for j in 0..5 {
       put_be32(inout bytes, j * 4, t[j]);
     }
-    let mut take_n: i64 = len(out) - done;
-    if take_n > 20 {
-      take_n = 20;
-    }
+    let take_n: i64 = min(len(out) - done, 20);
     copy_at(inout out, done, bytes, take_n);
     done = done + take_n;
   }

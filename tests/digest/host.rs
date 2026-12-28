@@ -130,6 +130,19 @@ fn hashes(rng: &mut Rng) {
     }
 }
 
+// Past 512 MiB the bit length no longer fits the low 32 bits of the padding.
+fn long_stream(rng: &mut Rng) {
+    let piece = rng.bytes(65536);
+    let times = 8193;
+    let (mut h256, mut h1) = (Sha256::new(), Sha1::new());
+    for _ in 0..times {
+        h256.update(&piece);
+        h1.update(&piece);
+    }
+    assert_eq!(sol::sha256_repeat(&piece, times), h256.finalize().to_vec(), "sha256 past 512 MiB");
+    assert_eq!(sol::sha1_repeat(&piece, times), h1.finalize().to_vec(), "sha1 past 512 MiB");
+}
+
 fn macs(rng: &mut Rng) {
     for k in [0, 1, 19, 20, 21, 31, 32, 33, 55, 56, 63, 64, 65, 127, 128, 129, 1000] {
         for n in [0, 1, 54, 55, 56, 57, 63, 64, 65, 119, 120, 127, 128, 129, 1000] {
@@ -174,6 +187,7 @@ fn main() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     published();
     hashes(&mut rng);
+    long_stream(&mut rng);
     macs(&mut rng);
     kdfs(&mut rng);
     println!("digest: all vectors and comparisons match");
