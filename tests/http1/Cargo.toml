@@ -1,0 +1,10 @@
+[package]
+name = "http1-diff"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+httparse = "=1.10.1"
+
+[workspace]

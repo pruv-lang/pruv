@@ -1,0 +1,17 @@
+{
+  "backends": [
+    "rust",
+    "llvm"
+  ],
+  "flags_matrix": [
+    [],
+    [
+      "--no-verify",
+      "--foreign-checks",
+      "all"
+    ]
+  ],
+  "manifest": "tests/runtime/b19_wire.manifest",
+  "exit": 0,
+  "stdout_contains": "wire ok"
+}

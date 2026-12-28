@@ -1,0 +1,390 @@
+// Small wire helpers: base64 and base64url, and cutting a byte stream at a UTF-8 boundary.
+//
+// base64 follows the algorithm of the base64 0.22.1 general-purpose engine (the same code as
+// bench/perf/base64): a 4x unrolled loop over big-endian words to encode, 8- and 4-symbol steps to decode,
+// canonical padding and no stray trailing bits.
+
+// ---- base64 ----
+
+// Big-endian u64 read of s[i..i+8].
+fn read_u64(s: [u8], i: i64) -> i64
+  requires 0 <= i && i + 8 <= len(s)
+{
+  return load_be(s, i, 8);
+}
+
+// Eight symbols from one u64 word.
+fn put8(table: [u8], w: i64, inout out: [u8], o: i64) -> ()
+  requires len(table) == 64
+  requires 0 <= o && o + 8 <= len(out)
+{
+  out[o] = table[band(ushr(w, 58), 63)];
+  out[o + 1] = table[band(ushr(w, 52), 63)];
+  out[o + 2] = table[band(ushr(w, 46), 63)];
+  out[o + 3] = table[band(ushr(w, 40), 63)];
+  out[o + 4] = table[band(ushr(w, 34), 63)];
+  out[o + 5] = table[band(ushr(w, 28), 63)];
+  out[o + 6] = table[band(ushr(w, 22), 63)];
+  out[o + 7] = table[band(ushr(w, 16), 63)];
+}
+
+fn sextet_hi(b0: i64) -> i64
+  ensures 0 <= result && result <= 63
+{ return band(ushr(b0, 2), 63); }
+fn sextet_mid(a: i64, b: i64, sa: i64, sb: i64) -> i64
+  requires 0 <= sa && sa < 64 && 0 <= sb && sb < 64
+  ensures 0 <= result && result <= 63
+{ return band(bor(wrapping_shl(a, sa), ushr(b, sb)), 63); }
+fn sextet_lo(b2: i64) -> i64
+  ensures 0 <= result && result <= 63
+{ return band(b2, 63); }
+
+// Writes the symbols (no padding) and returns how many there are.
+fn encode_into(input: [u8], table: [u8], inout output: [u8]) -> i64
+  requires len(table) == 64
+  requires 0 <= len(input) && len(input) <= 1073741824
+  requires len(output) == (len(input) + 2) / 3 * 4
+  ensures result == (len(input) * 4 + 2) / 3 && result <= len(output)
+{
+  let n: i64 = len(input);
+  let mut input_index: i64 = 0;
+  let mut output_index: i64 = 0;
+  let mut last_fast_index: i64 = 0;
+  if n > 26 { last_fast_index = n - 26; }
+  if last_fast_index > 0 {
+    while input_index <= last_fast_index
+      invariant 0 <= input_index && input_index <= last_fast_index + 24
+      invariant last_fast_index == n - 26
+      invariant input_index % 3 == 0 && output_index % 4 == 0 && output_index * 3 == input_index * 4
+      invariant len(output) == (n + 2) / 3 * 4 && 0 <= output_index && output_index <= len(output)
+      decreases last_fast_index + 24 - input_index
+    {
+      assert output_index + 32 <= len(output);
+      let w0: i64 = read_u64(input, input_index);
+      put8(table, w0, inout output, output_index);
+      let w1: i64 = read_u64(input, input_index + 6);
+      put8(table, w1, inout output, output_index + 8);
+      let w2: i64 = read_u64(input, input_index + 12);
+      put8(table, w2, inout output, output_index + 16);
+      let w3: i64 = read_u64(input, input_index + 18);
+      put8(table, w3, inout output, output_index + 24);
+      output_index = output_index + 32;
+      input_index = input_index + 24;
+    }
+  }
+  let rem: i64 = n % 3;
+  let start_of_rem: i64 = n - rem;
+  while input_index < start_of_rem
+    invariant 0 <= input_index && input_index <= start_of_rem
+    invariant input_index % 3 == 0 && output_index % 4 == 0 && output_index * 3 == input_index * 4
+    invariant len(output) == (n + 2) / 3 * 4 && 0 <= output_index && output_index <= len(output)
+    decreases start_of_rem - input_index
+  {
+    let b0: i64 = input[input_index];
+    let b1: i64 = input[input_index + 1];
+    let b2: i64 = input[input_index + 2];
+    output[output_index] = table[sextet_hi(b0)];
+    output[output_index + 1] = table[sextet_mid(b0, b1, 4, 4)];
+    output[output_index + 2] = table[sextet_mid(b1, b2, 2, 6)];
+    output[output_index + 3] = table[sextet_lo(b2)];
+    input_index = input_index + 3;
+    output_index = output_index + 4;
+  }
+  if rem == 2 {
+    output[output_index] = table[band(ushr(input[start_of_rem], 2), 63)];
+    output[output_index + 1] = table[band(bor(wrapping_shl(input[start_of_rem], 4), ushr(input[start_of_rem + 1], 4)), 63)];
+    output[output_index + 2] = table[band(wrapping_shl(input[start_of_rem + 1], 2), 63)];
+    output_index = output_index + 3;
+  } else if rem == 1 {
+    output[output_index] = table[band(ushr(input[start_of_rem], 2), 63)];
+    output[output_index + 1] = table[band(wrapping_shl(input[start_of_rem], 4), 63)];
+    output_index = output_index + 2;
+  }
+  return output_index;
+}
+
+// Standard alphabet with '=' padding.
+pub fn encode(input: [u8]) -> [u8] ! alloc
+  requires len(input) <= 1073741824
+  ensures len(result) == (len(input) + 2) / 3 * 4
+  ensures forall k in (len(input) * 4 + 2) / 3..len(result): result[k] == 61
+{
+  let size: i64 = (len(input) + 2) / 3 * 4;
+  let mut buf: [u8] = alloc(size, 0);
+  let written: i64 = encode_into(input, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", inout buf);
+  let mut p: i64 = written;
+  while p < size
+    invariant len(buf) == size && written <= p && p <= size && written == (len(input) * 4 + 2) / 3
+    invariant forall k in written..p: buf[k] == 61
+    decreases size - p
+  {
+    buf[p] = 61;
+    p = p + 1;
+  }
+  return buf;
+}
+
+// URL-safe alphabet ('-' and '_') without padding (RFC 4648 section 5, as in tokens and WebSocket keys of
+// other protocols).
+pub fn encode_url(input: [u8]) -> [u8] ! alloc
+  requires len(input) <= 1073741824
+  ensures len(result) == (len(input) * 4 + 2) / 3
+{
+  let size: i64 = (len(input) + 2) / 3 * 4;
+  let mut buf: [u8] = alloc(size, 0);
+  let written: i64 = encode_into(input, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", inout buf);
+  return truncate(buf, written);
+}
+
+// The symbol -> value table of one alphabet (255 = not a symbol). Build it once and reuse it.
+pub fn decode_table(url: bool) -> [u8] ! alloc
+  ensures len(result) == 256
+{
+  let mut dt: [u8] = alloc(256, 255);
+  let mut i: i64 = 0;
+  while i < 26
+    invariant len(dt) == 256 && 0 <= i && i <= 26
+    decreases 26 - i
+  {
+    dt[65 + i] = i;
+    dt[97 + i] = 26 + i;
+    i = i + 1;
+  }
+  i = 0;
+  while i < 10
+    invariant len(dt) == 256 && 0 <= i && i <= 10
+    decreases 10 - i
+  {
+    dt[48 + i] = 52 + i;
+    i = i + 1;
+  }
+  if url {
+    dt[45] = 62;
+    dt[95] = 63;
+  } else {
+    dt[43] = 62;
+    dt[47] = 63;
+  }
+  return dt;
+}
+
+// decode_chunk_8: 8 symbols -> 6 bytes through a u64 accumulator. false = invalid symbol.
+fn decode_chunk_8(input: [u8], i: i64, dt: [u8], inout out: [u8], o: i64) -> bool
+  requires len(dt) == 256
+  requires 0 <= i && i + 8 <= len(input)
+  requires 0 <= o && o + 6 <= len(out)
+{
+  let m0: i64 = dt[input[i]];
+  if m0 == 255 { return false; }
+  let m1: i64 = dt[input[i + 1]];
+  if m1 == 255 { return false; }
+  let m2: i64 = dt[input[i + 2]];
+  if m2 == 255 { return false; }
+  let m3: i64 = dt[input[i + 3]];
+  if m3 == 255 { return false; }
+  let m4: i64 = dt[input[i + 4]];
+  if m4 == 255 { return false; }
+  let m5: i64 = dt[input[i + 5]];
+  if m5 == 255 { return false; }
+  let m6: i64 = dt[input[i + 6]];
+  if m6 == 255 { return false; }
+  let m7: i64 = dt[input[i + 7]];
+  if m7 == 255 { return false; }
+  let accum: i64 = bor(bor(bor(wrapping_shl(m0, 58), wrapping_shl(m1, 52)), bor(wrapping_shl(m2, 46), wrapping_shl(m3, 40))), bor(bor(wrapping_shl(m4, 34), wrapping_shl(m5, 28)), bor(wrapping_shl(m6, 22), wrapping_shl(m7, 16))));
+  store_be(inout out, o, ushr(accum, 16), 6);
+  return true;
+}
+
+// decode_chunk_4: 4 symbols -> 3 bytes through a u32 accumulator.
+fn decode_chunk_4(input: [u8], i: i64, dt: [u8], inout out: [u8], o: i64) -> bool
+  requires len(dt) == 256
+  requires 0 <= i && i + 4 <= len(input)
+  requires 0 <= o && o + 3 <= len(out)
+{
+  let m0: i64 = dt[input[i]];
+  if m0 == 255 { return false; }
+  let m1: i64 = dt[input[i + 1]];
+  if m1 == 255 { return false; }
+  let m2: i64 = dt[input[i + 2]];
+  if m2 == 255 { return false; }
+  let m3: i64 = dt[input[i + 3]];
+  if m3 == 255 { return false; }
+  let accum: i64 = band(bor(bor(wrapping_shl(m0, 26), wrapping_shl(m1, 20)), bor(wrapping_shl(m2, 14), wrapping_shl(m3, 8))), 4294967295);
+  store_be(inout out, o, ushr(accum, 8), 3);
+  return true;
+}
+
+// The last 0-4 symbols: canonical padding (or none when `pad` is false), no stray trailing bits.
+// Returns the decoded length or -1.
+fn decode_suffix(input: [u8], input_index: i64, inout output: [u8], output_index: i64, dt: [u8], pad: bool) -> i64 ! alloc
+  requires len(dt) == 256
+  requires 0 <= input_index && input_index <= len(input) && len(input) - input_index <= 4
+  requires 0 <= output_index && output_index <= len(output)
+  ensures -1 <= result && result <= len(output)
+{
+  let leftover: i64 = len(input) - input_index;
+  let mut morsels: [u8] = alloc(4, 0);
+  let mut morsels_in_leftover: i64 = 0;
+  let mut padding_bytes_count: i64 = 0;
+  let mut li: i64 = 0;
+  while li < leftover
+    invariant len(morsels) == 4 && 0 <= li && li <= leftover
+    invariant 0 <= morsels_in_leftover && morsels_in_leftover <= li
+    invariant 0 <= padding_bytes_count && padding_bytes_count <= li
+    decreases leftover - li
+  {
+    let b: i64 = input[input_index + li];
+    if b == 61 {
+      if li < 2 || !pad { return -1; }
+      padding_bytes_count = padding_bytes_count + 1;
+    } else {
+      if padding_bytes_count > 0 { return -1; }
+      let morsel: i64 = dt[b];
+      if morsel == 255 { return -1; }
+      morsels[morsels_in_leftover] = morsel;
+      morsels_in_leftover = morsels_in_leftover + 1;
+    }
+    li = li + 1;
+  }
+  if len(input) > 0 && morsels_in_leftover < 2 { return -1; }
+  if pad && (padding_bytes_count + morsels_in_leftover) % 4 != 0 { return -1; }
+  let leftover_bytes_to_append: i64 = morsels_in_leftover * 6 / 8;
+  let mut leftover_num: i64 = band(bor(bor(wrapping_shl(morsels[0], 26), wrapping_shl(morsels[1], 20)), bor(wrapping_shl(morsels[2], 14), wrapping_shl(morsels[3], 8))), 4294967295);
+  let mask: i64 = ushr(4294967295, leftover_bytes_to_append * 8);
+  if band(leftover_num, mask) != 0 { return -1; }
+  let mut oi: i64 = output_index;
+  let mut k: i64 = 0;
+  while k < leftover_bytes_to_append
+    invariant 0 <= k && k <= leftover_bytes_to_append
+    invariant output_index <= oi && oi <= len(output)
+    decreases leftover_bytes_to_append - k
+  {
+    let hi_byte: i64 = band(ushr(leftover_num, 24), 255);
+    leftover_num = band(wrapping_shl(leftover_num, 8), 4294967295);
+    if oi >= len(output) { return -1; }
+    output[oi] = hi_byte;
+    oi = oi + 1;
+    k = k + 1;
+  }
+  return oi;
+}
+
+fn decode_helper(input: [u8], rem: i64, dt: [u8], inout output: [u8], pad: bool) -> i64 ! alloc
+  requires len(dt) == 256
+  requires 0 <= len(input) && len(input) <= 1073741824
+  requires rem == len(input) % 4
+  requires len(output) == (len(input) + 3) / 4 * 3
+  ensures -1 <= result && result <= len(output)
+{
+  let n: i64 = len(input);
+  if rem == 1 {
+    let last_byte: i64 = input[n - 1];
+    if last_byte != 61 && dt[last_byte] == 255 { return -1; }
+  }
+  let mut ncq: i64 = n - rem;
+  if rem == 0 {
+    if ncq >= 4 { ncq = ncq - 4; } else { ncq = 0; }
+  }
+  if len(output) < ncq / 4 * 3 { return -1; }
+  assert 0 <= ncq && ncq <= n && ncq % 4 == 0 && n - ncq <= 4 && ncq / 4 * 3 <= len(output);
+  // chunks of 32 input bytes
+  let chunks: i64 = ncq / 32;
+  let unrolled_len: i64 = chunks * 32;
+  let mut ci: i64 = 0;
+  while ci < chunks
+    invariant 0 <= ci && ci <= chunks && len(output) == (n + 3) / 4 * 3
+    decreases chunks - ci
+  {
+    let ii: i64 = ci * 32;
+    let oo: i64 = ci * 24;
+    let ok0: bool = decode_chunk_8(input, ii, dt, inout output, oo);
+    if !ok0 { return -1; }
+    let ok1: bool = decode_chunk_8(input, ii + 8, dt, inout output, oo + 6);
+    if !ok1 { return -1; }
+    let ok2: bool = decode_chunk_8(input, ii + 16, dt, inout output, oo + 12);
+    if !ok2 { return -1; }
+    let ok3: bool = decode_chunk_8(input, ii + 24, dt, inout output, oo + 18);
+    if !ok3 { return -1; }
+    ci = ci + 1;
+  }
+  // remaining complete quads, except for the last possibly partial one
+  let output_unrolled_loop_len: i64 = unrolled_len / 4 * 3;
+  let quads: i64 = (ncq - unrolled_len) / 4;
+  assert (ncq - unrolled_len) % 4 == 0 && output_unrolled_loop_len + quads * 3 == ncq / 4 * 3;
+  let mut qi: i64 = 0;
+  while qi < quads
+    invariant 0 <= qi && qi <= quads && len(output) == (n + 3) / 4 * 3
+    decreases quads - qi
+  {
+    let ok: bool = decode_chunk_4(input, unrolled_len + qi * 4, dt, inout output, output_unrolled_loop_len + qi * 3);
+    if !ok { return -1; }
+    qi = qi + 1;
+  }
+  let output_complete_quad_len: i64 = ncq / 4 * 3;
+  return decode_suffix(input, ncq, inout output, output_complete_quad_len, dt, pad);
+}
+
+// ok is false for anything that is not canonical text of the table's alphabet; bytes is then empty.
+pub struct Decoded { ok: bool, bytes: [u8] }
+
+// `dt` comes from decode_table. `pad` requires '=' padding to a multiple of four; without it '=' is refused.
+pub fn decode(input: [u8], dt: [u8], pad: bool) -> Decoded ! alloc
+  requires len(dt) == 256
+  requires len(input) <= 1073741824
+  ensures len(result.bytes) <= (len(input) + 3) / 4 * 3
+  ensures !result.ok ==> len(result.bytes) == 0
+{
+  let rem: i64 = len(input) % 4;
+  let mut quads: i64 = len(input) / 4;
+  if rem > 0 { quads = quads + 1; }
+  let mut buffer: [u8] = alloc(quads * 3, 0);
+  let written: i64 = decode_helper(input, rem, dt, inout buffer, pad);
+  if written < 0 {
+    let none: [u8] = alloc(0, 0);
+    return Decoded { ok: false, bytes: move none };
+  }
+  let out: [u8] = truncate(buffer, written);
+  return Decoded { ok: true, bytes: move out };
+}
+
+// ---- UTF-8 ----
+
+pub fn is_continuation(c: i64) -> bool {
+  return 128 <= c && c <= 191;
+}
+
+// The length of the longest prefix of b that does not stop inside a UTF-8 sequence, so a stream can pass on
+// b[0..n] and keep the rest for the next read. Only the last three bytes are looked at; bytes that are not
+// valid UTF-8 are left for the decoder to report.
+pub fn utf8_cut(b: [u8]) -> i64
+  ensures 0 <= result && result <= len(b) && len(b) - result <= 3
+  ensures result < len(b) ==> 194 <= b[result] && b[result] <= 244
+    && (forall k in result + 1..len(b): is_continuation(b[k]))
+    && (b[result] >= 240 || (b[result] >= 224 && len(b) - result < 3) || len(b) - result < 2)
+  // when nothing is held back, the tail is not an unfinished sequence
+  ensures result == len(b) && len(b) >= 1 ==> !(194 <= b[len(b) - 1] && b[len(b) - 1] <= 244)
+  ensures result == len(b) && len(b) >= 2 && is_continuation(b[len(b) - 1]) ==>
+    !(224 <= b[len(b) - 2] && b[len(b) - 2] <= 244)
+  ensures result == len(b) && len(b) >= 3 && is_continuation(b[len(b) - 1]) && is_continuation(b[len(b) - 2]) ==>
+    !(240 <= b[len(b) - 3] && b[len(b) - 3] <= 244)
+{
+  let n: i64 = len(b);
+  let mut back: i64 = 1;
+  while back <= 3 && back <= n
+    invariant 1 <= back && back <= 4 && back <= n + 1
+    invariant forall k in n - back + 1..n: is_continuation(b[k])
+    decreases 4 - back
+  {
+    let c: i64 = b[n - back];
+    if !is_continuation(c) {
+      if c < 194 || c > 244 { return n; }
+      let mut need: i64 = 2;
+      if c >= 224 { need = 3; }
+      if c >= 240 { need = 4; }
+      if need > back { return n - back; }
+      return n;
+    }
+    back = back + 1;
+  }
+  return n;
+}

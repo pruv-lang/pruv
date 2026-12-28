@@ -1,0 +1,241 @@
+// Host entries over pkgs/http1 for tests/runtime/b19_http1.rs and tests/http1. The [i64] records are a test
+// encoding only.
+mod http1;
+
+fn framing_code(f: crate::http1::Framing) -> i64 {
+  match f {
+    crate::http1::Framing::Empty => { return 0; }
+    crate::http1::Framing::Length => { return 1; }
+    crate::http1::Framing::Chunked => { return 2; }
+    crate::http1::Framing::Close => { return 3; }
+  }
+}
+
+fn push_fields(inout out: [i64], fields: Vec<crate::http1::Field>) -> () ! alloc {
+  let mut k: i64 = 0;
+  while k < len(fields)
+    invariant 0 <= k && k <= len(fields)
+    decreases len(fields) - k
+  {
+    let f: crate::http1::Field = vec_get::<crate::http1::Field>(fields, k);
+    arr_push(inout out, f.name_lo, f.name_hi, f.value_lo, f.value_hi);
+    k = k + 1;
+  }
+}
+
+// [0] more, [1, status] bad, or
+// [2, used, method_lo, method_hi, target_lo, target_hi, minor, keep_alive, framing, length, fields...]
+pub fn request(buf: [u8], head: i64, fields: i64, body: i64) -> [i64] ! alloc
+  requires 0 <= head && head <= 1073741824 && 0 <= fields && fields <= 65536
+  requires 0 <= body && body <= 10000000000000000
+{
+  let lim: crate::http1::Limits = crate::http1::Limits { head: head, fields: fields, body: body };
+  let mut req: crate::http1::Request = crate::http1::new_request();
+  let r: crate::http1::Head = crate::http1::parse_request(buf, lim, inout req);
+  let mut out: [i64] = alloc(0, 0);
+  match r {
+    crate::http1::Head::More => { arr_push(inout out, 0); }
+    crate::http1::Head::Bad(status) => { arr_push(inout out, 1, status); }
+    crate::http1::Head::Ready(used) => {
+      let mut alive: i64 = 0;
+      if req.keep_alive { alive = 1; }
+      arr_push(inout out, 2, used, req.method_lo, req.method_hi, req.target_lo, req.target_hi);
+      arr_push(inout out, req.minor, alive, framing_code(req.framing), req.length);
+      push_fields(inout out, req.fields);
+    }
+  }
+  return out;
+}
+
+// [0], [1, status] or [2, used, status, reason_lo, reason_hi, minor, keep_alive, framing, length, fields...]
+pub fn response(buf: [u8], head: i64, fields: i64, body: i64, head_request: bool) -> [i64] ! alloc
+  requires 0 <= head && head <= 1073741824 && 0 <= fields && fields <= 65536
+  requires 0 <= body && body <= 10000000000000000
+{
+  let lim: crate::http1::Limits = crate::http1::Limits { head: head, fields: fields, body: body };
+  let mut res: crate::http1::Response = crate::http1::new_response();
+  let r: crate::http1::Head = crate::http1::parse_response(buf, lim, head_request, inout res);
+  let mut out: [i64] = alloc(0, 0);
+  match r {
+    crate::http1::Head::More => { arr_push(inout out, 0); }
+    crate::http1::Head::Bad(status) => { arr_push(inout out, 1, status); }
+    crate::http1::Head::Ready(used) => {
+      let mut alive: i64 = 0;
+      if res.keep_alive { alive = 1; }
+      arr_push(inout out, 2, used, res.status, res.reason_lo, res.reason_hi);
+      arr_push(inout out, res.minor, alive, framing_code(res.framing), res.length);
+      push_fields(inout out, res.fields);
+    }
+  }
+  return out;
+}
+
+// Reads a body from `buf` as it arrives `piece` bytes at a time.
+// [outcome, a, body bytes...]: outcome 0 ran out (a = 1 when end of stream completes the body),
+// 1 done (a = offset of the first byte after the message), 2 bad (a = status).
+pub fn body(buf: [u8], framing: i64, length: i64, limit: i64, piece: i64) -> [i64] ! alloc
+  requires 0 <= length && 0 <= limit && limit <= 10000000000000000
+  requires 1 <= piece && piece <= 1073741824 && len(buf) <= 1073741824
+{
+  let mut f: crate::http1::Framing = crate::http1::Framing::Empty;
+  if framing == 1 { f = crate::http1::Framing::Length; }
+  if framing == 2 { f = crate::http1::Framing::Chunked; }
+  if framing == 3 { f = crate::http1::Framing::Close; }
+  let mut st: crate::http1::Body = crate::http1::body_start(f, length, limit);
+  let mut out: [i64] = alloc(0, 0);
+  arr_push(inout out, 0, 0);
+  let mut have: i64 = min(piece, len(buf));
+  let mut at: i64 = 0;
+  while at <= have
+    invariant 0 <= at && at <= have && have <= len(buf) && len(out) >= 2 && crate::http1::body_ok(st)
+    decreases len(buf) - at + len(buf) - have
+  {
+    let mut used: i64 = 0;
+    let s: crate::http1::Step = crate::http1::body_step(inout st, subview(buf, at, have), inout used);
+    match s {
+      crate::http1::Step::Data(lo, hi) => {
+        let mut k: i64 = at + lo;
+        while k < at + hi
+          invariant at + lo <= k && k <= at + hi && len(out) >= 2
+          decreases at + hi - k
+        {
+          arr_push(inout out, buf[k]);
+          k = k + 1;
+        }
+        at = at + used;
+      }
+      crate::http1::Step::Done => {
+        out[0] = 1;
+        out[1] = at + used;
+        return out;
+      }
+      crate::http1::Step::Bad(status) => {
+        out[0] = 2;
+        out[1] = status;
+        return out;
+      }
+      crate::http1::Step::More => {
+        at = at + used;
+        if have == len(buf) {
+          if crate::http1::body_ok_at_eof(st) { out[1] = 1; }
+          return out;
+        }
+        have = have + min(piece, len(buf) - have);
+      }
+    }
+  }
+  return out;
+}
+
+// A request with one header and a chunked body; empty when the writers refuse a part.
+pub fn write_request(method: str, target: str, name: str, value: str, data: [u8]) -> [u8] ! alloc {
+  let mut out: [u8] = alloc(0, 0);
+  let mut ok: bool = crate::http1::push_request_line(inout out, method, target);
+  if ok { ok = crate::http1::push_header(inout out, name, value); }
+  if ok { ok = crate::http1::push_header(inout out, "transfer-encoding", "chunked"); }
+  if ok { ok = crate::http1::push_head_end(inout out); }
+  if ok { ok = crate::http1::push_chunk(inout out, data); }
+  if ok { ok = crate::http1::push_last_chunk(inout out); }
+  if !ok {
+    let none: [u8] = alloc(0, 0);
+    return none;
+  }
+  return out;
+}
+
+// A response head with content-length and a range request line appended; empty when refused.
+pub fn write_response(status: i64, reason: str, length: i64, offset: i64) -> [u8] ! alloc {
+  let mut out: [u8] = alloc(0, 0);
+  let mut ok: bool = crate::http1::push_status_line(inout out, status, reason);
+  if ok { ok = crate::http1::push_content_length(inout out, length); }
+  if ok { ok = crate::http1::push_range_from(inout out, offset); }
+  if ok { ok = crate::http1::push_head_end(inout out); }
+  if !ok {
+    let none: [u8] = alloc(0, 0);
+    return none;
+  }
+  return out;
+}
+
+// One step of a Content-Length body, then whether the stream may end there.
+pub fn whole_after_one_step(buf: [u8], length: i64) -> bool
+  requires 0 <= length && length <= 10000000000000000
+{
+  let mut st: crate::http1::Body = crate::http1::body_start(crate::http1::Framing::Length, length, length);
+  let mut used: i64 = 0;
+  let s: crate::http1::Step = crate::http1::body_step(inout st, buf, inout used);
+  return crate::http1::body_ok_at_eof(st);
+}
+
+// Reads requests and their bodies laid end to end with one Request value: [head bytes, body bytes, fields] per
+// message, then the offset after the last whole message.
+pub fn pipeline(buf: [u8]) -> [i64] ! alloc
+  requires len(buf) <= 1073741824
+{
+  let lim: crate::http1::Limits = crate::http1::default_limits();
+  let mut req: crate::http1::Request = crate::http1::new_request();
+  let mut out: [i64] = alloc(0, 0);
+  let mut at: i64 = 0;
+  while at < len(buf)
+    invariant 0 <= at && at <= len(buf)
+    decreases len(buf) - at
+  {
+    match crate::http1::parse_request(subview(buf, at, len(buf)), lim, inout req) {
+      crate::http1::Head::More => { arr_push(inout out, at); return out; }
+      crate::http1::Head::Bad(status) => { arr_push(inout out, at); return out; }
+      crate::http1::Head::Ready(used) => {
+        let mut st: crate::http1::Body = crate::http1::body_start(req.framing, req.length, lim.body);
+        let start: i64 = at;
+        at = at + used;
+        let mut data: i64 = 0;
+        let mut open: i64 = 1;
+        while open == 1
+          invariant start < at && at <= len(buf) && 0 <= open && open <= 1 && 0 <= data && data <= at
+          invariant crate::http1::body_ok(st)
+          decreases len(buf) - at + open
+        {
+          let mut took: i64 = 0;
+          match crate::http1::body_step(inout st, subview(buf, at, len(buf)), inout took) {
+            crate::http1::Step::Data(lo, hi) => {
+              data = data + (hi - lo);
+              at = at + took;
+            }
+            crate::http1::Step::Done => {
+              at = at + took;
+              open = 0;
+            }
+            crate::http1::Step::More => { arr_push(inout out, start); return out; }
+            crate::http1::Step::Bad(status) => { arr_push(inout out, start); return out; }
+          }
+        }
+        arr_push(inout out, used, data, len(req.fields));
+      }
+    }
+  }
+  arr_push(inout out, at);
+  return out;
+}
+
+// [0] whole, [1, lo, hi] part, [2] unsatisfiable
+pub fn range(value: [u8], size: i64) -> [i64] ! alloc
+  requires 0 <= size && size <= 10000000000000000
+{
+  let mut out: [i64] = alloc(0, 0);
+  match crate::http1::select_range(value, 0, len(value), size) {
+    crate::http1::Range::Whole => { arr_push(inout out, 0); }
+    crate::http1::Range::Part(lo, hi) => { arr_push(inout out, 1, lo, hi); }
+    crate::http1::Range::Unsatisfiable => { arr_push(inout out, 2); }
+  }
+  return out;
+}
+
+// [0] invalid, [1, lo, hi, size] part, [2, size] unsatisfied
+pub fn content_range(value: [u8]) -> [i64] ! alloc {
+  let mut out: [i64] = alloc(0, 0);
+  match crate::http1::parse_content_range(value, 0, len(value)) {
+    crate::http1::ContentRange::Invalid => { arr_push(inout out, 0); }
+    crate::http1::ContentRange::Part(lo, hi, size) => { arr_push(inout out, 1, lo, hi, size); }
+    crate::http1::ContentRange::Unsatisfied(size) => { arr_push(inout out, 2, size); }
+  }
+  return out;
+}
