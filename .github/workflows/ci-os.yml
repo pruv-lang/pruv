@@ -250,6 +250,13 @@ jobs:
         if: contains(matrix.parts, 'host')
         run: cargo test --locked --release --manifest-path bridge/crypto/Cargo.toml -p pruv_crypto
 
+      - name: Hashes and key derivation against published vectors and RustCrypto (all platforms)
+        if: contains(matrix.parts, 'host')
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/digest/check.py "$compiler"
+
       - name: TLS client handle and its loopback exchanges (all platforms)
         if: contains(matrix.parts, 'host')
         run: |
