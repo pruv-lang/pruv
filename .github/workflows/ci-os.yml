@@ -257,6 +257,13 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
           python tests/digest/check.py "$compiler"
 
+      - name: AES, GCM and 3DES decrypt against published vectors and RustCrypto (all platforms)
+        if: contains(matrix.parts, 'host')
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/cipher/check.py "$compiler"
+
       - name: TLS client handle and its loopback exchanges (all platforms)
         if: contains(matrix.parts, 'host')
         run: |
