@@ -3,7 +3,7 @@ mod sol;
 
 use hmac::{Hmac, Mac};
 use sha1::{Digest, Sha1};
-use sha2::Sha256;
+use sha2::{Sha256, Sha384, Sha512};
 
 fn unhex(s: &str) -> Vec<u8> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
@@ -31,6 +31,22 @@ fn hmac256(key: &[u8], data: &[u8]) -> Vec<u8> {
     m.finalize().into_bytes().to_vec()
 }
 
+fn hmac_with<D>(key: &[u8], data: &[u8]) -> Vec<u8>
+where
+    D: hmac::digest::core_api::CoreProxy,
+    D::Core: hmac::digest::core_api::BufferKindUser<BufferKind = hmac::digest::block_buffer::Eager>
+        + hmac::digest::core_api::FixedOutputCore
+        + hmac::digest::HashMarker
+        + Default
+        + Clone,
+    <D::Core as hmac::digest::core_api::BlockSizeUser>::BlockSize: hmac::digest::generic_array::typenum::IsLess<hmac::digest::generic_array::typenum::U256>,
+    hmac::digest::generic_array::typenum::Le<<D::Core as hmac::digest::core_api::BlockSizeUser>::BlockSize, hmac::digest::generic_array::typenum::U256>: hmac::digest::generic_array::typenum::NonZero,
+{
+    let mut m = Hmac::<D>::new_from_slice(key).unwrap();
+    m.update(data);
+    m.finalize().into_bytes().to_vec()
+}
+
 fn hmac1(key: &[u8], data: &[u8]) -> Vec<u8> {
     let mut m = Hmac::<Sha1>::new_from_slice(key).unwrap();
     m.update(data);
@@ -52,6 +68,37 @@ fn published() {
     ] {
         assert_eq!(sol::sha256_one(data), unhex(d256), "sha256 len {}", data.len());
         assert_eq!(sol::sha1_one(data), unhex(d1), "sha1 len {}", data.len());
+    }
+
+    // FIPS 180-4 / NIST examples for SHA-384 and SHA-512
+    let l896: &[u8] = b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+    for (data, d384, d512) in [
+        (&b""[..], "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b",
+         "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"),
+        (&b"abc"[..], "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7",
+         "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"),
+        (l896, "09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039",
+         "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909"),
+        (&million[..], "9d0e1809716474cb086e834e310a4a1ced149e9c00f248527972cec5704c2a5b07b8b3dc38ecc4ebae97ddd87f3d8985",
+         "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b"),
+    ] {
+        assert_eq!(sol::sha384_one(data), unhex(d384), "sha384 len {}", data.len());
+        assert_eq!(sol::sha512_one(data), unhex(d512), "sha512 len {}", data.len());
+    }
+    // RFC 4231 (HMAC-SHA-384 and HMAC-SHA-512) cases 1, 2 and 6
+    for (key, data, t384, t512) in [
+        (&[0x0bu8; 20][..], &b"Hi There"[..],
+         "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6",
+         "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"),
+        (b"Jefe", b"what do ya want for nothing?",
+         "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649",
+         "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737"),
+        (&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First",
+         "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f3cd11f05033ac4c60c2ef6ab4030fe8296248df163f44952",
+         "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598"),
+    ] {
+        assert_eq!(sol::hmac_sha384_split(key, data, 0), pair(&unhex(t384), &unhex(t384)), "hmac-sha384 {t384}");
+        assert_eq!(sol::hmac_sha512_split(key, data, 0), pair(&unhex(t512), &unhex(t512)), "hmac-sha512 {t512}");
     }
 
     // RFC 4231 (HMAC-SHA-256) cases 1-3, 6, 7
@@ -110,22 +157,30 @@ fn published() {
 
 fn hashes(rng: &mut Rng) {
     let mut lengths: Vec<usize> = (0..=200).collect();
-    lengths.extend([255, 256, 257, 511, 512, 513, 1000, 4095, 4096, 4097, 65535, 65536, 65537]);
+    lengths.extend([127, 128, 129, 239, 240, 241, 255, 256, 257, 511, 512, 513, 1000, 4095, 4096, 4097, 65535, 65536, 65537]);
     for n in lengths {
         let data = rng.bytes(n);
         let all256 = Sha256::digest(&data).to_vec();
         let all1 = Sha1::digest(&data).to_vec();
+        let all384 = Sha384::digest(&data).to_vec();
+        let all512 = Sha512::digest(&data).to_vec();
         assert_eq!(sol::sha256_one(&data), all256, "sha256 len {n}");
         assert_eq!(sol::sha1_one(&data), all1, "sha1 len {n}");
+        assert_eq!(sol::sha384_one(&data), all384, "sha384 len {n}");
+        assert_eq!(sol::sha512_one(&data), all512, "sha512 len {n}");
         // every first split point for short inputs, random ones for long inputs
         let firsts: Vec<usize> =
-            if n <= 200 { (0..=n).collect() } else { (0..20).map(|_| rng.below(n + 1)).chain([0, 63, 64, 65, n]).collect() };
+            if n <= 200 { (0..=n).collect() } else { (0..20).map(|_| rng.below(n + 1)).chain([0, 63, 64, 65, 127, 128, 129, n]).collect() };
         for a in firsts {
             let b = a + rng.below(n - a + 1);
             let want256 = pair(&Sha256::digest(&data[..a]), &all256);
             let want1 = pair(&Sha1::digest(&data[..a]), &all1);
             assert_eq!(sol::sha256_split(&data, a as i64, b as i64), want256, "sha256 len {n} split {a} {b}");
             assert_eq!(sol::sha1_split(&data, a as i64, b as i64), want1, "sha1 len {n} split {a} {b}");
+            let want384 = pair(&Sha384::digest(&data[..a]), &all384);
+            let want512 = pair(&Sha512::digest(&data[..a]), &all512);
+            assert_eq!(sol::sha384_split(&data, a as i64, b as i64), want384, "sha384 len {n} split {a} {b}");
+            assert_eq!(sol::sha512_split(&data, a as i64, b as i64), want512, "sha512 len {n} split {a} {b}");
         }
     }
 }
@@ -134,24 +189,32 @@ fn hashes(rng: &mut Rng) {
 fn long_stream(rng: &mut Rng) {
     let piece = rng.bytes(65536);
     let times = 8193;
-    let (mut h256, mut h1) = (Sha256::new(), Sha1::new());
+    let (mut h256, mut h1, mut h384, mut h512) = (Sha256::new(), Sha1::new(), Sha384::new(), Sha512::new());
     for _ in 0..times {
         h256.update(&piece);
         h1.update(&piece);
+        h384.update(&piece);
+        h512.update(&piece);
     }
+    assert_eq!(sol::sha384_repeat(&piece, times), h384.finalize().to_vec(), "sha384 past 512 MiB");
+    assert_eq!(sol::sha512_repeat(&piece, times), h512.finalize().to_vec(), "sha512 past 512 MiB");
     assert_eq!(sol::sha256_repeat(&piece, times), h256.finalize().to_vec(), "sha256 past 512 MiB");
     assert_eq!(sol::sha1_repeat(&piece, times), h1.finalize().to_vec(), "sha1 past 512 MiB");
 }
 
 fn macs(rng: &mut Rng) {
-    for k in [0, 1, 19, 20, 21, 31, 32, 33, 55, 56, 63, 64, 65, 127, 128, 129, 1000] {
-        for n in [0, 1, 54, 55, 56, 57, 63, 64, 65, 119, 120, 127, 128, 129, 1000] {
+    for k in [0, 1, 19, 20, 21, 31, 32, 33, 47, 48, 49, 55, 56, 63, 64, 65, 127, 128, 129, 1000] {
+        for n in [0, 1, 54, 55, 56, 57, 63, 64, 65, 111, 112, 113, 119, 120, 127, 128, 129, 1000] {
             let (key, data) = (rng.bytes(k), rng.bytes(n));
             let a = rng.below(n + 1) as i64;
             let t = hmac256(&key, &data);
             assert_eq!(sol::hmac_sha256_split(&key, &data, a), pair(&t, &t), "hmac-sha256 key {k} len {n} split {a}");
             let t = hmac1(&key, &data);
             assert_eq!(sol::hmac_sha1_split(&key, &data, a), pair(&t, &t), "hmac-sha1 key {k} len {n} split {a}");
+            let t = hmac_with::<Sha384>(&key, &data);
+            assert_eq!(sol::hmac_sha384_split(&key, &data, a), pair(&t, &t), "hmac-sha384 key {k} len {n} split {a}");
+            let t = hmac_with::<Sha512>(&key, &data);
+            assert_eq!(sol::hmac_sha512_split(&key, &data, a), pair(&t, &t), "hmac-sha512 key {k} len {n} split {a}");
         }
     }
 }
@@ -180,6 +243,13 @@ fn kdfs(rng: &mut Rng) {
         assert_eq!(sol::pbkdf2_sha256_run(&password, &salt, c, n as i64), want, "pbkdf2-sha256 {k} {s} {c} {n}");
         pbkdf2::pbkdf2_hmac::<Sha1>(&password, &salt, c, &mut want);
         assert_eq!(sol::pbkdf2_sha1_run(&password, &salt, c, n as i64), want, "pbkdf2-sha1 {k} {s} {c} {n}");
+        for n in [n, 47, 48, 49, 63, 64, 65, 128, 129] {
+            let mut want = vec![0u8; n];
+            pbkdf2::pbkdf2_hmac::<Sha384>(&password, &salt, c, &mut want);
+            assert_eq!(sol::pbkdf2_sha384_run(&password, &salt, c, n as i64), want, "pbkdf2-sha384 {k} {s} {c} {n}");
+            pbkdf2::pbkdf2_hmac::<Sha512>(&password, &salt, c, &mut want);
+            assert_eq!(sol::pbkdf2_sha512_run(&password, &salt, c, n as i64), want, "pbkdf2-sha512 {k} {s} {c} {n}");
+        }
     }
 }
 
