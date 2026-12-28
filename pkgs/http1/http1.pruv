@@ -170,10 +170,13 @@ fn scan_field_bytes(buf: [u8], at: i64, end: i64) -> i64
 fn skip_ows(buf: [u8], at: i64, end: i64) -> i64
   requires 0 <= at && at <= end && end <= len(buf)
   ensures at <= result && result <= end
+  ensures forall k in at..result: buf[k] == 32 || buf[k] == 9
+  ensures result < end ==> buf[result] != 32 && buf[result] != 9
 {
   let mut i: i64 = at;
   while i < end && (buf[i] == 32 || buf[i] == 9)
     invariant at <= i && i <= end
+    invariant forall k in at..i: buf[k] == 32 || buf[k] == 9
     decreases end - i
   {
     i = i + 1;
@@ -185,6 +188,7 @@ fn trim_ows_end(buf: [u8], lo: i64, hi: i64) -> i64
   requires 0 <= lo && lo <= hi && hi <= len(buf)
   ensures lo <= result && result <= hi
   ensures forall k in result..hi: buf[k] == 32 || buf[k] == 9
+  ensures result > lo ==> buf[result - 1] != 32 && buf[result - 1] != 9
 {
   let mut i: i64 = hi;
   while i > lo && (buf[i - 1] == 32 || buf[i - 1] == 9)
@@ -307,6 +311,9 @@ fn field_line(buf: [u8], at: i64, end: i64) -> Line
       is_field_byte(buf[k]))
   ensures is_variant(result, Line::Named) ==>
     line_end(buf, variant_field(result, Line::Named, value_hi), variant_field(result, Line::Named, next))
+  ensures is_variant(result, Line::Named) ==>
+    (forall k in variant_field(result, Line::Named, name_hi) + 1..variant_field(result, Line::Named, value_lo):
+      buf[k] == 32 || buf[k] == 9)
 {
   if at == end { return Line::More; }
   if buf[at] == 13 {
@@ -342,11 +349,13 @@ pub pred fn fields_tile(buf: [u8], fields: Vec<Field>, from: i64, stop: i64) -> 
     && (forall k in 1..len(fields): line_end(buf, fields[k - 1].value_hi, fields[k].name_lo));
 }
 
-// Names are tokens and values hold no CR, LF or other control.
+// Names are tokens, only spaces and tabs stand between the colon and the value, and values hold no CR, LF or
+// other control.
 pub pred fn fields_clean(buf: [u8], fields: Vec<Field>) -> bool {
   return forall k in 0..len(fields):
     (forall i in fields[k].name_lo..fields[k].name_hi: is_tchar(buf[i]))
-    && (forall j in fields[k].value_lo..fields[k].value_hi: is_field_byte(buf[j]));
+    && (forall j in fields[k].value_lo..fields[k].value_hi: is_field_byte(buf[j]))
+    && (forall w in fields[k].name_hi + 1..fields[k].value_lo: buf[w] == 32 || buf[w] == 9);
 }
 
 // The field section at buf[from..end], through its blank line. More means the bytes ran out.
@@ -423,16 +432,48 @@ pub fn find_field(buf: [u8], fields: Vec<Field>, name: str) -> i64
   return found;
 }
 
+// The end of the list item starting at buf[at]: the next comma, or hi.
+fn item_end(buf: [u8], at: i64, hi: i64) -> i64
+  requires 0 <= at && at <= hi && hi <= len(buf)
+  ensures at <= result && result <= hi
+  ensures forall k in at..result: buf[k] != 44
+  ensures result < hi ==> buf[result] == 44
+{
+  let mut i: i64 = at;
+  while i < hi && buf[i] != 44
+    invariant at <= i && i <= hi
+    invariant forall k in at..i: buf[k] != 44
+    decreases hi - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// The list item starting at buf[at] (up to the next comma, outer spaces and tabs removed) is `token`.
+pub pred fn item_is(buf: [u8], at: i64, hi: i64, token: str) -> bool {
+  return same_name(buf, skip_ows(buf, at, item_end(buf, at, hi)),
+    trim_ows_end(buf, skip_ows(buf, at, item_end(buf, at, hi)), item_end(buf, at, hi)), token);
+}
+
+// No item of the list buf[lo..hi] that starts before `upto` is `token`.
+pub pred fn none_listed(buf: [u8], lo: i64, upto: i64, hi: i64, token: str) -> bool {
+  return forall at in lo..upto: (at == lo || buf[at - 1] == 44) ==> !item_is(buf, at, hi, token);
+}
+
 // Whether the comma-separated list buf[lo..hi] has `token` (lower case).
 fn list_has(buf: [u8], lo: i64, hi: i64, token: str) -> bool
   requires 0 <= lo && lo <= hi && hi <= len(buf)
+  ensures result == !none_listed(buf, lo, hi + 1, hi, token)
 {
   let mut i: i64 = lo;
   while i <= hi
     invariant lo <= i && i <= hi + 1
+    invariant i <= hi ==> i == lo || buf[i - 1] == 44
+    invariant none_listed(buf, lo, i, hi, token)
     decreases hi + 1 - i
   {
-    let comma: i64 = find_byte(buf, 44, i, hi);
+    let comma: i64 = item_end(buf, i, hi);
     let a: i64 = skip_ows(buf, i, comma);
     let b: i64 = trim_ows_end(buf, a, comma);
     if same_name(buf, a, b, token) { return true; }
@@ -568,6 +609,7 @@ fn version_at(buf: [u8], at: i64, end: i64) -> i64
   ensures -3 <= result && result <= 1
   ensures result >= 0 ==> at + 8 <= end && eq_range(buf, at, "HTTP/", 0, 5) && buf[at + 5] == 49
     && buf[at + 6] == 46 && buf[at + 7] == 48 + result
+  ensures result >= 0 ==> eq_range(buf, at, "HTTP/1.", 0, 7)
 {
   let have: i64 = end - at;
   if !eq_range(buf, at, "HTTP/", 0, min(have, 5)) { return -2; }
@@ -604,6 +646,7 @@ pub fn parse_request(buf: [u8], lim: Limits, inout req: Request) -> Head ! alloc
     && (forall i in req.method_lo..req.method_hi: is_tchar(buf[i])) && buf[req.method_hi] == 32
     && req.target_lo == req.method_hi + 1
     && (forall j in req.target_lo..req.target_hi: is_target_byte(buf[j])) && buf[req.target_hi] == 32
+    && eq_range(buf, req.target_hi + 1, "HTTP/1.", 0, 7)
     && (req.minor == 0 || req.minor == 1) && buf[req.target_hi + 8] == 48 + req.minor
     && buf[req.target_hi + 9] == 13 && buf[req.target_hi + 10] == 10
   ensures is_variant(result, Head::Ready) ==> fields_clean(buf, req.fields)
@@ -641,6 +684,7 @@ pub fn parse_request(buf: [u8], lim: Limits, inout req: Request) -> Head ! alloc
     Head::Ready(used) => {
       let v: Verdict = framing_of(buf, req.fields, minor, lim.body, Framing::Empty, false);
       if v.status != 0 { return Head::Bad(v.status); }
+      assert(eq_range(buf, t + 1, "HTTP/1.", 0, 7));
       req.method_lo = start;
       req.method_hi = m;
       req.target_lo = m + 1;
@@ -660,6 +704,14 @@ pub fn bodiless_status(status: i64, head_request: bool) -> bool {
   return head_request || status < 200 || status == 204 || status == 304;
 }
 
+// buf[at..] starts "HTTP/1.<minor> <status>", with only blank lines before it.
+pub pred fn status_line(buf: [u8], at: i64, status: i64, minor: i64) -> bool {
+  return 0 <= at && at + 12 <= len(buf) && (forall b in 0..at: buf[b] == 13 || buf[b] == 10)
+    && eq_range(buf, at, "HTTP/1.", 0, 7) && (minor == 0 || minor == 1) && buf[at + 7] == 48 + minor
+    && buf[at + 8] == 32 && buf[at + 9] == 48 + status / 100 && buf[at + 10] == 48 + status / 10 % 10
+    && buf[at + 11] == 48 + status % 10;
+}
+
 // Parses a response head. `head_request` says the request was HEAD. A status of 101 has no body: the bytes
 // after the head belong to the new protocol. `res` is meaningful only after Ready.
 pub fn parse_response(buf: [u8], lim: Limits, head_request: bool, inout res: Response) -> Head ! alloc
@@ -670,6 +722,10 @@ pub fn parse_response(buf: [u8], lim: Limits, head_request: bool, inout res: Res
     && buf[variant_field(result, Head::Ready, used) - 1] == 10
   ensures is_variant(result, Head::Ready) ==> 100 <= res.status && res.status <= 999
     && 0 <= res.reason_lo && res.reason_lo <= res.reason_hi && res.reason_hi < variant_field(result, Head::Ready, used)
+  ensures is_variant(result, Head::Ready) ==> (forall r in res.reason_lo..res.reason_hi: is_field_byte(buf[r]))
+  ensures is_variant(result, Head::Ready) ==>
+    (res.reason_lo >= 13 && buf[res.reason_lo - 1] == 32 && status_line(buf, res.reason_lo - 13, res.status, res.minor))
+    || (res.reason_lo >= 12 && res.reason_hi == res.reason_lo && status_line(buf, res.reason_lo - 12, res.status, res.minor))
   ensures is_variant(result, Head::Ready) ==> len(res.fields) <= lim.fields
     && fields_within(buf, res.fields, variant_field(result, Head::Ready, used) - 2)
   ensures is_variant(result, Head::Ready) ==> 0 <= res.length && res.length <= lim.body
@@ -724,6 +780,7 @@ pub fn parse_response(buf: [u8], lim: Limits, head_request: bool, inout res: Res
       let bodiless: bool = bodiless_status(status, head_request);
       let v: Verdict = framing_of(buf, res.fields, minor, lim.body, Framing::Close, bodiless);
       if v.status != 0 { return Head::Bad(v.status); }
+      assert(status_line(buf, start, status, minor));
       res.status = status;
       res.reason_lo = lo;
       res.reason_hi = hi;
@@ -842,6 +899,8 @@ fn size_line(buf: [u8], at: i64, end: i64) -> SizeLine
   ensures is_variant(result, SizeLine::Size) ==>
     variant_field(result, SizeLine::Size, digits_end) == hex_run(buf, at, end)
   ensures at < end && hex_digit(buf[at]) < 0 ==> is_variant(result, SizeLine::Bad)
+  ensures is_variant(result, SizeLine::Size) ==>
+    (forall k in at..variant_field(result, SizeLine::Size, next) - 2: buf[k] != 13 && buf[k] != 10)
 {
   let mut i: i64 = at;
   let mut n: i64 = 0;
@@ -920,6 +979,28 @@ pub fn body_step(inout st: Body, input: [u8], inout used: i64) -> Step
   ensures old(st.phase) == 5 && len(input) > 0 && input[0] != 13 ==> is_variant(result, Step::Bad)
   ensures 3 <= old(st.phase) && old(st.phase) <= 6 && is_variant(result, Step::Done) ==>
     used >= 2 && input[used - 2] == 13 && input[used - 1] == 10
+  // the state that follows
+  ensures (old(st.phase) == 1 || old(st.phase) == 2) && is_variant(result, Step::Data) ==> st.phase == old(st.phase)
+  ensures (old(st.phase) >= 3 && old(st.phase) <= 5 && is_variant(result, Step::Data)) ==>
+    (st.left > 0 && st.phase == 4) || (st.left == 0 && st.phase == 5)
+  ensures is_variant(result, Step::More) && used == 0 ==> st.phase == old(st.phase) && st.left == old(st.left)
+  ensures is_variant(result, Step::More) && used > 0 ==>
+    3 <= old(st.phase) && old(st.phase) <= 6 && 3 <= st.phase && st.phase <= 6
+  // chunk boundaries: data starts right after its size line, and only a zero size leads to the end
+  ensures old(st.phase) == 3 && is_variant(result, Step::Data) ==> variant_field(result, Step::Data, lo) >= 3
+    && input[variant_field(result, Step::Data, lo) - 2] == 13 && input[variant_field(result, Step::Data, lo) - 1] == 10
+    && (forall a in 0..variant_field(result, Step::Data, lo) - 2: input[a] != 13 && input[a] != 10)
+  ensures old(st.phase) == 3 && is_variant(result, Step::Done) ==>
+    hex_value(input, 0, hex_run(input, 0, len(input))) == 0
+  ensures old(st.phase) == 5 && len(input) >= 2 && input[1] != 10 ==> is_variant(result, Step::Bad)
+  ensures old(st.phase) == 5 && is_variant(result, Step::Data) ==> variant_field(result, Step::Data, lo) >= 5
+    && input[0] == 13 && input[1] == 10
+    && input[variant_field(result, Step::Data, lo) - 2] == 13 && input[variant_field(result, Step::Data, lo) - 1] == 10
+    && (forall c in 2..variant_field(result, Step::Data, lo) - 2: input[c] != 13 && input[c] != 10)
+    && st.left + (variant_field(result, Step::Data, hi) - variant_field(result, Step::Data, lo))
+      == hex_value(input, 2, hex_run(input, 2, len(input)))
+  ensures old(st.phase) == 5 && is_variant(result, Step::Done) ==>
+    len(input) >= 2 && hex_value(input, 2, hex_run(input, 2, len(input))) == 0
 {
   used = 0;
   let n: i64 = len(input);
@@ -950,10 +1031,17 @@ pub fn body_step(inout st: Body, input: [u8], inout used: i64) -> Step
     invariant body_ok(st)
     invariant used == 0 ==> st.phase == old(st.phase) && st.left == old(st.left)
     invariant old(st.phase) == 4 ==> used == 0
-    invariant old(st.phase) == 5 && used > 0 ==> input[0] == 13
+    invariant old(st.phase) == 5 && used > 0 ==> used >= 2 && input[0] == 13 && input[1] == 10
     invariant old(st.phase) == 3 && used > 0 ==> hex_digit(input[0]) >= 0
     invariant old(st.phase) == 3 && used > 0 ==>
-      (st.phase == 4 && st.left == hex_value(input, 0, hex_run(input, 0, n))) || st.phase == 6
+      (st.phase == 4 && st.left == hex_value(input, 0, hex_run(input, 0, n)) && used >= 3
+        && input[used - 2] == 13 && input[used - 1] == 10 && (forall a in 0..used - 2: input[a] != 13 && input[a] != 10))
+      || (st.phase == 6 && hex_value(input, 0, hex_run(input, 0, n)) == 0)
+    invariant old(st.phase) == 5 && used > 0 ==>
+      (st.phase == 3 && used == 2)
+      || (st.phase == 4 && used >= 5 && st.left == hex_value(input, 2, hex_run(input, 2, n))
+        && input[used - 2] == 13 && input[used - 1] == 10 && (forall c in 2..used - 2: input[c] != 13 && input[c] != 10))
+      || (st.phase == 6 && used >= 2 && hex_value(input, 2, hex_run(input, 2, n)) == 0)
     decreases n - used
   {
     if st.phase == 3 {
@@ -992,7 +1080,7 @@ pub fn body_step(inout st: Body, input: [u8], inout used: i64) -> Step
     } else {
       match field_line(input, used, n) {
         Line::More => {
-          if n - used > 8192 - st.trailer { return body_fail(inout st, 431); }
+          if input[used] != 13 && n - used > 8192 - st.trailer { return body_fail(inout st, 431); }
           return Step::More;
         }
         Line::Bad => { return body_fail(inout st, 400); }
@@ -1212,6 +1300,8 @@ fn push_number(inout out: [u8], n: i64, base: i64) -> () ! alloc
   ensures keeps(old(out), out, old(len(out)))
   ensures base == 10 ==> (forall k in old(len(out))..len(out): 48 <= out[k] && out[k] <= 57)
   ensures base == 10 ==> out[len(out) - 1] == 48 + n % 10
+  ensures base == 16 && n % 16 < 10 ==> out[len(out) - 1] == 48 + n % 16
+  ensures base == 16 && n % 16 >= 10 ==> out[len(out) - 1] == 87 + n % 16
   decreases n
 {
   if n >= base {
@@ -1269,6 +1359,9 @@ pub fn push_chunk(inout out: [u8], data: [u8]) -> bool ! alloc
   ensures result ==> len(data) > 0 && len(out) >= old(len(out)) + len(data) + 5
     && eq_range(out, len(out) - 2 - len(data), data, 0, len(data))
     && out[len(out) - 2] == 13 && out[len(out) - 1] == 10
+  ensures result ==> out[len(out) - 4 - len(data)] == 13 && out[len(out) - 3 - len(data)] == 10
+  ensures result && len(data) % 16 < 10 ==> out[len(out) - 5 - len(data)] == 48 + len(data) % 16
+  ensures result && len(data) % 16 >= 10 ==> out[len(out) - 5 - len(data)] == 87 + len(data) % 16
 {
   if len(out) > 1073741824 || len(data) == 0 || len(data) > 1073741824 { return false; }
   push_number(inout out, len(data), 16);

@@ -271,6 +271,17 @@ fn pipelined() {
     assert_eq!(&sol::pipeline(cut)[..], &[a, 3, 1, b, 2, 2, m.len() as i64 - c]);
 }
 
+// Trailers of exactly 8192 bytes are accepted however the closing blank line arrives.
+fn trailer_limit() {
+    let mut m = b"0\r\nT: ".to_vec();
+    m.resize(m.len() + 8187, b'x');
+    m.extend_from_slice(b"\r\n\r\n");
+    for piece in [1, 7, m.len() as i64 - 1, 100000] {
+        let got = body(&m, 2, 0, BODY, piece);
+        assert_eq!((got.0, got.1), (1, m.len() as i64), "piece {}", piece);
+    }
+}
+
 fn writers() {
     let data = b"some body bytes \r\n\0 and more, longer than sixteen";
     let w = sol::write_request("PUT", "/a?b=1", "x-id", "7 \u{e9}", data);
@@ -322,5 +333,6 @@ fn main() {
     writers();
     ranges();
     pipelined();
+    trailer_limit();
     println!("http1 ok");
 }
