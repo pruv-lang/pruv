@@ -1,0 +1,10 @@
+// A trusted fn without `deterministic` may give two results for equal arguments
+trusted rust fn low(s: str) -> String ! alloc ensures true = "::pruv_text::nfc";
+fn w(s: str) -> String ! alloc {
+  return low(s);
+}
+fn g(s: str) -> bool
+  ensures len(w(s)) >= 0
+{
+  return true;
+}

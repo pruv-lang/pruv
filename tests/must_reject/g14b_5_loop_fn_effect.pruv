@@ -1,9 +1,10 @@
-// A loop fn with effects (alloc) stays out of contracts
-fn joined(a: str, b: str) -> i64 ! alloc
+// A function with an effect other than alloc stays out of contracts
+fn joined(a: str, b: str) -> i64 ! alloc, io
   ensures result == len(a) + len(b)
 {
   let mut s: String = string_from(a);
   s = string_push_str(move s, b);
+  print(len(s));
   return len(s);
 }
 fn f(a: str, b: str) -> bool

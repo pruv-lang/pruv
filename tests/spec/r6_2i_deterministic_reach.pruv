@@ -1,0 +1,15 @@
+// spec: R-6-2i accept
+// The applied body may reach a trusted fn declared deterministic (R-6d-14)
+trusted deterministic rust fn text_nfc(text: str) -> String ! alloc ensures true = "::pruv_text::nfc";
+
+fn path_form(path: str) -> String ! alloc {
+  return text_nfc(path);
+}
+
+fn same_place(a: str, b: str) -> bool ! alloc
+  ensures result ==> string_eq(path_form(a), path_form(b))
+{
+  let left: String = path_form(a);
+  let right: String = path_form(b);
+  return string_eq(left, right);
+}

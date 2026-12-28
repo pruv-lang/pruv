@@ -1,0 +1,12 @@
+// spec: R-6-2i reject
+// F's requires holds at each application
+fn h(s: str) -> String ! alloc
+  requires len(s) > 0
+{
+  return string_from(s);
+}
+fn g(s: str) -> bool
+  ensures len(h(s)) >= 0
+{
+  return true;
+}

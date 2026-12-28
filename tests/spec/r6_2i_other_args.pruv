@@ -1,0 +1,13 @@
+// spec: R-6-2i reject
+// other arguments give another value
+fn norm(s: str) -> String ! alloc
+  ensures len(result) <= 9
+{
+  if len(s) > 9 { return string_new(); }
+  return string_from(s);
+}
+fn g(a: str, b: str) -> bool
+  ensures string_eq(norm(a), norm(b))
+{
+  return true;
+}

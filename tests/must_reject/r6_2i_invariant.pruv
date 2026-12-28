@@ -1,0 +1,12 @@
+// A struct invariant takes no allocating application
+fn norm(s: str) -> String ! alloc
+  ensures len(result) <= 9
+{
+  if len(s) > 9 { return string_new(); }
+  return string_from(s);
+}
+struct S {
+  a: i64,
+  invariant len(norm("a")) >= 0
+}
+fn g() -> i64 ensures string_eq(norm("a"), norm("a")) { let s: S = S { a: 1 }; return s.a; }

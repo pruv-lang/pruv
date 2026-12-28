@@ -420,9 +420,31 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     [binder](tests/spec/g14b_3_eq_range_binder.pruv), [runtime](tests/runtime/g14b_rt_eq_range_requires.pruv),
     [runtime undefined](tests/runtime/g14b_rt_eq_range_undefined.pruv), [huge bounds](tests/runtime/g14b_rt_eq_range_bounds.pruv),
     [literal bytes](tests/runtime/g14b_rt_eq_range_literal.pruv).
+  - R-6-2i **Ensures symbols for allocating functions**. R-6-2h also applies to a verified function whose only effect
+    is `alloc`, and its result may also be `String` or `Option<String>`. Such a function is always applied as the
+    symbol, whatever its body, so only its `ensures` is known. The application is a value, not a call: it never runs,
+    allocates nothing and adds no effect or cost to the function whose contract holds it.
+    - A `String` application is read as a `String` value (`len`, indexing, `string_eq`, `str_cmp`, `starts_with`,
+      a `str` argument); `some_val(F(x))` of an `Option<String>` application needs `is_some(F(x))`
+      (`verify/contract_domain`). A code call equals the symbol on the same argument terms.
+    - It is allowed in the `ensures`, `invariant` and `assert` of Pruv functions and in `pred`s used there. In a
+      `requires` (checked at run time), a `decreases`, a struct invariant or a contract of a trusted function it is
+      `type/effect_in_contract`, also when a `pred` brings it there. A `cost` clause takes no call
+      (`type/call_in_contract`). A `pub fn` may apply only `pub` functions (`type/public_interface`).
+    - The applied body may reach a trusted function declared deterministic (R-6d-14): that declaration already states
+      that equal arguments give equal results and that the call returns, so the body still defines one function.
+    - Any other effect stays `type/effect_in_contract`. Tests: [accept](tests/spec/r6_2i_alloc_application.pruv),
+      [deterministic trusted](tests/spec/r6_2i_deterministic_reach.pruv),
+      [ensures only](tests/spec/r6_2i_ensures_only.pruv), [other arguments](tests/spec/r6_2i_other_args.pruv),
+      [changed result](tests/spec/r6_2i_changed_after.pruv), [none payload](tests/spec/r6_2i_none_payload.pruv),
+      [callee requires](tests/spec/r6_2i_callee_requires.pruv), [requires](tests/must_reject/r6_2i_requires.pruv),
+      [requires through a pred](tests/must_reject/r6_2i_requires_pred.pruv),
+      [struct invariant](tests/must_reject/r6_2i_invariant.pruv), [cost](tests/must_reject/r6_2i_in_cost.pruv),
+      [unmarked trusted](tests/must_reject/r6_2i_trusted_reach.pruv),
+      [own ensures without a measure](tests/must_reject/r6_2i_self_cycle.pruv).
   - R-6-2h **Ensures symbols for loop and recursive functions**.
     A function that cannot be expanded (a loop, a recursive call, a statement outside R-6-2) may still be
-    called in a contract when it has no type parameters, no effects, no `cost` clause, no `inout`/`take` parameter,
+    called in a contract when it has no type parameters, no effects (R-6-2i admits `alloc`), no `cost` clause, no `inout`/`take` parameter,
     takes only integer, `bool`, fieldless non-generic enum, `str`, `[i64]`, `[u8]`, `[u16]`, `[bool]` or `Vec<String>` parameters and returns
     `bool` or an integer of at most 64 bits. The call `F(args)` is then an uninterpreted symbol: the verifier knows only "each integer argument is in
     its type's range and F's `requires` holds, so the symbol is in the result type's range and F's `ensures` holds
@@ -433,6 +455,13 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     applications) reaches the function whose contract applies F (a cycle, including F applied in its own `requires`
     or `assert`; a function with `decreases` applying itself in its own `ensures` is R-6-2j) or reaches a trusted
     function that is not declared deterministic (R-6d-14). These paths include closure targets and implicit struct invariant clauses.
+    It is `type/call_in_contract` also when a function on those paths uses an operation after which equal arguments
+    need not give equal results, or whose proof assumes a run-time stop: `arr_push` (R-6g4-2a), a map loop, `par for`,
+    `f64_to_bits` (a NaN payload), `f64_min` / `f64_max` (the sign of a zero) or `f64_pow` / `f64_ln` (a constant
+    operand lets the optimizer replace the call at one site only). An application never runs, so it
+    needs one total function behind the body. Tests: [arr_push](tests/must_reject/r6_2i_push_stop.pruv),
+    [map loop](tests/must_reject/r6_2i_map_order.pruv), [par for](tests/must_reject/r6_2i_par_for.pruv),
+    [NaN bits](tests/must_reject/r6_2i_nan_bits.pruv), [zero minimum](tests/must_reject/r6_2i_float_min.pruv), [power](tests/must_reject/r6_2i_float_pow.pruv).
     Run-time requires call F's verified body behind the same argument-range and `requires` guard (undefined otherwise) on both back ends. Equal arrays with different contents past their length
     give different applications. Tests: [accept](tests/spec/g14b_5_loop_fn_contract.pruv),
     [unreached](tests/spec/g14b_5_loop_fn_requires_guarded_ok.pruv),

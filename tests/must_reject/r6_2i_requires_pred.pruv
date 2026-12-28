@@ -1,0 +1,16 @@
+// A pred brings no allocating application into a requires
+fn norm(s: str) -> String ! alloc
+  ensures len(result) <= 9
+{
+  if len(s) > 9 { return string_new(); }
+  return string_from(s);
+}
+pred fn p(s: str) -> bool {
+  return len(norm(s)) > 0;
+}
+fn g(s: str) -> i64
+  requires p(s)
+  ensures p(s)
+{
+  return 0;
+}

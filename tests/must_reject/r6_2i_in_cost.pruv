@@ -1,0 +1,12 @@
+// A cost clause takes no call
+fn norm(s: str) -> String ! alloc
+  ensures len(result) <= 9
+{
+  if len(s) > 9 { return string_new(); }
+  return string_from(s);
+}
+fn g(s: str) -> i64
+  cost len(norm(s))
+{
+  return 0;
+}

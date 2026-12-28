@@ -661,7 +661,7 @@ must_reject|tests/must_reject/g14b3_sym_trait_trusted.pruv	1 case: obl=0 1	defau
 must_reject|tests/must_reject/g14b_1f_cast_unbounded.pruv	1 case: obl=2 1	default=80bd41fb2d77
 must_reject|tests/must_reject/g14b_5_loop_fn_arg_range.pruv	1 case: obl=4 1	default=ce5fcd6820a0
 must_reject|tests/must_reject/g14b_5_loop_fn_assert_cycle.pruv	1 case: obl=0 1	default=36f6d85f11a9
-must_reject|tests/must_reject/g14b_5_loop_fn_effect.pruv	1 case: obl=0 1	default=24da8eeb2b56
+must_reject|tests/must_reject/g14b_5_loop_fn_effect.pruv	1 case: obl=0 1	default=4b5aa7f1d95e
 must_reject|tests/must_reject/g14b_5_loop_fn_inout.pruv	1 case: obl=0 1	default=4b4bf9b7b2ba
 must_reject|tests/must_reject/g14b_5_loop_fn_self.pruv	1 case: obl=0 1	default=ab98979ad055
 must_reject|tests/must_reject/g14b_a2_unused_arg_domain.pruv	1 case: obl=1 1	default=a9e69c904594
@@ -2117,6 +2117,18 @@ must_reject|tests/must_reject/p9b_false_ensures.pruv	1 case: obl=2 1	default=8af
 must_reject|tests/must_reject/p9b_take_use.pruv	1 case: obl=0 1	default=27172f1f4ca2
 must_reject|tests/must_reject/p9b_unknown_method.pruv	1 case: obl=0 1	default=0b5bc8a87de4
 must_reject|tests/must_reject/par_for_refinement.pruv	1 case: obl=10 1	default=d9ba278e6449
+must_reject|tests/must_reject/r6_2i_float_min.pruv	1 case: obl=0 1	default=b6bb3df336cc
+must_reject|tests/must_reject/r6_2i_float_pow.pruv	1 case: obl=0 1	default=1b7c40490f1f
+must_reject|tests/must_reject/r6_2i_in_cost.pruv	1 case: obl=0 1	default=435134c7392d
+must_reject|tests/must_reject/r6_2i_invariant.pruv	1 case: obl=0 1	default=135d2dcdbddb
+must_reject|tests/must_reject/r6_2i_map_order.pruv	1 case: obl=0 1	default=150979c17fee
+must_reject|tests/must_reject/r6_2i_nan_bits.pruv	1 case: obl=0 1	default=5f95b9d735ed
+must_reject|tests/must_reject/r6_2i_par_for.pruv	1 case: obl=0 1	default=146965663605
+must_reject|tests/must_reject/r6_2i_push_stop.pruv	1 case: obl=0 1	default=d8141b7a3ccd
+must_reject|tests/must_reject/r6_2i_requires.pruv	1 case: obl=0 1	default=5cc7b51bd963
+must_reject|tests/must_reject/r6_2i_requires_pred.pruv	1 case: obl=0 1	default=a3af4bf7906f
+must_reject|tests/must_reject/r6_2i_self_cycle.pruv	1 case: obl=0 1	default=fe63833384e6
+must_reject|tests/must_reject/r6_2i_trusted_reach.pruv	1 case: obl=0 1	default=81001fc79fef
 must_reject|tests/must_reject/r6_2j_false_ensures.pruv	1 case: obl=12 1	default=757fc51d9048
 must_reject|tests/must_reject/r6_2j_no_measure.pruv	1 case: obl=0 1	default=3d055ea8f704
 must_reject|tests/must_reject/r6_2j_nondecreasing.pruv	1 case: obl=8 1	default=d029b36a254b

@@ -7905,6 +7905,11 @@ impl<'a> FnVerifier<'a> {
                 let len = self.ens_symbol(&f.name, ".len", &dom, int, &parts);
                 Val::Arr(Arr::new(a, len, format!("ens!{}", f.name), Elem::U8))
             }
+            // R-6-2i: an Option<String> result is one datatype symbol
+            ty @ Ty::Inst(_) => {
+                let sort = self.model.try_sort_of(&ty)?;
+                Val::Dt(self.ens_symbol(&f.name, "", &dom, sort, &parts), ty)
+            }
             _ => Val::Int(self.ens_symbol(&f.name, "", &dom, self.z.int_sort(), &parts)),
         };
         let id = match &res {
@@ -7941,6 +7946,7 @@ impl<'a> FnVerifier<'a> {
                 repr.extend(self.wf_of_val(&ty, &res)?);
                 repr.extend(self.str_utf8(&Ty::Str, &res));
             }
+            Val::Dt(..) => repr.extend(self.wf_of_val(&ty, &res)?),
             _ => {}
         }
         // A quantified fact that applies F again would match itself without end
