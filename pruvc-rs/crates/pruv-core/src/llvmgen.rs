@@ -14234,6 +14234,23 @@ impl<'a> FnGen<'a> {
         Ok(V::agg_p(value, &ty, ptr))
     }
 
+    /// The length `vec_truncate` keeps; `vec_clear` is a truncate to 0.
+    fn kept_len(&mut self, e: &Call) -> Result<String, String> {
+        if e.name == "vec_clear" {
+            return Ok("0".to_string());
+        }
+        let count = self.ev(arg(&e.args, 1)?, false)?.a;
+        if self.m.vec_get_checked {
+            let ok = self.op(format!("icmp sge i64 {count}, 0"))?;
+            self.guard(
+                &ok,
+                Fail::RequiresFreed("vec_truncate".into(), "n >= 0".into()),
+                false,
+            )?;
+        }
+        Ok(count)
+    }
+
     fn native_vec_call(&mut self, e: &Call, elem: &str, owned: bool, field: Option<usize>) -> R<V> {
         if matches!(elem, VIEW_ELEM | RECORD_REF)
             || matches!(e.name.as_str(), "pruv_vec_join" | "vec_join")
@@ -14516,20 +14533,7 @@ impl<'a> FnGen<'a> {
                         g.ins(format!("store {lt} {a}, ptr {right}"))
                     })?;
                 } else {
-                    let count = if e.name == "vec_clear" {
-                        "0".to_string()
-                    } else {
-                        let count = self.ev(arg(&e.args, 1)?, false)?.a;
-                        if self.m.vec_get_checked {
-                            let ok = self.op(format!("icmp sge i64 {count}, 0"))?;
-                            self.guard(
-                                &ok,
-                                Fail::RequiresFreed("vec_truncate".into(), "n >= 0".into()),
-                                false,
-                            )?;
-                        }
-                        count
-                    };
+                    let count = self.kept_len(e)?;
                     let shrink = self.op(format!("icmp ult i64 {count}, {}", vec.len))?;
                     let trim = self.label("vtruncate");
                     let done = self.label("vtruncated");
