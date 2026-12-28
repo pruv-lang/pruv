@@ -34,11 +34,14 @@ read SPEC.md and check.
    then compiler code generation. Fix the representation if that is the cause; otherwise fix the language or compiler.
    Add only the features a real port actually needs; do not pre-fill every hand-Rust feature. Features that conflict with
    proofs or with "one way" (`unsafe`, macros, implicit conversions) are not added.
-6. **Glue code only converts values.** Hand-written Rust between Pruv and a host (bridge/node N-API, bridge/*, pkgs/*/adapter)
-   only converts types, ABI, ownership and error codes and calls libraries or the OS. Decisions, checks and computation
-   (parsing, path rules, retry/cancel policy, format choice, loops that compute a result) live in .pruv code so they are
-   proved. Wrapping an existing Rust library is fine. If new glue seems to need logic, that is a missing Pruv feature:
-   fix the language or library instead.
+6. **Write it in Pruv; glue code only converts values.** Pruv is a young language, so language gaps and common libraries
+   are built together. Wrapping a third-party Rust library is not the default: write it in Pruv even when that takes
+   longer. Borrow a library only, and only for now, where a wrong implementation would open a security hole or the thing
+   is too large; fix the Pruv function names and contracts first so that the inside can be replaced later.
+   Hand-written Rust between Pruv and a host (bridge/node N-API, bridge/*, pkgs/*/adapter) only converts types, ABI,
+   ownership and error codes and calls libraries or the OS. Decisions, checks and computation (parsing, path rules,
+   retry/cancel policy, format choice, loops that compute a result) live in .pruv code so they are proved. If new glue
+   seems to need logic, that is a missing Pruv feature: fix the language or library instead.
 
 ## Fixing a failed proof
 
