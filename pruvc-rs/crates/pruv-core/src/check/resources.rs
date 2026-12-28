@@ -239,7 +239,9 @@ impl Checker {
         if !string_element
             && (self.is_extended(payload)
                 || nested_row(payload)
-                || n == "vec_get" && payload.is_text_option())
+                || n == "vec_get" && payload.is_text_option()
+                // a String map value is read as a borrowed view in a match scrutinee only
+                || n == "map_get" && payload.is_owned_text())
         {
             return Err(terr(
                 line,

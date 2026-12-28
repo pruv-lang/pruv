@@ -660,13 +660,7 @@ impl ForeignGen {
                     // one visited element (G6_SPEC 12.3)
                 }
                 // R-6e-22b: a pushed row moved into the vector is not compared afterwards (it is no longer `x`)
-                if self.ens
-                    && (owned_payload
-                        || deque
-                        || g(0)?.is_owned_text()
-                        || g(0)?.is_text_option()
-                        || crate::check::nested_row(g(0)?))
-                {
+                if self.ens && (owned_payload || deque || g(0)?.is_heap_value()) {
                     body.extend(self.ens_line(
                         "v.get(pruv_snap.len()).is_some()",
                         "result contains the pushed value",
@@ -761,6 +755,12 @@ impl ForeignGen {
                 let k = rty_g(g(0)?, false);
                 let t = rty_g(g(1)?, false);
                 let m = rty_g(&GType::new("hashmap", low.to_vec()), false);
+                // The value moves into the map and the `all` check then compares the stored one with it
+                let inserted = if self.ens && !owned_payload && g(1)?.is_heap_value() {
+                    "v.clone()"
+                } else {
+                    "v"
+                };
                 if matches!(
                     g(0)?.to_key().as_str(),
                     "string" | "boxed_str" | "array_u16"
@@ -788,7 +788,7 @@ impl ForeignGen {
                             "let pruv_present = pruv_snap.remove(k.{view}()).is_some();"
                         ));
                         if !owned_payload {
-                            body.push("let pruv_expected = v;".into());
+                            body.push(format!("let pruv_expected = {inserted};"));
                         }
                         body.extend([
                             "let pruv_slot = match m.entry(k) {",
@@ -835,7 +835,7 @@ impl ForeignGen {
                     "k in m || len(m) < 2^40",
                 );
                 body.extend(self.collection_snap(&m, "m", g(1)?));
-                body.push("let _ = m.insert(k, v);".to_string());
+                body.push(format!("let _ = m.insert(k, {inserted});"));
                 body.extend(self.ens_line(
                     "m.len() == pruv_snap.len() + (if pruv_snap.contains_key(&k) { 0 } else { 1 })",
                     "len(result) == len(m) + (k absent ? 1 : 0)",

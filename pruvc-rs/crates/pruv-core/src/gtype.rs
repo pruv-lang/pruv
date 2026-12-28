@@ -172,6 +172,23 @@ impl GType {
             && matches!(self.name.as_str(), "string" | "boxed_str")
     }
 
+    /// R-6e-22b: a collection value that owns a heap buffer and can still be compared (an owned String, an `Option`
+    /// of one, a row of `Vec<Vec<T>>`). It is not `Copy`, so a foreign check that reads it after the operation
+    /// moved it away must either clone it first or test presence only. Every other value the checks compare is
+    /// `Copy`; extended and resource values are not compared at all (`owned_payload`).
+    pub(crate) fn is_heap_value(&self) -> bool {
+        self.is_owned_text() || self.is_text_option() || crate::check::nested_row(self)
+    }
+
+    /// The `Option<&T>` adapter that yields an owned `Option<T>` for a map value a contract reads.
+    pub(crate) fn option_copy_method(&self) -> &'static str {
+        if self.is_heap_value() {
+            "cloned"
+        } else {
+            "copied"
+        }
+    }
+
     pub(crate) fn has_string_error(&self) -> bool {
         self.result_error()
             .is_some_and(|e| e.owner.is_none() && e.name == "string" && e.args.is_empty())

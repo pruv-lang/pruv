@@ -1758,6 +1758,7 @@ must_reject|must_reject/lgaps9_str_bytes_escape.pruv	2 cases: exit 2	llvm=386b97
 must_reject|must_reject/lgaps9_str_bytes_len.pruv	2 cases: exit 2	llvm=bf5bcc882fb4	rust=bf5bcc882fb4
 must_reject|must_reject/lgaps9_views_subview_len.pruv	2 cases: exit 2	llvm=0b37769bc998	rust=0b37769bc998
 must_reject|must_reject/lgaps9_views_subview_sum.pruv	2 cases: exit 2	llvm=27d244e74916	rust=27d244e74916
+must_reject|must_reject/lgfck_map_get_let.pruv	2 cases: exit 2	llvm=710e29aabf9e	rust=710e29aabf9e
 must_reject|must_reject/lmapai_nested_vec_depth.pruv	2 cases: exit 2	llvm=995bbbadb868	rust=995bbbadb868
 must_reject|must_reject/lmapai_nested_vec_missing_move.pruv	2 cases: exit 2	llvm=6d3961f6de2b	rust=6d3961f6de2b
 must_reject|must_reject/lmapplan132_option_enum_i32_payload.pruv	2 cases: exit 2	llvm=a4c1140f17a9	rust=a4c1140f17a9
@@ -4318,6 +4319,9 @@ runtime|runtime/lgaps20_option_fixed [--no-verify]	2 cases: exit 2	llvm=3769d6ca
 runtime|runtime/lgaps20_option_fixed [default]	2 cases: exit 2	llvm=281b68137d6c	rust=34c57e1437e5
 runtime|runtime/lgaps9_str_bytes [--no-verify]	2 cases: exit 2	llvm=8668d49c1404	rust=6cd828107755
 runtime|runtime/lgaps9_str_bytes [default]	2 cases: exit 2	llvm=320768987691	rust=19ef5d7eed8f
+runtime|runtime/lgfck_values [--foreign-checks all --no-verify]	2 cases: exit 2	llvm=96225ac93892	rust=96225ac93892
+runtime|runtime/lgfck_values [--foreign-checks all]	2 cases: exit 2	llvm=96225ac93892	rust=96225ac93892
+runtime|runtime/lgfck_values [default]	2 cases: exit 2	llvm=96225ac93892	rust=96225ac93892
 runtime|runtime/lgllvm5_take_bytes_fail	2 cases: exit 2	llvm=a19a4494d809	rust=247f86fe748b
 runtime|runtime/lgmapl3_host_map [--no-verify]	2 cases: exit 2	llvm=9d8949c694e0	rust=b3ab5b88df75
 runtime|runtime/lgmapl3_host_map [default]	2 cases: exit 2	llvm=612fd9e3c52c	rust=d9867f37fd9b

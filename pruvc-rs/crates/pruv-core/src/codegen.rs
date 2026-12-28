@@ -6482,7 +6482,7 @@ impl<'a> Gen<'a> {
                         if self.is_ext(Some(&vt.to_key())) {
                             return Ok(lookup);
                         }
-                        format!("{lookup}.copied()")
+                        format!("{lookup}.{}()", vt.option_copy_method())
                     } else {
                         format!("{}.get(&{}).copied()", m0, key)
                     };
@@ -10758,10 +10758,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     !self.is_ext(Some(&t.to_key())) && !self.holds_f64_payload(t, &mut Vec::new())
                 });
             // R-6e-22b: a moved row is not compared after the push (pruv_x is gone)
-            let compare_last = compare
-                && low.first().is_some_and(|t| {
-                    !t.is_owned_text() && !t.is_text_option() && !crate::check::nested_row(t)
-                });
+            let compare_last = compare && low.first().is_some_and(|t| !t.is_heap_value());
             let mut code = format!("{{ let pruv_x = {value}; let pruv_n = {place}.len();");
             if requires {
                 code.push_str(r#" if (pruv_n as u64) >= (1u64 << 40) { pruv_g6_req("vec_push", "len(v) < 2^40"); }"#);

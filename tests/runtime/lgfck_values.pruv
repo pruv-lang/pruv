@@ -1,0 +1,396 @@
+// Every checked collection catalog operation crossed with every kind of value and key: `--foreign-checks all` must
+// emit Rust that compiles for each (a value that is not `Copy` moves into the collection and the check still reads it)
+struct Plain { a: i64, b: bool }
+struct Record { n: i64, name: String }
+struct Holder { items: Vec<String> }
+enum Tagged { Name(text: String), Empty }
+trusted rust type Handle = "::handle::Handle" drop;
+trusted rust fn mk_handle() -> Handle ensures true = "::handle::mk_handle";
+struct Owner { h: Handle, n: i64 }
+fn units(x: i64) -> [u16] ! alloc requires 0 <= x && x <= 65535 {
+  let a: [u16] = alloc(1, x);
+  return a;
+}
+
+pub fn int_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, 7);
+  v = vec_push::<i64>(move v, 7);
+  let first: i64 = vec_get::<i64>(v, 0);
+  if len(v) <= 2 { total = total + len(v); }
+  let mut by_int1: HashMap<i64, i64> = map_new::<i64, i64>();
+  by_int1 = map_insert::<i64, i64>(move by_int1, 1, 7);
+  by_int1 = map_insert::<i64, i64>(move by_int1, 1, 7);
+  by_int1 = map_insert::<i64, i64>(move by_int1, 2, 7);
+  let by_int1_hit: Option<i64> = map_get::<i64, i64>(by_int1, 1);
+  if len(by_int1) <= 3 { total = total + len(by_int1); }
+  let mut by_text2: HashMap<String, i64> = map_new::<String, i64>();
+  by_text2 = map_insert::<String, i64>(move by_text2, string_from("a"), 7);
+  by_text2 = map_insert::<String, i64>(move by_text2, string_from("a"), 7);
+  by_text2 = map_insert::<String, i64>(move by_text2, string_from("b"), 7);
+  let by_text2_hit: Option<i64> = map_get::<String, i64>(by_text2, "a");
+  if len(by_text2) <= 3 { total = total + len(by_text2); }
+  let mut by_flag3: HashMap<bool, i64> = map_new::<bool, i64>();
+  by_flag3 = map_insert::<bool, i64>(move by_flag3, true, 7);
+  by_flag3 = map_insert::<bool, i64>(move by_flag3, true, 7);
+  by_flag3 = map_insert::<bool, i64>(move by_flag3, false, 7);
+  let by_flag3_hit: Option<i64> = map_get::<bool, i64>(by_flag3, true);
+  if len(by_flag3) <= 3 { total = total + len(by_flag3); }
+  let mut by_units4: HashMap<[u16], i64> = map_new::<[u16], i64>();
+  let k1: [u16] = units(97);
+  by_units4 = map_insert::<[u16], i64>(move by_units4, move k1, 7);
+  let k2: [u16] = units(97);
+  by_units4 = map_insert::<[u16], i64>(move by_units4, move k2, 7);
+  let k3: [u16] = units(98);
+  by_units4 = map_insert::<[u16], i64>(move by_units4, move k3, 7);
+  let k4: [u16] = units(97);
+  let by_units4_hit: Option<i64> = map_get::<[u16], i64>(by_units4, k4);
+  if len(by_units4) <= 3 { total = total + len(by_units4); }
+  let mut fx_int5: HashMap<i64, i64, Fx> = map_with_capacity::<i64, i64, Fx>(2);
+  fx_int5 = map_insert::<i64, i64, Fx>(move fx_int5, 1, 7);
+  fx_int5 = map_insert::<i64, i64, Fx>(move fx_int5, 1, 7);
+  fx_int5 = map_insert::<i64, i64, Fx>(move fx_int5, 2, 7);
+  if len(fx_int5) <= 3 { total = total + len(fx_int5); }
+  let mut fx_text6: HashMap<String, i64, Fx> = map_with_capacity::<String, i64, Fx>(2);
+  fx_text6 = map_insert::<String, i64, Fx>(move fx_text6, string_from("a"), 7);
+  fx_text6 = map_insert::<String, i64, Fx>(move fx_text6, string_from("a"), 7);
+  fx_text6 = map_insert::<String, i64, Fx>(move fx_text6, string_from("b"), 7);
+  if len(fx_text6) <= 3 { total = total + len(fx_text6); }
+  return total;
+}
+
+pub fn flag_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<bool> = vec_new::<bool>();
+  v = vec_push::<bool>(move v, true);
+  v = vec_push::<bool>(move v, true);
+  let first: bool = vec_get::<bool>(v, 0);
+  if len(v) <= 2 { total = total + len(v); }
+  let mut by_int1: HashMap<i64, bool> = map_new::<i64, bool>();
+  by_int1 = map_insert::<i64, bool>(move by_int1, 1, true);
+  by_int1 = map_insert::<i64, bool>(move by_int1, 1, true);
+  by_int1 = map_insert::<i64, bool>(move by_int1, 2, true);
+  let by_int1_hit: Option<bool> = map_get::<i64, bool>(by_int1, 1);
+  if len(by_int1) <= 3 { total = total + len(by_int1); }
+  let mut by_text2: HashMap<String, bool> = map_new::<String, bool>();
+  by_text2 = map_insert::<String, bool>(move by_text2, string_from("a"), true);
+  by_text2 = map_insert::<String, bool>(move by_text2, string_from("a"), true);
+  by_text2 = map_insert::<String, bool>(move by_text2, string_from("b"), true);
+  let by_text2_hit: Option<bool> = map_get::<String, bool>(by_text2, "a");
+  if len(by_text2) <= 3 { total = total + len(by_text2); }
+  return total;
+}
+
+pub fn float_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<f64> = vec_new::<f64>();
+  v = vec_push::<f64>(move v, 1.5);
+  v = vec_push::<f64>(move v, 1.5);
+  let first: f64 = vec_get::<f64>(v, 0);
+  if len(v) <= 2 { total = total + len(v); }
+  let mut by_int1: HashMap<i64, f64> = map_new::<i64, f64>();
+  by_int1 = map_insert::<i64, f64>(move by_int1, 1, 1.5);
+  by_int1 = map_insert::<i64, f64>(move by_int1, 1, 1.5);
+  by_int1 = map_insert::<i64, f64>(move by_int1, 2, 1.5);
+  let by_int1_hit: Option<f64> = map_get::<i64, f64>(by_int1, 1);
+  if len(by_int1) <= 3 { total = total + len(by_int1); }
+  return total;
+}
+
+pub fn text_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("é"));
+  v = vec_push::<String>(move v, string_from("é"));
+  if len(v) <= 2 { total = total + len(v); }
+  let mut by_int1: HashMap<i64, String> = map_new::<i64, String>();
+  by_int1 = map_insert::<i64, String>(move by_int1, 1, string_from("é"));
+  by_int1 = map_insert::<i64, String>(move by_int1, 1, string_from("é"));
+  by_int1 = map_insert::<i64, String>(move by_int1, 2, string_from("é"));
+  match map_get::<i64, String>(by_int1, 1) { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_int1) <= 3 { total = total + len(by_int1); }
+  let mut by_text2: HashMap<String, String> = map_new::<String, String>();
+  by_text2 = map_insert::<String, String>(move by_text2, string_from("a"), string_from("é"));
+  by_text2 = map_insert::<String, String>(move by_text2, string_from("a"), string_from("é"));
+  by_text2 = map_insert::<String, String>(move by_text2, string_from("b"), string_from("é"));
+  match map_get::<String, String>(by_text2, "a") { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_text2) <= 3 { total = total + len(by_text2); }
+  let mut fx_int3: HashMap<i64, String, Fx> = map_with_capacity::<i64, String, Fx>(2);
+  fx_int3 = map_insert::<i64, String, Fx>(move fx_int3, 1, string_from("é"));
+  fx_int3 = map_insert::<i64, String, Fx>(move fx_int3, 1, string_from("é"));
+  fx_int3 = map_insert::<i64, String, Fx>(move fx_int3, 2, string_from("é"));
+  if len(fx_int3) <= 3 { total = total + len(fx_int3); }
+  let mut fx_text4: HashMap<String, String, Fx> = map_with_capacity::<String, String, Fx>(2);
+  fx_text4 = map_insert::<String, String, Fx>(move fx_text4, string_from("a"), string_from("é"));
+  fx_text4 = map_insert::<String, String, Fx>(move fx_text4, string_from("a"), string_from("é"));
+  fx_text4 = map_insert::<String, String, Fx>(move fx_text4, string_from("b"), string_from("é"));
+  if len(fx_text4) <= 3 { total = total + len(fx_text4); }
+  return total;
+}
+
+pub fn opt_text_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<Option<String>> = vec_new::<Option<String>>();
+  v = vec_push::<Option<String>>(move v, Some::<String>(string_from("é")));
+  v = vec_push::<Option<String>>(move v, Some::<String>(string_from("é")));
+  if len(v) <= 2 { total = total + len(v); }
+  let mut by_int1: HashMap<i64, Option<String>> = map_new::<i64, Option<String>>();
+  by_int1 = map_insert::<i64, Option<String>>(move by_int1, 1, Some::<String>(string_from("é")));
+  by_int1 = map_insert::<i64, Option<String>>(move by_int1, 1, Some::<String>(string_from("é")));
+  by_int1 = map_insert::<i64, Option<String>>(move by_int1, 2, Some::<String>(string_from("é")));
+  match map_get::<i64, Option<String>>(by_int1, 1) { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_int1) <= 3 { total = total + len(by_int1); }
+  let mut by_text2: HashMap<String, Option<String>> = map_new::<String, Option<String>>();
+  by_text2 = map_insert::<String, Option<String>>(move by_text2, string_from("a"), Some::<String>(string_from("é")));
+  by_text2 = map_insert::<String, Option<String>>(move by_text2, string_from("a"), Some::<String>(string_from("é")));
+  by_text2 = map_insert::<String, Option<String>>(move by_text2, string_from("b"), Some::<String>(string_from("é")));
+  match map_get::<String, Option<String>>(by_text2, "a") { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_text2) <= 3 { total = total + len(by_text2); }
+  let mut fx_int3: HashMap<i64, Option<String>, Fx> = map_with_capacity::<i64, Option<String>, Fx>(2);
+  fx_int3 = map_insert::<i64, Option<String>, Fx>(move fx_int3, 1, Some::<String>(string_from("é")));
+  fx_int3 = map_insert::<i64, Option<String>, Fx>(move fx_int3, 1, Some::<String>(string_from("é")));
+  fx_int3 = map_insert::<i64, Option<String>, Fx>(move fx_int3, 2, Some::<String>(string_from("é")));
+  if len(fx_int3) <= 3 { total = total + len(fx_int3); }
+  let mut fx_text4: HashMap<String, Option<String>, Fx> = map_with_capacity::<String, Option<String>, Fx>(2);
+  fx_text4 = map_insert::<String, Option<String>, Fx>(move fx_text4, string_from("a"), Some::<String>(string_from("é")));
+  fx_text4 = map_insert::<String, Option<String>, Fx>(move fx_text4, string_from("a"), Some::<String>(string_from("é")));
+  fx_text4 = map_insert::<String, Option<String>, Fx>(move fx_text4, string_from("b"), Some::<String>(string_from("é")));
+  if len(fx_text4) <= 3 { total = total + len(fx_text4); }
+  return total;
+}
+
+pub fn opt_int_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<Option<i64>> = vec_new::<Option<i64>>();
+  v = vec_push::<Option<i64>>(move v, Some::<i64>(1));
+  v = vec_push::<Option<i64>>(move v, Some::<i64>(1));
+  let first: Option<i64> = vec_get::<Option<i64>>(v, 0);
+  if len(v) <= 2 { total = total + len(v); }
+  let mut by_int1: HashMap<i64, Option<i64>> = map_new::<i64, Option<i64>>();
+  by_int1 = map_insert::<i64, Option<i64>>(move by_int1, 1, Some::<i64>(1));
+  by_int1 = map_insert::<i64, Option<i64>>(move by_int1, 1, Some::<i64>(1));
+  by_int1 = map_insert::<i64, Option<i64>>(move by_int1, 2, Some::<i64>(1));
+  let by_int1_hit: Option<Option<i64>> = map_get::<i64, Option<i64>>(by_int1, 1);
+  if len(by_int1) <= 3 { total = total + len(by_int1); }
+  return total;
+}
+
+pub fn plain_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<Plain> = vec_new::<Plain>();
+  v = vec_push::<Plain>(move v, Plain { a: 1, b: true });
+  v = vec_push::<Plain>(move v, Plain { a: 1, b: true });
+  let first: Plain = vec_get::<Plain>(v, 0);
+  if len(v) <= 2 { total = total + len(v); }
+  let mut q: VecDeque<Plain> = vec_new::<Plain>();
+  q = vec_push::<Plain>(move q, Plain { a: 1, b: true });
+  q = vec_push::<Plain>(move q, Plain { a: 1, b: true });
+  let w: Vec<Plain> = vec_from_deque::<Plain>(move q);
+  if len(w) <= 2 { total = total + len(w); }
+  let mut by_int1: HashMap<i64, Plain> = map_new::<i64, Plain>();
+  by_int1 = map_insert::<i64, Plain>(move by_int1, 1, Plain { a: 1, b: true });
+  by_int1 = map_insert::<i64, Plain>(move by_int1, 1, Plain { a: 1, b: true });
+  by_int1 = map_insert::<i64, Plain>(move by_int1, 2, Plain { a: 1, b: true });
+  let by_int1_hit: Option<Plain> = map_get::<i64, Plain>(by_int1, 1);
+  if len(by_int1) <= 3 { total = total + len(by_int1); }
+  let mut by_text2: HashMap<String, Plain> = map_new::<String, Plain>();
+  by_text2 = map_insert::<String, Plain>(move by_text2, string_from("a"), Plain { a: 1, b: true });
+  by_text2 = map_insert::<String, Plain>(move by_text2, string_from("a"), Plain { a: 1, b: true });
+  by_text2 = map_insert::<String, Plain>(move by_text2, string_from("b"), Plain { a: 1, b: true });
+  let by_text2_hit: Option<Plain> = map_get::<String, Plain>(by_text2, "a");
+  if len(by_text2) <= 3 { total = total + len(by_text2); }
+  return total;
+}
+
+pub fn record_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<Record> = vec_new::<Record>();
+  v = vec_push::<Record>(move v, Record { n: 1, name: string_from("é") });
+  v = vec_push::<Record>(move v, Record { n: 1, name: string_from("é") });
+  if len(v) <= 2 { total = total + len(v); }
+  let mut q: VecDeque<Record> = vec_new::<Record>();
+  q = vec_push::<Record>(move q, Record { n: 1, name: string_from("é") });
+  q = vec_push::<Record>(move q, Record { n: 1, name: string_from("é") });
+  let w: Vec<Record> = vec_from_deque::<Record>(move q);
+  if len(w) <= 2 { total = total + len(w); }
+  let mut by_int1: HashMap<i64, Record> = map_new::<i64, Record>();
+  by_int1 = map_insert::<i64, Record>(move by_int1, 1, Record { n: 1, name: string_from("é") });
+  by_int1 = map_insert::<i64, Record>(move by_int1, 1, Record { n: 1, name: string_from("é") });
+  by_int1 = map_insert::<i64, Record>(move by_int1, 2, Record { n: 1, name: string_from("é") });
+  match map_get::<i64, Record>(by_int1, 1) { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_int1) <= 3 { total = total + len(by_int1); }
+  let mut by_text2: HashMap<String, Record> = map_new::<String, Record>();
+  by_text2 = map_insert::<String, Record>(move by_text2, string_from("a"), Record { n: 1, name: string_from("é") });
+  by_text2 = map_insert::<String, Record>(move by_text2, string_from("a"), Record { n: 1, name: string_from("é") });
+  by_text2 = map_insert::<String, Record>(move by_text2, string_from("b"), Record { n: 1, name: string_from("é") });
+  match map_get::<String, Record>(by_text2, "a") { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_text2) <= 3 { total = total + len(by_text2); }
+  let mut fx_int3: HashMap<i64, Record, Fx> = map_with_capacity::<i64, Record, Fx>(2);
+  fx_int3 = map_insert::<i64, Record, Fx>(move fx_int3, 1, Record { n: 1, name: string_from("é") });
+  fx_int3 = map_insert::<i64, Record, Fx>(move fx_int3, 1, Record { n: 1, name: string_from("é") });
+  fx_int3 = map_insert::<i64, Record, Fx>(move fx_int3, 2, Record { n: 1, name: string_from("é") });
+  if len(fx_int3) <= 3 { total = total + len(fx_int3); }
+  let mut fx_text4: HashMap<String, Record, Fx> = map_with_capacity::<String, Record, Fx>(2);
+  fx_text4 = map_insert::<String, Record, Fx>(move fx_text4, string_from("a"), Record { n: 1, name: string_from("é") });
+  fx_text4 = map_insert::<String, Record, Fx>(move fx_text4, string_from("a"), Record { n: 1, name: string_from("é") });
+  fx_text4 = map_insert::<String, Record, Fx>(move fx_text4, string_from("b"), Record { n: 1, name: string_from("é") });
+  if len(fx_text4) <= 3 { total = total + len(fx_text4); }
+  return total;
+}
+
+pub fn list_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<Holder> = vec_new::<Holder>();
+  v = vec_push::<Holder>(move v, Holder { items: vec_new::<String>() });
+  v = vec_push::<Holder>(move v, Holder { items: vec_new::<String>() });
+  if len(v) <= 2 { total = total + len(v); }
+  let mut q: VecDeque<Holder> = vec_new::<Holder>();
+  q = vec_push::<Holder>(move q, Holder { items: vec_new::<String>() });
+  q = vec_push::<Holder>(move q, Holder { items: vec_new::<String>() });
+  let w: Vec<Holder> = vec_from_deque::<Holder>(move q);
+  if len(w) <= 2 { total = total + len(w); }
+  let mut by_int1: HashMap<i64, Holder> = map_new::<i64, Holder>();
+  by_int1 = map_insert::<i64, Holder>(move by_int1, 1, Holder { items: vec_new::<String>() });
+  by_int1 = map_insert::<i64, Holder>(move by_int1, 1, Holder { items: vec_new::<String>() });
+  by_int1 = map_insert::<i64, Holder>(move by_int1, 2, Holder { items: vec_new::<String>() });
+  match map_get::<i64, Holder>(by_int1, 1) { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_int1) <= 3 { total = total + len(by_int1); }
+  let mut by_text2: HashMap<String, Holder> = map_new::<String, Holder>();
+  by_text2 = map_insert::<String, Holder>(move by_text2, string_from("a"), Holder { items: vec_new::<String>() });
+  by_text2 = map_insert::<String, Holder>(move by_text2, string_from("a"), Holder { items: vec_new::<String>() });
+  by_text2 = map_insert::<String, Holder>(move by_text2, string_from("b"), Holder { items: vec_new::<String>() });
+  match map_get::<String, Holder>(by_text2, "a") { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_text2) <= 3 { total = total + len(by_text2); }
+  return total;
+}
+
+pub fn tagged_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<Tagged> = vec_new::<Tagged>();
+  v = vec_push::<Tagged>(move v, Tagged::Name(string_from("é")));
+  v = vec_push::<Tagged>(move v, Tagged::Name(string_from("é")));
+  if len(v) <= 2 { total = total + len(v); }
+  let mut by_int1: HashMap<i64, Tagged> = map_new::<i64, Tagged>();
+  by_int1 = map_insert::<i64, Tagged>(move by_int1, 1, Tagged::Name(string_from("é")));
+  by_int1 = map_insert::<i64, Tagged>(move by_int1, 1, Tagged::Name(string_from("é")));
+  by_int1 = map_insert::<i64, Tagged>(move by_int1, 2, Tagged::Name(string_from("é")));
+  match map_get::<i64, Tagged>(by_int1, 1) { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_int1) <= 3 { total = total + len(by_int1); }
+  let mut by_text2: HashMap<String, Tagged> = map_new::<String, Tagged>();
+  by_text2 = map_insert::<String, Tagged>(move by_text2, string_from("a"), Tagged::Name(string_from("é")));
+  by_text2 = map_insert::<String, Tagged>(move by_text2, string_from("a"), Tagged::Name(string_from("é")));
+  by_text2 = map_insert::<String, Tagged>(move by_text2, string_from("b"), Tagged::Name(string_from("é")));
+  match map_get::<String, Tagged>(by_text2, "a") { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_text2) <= 3 { total = total + len(by_text2); }
+  return total;
+}
+
+pub fn pair_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<(i64, String)> = vec_new::<(i64, String)>();
+  v = vec_push::<(i64, String)>(move v, (1, string_from("é")));
+  v = vec_push::<(i64, String)>(move v, (1, string_from("é")));
+  if len(v) <= 2 { total = total + len(v); }
+  let mut q: VecDeque<(i64, String)> = vec_new::<(i64, String)>();
+  q = vec_push::<(i64, String)>(move q, (1, string_from("é")));
+  q = vec_push::<(i64, String)>(move q, (1, string_from("é")));
+  let w: Vec<(i64, String)> = vec_from_deque::<(i64, String)>(move q);
+  if len(w) <= 2 { total = total + len(w); }
+  let mut by_int1: HashMap<i64, (i64, String)> = map_new::<i64, (i64, String)>();
+  by_int1 = map_insert::<i64, (i64, String)>(move by_int1, 1, (1, string_from("é")));
+  by_int1 = map_insert::<i64, (i64, String)>(move by_int1, 1, (1, string_from("é")));
+  by_int1 = map_insert::<i64, (i64, String)>(move by_int1, 2, (1, string_from("é")));
+  match map_get::<i64, (i64, String)>(by_int1, 1) { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_int1) <= 3 { total = total + len(by_int1); }
+  let mut by_text2: HashMap<String, (i64, String)> = map_new::<String, (i64, String)>();
+  by_text2 = map_insert::<String, (i64, String)>(move by_text2, string_from("a"), (1, string_from("é")));
+  by_text2 = map_insert::<String, (i64, String)>(move by_text2, string_from("a"), (1, string_from("é")));
+  by_text2 = map_insert::<String, (i64, String)>(move by_text2, string_from("b"), (1, string_from("é")));
+  match map_get::<String, (i64, String)>(by_text2, "a") { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_text2) <= 3 { total = total + len(by_text2); }
+  return total;
+}
+
+pub fn ints_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<Vec<i64>> = vec_new::<Vec<i64>>();
+  v = vec_push::<Vec<i64>>(move v, vec_new::<i64>());
+  v = vec_push::<Vec<i64>>(move v, vec_new::<i64>());
+  if len(v) <= 2 { total = total + len(v); }
+  return total;
+}
+
+pub fn texts_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<Vec<String>> = vec_new::<Vec<String>>();
+  v = vec_push::<Vec<String>>(move v, vec_new::<String>());
+  v = vec_push::<Vec<String>>(move v, vec_new::<String>());
+  if len(v) <= 2 { total = total + len(v); }
+  return total;
+}
+
+pub fn handle_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut by_int1: HashMap<i64, Handle> = map_new::<i64, Handle>();
+  by_int1 = map_insert::<i64, Handle>(move by_int1, 1, mk_handle());
+  by_int1 = map_insert::<i64, Handle>(move by_int1, 1, mk_handle());
+  by_int1 = map_insert::<i64, Handle>(move by_int1, 2, mk_handle());
+  match map_get::<i64, Handle>(by_int1, 1) { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_int1) <= 3 { total = total + len(by_int1); }
+  let mut by_text2: HashMap<String, Handle> = map_new::<String, Handle>();
+  by_text2 = map_insert::<String, Handle>(move by_text2, string_from("a"), mk_handle());
+  by_text2 = map_insert::<String, Handle>(move by_text2, string_from("a"), mk_handle());
+  by_text2 = map_insert::<String, Handle>(move by_text2, string_from("b"), mk_handle());
+  match map_get::<String, Handle>(by_text2, "a") { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_text2) <= 3 { total = total + len(by_text2); }
+  return total;
+}
+
+pub fn owner_case() -> i64 ! alloc {
+  let mut total: i64 = 0;
+  let mut v: Vec<Owner> = vec_new::<Owner>();
+  v = vec_push::<Owner>(move v, Owner { h: mk_handle(), n: 1 });
+  v = vec_push::<Owner>(move v, Owner { h: mk_handle(), n: 1 });
+  if len(v) <= 2 { total = total + len(v); }
+  let mut by_int1: HashMap<i64, Owner> = map_new::<i64, Owner>();
+  by_int1 = map_insert::<i64, Owner>(move by_int1, 1, Owner { h: mk_handle(), n: 1 });
+  by_int1 = map_insert::<i64, Owner>(move by_int1, 1, Owner { h: mk_handle(), n: 1 });
+  by_int1 = map_insert::<i64, Owner>(move by_int1, 2, Owner { h: mk_handle(), n: 1 });
+  match map_get::<i64, Owner>(by_int1, 1) { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_int1) <= 3 { total = total + len(by_int1); }
+  let mut by_text2: HashMap<String, Owner> = map_new::<String, Owner>();
+  by_text2 = map_insert::<String, Owner>(move by_text2, string_from("a"), Owner { h: mk_handle(), n: 1 });
+  by_text2 = map_insert::<String, Owner>(move by_text2, string_from("a"), Owner { h: mk_handle(), n: 1 });
+  by_text2 = map_insert::<String, Owner>(move by_text2, string_from("b"), Owner { h: mk_handle(), n: 1 });
+  match map_get::<String, Owner>(by_text2, "a") { Some(r) => { total = total + 1; }, None => { } }
+  if len(by_text2) <= 3 { total = total + len(by_text2); }
+  return total;
+}
+
+// A contract reading a `String` or `Option<String>` value back by a text key clones it for the comparison
+fn keep_text(take m: HashMap<String, String>, k: str) -> HashMap<String, String>
+  requires is_some(map_lookup::<String, String>(m, k))
+  ensures is_some(map_lookup::<String, String>(result, k))
+{
+  return move m;
+}
+
+fn keep_opt(take m: HashMap<String, Option<String>>, k: str) -> HashMap<String, Option<String>>
+  requires is_some(map_lookup::<String, Option<String>>(m, k))
+  ensures is_some(map_lookup::<String, Option<String>>(result, k))
+{
+  return move m;
+}
+
+pub fn lookup_case() -> i64 ! alloc {
+  let mut t: HashMap<String, String> = map_new::<String, String>();
+  t = map_insert::<String, String>(move t, string_from("a"), string_from("é"));
+  let t2: HashMap<String, String> = keep_text(move t, "a");
+  let mut o: HashMap<String, Option<String>> = map_new::<String, Option<String>>();
+  o = map_insert::<String, Option<String>>(move o, string_from("a"), Some::<String>(string_from("é")));
+  let o2: HashMap<String, Option<String>> = keep_opt(move o, "a");
+  let mut total: i64 = 0;
+  if len(t2) <= 1 && len(o2) <= 1 { total = len(t2) + len(o2); }
+  return total;
+}
