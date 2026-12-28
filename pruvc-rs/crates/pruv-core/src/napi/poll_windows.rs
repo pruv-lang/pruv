@@ -544,6 +544,7 @@
         }
     }
 
+    // The read itself is taken up by `woken`, never from in here (live_got).
     unsafe extern "C" fn arrived(pipe: H, n: isize, _: *const Buf) {
         // Nothing this time: libuv reads again.
         if n == 0 {
@@ -564,8 +565,11 @@
                 };
                 link.bytes.store(bytes, Ordering::Relaxed);
                 link.code.store(code, Ordering::Relaxed);
+                if rules::live_got(&mut (*hold).state) {
+                    (uv.read_stop)(pipe);
+                }
+                link.send();
             }
-            resume(hold);
         }
     }
 
@@ -580,12 +584,6 @@
                 Hold::close(hold);
                 return;
             }
-            resume(hold);
-        }
-    }
-
-    unsafe fn resume(hold: *mut Hold) {
-        unsafe {
             if !rules::live_resume((*hold).state) {
                 return;
             }

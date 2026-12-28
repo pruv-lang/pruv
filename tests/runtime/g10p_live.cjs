@@ -880,17 +880,30 @@ async function loopFairness() {
     mark('first output');
     const stop = flag();
     let ticks = 0, reads = 0, timer;
+    // Reads delivered to JS between two turns of the loop, which no load on the
+    // machine changes: a read that is taken up from inside the last one keeps
+    // every timer waiting.
+    let inTurn = 0, most = 0, turn;
+    const turned = () => { most = Math.max(most, inTurn); inTurn = 0; turn = setImmediate(turned); };
+    turn = setImmediate(turned);
     const ticked = new Promise(resolve => { timer = setInterval(() => { mark('tick'); if (++ticks === 5) resolve(); }, 5); });
     const again = async () => {
       for (;;) {
         const n = await m.loopTake(s, stop);
         if (n <= 0) return n;
         reads++;
+        inTurn++;
       }
     };
     const flood = watch(inside ? m.loopFlood(s, stop) : again());
     try { await within(ticked, 'the interval did not tick during the flood'); }
-    finally { clearInterval(timer); mark(ticks + ' ticks, ' + reads + ' reads from JS'); }
+    finally {
+      clearInterval(timer);
+      clearImmediate(turn);
+      most = Math.max(most, inTurn);
+      mark(ticks + ' ticks, ' + reads + ' reads from JS, at most ' + most + ' in one turn');
+    }
+    assert(most <= 64, 'reads in one turn of the loop: ' + most);
     assert(!flood.done, 'the flood ended by itself');
     stop.cancel();
     assert.equal(await within(flood.result, 'cancel during a flood'), -1);

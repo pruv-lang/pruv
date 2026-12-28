@@ -194,6 +194,21 @@ pub fn live_leave(inout h: Hold) -> bool
   return stop;
 }
 
+// libuv has read. The stream stops here, inside the read callback, and the
+// parked read is taken up by a later wake of the loop. Before libuv 1.52 the
+// callback is called again at once for as long as the stream is left reading: a
+// read parked anew from inside it kept the loop in that callback and no timer
+// ran. True when the host calls uv_read_stop.
+pub fn live_got(inout h: Hold) -> bool
+  ensures result == old(h.reading)
+  ensures !h.reading
+  ensures h.waits == old(h.waits) && h.busy == old(h.busy) && h.closing == old(h.closing) && h.handles == old(h.handles) && h.left == old(h.left)
+{
+  let stop: bool = h.reading;
+  h.reading = false;
+  return stop;
+}
+
 // A libuv callback runs the parked read only while the hold is open.
 pub fn live_resume(h: Hold) -> bool
   ensures result == (h.busy && !h.closing)

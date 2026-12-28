@@ -135,6 +135,14 @@ pub fn live_leave(h: &mut Hold) -> bool {
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline(always)]
+pub fn live_got(h: &mut Hold) -> bool {
+    let stop: bool = (*h).reading;
+    h.reading = false;
+    return stop;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
 pub fn live_resume(h: Hold) -> bool {
     return (h.busy && (!h.closing));
 }
