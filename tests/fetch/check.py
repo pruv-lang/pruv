@@ -45,8 +45,12 @@ def fixtures(work):
     (work / "pattern.zlib").write_bytes(zlib.compress(data))
     raw = zlib.compressobj(9, zlib.DEFLATED, -15)
     (work / "pattern.raw").write_bytes(raw.compress(data) + raw.flush())
+    (work / "zeros.gz").write_bytes(gzip.compress(bytes(64 << 20), mtime=0))
+    # the same 64 MiB as 2048 members, each decoding to less than one turn's worth
+    (work / "members.gz").write_bytes(gzip.compress(bytes(32 << 10), mtime=0) * 2048)
     # made once with `brotli -q 9`; Python has no encoder
-    shutil.copy(HERE / "pattern.br", work / "pattern.br")
+    for name in ("pattern.br", "zeros.br"):
+        shutil.copy(HERE / name, work / name)
 
 
 def main(work):

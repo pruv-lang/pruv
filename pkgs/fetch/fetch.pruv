@@ -3,8 +3,12 @@
 // arguments of the call; no environment variable is read. The exchange itself is in call.pruv.
 // Build with --manifest pkgs/fetch/pruv.json and --rust-extern for pruv_fs, pruv_host, pruv_tls, pruv_brotli.
 //
-// Proved for any reply bytes: no panic or out-of-bounds access, the body stays within max_body, a CR or LF in a
-// request argument is refused, and nothing is written once the call has failed.
+// Proved for any reply bytes: no panic or out-of-bounds access, the body stays within max_body, and a success
+// with status 206 holds exactly the bytes from range_from up to range_hi. A request whose arguments could end a
+// line of the head is refused before anything is sent.
+//
+// To resume a download, send If-Range (the ETag of the first reply) in `headers` beside range_from, and check
+// that range_hi == range_size: a server may answer with a shorter part than was asked for.
 
 mod http1;
 mod flate;
@@ -109,21 +113,25 @@ fn drive(take input_socket: Socket, inout c: crate::call::Call, request: Request
          start_ns: i64, timeout_ms: i64) -> Socket ! net, alloc, fs
   requires net_ok(input_socket) ==> net_write_open(input_socket)
   requires 0 <= start_ns && 1 <= timeout_ms && timeout_ms <= 86400000
-  ensures c.sink.max == old(c.sink.max)
+  ensures c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
 {
   let mut s: Socket = move input_socket;
   // input[pos..have] is what came from the network and the call has not taken
   let mut input: [u8] = alloc(65536, 0);
-  let mut out: [u8] = alloc(65536, 0);
+  // a TLS record fits in 16 KiB; a large upload is copied through this buffer, so it gets more
+  let room: i64 = if len(request.body) > 16384 { 65536 } else { 16384 };
+  let mut out: [u8] = alloc(room, 0);
   let mut have: i64 = 0;
   let mut pos: i64 = 0;
   // the deadline is the bound that matters; this one only shows that the loop ends
   let mut fuel: i64 = 1000000000000000;
   while net_ok(s) && fuel > 0
     invariant net_ok(s) ==> net_write_open(s)
-    invariant 0 <= pos && pos <= have && have <= len(input) && len(input) == 65536 && len(out) == 65536
+    invariant 0 <= pos && pos <= have && have <= len(input) && len(input) == 65536 && len(out) == room && 16384 <= room
     invariant crate::call::call_ok(c)
-    invariant c.sink.max == old(c.sink.max)
+    invariant c.phase == 3 ==> !is_variant(c.failure, crate::Failure::No)
+    invariant c.phase != 3 ==> is_variant(c.failure, crate::Failure::No)
+    invariant c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
     invariant 0 <= fuel
     decreases fuel
   {
@@ -181,6 +189,8 @@ fn drive(take input_socket: Socket, inout c: crate::call::Call, request: Request
 // `stop` comes first because a host entry takes a handle only as its first parameter.
 pub fn fetch(stop: crate::tls::Stop, request: Request, timeout_ms: i64) -> Reply ! net, alloc, fs
   ensures 0 <= request.max_body ==> len(result.body) <= request.max_body
+  ensures result.error == (Failure::No) && result.status == 206 ==>
+    result.range_lo == request.range_from && len(result.body) == result.range_hi - result.range_lo
 {
   let start: i64 = crate::tls::now_ns();
   let mut c: crate::call::Call = crate::call::call_start(request);

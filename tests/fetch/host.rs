@@ -14,7 +14,9 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-const HOST: &str = "localhost";
+// An address, not `localhost`: that name is tried as ::1 first, where nothing listens here, and a connect to a
+// closed loopback port can now and then reach itself.
+const HOST: &str = "127.0.0.1";
 
 trait Wire: Read + Write {
     /// Ends the reply: `clean` sends close_notify over TLS.
@@ -287,7 +289,7 @@ fn requests() {
     assert_eq!(field(&reply, "content-length"), Some(&b"2"[..]));
     assert_eq!((reply.minor, reply.encoding, reply.range_size), (1, 0, -1));
     let want = format!(
-        "GET /file?x=1 HTTP/1.1\r\nhost: localhost:{port}\r\n\
+        "GET /file?x=1 HTTP/1.1\r\nhost: {HOST}:{port}\r\n\
          accept-encoding: gzip, deflate, br\r\nconnection: close\r\n\r\n"
     );
     assert_eq!(String::from_utf8(server.join().unwrap()).unwrap(), want);
@@ -309,7 +311,7 @@ fn requests() {
     ok(&reply, 201, b"");
     let seen = server.join().unwrap();
     let head = format!(
-        "POST /file?x=1 HTTP/1.1\r\nhost: localhost:{port}\r\nx-a: 1\r\n\
+        "POST /file?x=1 HTTP/1.1\r\nhost: {HOST}:{port}\r\nx-a: 1\r\n\
          Accept-Encoding: identity\r\ncontent-length: 200000\r\nconnection: close\r\n\r\n"
     );
     assert_eq!(&seen[..head.len()], head.as_bytes());
@@ -510,6 +512,14 @@ fn bad_replies() {
         assert!(got.body.len() <= 1000);
         server.join().unwrap();
     }
+    // a length over the limit is refused from the head: no body follows here
+    let (port, server) = answer(b"HTTP/1.1 200 OK\r\ncontent-length: 2000\r\n\r\n");
+    let got = run(&Request {
+        max_body: 1000,
+        ..get(port)
+    });
+    assert_eq!(got.error, TooLarge);
+    server.join().unwrap();
     let (port, server) = answer(&sized("200 OK", "", &pattern(1000)));
     ok(
         &run(&Request {
@@ -601,6 +611,40 @@ fn encodings() {
     }
 }
 
+/// A few bytes that decode to 64 MiB: the cancel flag is still looked at, once for each 64 KiB or so written,
+/// also when no single gzip member or chunk is that large.
+fn bombs() {
+    let members = std::fs::read("members.gz").unwrap();
+    // one member in each chunk
+    let chunks = chunked(&members, members.len() / 2048);
+    let at = chunks.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let chunks = [&chunks[..at], b"\r\ncontent-encoding: gzip", &chunks[at..]].concat();
+    let whole = |name: &str, file: &str| {
+        let body = std::fs::read(file).unwrap();
+        sized("200 OK", &format!("content-encoding: {name}\r\n"), &body)
+    };
+    for (name, reply) in [
+        ("br", whole("br", "zeros.br")),
+        ("gzip", whole("gzip", "zeros.gz")),
+        ("members", whole("gzip", "members.gz")),
+        ("chunks", chunks),
+    ] {
+        let request = |port| Request {
+            max_body: 128 << 20,
+            ..get(port)
+        };
+        let (port, server) = answer(&reply);
+        let got = run(&request(port));
+        assert_eq!((got.error, got.body.len()), (Failure::No, 64 << 20));
+        server.join().unwrap();
+        let (port, server) = answer(&reply);
+        let got = fetch(&new_cancel(100), &request(port), 20_000);
+        assert_eq!(got.error, Failure::Cancelled, "{name}");
+        assert!(got.body.len() <= 100 << 17, "{name} {}", got.body.len());
+        server.join().unwrap();
+    }
+}
+
 fn ranges() {
     let full = pattern(100_000);
     // the first try is cut short and the second takes the rest
@@ -662,6 +706,15 @@ fn ranges() {
         let got = ranged("206 Partial Content", extra, body, from);
         assert_eq!(got.error, want, "{extra} {from}");
     }
+    // a part that ends with the connection, cut short
+    let (port, server) =
+        answer(b"HTTP/1.1 206 Partial Content\r\ncontent-range: bytes 2-4/10\r\n\r\nab");
+    let got = run(&Request {
+        range_from: 2,
+        ..get(port)
+    });
+    assert_eq!(got.error, Failure::Truncated);
+    server.join().unwrap();
     let got = ranged(
         "206 Partial Content",
         "content-range: bytes 2-4/10\r\ncontent-encoding: gzip\r\n",
@@ -698,7 +751,7 @@ fn certificates_checked() {
     };
     rejected(&p, HOST, &[], 3);
     rejected(&p, HOST, &certificates((2000, 2999)).ca, 3);
-    rejected(&p, "127.0.0.1", &p.ca, 4);
+    rejected(&p, "localhost", &p.ca, 4);
     let old = certificates((2000, 2001));
     rejected(&old, HOST, &old.ca, 5);
     let got = run(&Request {
@@ -731,7 +784,7 @@ fn proxy(
         let mut sock = accept(&listener);
         let connect = read_request(&mut sock);
         sock.write_all(answer).unwrap();
-        if !answer.starts_with(b"HTTP/1.1 200") {
+        if !String::from_utf8_lossy(answer).contains("HTTP/1.1 200") {
             sock.finish(true);
             drain(&mut sock);
             return (connect, Vec::new());
@@ -776,6 +829,15 @@ fn proxies() {
     );
     assert!(request.starts_with(b"GET /file?x=1 HTTP/1.1\r\nhost: server.invalid:8080\r\n"));
 
+    // an interim reply of the proxy is skipped
+    let (port, server) = proxy(
+        b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n\r\n",
+        None,
+        sized("200 OK", "", b"later"),
+    );
+    ok(&run(&via(port, target(false))), 200, b"later");
+    server.join().unwrap();
+
     // TLS goes through the tunnel, checked against the origin's name
     let p = certificates((2000, 2999));
     let (port, server) = proxy(OPEN, Some(&p), sized("200 OK", "", b"sealed"));
@@ -790,11 +852,14 @@ fn proxies() {
     let (connect, request) = server.join().unwrap();
     assert_eq!(
         String::from_utf8(connect).unwrap(),
-        "CONNECT localhost:443 HTTP/1.1\r\nhost: localhost:443\r\n\
-         proxy-authorization: Basic dTpw\r\n\r\n"
+        format!(
+            "CONNECT {HOST}:443 HTTP/1.1\r\nhost: {HOST}:443\r\n\
+             proxy-authorization: Basic dTpw\r\n\r\n"
+        )
     );
     // the default port is left out of Host, and the proxy's password does not reach the origin
-    assert!(request.starts_with(b"GET /file?x=1 HTTP/1.1\r\nhost: localhost\r\n"));
+    let want = format!("GET /file?x=1 HTTP/1.1\r\nhost: {HOST}\r\n");
+    assert!(request.starts_with(want.as_bytes()));
     assert!(!String::from_utf8_lossy(&request).contains("proxy-auth"));
 
     // an IPv6 address is bracketed
@@ -853,6 +918,7 @@ enum Stall {
     Send,
     Head,
     Body,
+    Trickle,
 }
 
 /// A peer that goes quiet at `stall` and stays connected until the sender is dropped.
@@ -885,6 +951,19 @@ fn stalled(stall: Stall, p: &Pki) -> (Request, mpsc::Sender<()>, JoinHandle<()>)
                 sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\n0123456789")
                     .unwrap();
             }
+            // never quiet for long: only one deadline for the whole call ends it
+            Stall::Trickle => {
+                read_request(&mut sock);
+                sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\n")
+                    .unwrap();
+                while held.recv_timeout(Duration::from_millis(100))
+                    == Err(mpsc::RecvTimeoutError::Timeout)
+                {
+                    if sock.write_all(b"x").is_err() {
+                        break;
+                    }
+                }
+            }
         }
         let _ = held.recv();
     });
@@ -902,7 +981,7 @@ fn stalled(stall: Stall, p: &Pki) -> (Request, mpsc::Sender<()>, JoinHandle<()>)
             body: vec![7; 64 << 20],
             ..base
         },
-        Stall::Head | Stall::Body => base,
+        Stall::Head | Stall::Body | Stall::Trickle => base,
     };
     (request, release, thread)
 }
@@ -915,6 +994,7 @@ fn timeouts_and_cancels() {
         Stall::Send,
         Stall::Head,
         Stall::Body,
+        Stall::Trickle,
     ] {
         for cancel in [false, true] {
             let (request, release, server) = stalled(stall, &p);
@@ -943,6 +1023,7 @@ fn timeouts_and_cancels() {
                 Stall::Send => assert!(got.sent > 0 && got.sent < 64 << 20),
                 Stall::Head => assert!(got.sent > 0 && got.status == 0),
                 Stall::Body => assert_eq!((got.status, &got.body[..]), (200, &b"0123456789"[..])),
+                Stall::Trickle => assert!(got.status == 200 && got.body.len() < 1000),
             }
             if let Some(setter) = setter {
                 setter.join().unwrap();
@@ -979,6 +1060,8 @@ fn timeouts_and_cancels() {
         );
         assert_eq!(got.error, Failure::Cancelled, "{after}");
         let arrived = server.join().unwrap();
+        // at most one piece of 64 KiB for each look at the flag
+        assert!(arrived <= (after as usize) << 16, "{after}: {arrived}");
         assert!(
             arrived as i64 <= got.sent,
             "{after}: {arrived} {}",
@@ -1043,6 +1126,7 @@ fn main() {
         ("bad replies", bad_replies),
         ("encodings", encodings),
         ("ranges", ranges),
+        ("bombs", bombs),
         ("certificates", certificates_checked),
         ("proxy", proxies),
         ("timeouts and cancel", timeouts_and_cancels),

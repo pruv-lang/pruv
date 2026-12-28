@@ -46,30 +46,66 @@ pub struct Call {
   invariant 0 <= body_at && 0 <= sent && sent <= 1000000000000000
   invariant 0 <= proxy_status && proxy_status <= 999
   invariant crate::http1::body_ok(frame)
+  invariant phase == 3 ==> !is_variant(failure, crate::Failure::No)
+  invariant phase != 3 ==> is_variant(failure, crate::Failure::No)
+  invariant phase == 2 ==> have_head
+  invariant range_lo >= 0 ==> range_lo == range_from
+  // a part that is reported whole is the part its Content-Range names
+  invariant phase == 2 && res.status == 206 ==> 0 <= range_lo && range_lo <= range_hi && len(body) == range_hi - range_lo
 }
 
-// What Call keeps true. A loop that holds a Call carries it as `invariant call_ok(c)`.
+// What Call keeps true. A loop that holds a Call carries it as `invariant call_ok(c)`, and beside it the two
+// invariants on `failure`, which a pred cannot state.
 pub pred fn call_ok(c: Call) -> bool {
   return len(c.body) <= c.sink.max && c.sink.max <= 1000000000000 && 0 <= c.phase && c.phase <= 3
     && 0 <= c.wire_at && c.wire_at <= len(c.wire) && 0 <= c.body_at && 0 <= c.sent && c.sent <= 1000000000000000
-    && 0 <= c.proxy_status && c.proxy_status <= 999 && crate::http1::body_ok(c.frame) && crate::decode::sink_ok(c.sink);
+    && 0 <= c.proxy_status && c.proxy_status <= 999 && crate::http1::body_ok(c.frame) && crate::decode::sink_ok(c.sink)
+    && (c.phase == 2 ==> c.have_head) && (c.range_lo >= 0 ==> c.range_lo == c.range_from)
+    && (c.phase == 2 && c.res.status == 206 ==>
+      0 <= c.range_lo && c.range_lo <= c.range_hi && len(c.body) == c.range_hi - c.range_lo);
 }
 
 // ---- the request ----
 
-fn host_byte(c: i64) -> bool {
+// A letter, a digit, '.', '-', '_' or ':'; so no CR, LF, space or '/'.
+pub pred fn host_char(c: i64) -> bool {
   return (97 <= c && c <= 122) || (65 <= c && c <= 90) || (48 <= c && c <= 57) || c == 46 || c == 45 || c == 95
     || c == 58;
 }
 
+fn host_byte(c: i64) -> bool
+  ensures result == host_char(c)
+{
+  return (97 <= c && c <= 122) || (65 <= c && c <= 90) || (48 <= c && c <= 57) || c == 46 || c == 45 || c == 95
+    || c == 58;
+}
+
+pub pred fn host_text(host: str) -> bool {
+  return 0 < len(host) && len(host) <= 255 && (forall k in 0..len(host): host_char(host[k]));
+}
+
+pub pred fn headers_text(headers: Vec<crate::Header>) -> bool {
+  return forall h in 0..len(headers):
+    crate::http1::token_text(headers[h].name) && crate::http1::field_text(headers[h].value);
+}
+
+// Nothing of the request can end a line or start a new one.
+pub pred fn request_clean(request: crate::Request) -> bool {
+  return host_text(request.host) && crate::http1::token_text(request.method)
+    && crate::http1::target_text(request.target) && headers_text(request.headers)
+    && (len(request.proxy_host) > 0 ==>
+      host_text(request.proxy_host) && crate::http1::field_text(request.proxy_auth));
+}
+
 // A DNS name or an IP address, without brackets.
 fn host_ok(host: str) -> bool
-  ensures result ==> len(host) <= 255
+  ensures result ==> host_text(host)
 {
   if len(host) == 0 || len(host) > 255 { return false; }
   let mut k: i64 = 0;
   while k < len(host)
     invariant 0 <= k && k <= len(host)
+    invariant forall j in 0..k: host_char(host[j])
     decreases len(host) - k
   {
     if !host_byte(host[k]) { return false; }
@@ -112,6 +148,7 @@ fn reserved(buf: [u8], lo: i64, hi: i64) -> bool {
 
 fn connect_head(request: crate::Request, inout wire: [u8]) -> bool ! alloc
   requires len(request.host) <= 255 && 1 <= request.port && request.port <= 65535 && len(wire) == 0
+  ensures result ==> crate::http1::field_text(request.proxy_auth)
 {
   arr_append(inout wire, "CONNECT ", 0, 8);
   put_authority(inout wire, request.host, request.port);
@@ -128,6 +165,8 @@ fn connect_head(request: crate::Request, inout wire: [u8]) -> bool ! alloc
 fn request_head(request: crate::Request, inout wire: [u8]) -> bool ! alloc
   requires len(request.host) <= 255 && 1 <= request.port && request.port <= 65535 && len(wire) == 0
   requires -1 <= request.range_from
+  ensures result ==> crate::http1::token_text(request.method) && crate::http1::target_text(request.target)
+    && headers_text(request.headers)
 {
   if string_eq(request.method, "CONNECT") || len(request.target) == 0 { return false; }
   if request.target[0] != 47 && !string_eq(request.target, "*") { return false; }
@@ -150,6 +189,8 @@ fn request_head(request: crate::Request, inout wire: [u8]) -> bool ! alloc
   let mut k: i64 = 0;
   while k < len(request.headers)
     invariant 0 <= k && k <= len(request.headers)
+    invariant forall j in 0..k:
+      crate::http1::token_text(request.headers[j].name) && crate::http1::field_text(request.headers[j].value)
     decreases len(request.headers) - k
   {
     if len(wire) > 1073741824 { return false; }
@@ -186,6 +227,7 @@ fn request_head(request: crate::Request, inout wire: [u8]) -> bool ! alloc
 
 fn request_ok(request: crate::Request) -> bool
   ensures result ==> len(request.host) <= 255 && 1 <= request.port && request.port <= 65535 && -1 <= request.range_from
+  ensures result ==> host_text(request.host) && (len(request.proxy_host) > 0 ==> host_text(request.proxy_host))
 {
   if !host_ok(request.host) || request.port < 1 || request.port > 65535 { return false; }
   if len(request.proxy_host) > 0 {
@@ -207,6 +249,8 @@ pub fn body_limit(request: crate::Request) -> i64
 // Checks the request and writes its head.
 pub fn call_start(request: crate::Request) -> Call ! alloc, fs
   ensures 0 <= request.max_body ==> result.sink.max <= request.max_body
+  ensures result.range_from == request.range_from
+  ensures result.phase < 2 ==> request_clean(request)
 {
   let head: [u8] = alloc(0, 0);
   let body: [u8] = alloc(0, 0);
@@ -214,10 +258,10 @@ pub fn call_start(request: crate::Request) -> Call ! alloc, fs
   let wire: [u8] = alloc(0, 0);
   let mut c: Call = Call {
     phase: 1, failure: crate::Failure::No, secure: request.secure, tls: None::<crate::tls::handle::Tls>, tls_code: 0, eof: false,
-    wire: move wire, wire_at: 0, body_at: 0, sent: 0, head_only: false, range_from: -1, have_head: false,
+    wire: move wire, wire_at: 0, body_at: 0, sent: 0, head_only: false, range_from: request.range_from, have_head: false,
     proxy_status: 0, res: crate::http1::new_response(),
     frame: crate::http1::body_start(crate::http1::Framing::Empty, 0, 0), carry: move carry,
-    sink: crate::decode::sink_new(0, body_limit(request)), encoding: 0, range_lo: 0, range_hi: 0, range_size: -1,
+    sink: crate::decode::sink_new(0, body_limit(request)), encoding: 0, range_lo: -1, range_hi: -1, range_size: -1,
     head: move head, body: move body,
   };
   if !request_ok(request) {
@@ -225,7 +269,6 @@ pub fn call_start(request: crate::Request) -> Call ! alloc, fs
     return move c;
   }
   c.head_only = string_eq(request.method, "HEAD");
-  c.range_from = request.range_from;
   // the request head is composed even behind a proxy, so a bad request is refused before anything is sent
   let mut ok: bool = request_head(request, inout c.wire);
   if ok && len(request.proxy_host) > 0 {
@@ -255,8 +298,9 @@ pub fn call_start(request: crate::Request) -> Call ! alloc, fs
 // ---- ending ----
 
 fn fail(inout c: Call, why: crate::Failure) -> ()
+  requires why != (crate::Failure::No)
   ensures c.phase == 3 && c.failure == why
-  ensures c.sink.max == old(c.sink.max) && c.have_head == old(c.have_head)
+  ensures c.sink.max == old(c.sink.max) && c.have_head == old(c.have_head) && c.range_from == old(c.range_from)
 {
   c.phase = 3;
   c.failure = why;
@@ -264,6 +308,8 @@ fn fail(inout c: Call, why: crate::Failure) -> ()
 
 // Ends a call from outside (cancel, deadline, a transport fault). Nothing is written after it.
 pub fn call_abort(inout c: Call, why: crate::Failure) -> ()
+  requires why != (crate::Failure::No)
+  ensures c.range_from == old(c.range_from)
   ensures old(c.phase) < 2 ==> c.phase == 3 && c.failure == why
   ensures old(c.phase) >= 2 ==> c.phase == old(c.phase)
   ensures c.phase >= 2 && c.sink.max == old(c.sink.max)
@@ -279,7 +325,7 @@ pub fn call_live(c: Call) -> bool
 
 // The transport reached its end. Step again.
 pub fn call_eof(inout c: Call) -> ()
-  ensures c.phase == old(c.phase) && c.sink.max == old(c.sink.max)
+  ensures c.phase == old(c.phase) && c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
 {
   if c.eof { return; }
   c.eof = true;
@@ -288,7 +334,11 @@ pub fn call_eof(inout c: Call) -> ()
 
 // What came of the call. `net` is left 0 for the driver to fill.
 pub fn call_reply(take c: Call) -> crate::Reply ! alloc
+  requires c.phase >= 2
   ensures len(result.body) <= c.sink.max
+  // a success with status 206 holds exactly the bytes from the place asked for to the end its Content-Range names
+  ensures result.error == (crate::Failure::No) && result.status == 206 ==>
+    result.range_lo == c.range_from && len(result.body) == result.range_hi - result.range_lo
 {
   let mut own: Call = move c;
   let mut status: i64 = own.proxy_status;
@@ -309,7 +359,8 @@ pub fn call_reply(take c: Call) -> crate::Reply ! alloc
 }
 
 fn finish(inout c: Call) -> Want
-  ensures c.sink.max == old(c.sink.max)
+  requires c.phase == 1 && c.have_head
+  ensures c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
   ensures c.phase >= 2
 {
   if !crate::decode::sink_whole(c.sink) {
@@ -317,7 +368,17 @@ fn finish(inout c: Call) -> Want
     return Want::Failed;
   }
   if c.res.status == 206 && (c.range_lo < 0 || c.range_hi < c.range_lo || len(c.body) != c.range_hi - c.range_lo) {
-    fail(inout c, crate::Failure::BadResponse);
+    let mut why: crate::Failure = crate::Failure::BadResponse;
+    // a part that ends with the connection may simply have been cut
+    if c.range_lo >= 0 && c.range_hi >= c.range_lo && len(c.body) < c.range_hi - c.range_lo {
+      match c.res.framing {
+        crate::http1::Framing::Close => { why = crate::Failure::Truncated; }
+        crate::http1::Framing::Empty => {}
+        crate::http1::Framing::Length => {}
+        crate::http1::Framing::Chunked => {}
+      }
+    }
+    fail(inout c, why);
     return Want::Failed;
   }
   c.phase = 2;
@@ -325,7 +386,8 @@ fn finish(inout c: Call) -> Want
 }
 
 fn failed(inout c: Call, why: crate::Failure) -> Want
-  ensures c.sink.max == old(c.sink.max) && c.phase == 3
+  requires why != (crate::Failure::No)
+  ensures c.sink.max == old(c.sink.max) && c.phase == 3 && c.range_from == old(c.range_from)
   ensures result == Want::Failed
 {
   fail(inout c, why);
@@ -334,7 +396,8 @@ fn failed(inout c: Call, why: crate::Failure) -> Want
 
 // The transport ended and nothing of it is left to read.
 fn at_end(inout c: Call) -> Want
-  ensures c.sink.max == old(c.sink.max) && c.phase >= 2
+  requires c.phase == 1
+  ensures c.sink.max == old(c.sink.max) && c.phase >= 2 && c.range_from == old(c.range_from)
 {
   if !c.have_head || !crate::http1::body_ok_at_eof(c.frame) { return failed(inout c, crate::Failure::Truncated); }
   return finish(inout c);
@@ -350,6 +413,8 @@ fn parse_head(head: [u8], head_request: bool, inout res: crate::http1::Response)
     && variant_field(result, crate::http1::Head::Ready, used) <= len(head)
   ensures is_variant(result, crate::http1::Head::Ready) ==>
     100 <= res.status && res.status <= 999 && 0 <= res.length && res.length <= 10000000000000000
+  ensures is_variant(result, crate::http1::Head::Ready) ==>
+    crate::http1::fields_within(head, res.fields, variant_field(result, crate::http1::Head::Ready, used) - 2)
 {
   let lim: crate::http1::Limits = crate::http1::Limits { head: 16384, fields: 100, body: 10000000000000000 };
   return crate::http1::parse_response(head, lim, head_request, inout res);
@@ -367,37 +432,22 @@ fn body_piece(inout frame: crate::http1::Body, input: [u8], inout used: i64) -> 
 
 // The one value of the field called `name`, as a range of `head`: lo is -1 when it is absent, -2 when repeated.
 fn value_of(head: [u8], fields: Vec<crate::http1::Field>, name: str) -> (i64, i64)
+  requires crate::http1::fields_within(head, fields, len(head))
   ensures result.0 >= 0 ==> result.0 <= result.1 && result.1 <= len(head)
 {
-  let mut found: i64 = -1;
-  let mut lo: i64 = -1;
-  let mut hi: i64 = -1;
-  let mut k: i64 = 0;
-  while k < len(fields)
-    invariant 0 <= k && k <= len(fields) && -2 <= found
-    invariant lo >= 0 ==> lo <= hi && hi <= len(head)
-    decreases len(fields) - k
-  {
-    let f: crate::http1::Field = vec_get::<crate::http1::Field>(fields, k);
-    if crate::http1::same_name(head, f.name_lo, f.name_hi, name) {
-      if found == -1 && 0 <= f.value_lo && f.value_lo <= f.value_hi && f.value_hi <= len(head) {
-        found = k;
-        lo = f.value_lo;
-        hi = f.value_hi;
-      } else {
-        return (-2, -2);
-      }
-    }
-    k = k + 1;
-  }
-  return (lo, hi);
+  let k: i64 = crate::http1::find_field(head, fields, name);
+  if k < 0 { return (k, k); }
+  let f: crate::http1::Field = vec_get::<crate::http1::Field>(fields, k);
+  return (f.value_lo, f.value_hi);
 }
 
 // Reads what the accepted head means: the coding, the range and the framing of the body.
 fn take_head(inout c: Call) -> crate::Failure ! alloc
   requires 0 <= c.res.length && c.res.length <= 10000000000000000
+  requires c.phase == 1
+  requires crate::http1::fields_within(c.head, c.res.fields, len(c.head))
   ensures c.sink.max == old(c.sink.max) && c.phase == old(c.phase)
-  ensures c.have_head == old(c.have_head)
+  ensures c.have_head == old(c.have_head) && c.range_from == old(c.range_from)
 {
   let status: i64 = c.res.status;
   let mut coding: i64 = 0;
@@ -455,6 +505,15 @@ fn take_head(inout c: Call) -> crate::Failure ! alloc
   // a coded body may be a little longer than what it decodes to
   if coding != 0 { limit = max + max / 8 + 65536; }
   c.frame = crate::http1::body_start(c.res.framing, c.res.length, limit);
+  // a length over the limit is refused without waiting for the bytes
+  match c.res.framing {
+    crate::http1::Framing::Length => {
+      if c.res.length > limit { return crate::Failure::TooLarge; }
+    }
+    crate::http1::Framing::Empty => {}
+    crate::http1::Framing::Chunked => {}
+    crate::http1::Framing::Close => {}
+  }
   return crate::Failure::No;
 }
 
@@ -465,12 +524,14 @@ fn complete(frame: crate::http1::Body) -> bool {
 // Takes data[at..end] as body bytes.
 fn take_body(inout c: Call, data: [u8], at: i64, end: i64) -> Want ! alloc
   requires 0 <= at && at <= end && end <= len(data)
-  ensures c.sink.max == old(c.sink.max)
+  requires c.phase == 1 && c.have_head
+  ensures c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
 {
   let mut i: i64 = at;
   while i < end && !complete(c.frame)
     invariant at <= i && i <= end
-    invariant c.sink.max == old(c.sink.max)
+    invariant c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
+    invariant c.phase == 1 && c.have_head && is_variant(c.failure, crate::Failure::No)
     invariant call_ok(c)
     decreases end - i
   {
@@ -521,11 +582,24 @@ fn take_body(inout c: Call, data: [u8], at: i64, end: i64) -> Want ! alloc
       }
     }
   }
-  if complete(c.frame) { return finish(inout c); }
+  if complete(c.frame) && !crate::decode::sink_busy(c.sink) { return finish(inout c); }
   return Want::Again;
 }
 
-fn body_fault(status: i64) -> crate::Failure {
+// The decoder still owes body bytes: one more turn of it, then the end if the transfer had ended.
+fn more_body(inout c: Call) -> Want ! alloc
+  requires c.phase == 1 && c.have_head
+  ensures c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
+{
+  let why: crate::Failure = crate::decode::sink_more(inout c.sink, inout c.body);
+  if why != (crate::Failure::No) { return failed(inout c, why); }
+  if complete(c.frame) && !crate::decode::sink_busy(c.sink) { return finish(inout c); }
+  return Want::Again;
+}
+
+fn body_fault(status: i64) -> crate::Failure
+  ensures result != (crate::Failure::No)
+{
   if status == 413 { return crate::Failure::TooLarge; }
   return crate::Failure::BadResponse;
 }
@@ -533,13 +607,15 @@ fn body_fault(status: i64) -> crate::Failure {
 // Takes all of data[0..end], plaintext from the server.
 fn consume(inout c: Call, data: [u8], end: i64) -> Want ! alloc
   requires 0 <= end && end <= len(data)
-  ensures c.sink.max == old(c.sink.max)
+  requires c.phase == 1
+  ensures c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
 {
   let mut at: i64 = 0;
   while !c.have_head
     invariant call_ok(c)
     invariant 0 <= at && at <= end
-    invariant c.sink.max == old(c.sink.max)
+    invariant c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
+    invariant c.phase == 1 && is_variant(c.failure, crate::Failure::No)
     decreases end - at + if c.have_head { 0 } else { 1 }
   {
     if at == end { return Want::Again; }
@@ -575,7 +651,7 @@ fn consume(inout c: Call, data: [u8], end: i64) -> Want ! alloc
 // Copies the next piece of the request head, then of its body, into `out`; 0 when all of it has gone.
 fn next_out(inout c: Call, request: crate::Request, inout out: [u8]) -> i64
   ensures 0 <= result && result <= len(out) && len(out) == old(len(out))
-  ensures c.sink.max == old(c.sink.max) && c.phase == old(c.phase)
+  ensures c.sink.max == old(c.sink.max) && c.phase == old(c.phase) && c.range_from == old(c.range_from)
 {
   let size: i64 = len(out);
   if c.wire_at < len(c.wire) {
@@ -600,7 +676,7 @@ fn proxy_step(inout c: Call, request: crate::Request, input: [u8], inout used: i
   -> Want ! alloc
   requires used == 0 && made == 0 && c.phase == 0
   ensures 0 <= used && used <= len(input) && 0 <= made && made <= len(out) && len(out) == old(len(out))
-  ensures c.sink.max == old(c.sink.max)
+  ensures c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
   ensures made > 0 ==> result == Want::Send
 {
   let n: i64 = next_out(inout c, request, inout out);
@@ -625,6 +701,13 @@ fn proxy_step(inout c: Call, request: crate::Request, input: [u8], inout used: i
     crate::http1::Head::Bad(status) => { return failed(inout c, crate::Failure::Proxy); }
     crate::http1::Head::Ready(n_head) => {
       let status: i64 = c.res.status;
+      if status < 200 && status != 101 {
+        // an interim reply: wait for the final one
+        if n_head <= before { return failed(inout c, crate::Failure::Proxy); }
+        used = n_head - before;
+        arr_truncate(inout c.head, 0);
+        return Want::Again;
+      }
       if status < 200 || status > 299 {
         c.proxy_status = status;
         return failed(inout c, crate::Failure::Proxy);
@@ -650,7 +733,7 @@ fn tls_step(inout c: Call, request: crate::Request, input: [u8], inout used: i64
   requires used == 0 && made == 0 && c.phase == 1
   requires len(out) >= 1
   ensures 0 <= used && used <= len(input) && 0 <= made && made <= len(out) && len(out) == old(len(out))
-  ensures c.sink.max == old(c.sink.max)
+  ensures c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
   ensures made > 0 ==> result == Want::Send
 {
   // 1 failed, 2 send, 3 again, 4 plaintext in out[0..plain], 5 the clean end, 6 more input is needed,
@@ -738,7 +821,7 @@ pub fn call_step(inout c: Call, request: crate::Request, input: [u8], inout used
                  inout made: i64) -> Want ! alloc, fs
   requires len(out) >= 1
   ensures 0 <= used && used <= len(input) && 0 <= made && made <= len(out) && len(out) == old(len(out))
-  ensures c.sink.max == old(c.sink.max)
+  ensures c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
   ensures made > 0 ==> result == Want::Send
   // after a cancel, a deadline or any failure nothing more is written
   ensures old(c.phase) == 3 ==> result == Want::Failed && made == 0 && used == 0
@@ -748,6 +831,8 @@ pub fn call_step(inout c: Call, request: crate::Request, input: [u8], inout used
   if c.phase == 3 { return Want::Failed; }
   if c.phase == 2 { return Want::Done; }
   if c.phase == 0 { return proxy_step(inout c, request, input, inout used, inout out, inout made); }
+  crate::decode::sink_turn(inout c.sink);
+  if c.have_head && crate::decode::sink_busy(c.sink) { return more_body(inout c); }
   if c.secure { return tls_step(inout c, request, input, inout used, inout out, inout made); }
   let n: i64 = next_out(inout c, request, inout out);
   if n > 0 {
