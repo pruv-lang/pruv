@@ -221,7 +221,7 @@ pub fn in_range(z: &Z3, x: &Ast) -> Ast {
     in_int_range(z, x, &intwidth::I64)
 }
 
-fn in_int_range(z: &Z3, x: &Ast, width: &IntWidth) -> Ast {
+pub(crate) fn in_int_range(z: &Z3, x: &Ast, width: &IntWidth) -> Ast {
     if width.is_char() {
         // R-6t-4: a Unicode scalar value, the surrogate range excluded
         return z.and(&[
@@ -1653,7 +1653,7 @@ pub struct FnVerifier<'a> {
     /// (op, left, right, term) of each registered variable-by-variable `+ - * /`, for the mono and midpoint rules.
     fp_shapes: Vec<(String, Ast, Ast, Ast)>,
     /// (FP term, Int term) of each `f64(i)` cast, for the cast mono rule and the `i64(f64(e))` round trip.
-    fp_casts: Vec<(Ast, Ast)>,
+    pub(crate) fp_casts: Vec<(Ast, Ast)>,
     /// Candidate endpoints from comparisons, keyed by (term id, upper).
     /// These are hints, never premises. Every use checks the operand bounds.
     fp_endpoints: HashMap<(u32, bool), f64>,

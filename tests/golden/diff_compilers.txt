@@ -2370,6 +2370,10 @@ must_reject|must_reject/r6p_8_vec_u16.pruv	2 cases: exit 2	llvm=ef5f9dc0fd44	rus
 must_reject|must_reject/r6p_9_raw_u8.pruv	2 cases: exit 2	llvm=48718f40f641	rust=0cc698c0d485
 must_reject|must_reject/r6t_4d_fixed_inout_push.pruv	2 cases: exit 2	llvm=9a96aab932c8	rust=9a96aab932c8
 must_reject|must_reject/r6z1_14_reserved_round.pruv	2 cases: exit 2	llvm=70bcc1a8d4bc	rust=70bcc1a8d4bc
+must_reject|must_reject/r6z1_9a_char.pruv	2 cases: exit 2	llvm=ed934b7a4c41	rust=ed934b7a4c41
+must_reject|must_reject/r6z1_9a_nocond.pruv	2 cases: exit 2	llvm=ed934b7a4c41	rust=ed934b7a4c41
+must_reject|must_reject/r6z1_9a_odd.pruv	2 cases: exit 2	llvm=5663d4a14bc3	rust=5663d4a14bc3
+must_reject|must_reject/r6z1_9a_offset.pruv	2 cases: exit 2	llvm=ed934b7a4c41	rust=ed934b7a4c41
 must_reject|must_reject/r6z1_arr_index.pruv	2 cases: exit 2	llvm=abbe00bb3ec8	rust=abbe00bb3ec8
 must_reject|must_reject/r6z1_arr_search.pruv	2 cases: exit 2	llvm=21adcc1c0e67	rust=21adcc1c0e67
 must_reject|must_reject/r6z1_arr_sort.pruv	2 cases: exit 2	llvm=7a49384ceb09	rust=7a49384ceb09
