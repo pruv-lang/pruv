@@ -5,8 +5,10 @@
 useDefault = true
 
 [[allowlists]]
-description = "Test fixtures that look like generic API keys (hashes)"
+description = "Test fixtures that look like generic API keys (hashes, published test vectors)"
 targetRules = ["generic-api-key"]
 paths = [
   '''^tests/spec/r7_9i_lanes\.json$''',
+  # HMAC test vectors published in RFC 2202 and RFC 4231.
+  '''^tests/digest/host\.rs$''',
 ]
