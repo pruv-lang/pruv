@@ -1,0 +1,32 @@
+// spec: R-6z1-9a accept
+// Every pair pushed into the returned Vec is a promised range of the input. Each f64(a) under the quantifier is the
+// same conversion as the pushed f64(i), so the proof needs no reasoning about the bits.
+fn ranges(s: [u16]) -> Vec<f64> ! alloc
+  ensures forall j in 0..len(result)/2: (exists a in 0..len(s): result[2*j] == f64(a) && result[2*j+1] == f64(a+1) && s[a] == 120)
+{
+  let mut rows: Vec<f64> = vec_new::<f64>();
+  for i in 0..len(s)
+    invariant len(rows) % 2 == 0
+    invariant forall j in 0..len(rows)/2: (exists a in 0..len(s): rows[2*j] == f64(a) && rows[2*j+1] == f64(a+1) && s[a] == 120)
+  {
+    if s[i] == 120 && len(rows) < 1099511627774 {
+      rows = vec_push::<f64>(move rows,f64(i));
+      rows = vec_push::<f64>(move rows,f64(i+1));
+    }
+  }
+  return move rows;
+}
+
+pub fn offsets(text: [u16]) -> Vec<f64> ! alloc { return ranges(text); }
+
+// The pushed cast reads an unsigned operand (u16) and the promised one a signed quantifier variable: on the same
+// integer both conversions give the same value.
+fn codes(s: [u16]) -> Vec<f64> ! alloc
+  requires len(s) >= 1
+  ensures len(result) == 1
+  ensures forall j in 0..len(result): (exists a in 0..65536: result[j] == f64(a) && a == s[0])
+{
+  let mut out: Vec<f64> = vec_new::<f64>();
+  out = vec_push::<f64>(move out,f64(s[0]));
+  return move out;
+}

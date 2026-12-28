@@ -2287,6 +2287,10 @@ must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	default=f793371
 must_reject|tests/must_reject/r6p_9_raw_u8.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/r6t_4d_fixed_inout_push.pruv	1 case: obl=0 1	default=f1694a0f319c
 must_reject|tests/must_reject/r6z1_14_reserved_round.pruv	1 case: obl=0 1	default=0e15748b31b5
+must_reject|tests/must_reject/r6z1_9a_char.pruv	1 case: obl=6 1	default=3f1154686510
+must_reject|tests/must_reject/r6z1_9a_nocond.pruv	1 case: obl=6 1	default=5ab4cd58425e
+must_reject|tests/must_reject/r6z1_9a_odd.pruv	1 case: obl=3 1	default=7dba3ad4825b
+must_reject|tests/must_reject/r6z1_9a_offset.pruv	1 case: obl=6 1	default=dfc8fc0c5685
 must_reject|tests/must_reject/r6z1_arr_index.pruv	1 case: obl=1 1	default=30e05ab18dd7
 must_reject|tests/must_reject/r6z1_arr_search.pruv	1 case: obl=0 1	default=d6bf3ee3bf32
 must_reject|tests/must_reject/r6z1_arr_sort.pruv	1 case: obl=0 1	default=4e6f11b697e9

@@ -28,7 +28,7 @@
 //!
 //! Wherever the real build disagrees with the z3-sys 0.22-series signatures, only this file needs fixing.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_uint};
 use std::ptr::{self, NonNull};
@@ -97,6 +97,7 @@ type RawConstructor = z::Z3_constructor;
 
 // Read via `as u32/i32`, so it behaves the same whether z3-sys exposes an enum or an integer alias.
 const K_APP: u32 = 1; // Z3_APP_AST
+const K_VAR: u32 = 2; // Z3_VAR_AST
 const K_QUANTIFIER: u32 = 3; // Z3_QUANTIFIER_AST
 const LBOOL_TRUE: i32 = 1;
 const LBOOL_FALSE: i32 = -1;
@@ -1357,6 +1358,110 @@ impl Ast {
                 t.as_ptr(),
             )))
         }
+    }
+
+    /// `self` with every conversion `to_fp(rm, int2bv(x))` replaced by `cast(x', width)`, also under quantifiers, where
+    /// `x'` is `x` rewritten the same way (`Z3_substitute` leaves a term with a quantifier's variable unchanged, so the
+    /// term is rebuilt). `memo` maps a term id to its image; `seen` records each replaced width and whether its
+    /// operand mentions a quantifier's variable. Quantifier patterns keep their terms: they only steer instantiation.
+    pub fn replace_int_to_fp(
+        &self,
+        rm: &Ast,
+        cast: &dyn Fn(&Ast, u32) -> Ast,
+        memo: &mut HashMap<u32, Ast>,
+        seen: &mut Vec<(u32, bool)>,
+    ) -> Ast {
+        if let Some(done) = memo.get(&self.id()) {
+            return done.clone();
+        }
+        let out = match self.kind() {
+            K_APP => {
+                let args = self.children();
+                if let Some((x, width)) = self.int_to_fp_operand(rm) {
+                    seen.push((width, x.has_var()));
+                    cast(&x.replace_int_to_fp(rm, cast, memo, seen), width)
+                } else {
+                    let new: Vec<Ast> = args
+                        .iter()
+                        .map(|a| a.replace_int_to_fp(rm, cast, memo, seen))
+                        .collect();
+                    if args.iter().zip(&new).all(|(a, b)| a.id() == b.id()) {
+                        self.clone()
+                    } else {
+                        self.update(&new)
+                    }
+                }
+            }
+            K_QUANTIFIER => {
+                let body = self.body();
+                let new = body.replace_int_to_fp(rm, cast, memo, seen);
+                if new.id() == body.id() {
+                    self.clone()
+                } else {
+                    self.update(std::slice::from_ref(&new))
+                }
+            }
+            _ => self.clone(),
+        };
+        memo.insert(self.id(), out.clone());
+        out
+    }
+
+    /// The operand and width if `self` is `to_fp(rm, int2bv(x))`.
+    fn int_to_fp_operand(&self, rm: &Ast) -> Option<(Ast, u32)> {
+        let args = self.children();
+        let [mode, bv] = args.as_slice() else {
+            return None;
+        };
+        if mode.id() != rm.id() || !self.decl_is(z::DeclKind::FpaToFp) || bv.kind() != K_APP {
+            return None;
+        }
+        match bv.children().as_slice() {
+            // SAFETY: S1 S2 — bv is a bit-vector, so its sort has a width.
+            [x] if bv.decl_is(z::DeclKind::Int2bv) => Some((x.clone(), unsafe {
+                z::Z3_get_bv_sort_size(self.z.raw(), bv.sort().raw)
+            })),
+            _ => None,
+        }
+    }
+
+    /// The application with new arguments, or the quantifier with a new body (`Z3_update_term`).
+    fn update(&self, args: &[Ast]) -> Ast {
+        let raw: Vec<RawAst> = args.iter().map(|a| a.raw).collect();
+        // SAFETY: S1 S2 S3 — as many arguments as the term has (one for a quantifier), of the same sorts.
+        unsafe {
+            self.z.wrap(nn(z::Z3_update_term(
+                self.z.raw(),
+                self.raw,
+                raw.len() as c_uint,
+                raw.as_ptr(),
+            )))
+        }
+    }
+
+    /// kind()==APP and the declaration is the built-in `kind`.
+    fn decl_is(&self, kind: z::DeclKind) -> bool {
+        let c = self.z.raw();
+        // SAFETY: S1 S2 — kind()==APP is checked first.
+        self.kind() == K_APP
+            && unsafe {
+                z::Z3_get_decl_kind(c, nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, self.raw)))))
+            } == kind
+    }
+
+    /// Does a quantifier's variable occur in this quantifier-free term?
+    fn has_var(&self) -> bool {
+        let mut seen: HashSet<u32> = HashSet::new();
+        let mut todo: Vec<Ast> = vec![self.clone()];
+        while let Some(n) = todo.pop() {
+            if n.kind() == K_VAR {
+                return true;
+            }
+            if seen.insert(n.id()) {
+                todo.extend(n.children());
+            }
+        }
+        false
     }
 
     /// R-8-3: does the term `t` (hash-consed, so the same term has the same id) occur within `self`
