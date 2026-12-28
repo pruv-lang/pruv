@@ -661,7 +661,7 @@ must_reject|tests/must_reject/g14b3_sym_trait_trusted.pruv	1 case: obl=0 1	--inf
 must_reject|tests/must_reject/g14b_1f_cast_unbounded.pruv	1 case: obl=2 1	--infer=c8e8efd18823
 must_reject|tests/must_reject/g14b_5_loop_fn_arg_range.pruv	1 case: obl=4 1	--infer=953a9a8928d0
 must_reject|tests/must_reject/g14b_5_loop_fn_assert_cycle.pruv	1 case: obl=0 1	--infer=62824673c382
-must_reject|tests/must_reject/g14b_5_loop_fn_effect.pruv	1 case: obl=0 1	--infer=6251919c1e45
+must_reject|tests/must_reject/g14b_5_loop_fn_effect.pruv	1 case: obl=0 1	--infer=c18aaddbff71
 must_reject|tests/must_reject/g14b_5_loop_fn_inout.pruv	1 case: obl=0 1	--infer=ac48460ecf5f
 must_reject|tests/must_reject/g14b_5_loop_fn_self.pruv	1 case: obl=0 1	--infer=a219ba2df198
 must_reject|tests/must_reject/g14b_a2_unused_arg_domain.pruv	1 case: obl=1 1	--infer=3c84fde50347
@@ -2117,6 +2117,18 @@ must_reject|tests/must_reject/p9b_false_ensures.pruv	1 case: obl=2 1	--infer=d81
 must_reject|tests/must_reject/p9b_take_use.pruv	1 case: obl=0 1	--infer=cfdd3e7cfc5d
 must_reject|tests/must_reject/p9b_unknown_method.pruv	1 case: obl=0 1	--infer=af13fcd98219
 must_reject|tests/must_reject/par_for_refinement.pruv	1 case: obl=10 1	--infer=2636f8f98f1a
+must_reject|tests/must_reject/r6_2i_float_min.pruv	1 case: obl=0 1	--infer=4b6d70569805
+must_reject|tests/must_reject/r6_2i_float_pow.pruv	1 case: obl=0 1	--infer=a13a8ba7081e
+must_reject|tests/must_reject/r6_2i_in_cost.pruv	1 case: obl=0 1	--infer=25445044b0c9
+must_reject|tests/must_reject/r6_2i_invariant.pruv	1 case: obl=0 1	--infer=883bf7d98b3a
+must_reject|tests/must_reject/r6_2i_map_order.pruv	1 case: obl=0 1	--infer=8eea26dd8995
+must_reject|tests/must_reject/r6_2i_nan_bits.pruv	1 case: obl=0 1	--infer=146560c92402
+must_reject|tests/must_reject/r6_2i_par_for.pruv	1 case: obl=0 1	--infer=9d5ad0091f12
+must_reject|tests/must_reject/r6_2i_push_stop.pruv	1 case: obl=0 1	--infer=ae8e0167de35
+must_reject|tests/must_reject/r6_2i_requires.pruv	1 case: obl=0 1	--infer=e5bb48994bb1
+must_reject|tests/must_reject/r6_2i_requires_pred.pruv	1 case: obl=0 1	--infer=ae2a4a175b00
+must_reject|tests/must_reject/r6_2i_self_cycle.pruv	1 case: obl=0 1	--infer=a5b77328e5fc
+must_reject|tests/must_reject/r6_2i_trusted_reach.pruv	1 case: obl=0 1	--infer=fd4e0ca6ffc3
 must_reject|tests/must_reject/r6_2j_false_ensures.pruv	1 case: obl=12 1	--infer=4f1b690fce84
 must_reject|tests/must_reject/r6_2j_no_measure.pruv	1 case: obl=0 1	--infer=3cc9b147fb02
 must_reject|tests/must_reject/r6_2j_nondecreasing.pruv	1 case: obl=8 1	--infer=0ee949d66989
