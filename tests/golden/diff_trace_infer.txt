@@ -2787,6 +2787,7 @@ must_reject|tests/must_reject/vl_conflict.pruv	1 case: obl=0 1	--infer=039852c7e
 must_reject|tests/must_reject/vl_result.pruv	1 case: obl=0 1	--infer=cfe7b0e69061
 must_reject|tests/must_reject/vl_source.pruv	1 case: obl=0 1	--infer=56aa5c63635a
 must_reject|tests/must_reject/vl_store.pruv	1 case: obl=0 1	--infer=3099bef923ae
+runtime|tests/runtime/a1bgaps_rt_vec_clear.pruv	1 case: obl=43 1	--infer=dbba14ea1e76
 runtime|tests/runtime/b09lang_rt_holder_entry.pruv	1 case: obl=10 1	--infer=b817b2b33994
 runtime|tests/runtime/b09lang_rt_nested.pruv	1 case: obl=225 1	--infer=c4e8119c333c
 runtime|tests/runtime/b09str_rt_eq_range_string.pruv	1 case: obl=40 1	--infer=28d8f47d6697

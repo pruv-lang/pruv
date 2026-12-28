@@ -2870,6 +2870,8 @@ must_reject|must_reject/vl_conflict.pruv	2 cases: exit 2	llvm=fe09913b7a52	rust=
 must_reject|must_reject/vl_result.pruv	2 cases: exit 2	llvm=7523840a6f7c	rust=7523840a6f7c
 must_reject|must_reject/vl_source.pruv	2 cases: exit 2	llvm=a1ed998d97be	rust=a1ed998d97be
 must_reject|must_reject/vl_store.pruv	2 cases: exit 2	llvm=36b9de525176	rust=36b9de525176
+runtime|runtime/a1bgaps_rt_vec_clear [--no-verify]	2 cases: exit 2	llvm=62cbe9dcf0c8	rust=4ba6bbad0ebb
+runtime|runtime/a1bgaps_rt_vec_clear [default]	2 cases: exit 2	llvm=4bcf0852c472	rust=f3b1ede6ad7f
 runtime|runtime/b09lang_rt_holder_entry [--no-verify]	2 cases: exit 2	llvm=cf1a5a742e47	rust=f88da97486f3
 runtime|runtime/b09lang_rt_holder_entry [default]	2 cases: exit 2	llvm=53e5364ac182	rust=54971252ce22
 runtime|runtime/b09lang_rt_nested [--no-verify]	2 cases: exit 2	llvm=41db15a154ca	rust=206dfd7812e3
