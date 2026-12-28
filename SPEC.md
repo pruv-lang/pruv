@@ -9594,6 +9594,12 @@ and R-6z1-7.
   [midpoint](tests/spec/r6z1_mid.pruv), [lerp](tests/spec/r6z1_lerp.pruv),
   [midpoint without a finite sum](tests/spec/r6z1_mid_range.pruv), [lerp upper bound](tests/spec/r6z1_lerp_hi.pruv),
   [divisor `>= 0.0`](tests/spec/r6z1_div_zero.pruv).
+- R-6z1-9a **Casts under a quantifier.** When an obligation or a fact holds an `f64(x)` whose `x` uses a `forall` or
+  `exists` variable, the proof first reads every `f64` conversion of an integer in that query as an unknown function of
+  the integer that is finite and never NaN (the signed and unsigned operand readings agree on i64 values). So a pushed
+  `f64(i)` and a promised `f64(a)` are equal when `i == a`, without reasoning about their bits. Only a proof counts;
+  otherwise the query with the exact conversion runs unchanged. Tests: [accept](tests/spec/r6z1_9a_ranges.pruv),
+  [wrong offset](tests/spec/r6z1_9a_offset.pruv); must-reject cases in tests/must_reject/r6z1_9a_*.
 - R-6z1-10 **Round trip of an expression.** `i64(f64(e))` for any `i64` expression `e`, directly or through
   an `f64` value bound to the cast, is `e` whenever `-2^53 <= e <= 2^53` (with the R-6z1-4 rules outside); `e` is
   evaluated once. Tests: [round trip](tests/spec/r6z1_round_expr.pruv), [2^53 + 1](tests/spec/r6z1_round_expr_over.pruv).

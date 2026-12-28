@@ -1,0 +1,12 @@
+// The pair is pushed without the condition the promise states.
+fn pair(i: i64) -> Vec<f64> ! alloc
+  requires 0 <= i && i < 1000
+  requires i >= 0
+  ensures len(result) % 2 == 0
+  ensures forall j in 0..len(result)/2: (exists a in 0..1000: result[2*j] == f64(a) && result[2*j+1] == f64(a+1) && a == 7)
+{
+  let mut rows: Vec<f64> = vec_new::<f64>();
+  rows = vec_push::<f64>(move rows,f64(i));
+  rows = vec_push::<f64>(move rows,f64(i+1));
+  return move rows;
+}

@@ -17,11 +17,12 @@
 //! The prototype format (`trace_json`) is unchanged. Configuration lives in `FnVerifier.qcfg` (`QueryConfig`).
 
 use pruv_core::diagnostic::PruvError;
+use pruv_core::intwidth;
 use pruv_core::pyjson::Json;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::symbolic::{Env, FnVerifier, Pos, State, Val};
+use crate::symbolic::{in_int_range, Env, FnVerifier, Pos, State, Val};
 use crate::sys::{memory_exhausted, resource_exhausted, wall_timeout, Ast, Sat, Solver, ZModel};
 
 /// The `run_attempt` stage of the abstract attempt over registered FP terms and its rlimit.
@@ -32,6 +33,8 @@ const WITHOUT_COPIES: u8 = 10;
 /// A speculative stage-0 question whose failure never supplies the final diagnostic.
 const SPECULATIVE: u8 = 3;
 const WITHOUT_COPIES_RLIMIT: u32 = 1_000_000;
+/// The attempt that reads each `f64(i)` conversion as an uninterpreted function (`cast_abstract_proves`).
+const CAST_ABSTRACT: u8 = 11;
 
 /// With `PRUV_SMT_DUMP=DIR` set, the queries the solver checks (cache hits are not checked) are written as
 /// standalone SMT-LIB files for a second solver to re-check (tests/cvc5_check.py). `PRUV_SMT_DUMP_SAMPLE=K` (default 1)
@@ -525,6 +528,9 @@ impl<'a> FnVerifier<'a> {
             self.probe_attempts(&st.pc, g, ob, code, cand.unwrap_or(""), idx);
             return;
         }
+        if self.cast_abstract_proves(&st.pc, g, ob, idx) {
+            return;
+        }
         // the abstract attempt over the registered FP terms; only its unsat counts, anything
         // else runs the exact stages unchanged
         if !self.fp_terms.is_empty()
@@ -770,7 +776,10 @@ impl<'a> FnVerifier<'a> {
         idx: Option<usize>,
     ) {
         let mut status = String::new();
-        // The abstract attempt first (its unsat is a proof), as in `prove_core_cand`
+        // The abstract attempts first (their unsat is a proof), as in `prove_core_cand`
+        if self.cast_abstract_proves(pc, g, ob, idx) {
+            return;
+        }
         if !self.fp_terms.is_empty() {
             let ok = match self.probe.as_mut() {
                 Some(p) => p.tick(),
@@ -875,6 +884,49 @@ impl<'a> FnVerifier<'a> {
             out.push('\n');
         }
         out
+    }
+
+    /// Bit-blasting `f64(i)` under a quantifier (`i` over a bound variable) makes z3 run out of memory, even when the
+    /// proof only needs the pushed value and the promised value to be the same conversion of the same integer. So, when
+    /// a query has such a conversion, first ask it with every `to_fp(int2bv(x))` replaced by `i2f(x)`. The facts added
+    /// about `i2f` hold for the conversion itself (it is never NaN or infinite; the two widths agree on i64), so the
+    /// abstract query admits every model of the exact one: its unsat is a proof. Any other answer is ignored.
+    fn cast_abstract_proves(
+        &mut self,
+        pc: &[Ast],
+        g: &[Ast],
+        ob: &Ast,
+        idx: Option<usize>,
+    ) -> bool {
+        if self.fp_casts.is_empty() {
+            return false;
+        }
+        let z = &self.z;
+        let rne = z.fp_rne();
+        let abstraction =
+            |bits: u32| z.func_decl(&format!("i2f!{bits}"), &[z.int_sort()], &z.fp_sort());
+        let cast = |x: &Ast, bits: u32| abstraction(bits).apply1(x);
+        let (mut memo, mut seen) = (HashMap::new(), Vec::new());
+        let mut tr = |a: &Ast| a.replace_int_to_fp(&rne, &cast, &mut memo, &mut seen);
+        let mut pc2: Vec<Ast> = pc.iter().chain(&self.fp_facts).map(&mut tr).collect();
+        let g2: Vec<Ast> = g.iter().map(&mut tr).collect();
+        let ob2 = tr(ob);
+        // a query without such a conversion under a quantifier keeps the stages as they are
+        if !seen.iter().any(|c| c.1) {
+            return false;
+        }
+        let widths: BTreeSet<u32> = seen.iter().map(|c| c.0).collect();
+        let x = z.int_const("i2f!x");
+        let apps: Vec<Ast> = widths.iter().map(|w| cast(&x, *w)).collect();
+        for a in &apps {
+            let finite = z.and(&[a.fp_is_nan().not(), a.fp_is_infinite().not()]);
+            pc2.push(z.forall(std::slice::from_ref(&x), &finite, std::slice::from_ref(a)));
+        }
+        if let [a, b] = apps.as_slice() {
+            let same = in_int_range(z, &x, &intwidth::I64).implies(&a.eq(b));
+            pc2.push(z.forall(std::slice::from_ref(&x), &same, &apps));
+        }
+        self.run_attempt(&pc2, &g2, &ob2, CAST_ABSTRACT, idx).1 == Sat::Unsat
     }
 
     /// `stage`: 0 without lemmas, 1 with the aggregate lemmas, 2 with those and the count range split (verify.py
