@@ -40,6 +40,13 @@ pub struct LiveProcess {
     tail: Option<Tail>,
 }
 
+// R-6l-13: the error of a failed start. 3 only where the working folder is a
+// folder and no file answers to the program; anything else is 2.
+fn start_error(cmd: &::std::process::Command, how: &PruvProcStart) -> i64 {
+    let folder = cmd.get_current_dir().is_none_or(|dir| dir.is_dir());
+    if folder && pruv_tree::no_program(cmd, how) { 3 } else { 2 }
+}
+
 pub(super) fn spawn_live(
     program: &str,
     args: &[&[u8]],
@@ -52,7 +59,6 @@ pub(super) fn spawn_live(
     stderr_cap: i64,
     err: &mut i64,
 ) -> Option<LiveProcess> {
-    *err = 2;
     let Ok((cmd, mut how)) = command(program, args, raw, cwd, names, values, inherit) else {
         *err = 1;
         return None;
@@ -65,7 +71,12 @@ pub(super) fn spawn_live(
     #[cfg(unix)]
     pruv_proc_sigpipe();
     #[cfg_attr(unix, allow(unused_mut))]
-    let (mut child, tree) = pruv_tree::spawn(&cmd, &how).ok()?;
+    let Ok((mut child, tree)) = pruv_tree::spawn(&cmd, &how) else {
+        *err = start_error(&cmd, &how);
+        return None;
+    };
+    // A failure to set the streams up after the start.
+    *err = 2;
     let stderr = child.stderr.take();
     // Dropping the handle on a failure below ends the child.
     let mut live = LiveProcess {

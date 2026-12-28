@@ -9,6 +9,22 @@ pub fn spawn_error(file: str, arg: [u8]) -> i64 ! proc, alloc {
   return err;
 }
 
+// The error of starting `file` in `cwd`. A non-empty `path` is the child's PATH.
+pub fn spawn_at(file: str, cwd: str, path: str) -> i64 ! proc, alloc {
+  let mut args: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  let mut names: ProcessArgs = proc_args_new();
+  let mut values: ProcessArgs = proc_args_new();
+  if len(str_bytes(path)) > 0 {
+    names = proc_args_push(move names, "PATH");
+    values = proc_args_push(move values, path);
+  }
+  let mut err: i64 = 0;
+  let child: Option<LiveProcess> = proc_live_spawn(file, args, false, cwd, names, values, true, false, 0, inout err);
+  assert is_some(child) == (err == 0);
+  assert 0 <= err && err <= 3;
+  return err;
+}
+
 struct Children { slots: Vec<Option<LiveProcess>>, jobs: HashMap<i64, LiveProcess> }
 
 fn store(inout c: Children, take p: LiveProcess, take q: LiveProcess) -> () ! proc, alloc
