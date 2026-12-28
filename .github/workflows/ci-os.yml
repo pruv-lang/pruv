@@ -224,6 +224,14 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
           python tests/http1/check.py "$compiler"
 
+      # Test-only dependencies: tungstenite and flate2. The loopback part runs where Node has a WebSocket client.
+      - name: WebSocket package against tungstenite, flate2 and a Node client (all platforms)
+        if: contains(matrix.parts, 'host')
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/ws/check.py "$compiler"
+
       - name: Multi-module Node-API addon
         if: contains(matrix.parts, 'host')
         run: |

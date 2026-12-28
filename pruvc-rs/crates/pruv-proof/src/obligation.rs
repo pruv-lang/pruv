@@ -29,10 +29,13 @@ use crate::sys::{memory_exhausted, resource_exhausted, wall_timeout, Ast, Sat, S
 const FP_ABSTRACT: u8 = 9;
 const FP_ABSTRACT_RLIMIT: u32 = 4_000_000;
 /// Limit the extra work before a content proof falls back to the exact query.
-const WITHOUT_COPIES: u8 = 10;
+pub(crate) const WITHOUT_COPIES: u8 = 10;
 /// A speculative stage-0 question whose failure never supplies the final diagnostic.
 const SPECULATIVE: u8 = 3;
-const WITHOUT_COPIES_RLIMIT: u32 = 1_000_000;
+pub(crate) const WITHOUT_COPIES_RLIMIT: u32 = 1_000_000;
+/// One conjunct of one case of the witness step (`witness_proves`).
+pub(crate) const WITNESS: u8 = 12;
+const WITNESS_RLIMIT: u32 = 20_000_000;
 /// The attempt that reads each `f64(i)` conversion as an uninterpreted function (`cast_abstract_proves`).
 const CAST_ABSTRACT: u8 = 11;
 
@@ -528,6 +531,9 @@ impl<'a> FnVerifier<'a> {
             self.probe_attempts(&st.pc, g, ob, code, cand.unwrap_or(""), idx);
             return;
         }
+        if self.witness_proves(&st.pc, g, ob, idx) {
+            return;
+        }
         if self.cast_abstract_proves(&st.pc, g, ob, idx) {
             return;
         }
@@ -898,8 +904,30 @@ impl<'a> FnVerifier<'a> {
         ob: &Ast,
         idx: Option<usize>,
     ) -> bool {
-        if self.fp_casts.is_empty() {
+        let Some((pc2, g2, ob2, bound)) = self.cast_abstraction(pc, g, ob) else {
             return false;
+        };
+        // a query without such a conversion under a quantifier keeps the stages as they are
+        if !bound {
+            return false;
+        }
+        // in an invariant search this attempt counts against the budget like every other one
+        if self.probe.as_mut().is_some_and(|p| !p.tick()) {
+            return false;
+        }
+        self.run_attempt(&pc2, &g2, &ob2, CAST_ABSTRACT, idx).1 == Sat::Unsat
+    }
+
+    /// The query with every `f64(i)` conversion read as `i2f!(i)` plus the facts about it, and whether such a
+    /// conversion stands under a quantifier. None when there is no conversion at all.
+    pub(crate) fn cast_abstraction(
+        &self,
+        pc: &[Ast],
+        g: &[Ast],
+        ob: &Ast,
+    ) -> Option<(Vec<Ast>, Vec<Ast>, Ast, bool)> {
+        if self.fp_casts.is_empty() {
+            return None;
         }
         let z = &self.z;
         let rne = z.fp_rne();
@@ -911,9 +939,8 @@ impl<'a> FnVerifier<'a> {
         let mut pc2: Vec<Ast> = pc.iter().chain(&self.fp_facts).map(&mut tr).collect();
         let g2: Vec<Ast> = g.iter().map(&mut tr).collect();
         let ob2 = tr(ob);
-        // a query without such a conversion under a quantifier keeps the stages as they are
-        if !seen.iter().any(|c| c.1) {
-            return false;
+        if seen.is_empty() {
+            return None;
         }
         let widths: BTreeSet<u32> = seen.iter().map(|c| c.0).collect();
         let x = z.int_const("i2f!x");
@@ -926,18 +953,14 @@ impl<'a> FnVerifier<'a> {
             let same = in_int_range(z, &x, &intwidth::I64).implies(&a.eq(b));
             pc2.push(z.forall(std::slice::from_ref(&x), &same, &apps));
         }
-        // in an invariant search this attempt counts against the budget like every other one
-        if self.probe.as_mut().is_some_and(|p| !p.tick()) {
-            return false;
-        }
-        self.run_attempt(&pc2, &g2, &ob2, CAST_ABSTRACT, idx).1 == Sat::Unsat
+        Some((pc2, g2, ob2, seen.iter().any(|c| c.1)))
     }
 
     /// `stage`: 0 without lemmas, 1 with the aggregate lemmas, 2 with those and the count range split (verify.py
     /// `run(2)`). The abstract stages use no lemmas.
     /// `FP_ABSTRACT` (abstract attempt): no lemmas, the FP facts added, every registered FP term replaced by its
     /// fresh constant, rlimit at most `FP_ABSTRACT_RLIMIT`.
-    fn run_attempt(
+    pub(crate) fn run_attempt(
         &mut self,
         pc: &[Ast],
         g: &[Ast],
@@ -951,6 +974,7 @@ impl<'a> FnVerifier<'a> {
         let rlimit = match stage {
             FP_ABSTRACT => capped(FP_ABSTRACT_RLIMIT),
             WITHOUT_COPIES => capped(WITHOUT_COPIES_RLIMIT),
+            WITNESS => capped(WITNESS_RLIMIT),
             _ => self.qcfg.rlimit,
         };
         let q = &self.qcfg;

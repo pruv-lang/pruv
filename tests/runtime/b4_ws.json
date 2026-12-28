@@ -1,0 +1,9 @@
+{
+  "backends": [
+    "rust"
+  ],
+  "manifest": "tests/runtime/b4_ws.manifest",
+  "timeout": 900,
+  "exit": 0,
+  "stdout_contains": "ws ok"
+}

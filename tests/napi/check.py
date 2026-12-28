@@ -1328,16 +1328,17 @@ pub fn loop_probe() -> Result<i64> ! proc, async, net, alloc {
             usage.write_text(table + DROPS, encoding="utf-8")
             # Only the test addon simulates resource exhaustion and Job failure.
             closer = "std::thread::Builder::new().spawn(move || drop(rx.recv()))?;"
-            assert text.count(closer) == 1 and text.count("self.job.terminate()") == 1
+            kill = "self.job.terminate_settled()"
+            assert text.count(closer) == 1 and text.count(kill) == 1
             tested = text.replace(closer, """
                 if std::env::var_os("PRUV_TEST_NO_CLOSER").is_some() {
                     return Err(io::Error::other("no closer"));
                 }
-                """ + closer).replace("self.job.terminate()", """
+                """ + closer).replace(kill, """
                 if std::env::var_os("PRUV_TEST_JOB_FAILURE").is_some() {
                     return Err(io::Error::other("job failure"));
                 }
-                self.job.terminate()""")
+                """ + kill)
             out.write_text(tested.replace("mod pruv_node {", "mod pruv_node {" + probe, 1), encoding="utf-8")
             # A host item can shadow the Rust backend's glob re-export, but not the checked call.
             with out.open("a", encoding="utf-8") as host:

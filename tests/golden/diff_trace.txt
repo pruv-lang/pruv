@@ -1,37 +1,37 @@
 # golden diff_trace.txt: diff_trace: Rust pruv-trace-dump trace per (group, input)
 bench_noinv|bench/inference/agg_noinv/p01.pruv	1 case: obl=8 1	default=d364c4dc1589
-bench_noinv|bench/inference/agg_noinv/p02.pruv	1 case: obl=13 1	default=5ee7c34f9388
+bench_noinv|bench/inference/agg_noinv/p02.pruv	1 case: obl=13 1	default=d0c87f2105ef
 bench_noinv|bench/inference/agg_noinv/p03.pruv	1 case: obl=10 1	default=6bc0bd4f5967
 bench_noinv|bench/inference/agg_noinv/p04.pruv	1 case: obl=19 1	default=552942bd1c85
 bench_noinv|bench/inference/agg_noinv/p05.pruv	1 case: obl=15 1	default=77134f37bafe
-bench_noinv|bench/inference/agg_noinv/p06.pruv	1 case: obl=18 1	default=bde1b516da3b
+bench_noinv|bench/inference/agg_noinv/p06.pruv	1 case: obl=18 1	default=2c1b2b0fad61
 bench_noinv|bench/inference/agg_noinv/p07.pruv	1 case: obl=10 1	default=bfdce591b051
 bench_noinv|bench/inference/agg_noinv/p08.pruv	1 case: obl=11 1	default=682364a49f82
 bench_noinv|bench/inference/agg_noinv/p09.pruv	1 case: obl=16 1	default=2c16c0f6c2d3
 bench_noinv|bench/inference/agg_noinv/p10.pruv	1 case: obl=4 1	default=8e9ca513601a
 bench_refine|bench/solutions/pruv_refine/p01.pruv	1 case: obl=15 1	default=6b60b5f38407
-bench_refine|bench/solutions/pruv_refine/p02.pruv	1 case: obl=28 1	default=80fc1c614cd6
+bench_refine|bench/solutions/pruv_refine/p02.pruv	1 case: obl=28 1	default=8d71c806dab5
 bench_refine|bench/solutions/pruv_refine/p03.pruv	1 case: obl=15 1	default=28d3c952ac5f
 bench_refine|bench/solutions/pruv_refine/p04.pruv	1 case: obl=33 1	default=b0eafce20c61
 bench_refine|bench/solutions/pruv_refine/p05.pruv	1 case: obl=32 1	default=393029c6e8f4
-bench_refine|bench/solutions/pruv_refine/p06.pruv	1 case: obl=73 1	default=ac9be4708004
+bench_refine|bench/solutions/pruv_refine/p06.pruv	1 case: obl=73 1	default=50fd200257b8
 bench_refine|bench/solutions/pruv_refine/p07.pruv	1 case: obl=21 1	default=7bbbca25a2ff
 bench_refine|bench/solutions/pruv_refine/p08.pruv	1 case: obl=18 1	default=591edd1659ea
 bench_refine|bench/solutions/pruv_refine/p09.pruv	1 case: obl=23 1	default=9312f7942db6
 bench_refine|bench/solutions/pruv_refine/p10.pruv	1 case: obl=6 1	default=de66fdcc1c03
 bench|bench/solutions/pruv_agg/p01.pruv	1 case: obl=15 1	default=8f72c1d2fdb9
-bench|bench/solutions/pruv_agg/p02.pruv	1 case: obl=28 1	default=80fc1c614cd6
+bench|bench/solutions/pruv_agg/p02.pruv	1 case: obl=28 1	default=8d71c806dab5
 bench|bench/solutions/pruv_agg/p03.pruv	1 case: obl=15 1	default=28d3c952ac5f
 bench|bench/solutions/pruv_agg/p04.pruv	1 case: obl=33 1	default=b0eafce20c61
 bench|bench/solutions/pruv_agg/p05.pruv	1 case: obl=32 1	default=3bf999cb0da5
-bench|bench/solutions/pruv_agg/p06.pruv	1 case: obl=73 1	default=bf70de687a8b
+bench|bench/solutions/pruv_agg/p06.pruv	1 case: obl=73 1	default=9c24b9a7953b
 bench|bench/solutions/pruv_agg/p07.pruv	1 case: obl=21 1	default=7bbbca25a2ff
 bench|bench/solutions/pruv_agg/p08.pruv	1 case: obl=18 1	default=591edd1659ea
 bench|bench/solutions/pruv_agg/p09.pruv	1 case: obl=23 1	default=9eee3b9a23b2
 bench|bench/solutions/pruv_agg/p10.pruv	1 case: obl=6 1	default=fc6d789a4e8a
 check_edge|tests/check_edge/ok_all_ty.pruv	1 case: obl=2 1	default=0452fc5cdd99
 check_edge|tests/check_edge/ok_arrays.pruv	1 case: obl=5 1	default=45e4ccbe2e47
-check_edge|tests/check_edge/ok_contract_agg.pruv	1 case: obl=15 1	default=4bfe1a5c9248
+check_edge|tests/check_edge/ok_contract_agg.pruv	1 case: obl=15 1	default=80db13d9de73
 check_edge|tests/check_edge/ok_control_misc.pruv	1 case: obl=17 1	default=dd940eb85ab9
 check_edge|tests/check_edge/ok_effects.pruv	1 case: obl=2 1	default=b83da29b1e6c
 check_edge|tests/check_edge/ok_int_bounds.pruv	1 case: obl=1 1	default=275f91294102
@@ -105,22 +105,22 @@ examples|examples/g6_string_build.pruv	1 case: obl=3 1	default=1e7c8766049a
 examples|examples/g6_vec_running_sum.pruv	1 case: obl=20 1	default=779ee1b27a8b
 examples|examples/g7_disjoint.pruv	1 case: obl=15 1	default=61fb71659d76
 examples|examples/g7_shared_reads.pruv	1 case: obl=14 1	default=1af2cd174867
-examples|examples/g8_std_clamp.pruv	1 case: obl=175 1	default=d9256ff33d1f
-examples|examples/g8_std_index.pruv	1 case: obl=179 1	default=b0b75e855150
+examples|examples/g8_std_clamp.pruv	1 case: obl=175 1	default=3c5ee8c601bf
+examples|examples/g8_std_index.pruv	1 case: obl=179 1	default=fc64ff9a64a7
 examples|examples/g9_buffer_copy.pruv	1 case: obl=16 1	default=9f720af14e4b
 examples|examples/g9_even_odd.pruv	1 case: obl=17 1	default=19a71fe5111f
 examples|examples/g9_json_build.pruv	1 case: obl=37 1	default=5f8aefe6313e
 examples|examples/g9_linked_struct.pruv	1 case: obl=24 1	default=ebb18fc2034b
 examples|examples/g9_parser.pruv	1 case: obl=38 1	default=ab5d8e94035e
 examples|examples/g9_phase_measure.pruv	1 case: obl=15 1	default=cba678a291c2
-examples|examples/g9_suffix_scan.pruv	1 case: obl=41 1	default=56fe12cf3138
+examples|examples/g9_suffix_scan.pruv	1 case: obl=41 1	default=e0c8cefb2c51
 examples|examples/g9_tree_walk.pruv	1 case: obl=37 1	default=ad22e8872af9
 examples|examples/p1_small_ints.pruv	1 case: obl=21 1	default=3897bae17750
 examples|examples/p2_u16_keys.pruv	1 case: obl=68 1	default=f263c7f71043
 examples|examples/prefix.pruv	1 case: obl=21 1	default=8a190b7f812b
 examples|examples/sum.pruv	1 case: obl=10 1	default=448a441c7fae
-fuzz|fuzz:41	40 cases: obl=5 5, obl=6 4, obl=7 4, obl=2 3, ...	0/default=4e71239df357	1/default=7f1b8b8eeccd	2/default=40b78467bcc2	3/default=1ab4f4f5d2c3	4/default=164591b7f7aa	5/default=4e71239df357	6/default=d0cedd684af0	7/default=f05d9cd47f8c	8/default=642f6c693c84	9/default=1d6801e73d4a	10/default=f76510e253a7	11/default=069793bb5591	12/default=3abdc2cb6244	13/default=b710229ffda7	14/default=ea0e95e40a2e	15/default=d031e9ebe3c3	16/default=11d27f24d53d	17/default=2434050f5250	18/default=3a1fb8e1384e	19/default=a5e7357434c5	20/default=54a4121d79cc	21/default=7b8426eca5a5	22/default=704c12e7eec6	23/default=968746e30d46	24/default=580bf5f7a963	25/default=1c98e73827ac	26/default=06af31ca3aa3	27/default=6df4b6280261	28/default=87a2f5ceb003	29/default=6bffb3d0d4c2	30/default=4c7312ea7129	31/default=efa608403a9a	32/default=7eee67c4c269	33/default=33288fdbb2a2	34/default=170e2428bb9e	35/default=08bd89cadf8f	36/default=81a6854a6a4d	37/default=18c410e89a6d	38/default=10f123e102ca	39/default=aec03ac8c86d
-fuzz|fuzz:56	40 cases: obl=19 4, obl=20 4, obl=7 4, obl=10 3, ...	0/default=b7011ab63eaf	1/default=aced766cbcb5	2/default=0861bbc6035b	3/default=db6cae802677	4/default=2f7a687cd31d	5/default=1469f0e2ee30	6/default=28ef10cfc465	7/default=6a49da0d5245	8/default=67a1dc2415c9	9/default=fd434f126512	10/default=922ed95999ea	11/default=170356120416	12/default=b2563fcabd4b	13/default=fe02033ea119	14/default=4b0bcf6b8ecb	15/default=44f0d4c66ba7	16/default=128a629856bd	17/default=e9f2b27b34ab	18/default=d5777b3da695	19/default=726d0f650180	20/default=5fdb58680fdf	21/default=2bfc430136de	22/default=4ddf3ba1acf5	23/default=8eac680865d1	24/default=4fed4cead1b0	25/default=12bed22c3fb9	26/default=bc57a0fedcee	27/default=d6a2ae9c8a63	28/default=8633ea528566	29/default=1da14723e18f	30/default=5b445c56f4ce	31/default=c935a95f976b	32/default=fd51b6d73b63	33/default=8313d4d7e343	34/default=ccac2bd9f148	35/default=27c8763b018b	36/default=b82a3ba28466	37/default=5cbd661f3a36	38/default=298f919fb89e	39/default=ccac2bd9f148
+fuzz|fuzz:41	40 cases: obl=5 5, obl=6 4, obl=7 4, obl=2 3, ...	0/default=4e71239df357	1/default=7f1b8b8eeccd	2/default=40b78467bcc2	3/default=1ab4f4f5d2c3	4/default=164591b7f7aa	5/default=4e71239df357	6/default=d0cedd684af0	7/default=f05d9cd47f8c	8/default=642f6c693c84	9/default=1d6801e73d4a	10/default=f76510e253a7	11/default=069793bb5591	12/default=3abdc2cb6244	13/default=b710229ffda7	14/default=ea0e95e40a2e	15/default=d031e9ebe3c3	16/default=11d27f24d53d	17/default=2434050f5250	18/default=3a1fb8e1384e	19/default=a5e7357434c5	20/default=54a4121d79cc	21/default=7b8426eca5a5	22/default=704c12e7eec6	23/default=968746e30d46	24/default=580bf5f7a963	25/default=1c98e73827ac	26/default=06af31ca3aa3	27/default=6df4b6280261	28/default=87a2f5ceb003	29/default=6bffb3d0d4c2	30/default=4c7312ea7129	31/default=efa608403a9a	32/default=7eee67c4c269	33/default=33288fdbb2a2	34/default=170e2428bb9e	35/default=9199199f333a	36/default=81a6854a6a4d	37/default=18c410e89a6d	38/default=10f123e102ca	39/default=aec03ac8c86d
+fuzz|fuzz:56	40 cases: obl=19 4, obl=20 4, obl=7 4, obl=10 3, ...	0/default=b7011ab63eaf	1/default=aced766cbcb5	2/default=0861bbc6035b	3/default=db6cae802677	4/default=2f7a687cd31d	5/default=1469f0e2ee30	6/default=28ef10cfc465	7/default=6a49da0d5245	8/default=67a1dc2415c9	9/default=fd434f126512	10/default=922ed95999ea	11/default=170356120416	12/default=b2563fcabd4b	13/default=fe02033ea119	14/default=4b0bcf6b8ecb	15/default=44f0d4c66ba7	16/default=128a629856bd	17/default=e9f2b27b34ab	18/default=d5777b3da695	19/default=726d0f650180	20/default=5fdb58680fdf	21/default=2bfc430136de	22/default=4ddf3ba1acf5	23/default=8eac680865d1	24/default=4fed4cead1b0	25/default=12bed22c3fb9	26/default=f708d4b5accf	27/default=d6a2ae9c8a63	28/default=8633ea528566	29/default=1da14723e18f	30/default=5b445c56f4ce	31/default=c935a95f976b	32/default=fd51b6d73b63	33/default=8313d4d7e343	34/default=ccac2bd9f148	35/default=27c8763b018b	36/default=b82a3ba28466	37/default=5cbd661f3a36	38/default=298f919fb89e	39/default=ccac2bd9f148
 fuzz|fuzz:57	40 cases: obl=6 6, obl=15 3, obl=19 3, obl=3 3, ...	0/default=002912c0dc61	1/default=0a1cc7c59840	2/default=0ffb16c40299	3/default=7b9ccedcd7a3	4/default=9a8a09c354f4	5/default=8ec039f89443	6/default=db235d548c96	7/default=d9c24ccf96fe	8/default=19f466ff25a6	9/default=17fb7959b1aa	10/default=aa5bbc94ebe7	11/default=d04a6becd2dd	12/default=49dd519004eb	13/default=27ca6a5c98a0	14/default=132500b2bae6	15/default=ffcbc65b8b34	16/default=2434050f5250	17/default=cadb7bea1324	18/default=acddd5796d07	19/default=a8d52f96a017	20/default=55e60d00c6fb	21/default=0c8b34ea0e2c	22/default=70dc516bc59c	23/default=6506a5aa0cba	24/default=c8f2ae6a6149	25/default=c52b1add250c	26/default=d4157dde3363	27/default=031ca2b9b48a	28/default=02e0c891f646	29/default=6def017d7d61	30/default=465f2d0b180a	31/default=d368ac836b05	32/default=d793e4af8c5c	33/default=c52b1add250c	34/default=36755f066cdb	35/default=0a392c5d15a0	36/default=e646f95ed112	37/default=0ec23b1b094f	38/default=b3cdac38c308	39/default=bb3348d56a43
 g4_reject|tests/must_reject/g4_lgaps20_fixed_module_oob/root.pruv	1 case: obl=3 1	default=54f640ced6e0
 g4_reject|tests/must_reject/g4_p12b_const_init_path/root.pruv	1 case: obl=0 1	default=4f15e9b46a82
@@ -277,7 +277,7 @@ g9|tests/g9/proof/p03_three_cycle_range.pruv	1 case: obl=22 1	default=e7f6180a3a
 g9|tests/g9/proof/p04_three_phase_count.pruv	1 case: obl=18 1	default=d6ad6385be42
 g9|tests/g9/proof/p05_sum_suffix.pruv	1 case: obl=15 1	default=4172eed24a0b
 g9|tests/g9/proof/p06_count_positive.pruv	1 case: obl=20 1	default=0cc94fdefef2
-g9|tests/g9/proof/p07_linear_search.pruv	1 case: obl=16 1	default=eae218f0ad95
+g9|tests/g9/proof/p07_linear_search.pruv	1 case: obl=16 1	default=cbd028514b8b
 g9|tests/g9/proof/p08_tree_contains.pruv	1 case: obl=13 1	default=3b56bcab4df3
 g9|tests/g9/proof/p09_tree_node_total.pruv	1 case: obl=11 1	default=54e19d5d5997
 g9|tests/g9/proof/p10_tree_depth.pruv	1 case: obl=12 1	default=ebf75062c936
@@ -309,6 +309,8 @@ g9|tests/g9/proof/p35_variant_buffer_len.pruv	1 case: obl=2 1	default=fd03746788
 g9|tests/g9/proof/p36_ctor_payload_operand.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 g9|tests/g9/proof/p37_payload_subfield_read.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 g9|tests/g9/proof/p38_spec_tree_count.pruv	1 case: obl=11 1	default=4d80415bcb04
+g9|tests/g9/proof/p39_exists_same_formula.pruv	1 case: obl=3 1	default=584428d959bd
+g9|tests/g9/proof/p40_exists_witness.pruv	1 case: obl=69 1	default=c32cfb6dfb6c
 inference|tests/inference/inf_absent_shapes.pruv	1 case: obl=16 1	default=358eb8b5bdb6
 inference|tests/inference/inf_budget.pruv	1 case: obl=255 1	default=0c61d222d99e
 inference|tests/inference/inf_budget_fallback.pruv	1 case: obl=5 1	default=26d786552dc2
@@ -437,6 +439,11 @@ must_reject|tests/must_reject/entry_bytes_param.pruv	1 case: obl=0 1	default=26b
 must_reject|tests/must_reject/entry_event_take.pruv	1 case: obl=0 1	default=bd8d4f8328bc
 must_reject|tests/must_reject/entry_index_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/entry_index_map.pruv	1 case: obl=0 1	default=7bb5e127b7c4
+must_reject|tests/must_reject/exists_binder_roles.pruv	1 case: obl=3 1	default=333e7abfc4dd
+must_reject|tests/must_reject/exists_witness_guard.pruv	1 case: obl=24 1	default=5dbd7b0f56d3
+must_reject|tests/must_reject/exists_witness_range.pruv	1 case: obl=3 1	default=7f5fff09f0a3
+must_reject|tests/must_reject/exists_witness_shape.pruv	1 case: obl=3 1	default=f5d7eb2b1ffe
+must_reject|tests/must_reject/exists_witness_wrong.pruv	1 case: obl=31 1	default=f114b3a1fcdb
 must_reject|tests/must_reject/fs_access_missing_effect.pruv	1 case: obl=0 1	default=1a6e31d661b1
 must_reject|tests/must_reject/g10_borrow_close.pruv	1 case: obl=0 1	default=0f4be36f7f37
 must_reject|tests/must_reject/g10_branch_move.pruv	1 case: obl=0 1	default=8804471b52cc
@@ -878,7 +885,7 @@ must_reject|tests/must_reject/g45_byte.pruv	1 case: obl=3 1	default=b24fcd7175b0
 must_reject|tests/must_reject/g45_byte_bounds.pruv	1 case: obl=2 1	default=cb4c0c38e49c
 must_reject|tests/must_reject/g45_byte_option.pruv	1 case: obl=2 1	default=9abb3638ab6a
 must_reject|tests/must_reject/g45_byte_tag.pruv	1 case: obl=3 1	default=4c588daa2221
-must_reject|tests/must_reject/g45_filter.pruv	1 case: obl=2 1	default=c4bb451a1dde
+must_reject|tests/must_reject/g45_filter.pruv	1 case: obl=2 1	default=b81ea67302d4
 must_reject|tests/must_reject/g45_raw.pruv	1 case: obl=2 1	default=b6ff3d6b229f
 must_reject|tests/must_reject/g45_shift.pruv	1 case: obl=4 1	default=83ce770122b0
 must_reject|tests/must_reject/g45_sort.pruv	1 case: obl=4 1	default=512ae9f2455b
@@ -2299,10 +2306,10 @@ must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	default=f793371
 must_reject|tests/must_reject/r6p_9_raw_u8.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/r6t_4d_fixed_inout_push.pruv	1 case: obl=0 1	default=f1694a0f319c
 must_reject|tests/must_reject/r6z1_14_reserved_round.pruv	1 case: obl=0 1	default=0e15748b31b5
-must_reject|tests/must_reject/r6z1_9a_char.pruv	1 case: obl=6 1	default=3f1154686510
-must_reject|tests/must_reject/r6z1_9a_nocond.pruv	1 case: obl=6 1	default=5ab4cd58425e
+must_reject|tests/must_reject/r6z1_9a_char.pruv	1 case: obl=6 1	default=b64806fb8014
+must_reject|tests/must_reject/r6z1_9a_nocond.pruv	1 case: obl=6 1	default=af8dff734d1f
 must_reject|tests/must_reject/r6z1_9a_odd.pruv	1 case: obl=3 1	default=7dba3ad4825b
-must_reject|tests/must_reject/r6z1_9a_offset.pruv	1 case: obl=6 1	default=dfc8fc0c5685
+must_reject|tests/must_reject/r6z1_9a_offset.pruv	1 case: obl=6 1	default=5e067e3fcc5a
 must_reject|tests/must_reject/r6z1_arr_index.pruv	1 case: obl=1 1	default=30e05ab18dd7
 must_reject|tests/must_reject/r6z1_arr_search.pruv	1 case: obl=0 1	default=d6bf3ee3bf32
 must_reject|tests/must_reject/r6z1_arr_sort.pruv	1 case: obl=0 1	default=4e6f11b697e9
@@ -2796,6 +2803,7 @@ runtime|tests/runtime/b18pow_rt_f64_foreign.pruv	1 case: obl=1 1	default=dc52f51
 runtime|tests/runtime/b18pow_rt_f64_pow.pruv	1 case: obl=19 1	default=72dddb744a76
 runtime|tests/runtime/b19_http1.pruv	1 case: obl=0 1	default=2fb33d4fdf11
 runtime|tests/runtime/b19_wire.pruv	1 case: obl=0 1	default=1603da65c314
+runtime|tests/runtime/b4_ws.pruv	1 case: obl=0 1	default=a1ce96334a05
 runtime|tests/runtime/borrow_containers.pruv	1 case: obl=95 1	default=bd5343c3e3c4
 runtime|tests/runtime/cd_ensures_prev.pruv	1 case: obl=4 1	default=a60aa83edc05
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: obl=0 1	default=c0f6163aeb7a
@@ -3108,7 +3116,7 @@ runtime|tests/runtime/g3_r21_repeated_instances.pruv	1 case: obl=8 1	default=ebb
 runtime|tests/runtime/g3_r22_contract_budget.pruv	1 case: obl=14 1	default=afdd359574da
 runtime|tests/runtime/g3_r23_str_with_generics.pruv	1 case: obl=7 1	default=bbcc2027b109
 runtime|tests/runtime/g3_r24_instance_order.pruv	1 case: obl=8 1	default=d202ae4b7188
-runtime|tests/runtime/g45_contracts.pruv	1 case: obl=83 1	default=81dc6a525487
+runtime|tests/runtime/g45_contracts.pruv	1 case: obl=83 1	default=4eb4a6f25bf6
 runtime|tests/runtime/g45_width_guard.pruv	1 case: obl=6 1	default=3f7668ce09c5
 runtime|tests/runtime/g5_r01_i64_update.pruv	1 case: obl=7 1	default=7e850d28ede9
 runtime|tests/runtime/g5_r02_u8_bool_update.pruv	1 case: obl=15 1	default=e3fbb38fc19c
@@ -3178,7 +3186,7 @@ runtime|tests/runtime/g9_l11_payload_path_budget.pruv	1 case: obl=9 1	default=7b
 runtime|tests/runtime/g9_l12_ctor_operand_llvm.pruv	1 case: obl=6 1	default=23664ed78b56
 runtime|tests/runtime/g9_r01_scalar_recursion.pruv	1 case: obl=16 1	default=21581cdee3a1
 runtime|tests/runtime/g9_r02_mutual_recursion.pruv	1 case: obl=32 1	default=ba999e387d81
-runtime|tests/runtime/g9_r03_array_recursion.pruv	1 case: obl=51 1	default=c783c9645350
+runtime|tests/runtime/g9_r03_array_recursion.pruv	1 case: obl=51 1	default=648499d8f558
 runtime|tests/runtime/g9_r04_tree_measures.pruv	1 case: obl=51 1	default=755542674190
 runtime|tests/runtime/g9_r05_tree_sum.pruv	1 case: obl=25 1	default=5fb50408fa68
 runtime|tests/runtime/g9_r06_mirror_clone.pruv	1 case: obl=12 1	default=81be6d466dfe

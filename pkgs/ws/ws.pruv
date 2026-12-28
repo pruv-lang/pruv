@@ -1,0 +1,1150 @@
+// WebSocket (RFC 6455) with permessage-deflate (RFC 7692). No I/O: the caller reads bytes into a buffer, asks
+// `next_frame` what is at an offset, and writes what the send queue holds.
+//
+// Server side: `check_upgrade` and `write_accept` answer the handshake; `next_frame` with `masked: true`.
+// Client side: `write_masked_frame` and `next_frame` with `masked: false`. The client handshake is not here.
+//
+// Proved, for every input bytes: an accepted frame is masked exactly as `Rules` says, has no RSV2/RSV3 and has
+// RSV1 only when deflate was negotiated, on the first frame of a message; what is reported carries the opcode,
+// FIN and length of the header; a control frame is final, carries at most 125 bytes and leaves the message
+// alone; a plain fragment is appended as it was unmasked; a message, after inflating, is at most `max` bytes; a
+// delivered text message is valid UTF-8; nothing is taken after a Close; unmasking changes only the frame's
+// payload. Sending: `queue_frame` and `queue_close` never let the queue pass its cap, leave it unchanged when
+// they refuse, set RSV1 only when deflate was negotiated and queue nothing after a Close; `send_policy` pauses
+// exactly at its threshold. That the inflated bytes are what the peer compressed is tested, as is the XOR of the
+// unmasking.
+mod digest;
+mod flate;
+mod http1;
+mod wire;
+
+// Opcodes.
+pub const CONTINUATION: i64 = 0;
+pub const TEXT: i64 = 1;
+pub const BINARY: i64 = 2;
+pub const CLOSE: i64 = 8;
+pub const PING: i64 = 9;
+pub const PONG: i64 = 10;
+
+// Close codes (RFC 6455, 7.4.1).
+pub const NORMAL: i64 = 1000;
+pub const GOING_AWAY: i64 = 1001;
+pub const PROTOCOL_ERROR: i64 = 1002;
+pub const NO_STATUS: i64 = 1005;        // never on the wire: a Close without a code
+pub const INVALID_DATA: i64 = 1007;
+pub const TOO_BIG: i64 = 1009;
+
+pub const MAX_LIMIT: i64 = 1073741824;  // the largest `max` and queue cap
+pub const THRESHOLD: i64 = 1024;        // messages shorter than this are sent uncompressed
+pub const RECEIVE_LIMIT: i64 = 8388608; // the usual `max` of `Rules`
+
+// ---------------------------------------------------------------- close codes
+
+// A code a peer may put in a Close frame.
+pub fn close_code_ok(code: i64) -> bool
+  ensures result == ((1000 <= code && code <= 1003) || (1007 <= code && code <= 1014)
+    || (3000 <= code && code <= 4999))
+{
+  return (1000 <= code && code <= 1003) || (1007 <= code && code <= 1014) || (3000 <= code && code <= 4999);
+}
+
+// The code of a Close payload buf[lo..hi].
+pub fn close_code(buf: [u8], lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+  ensures hi - lo < 2 ==> result == 1005
+  ensures hi - lo >= 2 ==> result == 256 * buf[lo] + buf[lo + 1]
+{
+  if hi - lo < 2 { return NO_STATUS; }
+  return 256 * buf[lo] + buf[lo + 1];
+}
+
+// ---------------------------------------------------------------- masking
+
+// XORs buf[lo..hi] with the four key bytes at buf[key..], eight bytes at a time. Proved: only buf[lo..hi]
+// changes. The XOR itself is tested (the solver does not decide the bytes of an XORed word).
+fn apply_mask(inout buf: [u8], lo: i64, hi: i64, key: i64) -> ()
+  requires 0 <= key && key <= lo - 4 && lo <= hi && hi <= len(buf)
+  ensures len(buf) == len(old(buf))
+  ensures forall a in 0..lo: buf[a] == old(buf)[a]
+  ensures forall b in hi..len(buf): buf[b] == old(buf)[b]
+{
+  let k32: i64 = load_le(buf, key, 4);
+  let k64: i64 = bor(k32, wrapping_shl(k32, 32));
+  // the tail takes its key bytes from here, not from the buffer it is writing
+  let mask: [u8; 4] = [u8(buf[key]), u8(buf[key + 1]), u8(buf[key + 2]), u8(buf[key + 3])];
+  let mut i: i64 = lo;
+  while hi - i >= 8
+    invariant lo <= i && i <= hi && (i - lo) % 4 == 0 && len(buf) == len(old(buf))
+    invariant forall a in 0..lo: buf[a] == old(buf)[a]
+    invariant forall b in i..len(buf): buf[b] == old(buf)[b]
+    decreases hi - i
+  {
+    let word: i64 = bxor(load_le(buf, i, 8), k64);
+    store_le(inout buf, i, word, 8);
+    i = i + 8;
+  }
+  // fewer than eight bytes are left; the remainder says so to the code generator
+  let rest: i64 = (hi - i) % 8;
+  let mut j: i64 = 0;
+  while j < rest
+    invariant 0 <= j && j <= rest && len(buf) == len(old(buf))
+    invariant lo <= i && 0 <= rest && i + rest <= hi && hi <= len(buf)
+    invariant forall a in 0..lo: buf[a] == old(buf)[a]
+    invariant forall b in hi..len(buf): buf[b] == old(buf)[b]
+    decreases rest - j
+  {
+    buf[i + j] = band(bxor(buf[i + j], i64(mask[j % 4])), 255);
+    j = j + 1;
+  }
+}
+
+// ---------------------------------------------------------------- receiving
+
+// `max` bounds a message after inflating, and its compressed bytes. `masked` is what the peer's frames must be:
+// true for a server, false for a client.
+pub struct Rules { max: i64, deflate: bool, masked: bool }
+
+pub enum Frame {
+  More,                                               // the frame at `at` is not all here; nothing changed
+  Bad(code: i64),                                     // send Close with `code` and drop the connection
+  Part(used: i64),                                    // a fragment was taken into the message
+  Data(op: i64, lo: i64, hi: i64, used: i64),         // a whole message in one plain frame: buf[lo..hi]
+  Joined(op: i64, used: i64),                         // a fragmented or compressed message: m.data
+  Control(op: i64, lo: i64, hi: i64, used: i64),      // Close, Ping or Pong: buf[lo..hi]
+}
+
+// The receiving side of a connection. `data` holds a delivered Joined message until the next one starts.
+pub struct Message {
+  op: i64,          // TEXT or BINARY while a message is open, else 0
+  packed: bool,     // its first frame had RSV1
+  wire: i64,        // payload bytes received for it
+  made: i64,        // bytes of it in data; while it is open and compressed, data keeps room beyond them
+  closed: bool,     // a Close arrived: any further frame is refused
+  data: [u8],
+  z: Option<crate::flate::Inflate>,   // present when deflate was negotiated
+}
+
+pub pred fn message_ok(m: Message) -> bool {
+  return (m.op == 0 || m.op == 1 || m.op == 2) && 0 <= m.wire && m.wire <= MAX_LIMIT && len(m.data) <= MAX_LIMIT
+    && 0 <= m.made && m.made <= len(m.data) && (!m.packed ==> m.made == len(m.data))
+    // an open plain message holds exactly the payload received
+    && (m.op != 0 && !m.packed ==> len(m.data) == m.wire)
+    && (!m.packed || is_some(m.z) || m.op == 0)
+    && (is_some(m.z) ==> crate::flate::inflate_ok(some_val(m.z)) && some_val(m.z).io.format == 0
+      && some_val(m.z).io.rpos == some_val(m.z).wpos);
+}
+
+pub fn new_message(deflate: bool) -> Message ! alloc
+  ensures message_ok(result) && is_some(result.z) == deflate && result.op == 0 && !result.closed
+{
+  let data: [u8] = alloc(0, 0);
+  let mut z: Option<crate::flate::Inflate> = None;
+  if deflate { z = Some(crate::flate::inflate_new(0, 0)); }
+  return Message { op: 0, packed: false, wire: 0, made: 0, closed: false, data: move data, z: move z };
+}
+
+// A frame header. `code` is -1 while bytes are missing, 0 when accepted, else the close code.
+struct Head { code: i64, fin: bool, rsv1: bool, op: i64, lo: i64, n: i64 }
+
+fn refuse(code: i64) -> Head
+  ensures result.code == code
+{
+  return Head { code: code, fin: false, rsv1: false, op: 0, lo: 0, n: 0 };
+}
+
+// The header at buf[at..] gives a payload of `n` bytes, so the frame takes `used`.
+pub pred fn sized(buf: [u8], at: i64, masked: bool, n: i64, used: i64) -> bool {
+  return 0 <= n
+    && (buf[at + 1] % 128 < 126 ==> n == buf[at + 1] % 128 && used == 2 + n + (if masked { 4 } else { 0 }))
+    && (buf[at + 1] % 128 == 126 ==> n == load_be(buf, at + 2, 2) && used == 4 + n + (if masked { 4 } else { 0 }))
+    && (buf[at + 1] % 128 == 127 ==> n == load_be(buf, at + 2, 8) && used == 10 + n + (if masked { 4 } else { 0 }));
+}
+
+// Everything that can be refused is refused before the payload has to arrive.
+fn read_head(buf: [u8], at: i64, r: Rules, open: i64, wire: i64) -> Head
+  requires 0 <= at && at <= len(buf) && 0 <= r.max && r.max <= MAX_LIMIT && 0 <= wire && wire <= MAX_LIMIT
+  requires open == 0 || open == 1 || open == 2
+  ensures result.code != 0 ==> result.code == -1 || result.code == 1002 || result.code == 1009
+  ensures result.code == 0 ==> at + 2 <= result.lo && result.lo <= len(buf) && 0 <= result.n && result.n <= r.max
+  ensures result.code == 0 ==> (buf[at + 1] >= 128) == r.masked && (r.masked ==> at + 6 <= result.lo)
+  ensures result.code == 0 ==> sized(buf, at, r.masked, result.n, result.lo - at + result.n)
+  ensures result.code == 0 ==> result.fin == (buf[at] >= 128) && result.op == buf[at] % 16
+    && buf[at] / 16 % 4 == 0 && result.rsv1 == (buf[at] / 64 % 2 == 1) && (result.rsv1 ==> r.deflate)
+  ensures result.code == 0 && result.op >= 8 ==> result.fin && !result.rsv1 && result.n <= 125 && result.op <= 10
+  ensures result.code == 0 && result.op < 8 ==> result.op <= 2 && (result.op == 0) == (open != 0)
+    && (result.op == 0 ==> !result.rsv1 && wire + result.n <= r.max)
+{
+  if len(buf) - at < 2 { return refuse(-1); }
+  let b0: i64 = buf[at];
+  let b1: i64 = buf[at + 1];
+  let fin: bool = b0 >= 128;
+  let rsv1: bool = b0 / 64 % 2 == 1;
+  let op: i64 = b0 % 16;
+  if b0 / 16 % 4 != 0 { return refuse(PROTOCOL_ERROR); }
+  if (b1 >= 128) != r.masked { return refuse(PROTOCOL_ERROR); }
+  let mut n: i64 = b1 % 128;
+  if op >= 8 {
+    if op > 10 || !fin || rsv1 || n > 125 { return refuse(PROTOCOL_ERROR); }
+  } else {
+    if op > 2 || (op == 0) != (open != 0) { return refuse(PROTOCOL_ERROR); }
+    if rsv1 && (op == 0 || !r.deflate) { return refuse(PROTOCOL_ERROR); }
+  }
+  let mut p: i64 = at + 2;
+  if n == 126 {
+    if len(buf) - p < 2 { return refuse(-1); }
+    n = load_be(buf, p, 2);
+    p = p + 2;
+  } else if n == 127 {
+    if len(buf) - p < 8 { return refuse(-1); }
+    n = load_be(buf, p, 8);
+    if n < 0 { return refuse(PROTOCOL_ERROR); }
+    p = p + 8;
+  }
+  if n > r.max { return refuse(TOO_BIG); }
+  if op == 0 && wire > r.max - n { return refuse(TOO_BIG); }
+  if r.masked {
+    if len(buf) - p < 4 { return refuse(-1); }
+    p = p + 4;
+  }
+  return Head { code: 0, fin: fin, rsv1: rsv1, op: op, lo: p, n: n };
+}
+
+// `s` is b[lo..lo + len(s)]: a check made on the slice speaks about the same bytes of `b`.
+fn same_window(s: [u8], b: [u8], lo: i64) -> ()
+  requires 0 <= lo && lo <= len(b) && len(s) <= len(b) - lo && utf8_valid(s)
+  requires forall i in 0..len(s): s[i] == b[lo + i]
+  ensures utf8_valid_span(b, lo, lo + len(s))
+{
+}
+
+fn text_at(s: [u8], b: [u8], lo: i64) -> bool
+  requires 0 <= lo && lo <= len(b) && len(s) <= len(b) - lo
+  requires forall i in 0..len(s): s[i] == b[lo + i]
+  ensures result ==> utf8_valid_span(b, lo, lo + len(s))
+{
+  if !utf8_valid(s) { return false; }
+  same_window(s, b, lo);
+  return true;
+}
+
+// 0 for an acceptable Close payload buf[lo..hi], else the close code to answer with.
+fn check_close(buf: [u8], lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+  ensures result == 0 || result == 1002 || result == 1007
+  ensures result == 0 ==> hi == lo || (hi - lo >= 2 && close_code_ok(256 * buf[lo] + buf[lo + 1])
+    && utf8_valid_span(buf, lo + 2, hi))
+{
+  if hi == lo { return 0; }
+  if hi - lo < 2 { return PROTOCOL_ERROR; }
+  if !close_code_ok(close_code(buf, lo, hi)) { return PROTOCOL_ERROR; }
+  if !text_at(subview(buf, lo + 2, hi), buf, lo + 2) { return INVALID_DATA; }
+  return 0;
+}
+
+fn smaller(a: i64, b: i64) -> i64
+  ensures result <= a && result <= b && (result == a || result == b)
+{
+  if a < b { return a; }
+  return b;
+}
+
+// Appends what `piece` inflates to onto data[..made], which may grow to `max`. `data` is grown as output
+// arrives. Returns the new message length, or minus the close code.
+fn inflate_into(inout data: [u8], made: i64, inout z: crate::flate::Inflate, piece: [u8], max: i64) -> i64 ! alloc
+  requires 0 <= made && made <= len(data) && len(data) <= max && max <= MAX_LIMIT
+  requires crate::flate::inflate_ok(z) && z.io.format == 0 && z.io.rpos == z.wpos
+  ensures crate::flate::inflate_ok(z) && z.io.format == 0 && len(old(data)) <= len(data) && len(data) <= max
+  ensures result >= 0 ==> made <= result && result <= len(data) && z.io.rpos == z.wpos
+  ensures result < 0 ==> result == -1007 || result == -1009
+{
+  // The budget is what the message may still take, so a small frame cannot inflate past `max`.
+  let room: i64 = max - made;
+  let mut budget: i64 = 9223372036854775807;
+  if z.io.total <= 9223372036854775807 - room { budget = z.io.total + room; }
+  crate::flate::inflate_set_budget(inout z, budget);
+  let start: i64 = z.io.total;
+  let mut at: i64 = 0;
+  let mut end: i64 = made;
+  let mut idle: i64 = 0;  // final blocks in a row that took nothing and gave nothing
+  while true
+    invariant crate::flate::inflate_ok(z) && z.io.format == 0 && z.io.budget == budget
+    invariant len(old(data)) <= len(data) && len(data) <= max && made <= end && end <= len(data)
+    invariant 0 <= at && at <= len(piece)
+    invariant z.io.total - start == end - made && budget - start <= room && start <= budget && 0 <= idle && idle <= 8
+    decreases 9 * ((max - end) + (max - len(data)) + (len(piece) - at)) + (8 - idle)
+  {
+    let status: crate::flate::Status = crate::flate::inflate_at(inout z, subview(piece, at, len(piece)), inout data, end);
+    at = at + z.io.used;
+    end = end + z.io.made;
+    match status {
+      crate::flate::Status::NeedInput => { return end; }
+      crate::flate::Status::OutputFull => {
+        // More is waiting and the budget still has room for it, so `data` is below `max`.
+        let mut want: i64 = 2 * len(data);
+        if want < len(data) + 4096 { want = len(data) + 4096; }
+        let next: i64 = smaller(want, max);
+        data = resize(data, next, 0);
+      }
+      crate::flate::Status::Done => {
+        // A block marked final: what follows continues the same window (RFC 7692, 7.2.3.4).
+        // Such a block may already be in the bit buffer, which holds only a few of them.
+        if z.io.used > 0 || z.io.made > 0 {
+          idle = 0;
+        } else {
+          if idle == 8 { return -1007; }
+          idle = idle + 1;
+        }
+        crate::flate::inflate_continue(inout z);
+        if at == len(piece) { return end; }
+      }
+      crate::flate::Status::OverBudget => { return -1009; }
+      crate::flate::Status::BadData => { return -1007; }
+      crate::flate::Status::BadChecksum => { return -1007; }
+      crate::flate::Status::BadLength => { return -1007; }
+    }
+  }
+  return -1007;
+}
+
+// Takes one fragment of a compressed message into data[made..], and at the last one the four bytes the sender
+// removed (RFC 7692, 7.2.2). The new message length, or minus the close code. `data` is cut to the message only
+// at the last fragment, so many small fragments do not fill the same room again and again.
+fn inflate_fragment(inout data: [u8], made: i64, inout z: crate::flate::Inflate, piece: [u8], fin: bool, max: i64) -> i64 ! alloc
+  requires 0 <= made && made <= len(data) && len(data) <= max && max <= MAX_LIMIT
+  requires crate::flate::inflate_ok(z) && z.io.format == 0 && z.io.rpos == z.wpos
+  ensures crate::flate::inflate_ok(z) && z.io.format == 0 && z.io.rpos == z.wpos && len(data) <= max
+  ensures result >= 0 ==> made <= result && result <= len(data) && (fin ==> len(data) == result)
+  ensures result < 0 ==> (result == -1007 || result == -1009) && len(old(data)) <= len(data)
+{
+  let mut end: i64 = inflate_into(inout data, made, inout z, piece, max);
+  if end >= 0 && fin {
+    let tail: [u8; 4] = [0, 0, 255, 255];
+    end = inflate_into(inout data, end, inout z, tail, max);
+    // A sync flush ends between blocks; anything else was cut short.
+    if end >= 0 && !crate::flate::inflate_between_blocks(z) { end = -1007; }
+  }
+  if end < 0 {
+    crate::flate::inflate_reset(inout z, 0, 0);
+    return end;
+  }
+  if fin { arr_truncate(inout data, end); }
+  return end;
+}
+
+// The four fields of `m` a fragment leaves alone.
+pub pred fn same_kind(was: Message, now: Message) -> bool {
+  return now.op == was.op && now.packed == was.packed && now.closed == was.closed && is_some(now.z) == is_some(was.z);
+}
+
+// Takes the payload piece of a fragmented or compressed message into `m`. 0, or the close code.
+fn take_fragment(inout m: Message, piece: [u8], fin: bool, max: i64) -> i64 ! alloc
+  requires message_ok(m) && m.op != 0 && 0 <= max && max <= MAX_LIMIT && len(piece) <= max - m.wire
+  ensures message_ok(m) && same_kind(old(m), m)
+  ensures result == 0 || result == 1007 || result == 1009
+  ensures result == 0 ==> m.made <= max && m.wire == old(m).wire + len(piece) && m.wire <= max
+    && (fin ==> m.made == len(m.data))
+  // a plain fragment is appended as it is
+  ensures result == 0 && !m.packed ==> len(m.data) == len(old(m).data) + len(piece)
+    && (forall k in 0..len(old(m).data): m.data[k] == old(m).data[k])
+    && (forall j in 0..len(piece): m.data[len(old(m).data) + j] == piece[j])
+{
+  if m.made > max { return TOO_BIG; }
+  if len(m.data) > max { arr_truncate(inout m.data, max); }
+  m.wire = m.wire + len(piece);
+  if !m.packed {
+    arr_append(inout m.data, piece, 0, len(piece));
+    m.made = len(m.data);
+    return 0;
+  }
+  let held: Option<crate::flate::Inflate> = replace(inout m.z, None::<crate::flate::Inflate>);
+  match held {
+    Some(taken) => {
+      let mut z: crate::flate::Inflate = move taken;
+      let got: i64 = inflate_fragment(inout m.data, m.made, inout z, piece, fin, max);
+      m.z = Some(move z);
+      if got < 0 { return 0 - got; }
+      m.made = got;
+      return 0;
+    }
+    // unreachable: message_ok keeps a state for every compressed message
+    None => { return INVALID_DATA; }
+  }
+}
+
+pub pred fn same_from(was: [u8], now: [u8], from: i64) -> bool {
+  return len(now) == len(was) && (forall k in from..len(now): now[k] == was[k]);
+}
+
+pub pred fn same_message(was: Message, now: Message) -> bool {
+  return now.op == was.op && now.packed == was.packed && now.wire == was.wire && now.made == was.made
+    && len(now.data) == len(was.data) && (forall k in 0..len(now.data): now.data[k] == was.data[k])
+    // nor is the inflater's history started over (its bytes are not compared here)
+    && (is_some(was.z) ==> is_some(now.z) && some_val(now.z).wpos == some_val(was.z).wpos);
+}
+
+// The data frame at buf[at..] belongs to the message of `now`: it starts one (opcode 1 or 2) when none was open,
+// else it is a continuation without RSV1. `op` is the message's opcode.
+pub pred fn continues(was: Message, now: Message, buf: [u8], at: i64, op: i64) -> bool {
+  return (was.op != 0) == (buf[at] % 16 == 0) && (op == 1 || op == 2) && buf[at] % 16 < 8
+    && op == (if was.op != 0 { was.op } else { buf[at] % 16 })
+    && now.packed == (if was.op != 0 { was.packed } else { buf[at] / 64 % 2 == 1 })
+    && (was.op != 0 ==> buf[at] / 64 % 2 == 0);
+}
+
+// The frame's `n` payload bytes, unmasked, are what `wire` grew by; for a plain message they are what `data`
+// grew by, unchanged.
+pub pred fn took(was: Message, now: Message, buf: [u8], at: i64, masked: bool, used: i64) -> bool {
+  return was.op >= 0 && sized(buf, at, masked, now.wire - (if was.op != 0 { was.wire } else { 0 }), used)
+    && (!now.packed ==> len(now.data) == now.wire
+      && (was.op != 0 ==> (forall k in 0..len(was.data): now.data[k] == was.data[k]))
+      && (forall j in 0..(now.wire - (if was.op != 0 { was.wire } else { 0 })):
+        now.data[(if was.op != 0 { len(was.data) } else { 0 }) + j]
+          == buf[at + used - (now.wire - (if was.op != 0 { was.wire } else { 0 })) + j]));
+}
+
+// What is at buf[at..]. The payload of an accepted frame is unmasked in place.
+pub fn next_frame(inout buf: [u8], at: i64, r: Rules, inout m: Message) -> Frame ! alloc
+  requires 0 <= at && at <= len(buf) && 0 <= r.max && r.max <= MAX_LIMIT
+  requires message_ok(m) && (r.deflate ==> is_some(m.z))
+  ensures message_ok(m) && is_some(m.z) == is_some(old(m).z) && len(buf) == len(old(buf))
+  ensures forall a in 0..at: buf[a] == old(buf)[a]
+  // only payload is rewritten: never the first two header bytes, and nothing at all for a peer that does not mask
+  ensures at < len(buf) ==> buf[at] == old(buf)[at]
+  ensures at + 1 < len(buf) ==> buf[at + 1] == old(buf)[at + 1]
+  ensures !r.masked ==> forall b in 0..len(buf): buf[b] == old(buf)[b]
+  // nothing moves until a whole frame is here
+  ensures is_variant(result, Frame::More) ==> forall b in 0..len(buf): buf[b] == old(buf)[b]
+  // only a data frame of a fragmented or compressed message touches the message
+  ensures is_variant(result, Frame::More) || is_variant(result, Frame::Data) || is_variant(result, Frame::Control) ==>
+    same_message(old(m), m)
+  // after a Close nothing more is taken
+  ensures old(m).closed ==> m.closed && (is_variant(result, Frame::More) || is_variant(result, Frame::Bad))
+  ensures is_variant(result, Frame::Control) ==> m.closed == (variant_field(result, Frame::Control, op) == 8)
+  ensures !is_variant(result, Frame::Control) ==> m.closed == old(m).closed
+  ensures is_variant(result, Frame::Bad) ==> variant_field(result, Frame::Bad, code) == 1002
+    || variant_field(result, Frame::Bad, code) == 1007 || variant_field(result, Frame::Bad, code) == 1009
+  ensures is_variant(result, Frame::Part) ==> frame_at(buf, at, r, variant_field(result, Frame::Part, used))
+    && buf[at] < 128 && m.made <= r.max && m.wire <= r.max
+  ensures is_variant(result, Frame::Part) ==> continues(old(m), m, buf, at, m.op)
+  ensures is_variant(result, Frame::Part) ==>
+    took(old(m), m, buf, at, r.masked, variant_field(result, Frame::Part, used))
+  ensures is_variant(result, Frame::Joined) ==> frame_at(buf, at, r, variant_field(result, Frame::Joined, used))
+    && buf[at] >= 128 && m.op == 0 && len(m.data) <= r.max
+  ensures is_variant(result, Frame::Joined) ==>
+    (variant_field(result, Frame::Joined, op) == 1 || variant_field(result, Frame::Joined, op) == 2)
+    && (variant_field(result, Frame::Joined, op) == 1 ==> utf8_valid(m.data))
+  ensures is_variant(result, Frame::Joined) ==>
+    continues(old(m), m, buf, at, variant_field(result, Frame::Joined, op))
+  ensures is_variant(result, Frame::Joined) ==>
+    took(old(m), m, buf, at, r.masked, variant_field(result, Frame::Joined, used))
+  ensures is_variant(result, Frame::Data) ==> frame_at(buf, at, r, variant_field(result, Frame::Data, used))
+    && at + 2 <= variant_field(result, Frame::Data, lo)
+    && variant_field(result, Frame::Data, lo) <= variant_field(result, Frame::Data, hi)
+    && variant_field(result, Frame::Data, hi) == at + variant_field(result, Frame::Data, used)
+    && variant_field(result, Frame::Data, hi) - variant_field(result, Frame::Data, lo) <= r.max
+    && (variant_field(result, Frame::Data, op) == 1 || variant_field(result, Frame::Data, op) == 2)
+    && (variant_field(result, Frame::Data, op) == 1 ==>
+      utf8_valid_span(buf, variant_field(result, Frame::Data, lo), variant_field(result, Frame::Data, hi)))
+    // one whole unfragmented, uncompressed message, under the opcode the frame has
+    && old(m).op == 0 && buf[at] >= 128 && buf[at] / 64 % 2 == 0
+    && variant_field(result, Frame::Data, op) == buf[at] % 16
+    && sized(buf, at, r.masked,
+      variant_field(result, Frame::Data, hi) - variant_field(result, Frame::Data, lo),
+      variant_field(result, Frame::Data, used))
+  ensures is_variant(result, Frame::Control) ==>
+    frame_at(buf, at, r, variant_field(result, Frame::Control, used))
+    && at + 2 <= variant_field(result, Frame::Control, lo)
+    && variant_field(result, Frame::Control, lo) <= variant_field(result, Frame::Control, hi)
+    && variant_field(result, Frame::Control, hi) == at + variant_field(result, Frame::Control, used)
+    && buf[at] >= 128 && 8 <= variant_field(result, Frame::Control, op)
+    && variant_field(result, Frame::Control, op) <= 10
+    && variant_field(result, Frame::Control, op) == buf[at] % 16
+    && sized(buf, at, r.masked,
+      variant_field(result, Frame::Control, hi) - variant_field(result, Frame::Control, lo),
+      variant_field(result, Frame::Control, used))
+    && variant_field(result, Frame::Control, hi) - variant_field(result, Frame::Control, lo) <= 125
+  ensures is_variant(result, Frame::Control) && variant_field(result, Frame::Control, op) == 8 ==>
+    variant_field(result, Frame::Control, hi) == variant_field(result, Frame::Control, lo)
+    || (variant_field(result, Frame::Control, hi) - variant_field(result, Frame::Control, lo) >= 2
+      && close_code_ok(256 * buf[variant_field(result, Frame::Control, lo)]
+        + buf[variant_field(result, Frame::Control, lo) + 1])
+      && utf8_valid_span(buf, variant_field(result, Frame::Control, lo) + 2, variant_field(result, Frame::Control, hi)))
+  // nothing after the frame moves
+  ensures is_variant(result, Frame::Part) ==> same_from(old(buf), buf, at + variant_field(result, Frame::Part, used))
+  ensures is_variant(result, Frame::Joined) ==> same_from(old(buf), buf, at + variant_field(result, Frame::Joined, used))
+  ensures is_variant(result, Frame::Data) ==> same_from(old(buf), buf, at + variant_field(result, Frame::Data, used))
+  ensures is_variant(result, Frame::Control) ==> same_from(old(buf), buf, at + variant_field(result, Frame::Control, used))
+{
+  if m.closed {
+    if at == len(buf) { return Frame::More; }
+    return Frame::Bad(PROTOCOL_ERROR);
+  }
+  let h: Head = read_head(buf, at, r, m.op, m.wire);
+  if h.code < 0 { return Frame::More; }
+  if h.code != 0 { return Frame::Bad(h.code); }
+  if len(buf) - h.lo < h.n { return Frame::More; }
+  let lo: i64 = h.lo;
+  let hi: i64 = h.lo + h.n;
+  let used: i64 = hi - at;
+  if r.masked { apply_mask(inout buf, lo, hi, lo - 4); }
+  if h.op >= 8 {
+    if h.op == CLOSE {
+      let code: i64 = check_close(buf, lo, hi);
+      if code != 0 { return Frame::Bad(code); }
+      m.closed = true;
+    }
+    return Frame::Control(h.op, lo, hi, used);
+  }
+  if h.op != 0 {
+    if h.fin && !h.rsv1 {
+      if h.op == TEXT && !text_at(subview(buf, lo, hi), buf, lo) { return Frame::Bad(INVALID_DATA); }
+      return Frame::Data(h.op, lo, hi, used);
+    }
+    // A large earlier message does not stay allocated for the life of the connection.
+    if len(m.data) > 1048576 {
+      let fresh: [u8] = alloc(0, 0);
+      m.data = move fresh;
+    } else {
+      arr_truncate(inout m.data, 0);
+    }
+    m.op = h.op;
+    m.packed = h.rsv1;
+    m.wire = 0;
+    m.made = 0;
+  }
+  let code: i64 = take_fragment(inout m, subview(buf, lo, hi), h.fin, r.max);
+  if code != 0 { return Frame::Bad(code); }
+  // the steps of `took`
+  assert m.wire - (if old(m).op != 0 { old(m).wire } else { 0 }) == h.n;
+  assert sized(buf, at, r.masked, h.n, used);
+  assert !m.packed && old(m).op != 0 ==> (forall k in 0..len(old(m).data): m.data[k] == old(m).data[k]);
+  assert !m.packed ==> (forall j in 0..h.n: m.data[(if old(m).op != 0 { len(old(m).data) } else { 0 }) + j] == buf[lo + j]);
+  if !h.fin { return Frame::Part(used); }
+  let op: i64 = m.op;
+  m.op = 0;
+  if op == TEXT && !utf8_valid(m.data) { return Frame::Bad(INVALID_DATA); }
+  return Frame::Joined(op, used);
+}
+
+// buf[at..at + used] is one whole frame whose header obeys `r`.
+pub pred fn frame_at(buf: [u8], at: i64, r: Rules, used: i64) -> bool {
+  return 0 <= at && 2 <= used && used <= len(buf) - at && (buf[at + 1] >= 128) == r.masked
+    && buf[at] / 16 % 4 == 0 && (buf[at] / 64 % 2 == 1 ==> r.deflate);
+}
+
+// ---------------------------------------------------------------- writing frames
+
+// Room a buffer may already hold when a frame is appended to it.
+pub const OUT_LIMIT: i64 = 4294967296;
+
+pub pred fn may_send(op: i64, fin: bool, rsv1: bool, n: i64) -> bool {
+  return ((0 <= op && op <= 2 && (op == 0 ==> !rsv1)) || (8 <= op && op <= 10 && fin && !rsv1 && n <= 125))
+    && 0 <= n && n <= MAX_LIMIT;
+}
+
+// `may_send` for code that has to ask before it writes.
+pub fn can_send(op: i64, fin: bool, rsv1: bool, n: i64) -> bool
+  ensures result == may_send(op, fin, rsv1, n)
+{
+  return ((0 <= op && op <= 2 && (op != 0 || !rsv1)) || (8 <= op && op <= 10 && fin && !rsv1 && n <= 125))
+    && 0 <= n && n <= MAX_LIMIT;
+}
+
+pub fn header_len(n: i64, masked: bool) -> i64
+  requires 0 <= n
+  ensures 2 <= result && result <= 14
+  ensures result == 2 + (if n < 126 { 0 } else if n <= 65535 { 2 } else { 8 }) + (if masked { 4 } else { 0 })
+{
+  let mut h: i64 = 2;
+  if n > 65535 { h = 10; } else if n >= 126 { h = 4; }
+  if masked { h = h + 4; }
+  return h;
+}
+
+fn push_start(inout out: [u8], op: i64, fin: bool, rsv1: bool, n: i64, mask_bit: i64) -> () ! alloc
+  requires may_send(op, fin, rsv1, n) && (mask_bit == 0 || mask_bit == 128) && len(out) <= OUT_LIMIT
+  ensures len(out) == len(old(out)) + header_len(n, false)
+  ensures forall a in 0..len(old(out)): out[a] == old(out)[a]
+  ensures out[len(old(out))] == op + (if fin { 128 } else { 0 }) + (if rsv1 { 64 } else { 0 })
+  ensures n < 126 ==> out[len(old(out)) + 1] == mask_bit + n
+  ensures 126 <= n && n <= 65535 ==> out[len(old(out)) + 1] == mask_bit + 126
+    && out[len(old(out)) + 2] == n / 256 && out[len(old(out)) + 3] == n % 256
+  ensures 65535 < n ==> out[len(old(out)) + 1] == mask_bit + 127
+    && (forall z in (len(old(out)) + 2)..(len(old(out)) + 6): out[z] == 0)
+    && out[len(old(out)) + 6] == n / 16777216 && out[len(old(out)) + 7] == n / 65536 % 256
+    && out[len(old(out)) + 8] == n / 256 % 256 && out[len(old(out)) + 9] == n % 256
+{
+  let mut b0: i64 = op;
+  if fin { b0 = b0 + 128; }
+  if rsv1 { b0 = b0 + 64; }
+  if n < 126 {
+    let head: [u8; 2] = [u8(b0), u8(mask_bit + n)];
+    arr_append(inout out, head, 0, 2);
+  } else if n <= 65535 {
+    let head: [u8; 4] = [u8(b0), u8(mask_bit + 126), u8(n / 256), u8(n % 256)];
+    arr_append(inout out, head, 0, 4);
+  } else {
+    let head: [u8; 10] = [u8(b0), u8(mask_bit + 127), 0, 0, 0, 0,
+      u8(n / 16777216), u8(n / 65536 % 256), u8(n / 256 % 256), u8(n % 256)];
+    arr_append(inout out, head, 0, 10);
+  }
+}
+
+// Appends an unmasked frame (server to client).
+pub fn write_frame(inout out: [u8], op: i64, fin: bool, rsv1: bool, payload: [u8]) -> () ! alloc
+  requires may_send(op, fin, rsv1, len(payload)) && len(out) <= OUT_LIMIT
+  ensures len(out) == len(old(out)) + header_len(len(payload), false) + len(payload)
+  ensures forall a in 0..len(old(out)): out[a] == old(out)[a]
+  ensures forall j in 0..len(payload): out[len(old(out)) + header_len(len(payload), false) + j] == payload[j]
+  ensures out[len(old(out))] == op + (if fin { 128 } else { 0 }) + (if rsv1 { 64 } else { 0 })
+{
+  push_start(inout out, op, fin, rsv1, len(payload), 0);
+  arr_append(inout out, payload, 0, len(payload));
+}
+
+// Appends a masked frame (client to server). `key` must be fresh random bytes from the caller.
+pub fn write_masked_frame(inout out: [u8], op: i64, fin: bool, rsv1: bool, payload: [u8], key: i64) -> () ! alloc
+  requires may_send(op, fin, rsv1, len(payload)) && 0 <= key && key <= 4294967295 && len(out) <= OUT_LIMIT
+  ensures len(out) == len(old(out)) + header_len(len(payload), true) + len(payload)
+  ensures forall a in 0..len(old(out)): out[a] == old(out)[a]
+{
+  push_start(inout out, op, fin, rsv1, len(payload), 128);
+  let mask: [u8; 4] = [u8(key / 16777216), u8(key / 65536 % 256), u8(key / 256 % 256), u8(key % 256)];
+  arr_append(inout out, mask, 0, 4);
+  let lo: i64 = len(out);
+  arr_append(inout out, payload, 0, len(payload));
+  let hi: i64 = len(out);
+  apply_mask(inout out, lo, hi, lo - 4);
+}
+
+// ---------------------------------------------------------------- send queue
+
+// Frames waiting for the socket: bytes[head..] are still to be written. The caller writes from there and
+// reports what went out with `sent`.
+pub struct SendQueue {
+  bytes: [u8],
+  head: i64,
+  cap: i64,
+  z: Option<crate::flate::Deflate>,   // present when deflate was negotiated
+  reset_each: bool,                   // server_no_context_takeover
+  closed: bool,                       // a Close is queued: nothing more is
+}
+
+pub pred fn queue_ok(q: SendQueue) -> bool {
+  return 0 <= q.head && q.head <= len(q.bytes) && len(q.bytes) - q.head <= q.cap && 0 <= q.cap && q.cap <= MAX_LIMIT
+    && len(q.bytes) <= 2 * MAX_LIMIT
+    && (is_some(q.z) ==> crate::flate::deflate_ok(some_val(q.z)));
+}
+
+pub fn new_queue(cap: i64, deflate: bool, reset_each: bool) -> SendQueue ! alloc
+  requires 0 <= cap && cap <= MAX_LIMIT
+  ensures queue_ok(result) && result.cap == cap && len(result.bytes) == result.head && !result.closed
+  ensures is_some(result.z) == deflate && result.reset_each == reset_each
+{
+  let bytes: [u8] = alloc(0, 0);
+  let mut z: Option<crate::flate::Deflate> = None;
+  if deflate { z = Some(crate::flate::deflate_new(0)); }
+  return SendQueue { bytes: move bytes, head: 0, cap: cap, z: move z, reset_each: reset_each, closed: false };
+}
+
+pub fn queued(q: SendQueue) -> i64
+  requires queue_ok(q)
+  ensures result == len(q.bytes) - q.head && 0 <= result && result <= q.cap
+{
+  return len(q.bytes) - q.head;
+}
+
+// Drops the written bytes from the front once they are the larger part.
+fn compact(inout bytes: [u8], inout head: i64) -> ()
+  requires 0 <= head && head <= len(bytes)
+  ensures 0 <= head && head <= len(bytes) && len(bytes) <= len(old(bytes))
+  ensures len(bytes) - head == len(old(bytes)) - old(head)
+  ensures forall k in 0..len(bytes) - head: bytes[head + k] == old(bytes)[old(head) + k]
+{
+  let left: i64 = len(bytes) - head;
+  if left == 0 {
+    arr_truncate(inout bytes, 0);
+    head = 0;
+  } else if head >= 65536 && head >= left {
+    copy_range(inout bytes, 0, bytes, head, left);
+    arr_truncate(inout bytes, left);
+    head = 0;
+  }
+}
+
+// The socket took `n` queued bytes.
+pub fn sent(inout q: SendQueue, n: i64) -> ()
+  requires queue_ok(q) && 0 <= n && n <= len(q.bytes) - q.head
+  ensures queue_ok(q) && q.cap == old(q).cap && len(q.bytes) - q.head == len(old(q).bytes) - old(q).head - n
+  ensures q.closed == old(q).closed && q.reset_each == old(q).reset_each && is_some(q.z) == is_some(old(q).z)
+  ensures forall k in 0..len(q.bytes) - q.head: q.bytes[q.head + k] == old(q).bytes[old(q).head + n + k]
+{
+  q.head = q.head + n;
+  compact(inout q.bytes, inout q.head);
+}
+
+// Compresses `payload` into one frame appended to the queue if that is no longer than the payload and fits the
+// cap. Returns 1 queued, 0 refused by the cap, -1 send it plain. `z` is reset unless the frame was queued, so it
+// never refers to bytes the peer did not get.
+fn queue_packed(inout bytes: [u8], inout z: crate::flate::Deflate, op: i64, payload: [u8], room: i64) -> i64 ! alloc
+  requires (op == 1 || op == 2) && len(payload) <= MAX_LIMIT && crate::flate::deflate_ok(z)
+  requires 0 <= room && room <= MAX_LIMIT && len(bytes) <= 2 * MAX_LIMIT
+  ensures crate::flate::deflate_ok(z) && -1 <= result && result <= 1
+  ensures result != 1 ==> len(bytes) == len(old(bytes)) && (forall a in 0..len(bytes): bytes[a] == old(bytes)[a])
+  ensures result == 1 ==> len(old(bytes)) < len(bytes) && len(bytes) - len(old(bytes)) <= room
+    && (forall b in 0..len(old(bytes)): bytes[b] == old(bytes)[b]) && bytes[len(old(bytes))] == op + 192
+  // refused only when the plain frame would not have fitted either
+  ensures result == 0 ==> header_len(len(payload), false) + len(payload) > room
+{
+  let mut out: [u8] = alloc(len(payload) + 5, 0);
+  let status: crate::flate::Status = crate::flate::deflate(inout z, payload, inout out, crate::flate::Flush::Sync);
+  let n: i64 = z.io.made - 4;  // without the 00 00 FF FF of the sync flush (RFC 7692, 7.2.1)
+  if status != crate::flate::Status::NeedInput || n < 0 || n > len(payload) {
+    crate::flate::deflate_reset(inout z, 0);
+    return -1;
+  }
+  if header_len(n, false) + n > room {
+    crate::flate::deflate_reset(inout z, 0);
+    return 0;
+  }
+  write_frame(inout bytes, op, true, true, subview(out, 0, n));
+  return 1;
+}
+
+// Queues one whole Text, Binary, Ping or Pong frame. A data message of THRESHOLD bytes or more is compressed
+// when deflate was negotiated. False, with the queue as before, when a Close is already queued or the frame does
+// not fit under the cap; a connection whose Pong or Close does not fit is to be dropped.
+pub fn queue_frame(inout q: SendQueue, op: i64, payload: [u8]) -> bool ! alloc
+  requires queue_ok(q) && (op == 1 || op == 2 || op == 9 || op == 10) && may_send(op, true, false, len(payload))
+  ensures queue_ok(q) && q.cap == old(q).cap && q.closed == old(q).closed && q.reset_each == old(q).reset_each
+    && is_some(q.z) == is_some(old(q).z)
+  ensures result ==> !old(q).closed && q.head == old(q).head && len(q.bytes) - q.head <= q.cap
+    && len(q.bytes) > len(old(q).bytes) && (forall k in 0..len(old(q).bytes): q.bytes[k] == old(q).bytes[k])
+  // the new frame is final, has this opcode, and has RSV1 only when deflate was negotiated
+  ensures result ==> q.bytes[len(old(q).bytes)] == op + 128
+    || (is_some(old(q).z) && q.bytes[len(old(q).bytes)] == op + 192)
+  // without RSV1 it carries the payload as it is
+  ensures result && q.bytes[len(old(q).bytes)] == op + 128 ==>
+    len(q.bytes) == len(old(q).bytes) + header_len(len(payload), false) + len(payload)
+    && (forall j in 0..len(payload): q.bytes[len(old(q).bytes) + header_len(len(payload), false) + j] == payload[j])
+  ensures !result ==> q.head == old(q).head && len(q.bytes) == len(old(q).bytes)
+    && (forall a in 0..len(q.bytes): q.bytes[a] == old(q).bytes[a])
+  ensures !result ==> old(q).closed || len(old(q).bytes) > MAX_LIMIT
+    || header_len(len(payload), false) + len(payload) > q.cap - (len(old(q).bytes) - old(q).head)
+{
+  if q.closed || len(q.bytes) > MAX_LIMIT { return false; }
+  let room: i64 = q.cap - (len(q.bytes) - q.head);
+  if (op == TEXT || op == BINARY) && len(payload) >= THRESHOLD {
+    let held: Option<crate::flate::Deflate> = replace(inout q.z, None::<crate::flate::Deflate>);
+    match held {
+      Some(taken) => {
+        let mut z: crate::flate::Deflate = move taken;
+        let got: i64 = queue_packed(inout q.bytes, inout z, op, payload, room);
+        if q.reset_each { crate::flate::deflate_reset(inout z, 0); }
+        q.z = Some(move z);
+        if got >= 0 { return got == 1; }
+      }
+      None => {}
+    }
+  }
+  if header_len(len(payload), false) + len(payload) > room { return false; }
+  write_frame(inout q.bytes, op, true, false, payload);
+  return true;
+}
+
+// What may go into a Close: no code (NO_STATUS) and no reason, or a code a peer accepts and a short UTF-8 reason.
+pub pred fn close_ok(code: i64, reason: [u8]) -> bool {
+  return (code == NO_STATUS && len(reason) == 0)
+    || (((1000 <= code && code <= 1003) || (1007 <= code && code <= 1014) || (3000 <= code && code <= 4999))
+      && len(reason) <= 123 && utf8_valid(reason));
+}
+
+// Queues the Close frame, the last frame of the connection. To answer a Close, pass `close_code` of the received
+// one. False, with the queue as before, when one is already queued or it does not fit under the cap.
+pub fn queue_close(inout q: SendQueue, code: i64, reason: [u8]) -> bool ! alloc
+  requires queue_ok(q) && close_ok(code, reason)
+  ensures queue_ok(q) && q.cap == old(q).cap && q.closed == (old(q).closed || result)
+    && q.reset_each == old(q).reset_each && is_some(q.z) == is_some(old(q).z) && q.head == old(q).head
+  ensures result ==> !old(q).closed && len(q.bytes) - q.head <= q.cap
+    && (forall k in 0..len(old(q).bytes): q.bytes[k] == old(q).bytes[k])
+    && len(q.bytes) == len(old(q).bytes) + (if code == 1005 { 2 } else { 4 + len(reason) })
+    && q.bytes[len(old(q).bytes)] == 136
+  ensures result && code != 1005 ==> q.bytes[len(old(q).bytes) + 2] == code / 256
+    && q.bytes[len(old(q).bytes) + 3] == code % 256
+  ensures !result ==> len(q.bytes) == len(old(q).bytes) && (forall a in 0..len(q.bytes): q.bytes[a] == old(q).bytes[a])
+{
+  if q.closed || len(q.bytes) > MAX_LIMIT { return false; }
+  let mut payload: [u8] = alloc(0, 0);
+  if code != NO_STATUS {
+    let first: [u8; 2] = [u8(code / 256), u8(code % 256)];
+    arr_append(inout payload, first, 0, 2);
+    arr_append(inout payload, reason, 0, len(reason));
+  }
+  if header_len(len(payload), false) + len(payload) > q.cap - (len(q.bytes) - q.head) { return false; }
+  write_frame(inout q.bytes, CLOSE, true, false, payload);
+  q.closed = true;
+  return true;
+}
+
+// ---------------------------------------------------------------- send policy
+
+// Thresholds in bytes; NEVER turns one off.
+pub const NEVER: i64 = 4611686018427387904;
+
+pub struct Policy {
+  pause_at: i64,      // stop the producer once the queue reaches this
+  resume_below: i64,  // and start it again below this
+  drop_at: i64,       // skip the frame when this much is already queued
+  drop_over: i64,     // skip the frame when queuing it would pass this
+  kill_over: i64,     // disconnect when queuing it would pass this
+}
+
+pub enum Send { Queue, Drop, Pause, Terminate }
+
+// What to do with a frame of `frame` bytes when `queued` bytes wait. Pause means: queue it, then stop reading
+// the source.
+pub fn send_policy(queued: i64, frame: i64, p: Policy) -> Send
+  requires 0 <= queued && queued <= NEVER && 0 <= frame && frame <= 2 * MAX_LIMIT
+  ensures is_variant(result, Send::Terminate) == (queued + frame > p.kill_over)
+  ensures is_variant(result, Send::Drop) == (queued + frame <= p.kill_over
+    && (queued >= p.drop_at || queued + frame > p.drop_over))
+  ensures is_variant(result, Send::Pause) == (queued + frame <= p.kill_over && queued < p.drop_at
+    && queued + frame <= p.drop_over && queued + frame >= p.pause_at)
+{
+  let after: i64 = queued + frame;
+  if after > p.kill_over { return Send::Terminate; }
+  if queued >= p.drop_at || after > p.drop_over { return Send::Drop; }
+  if after >= p.pause_at { return Send::Pause; }
+  return Send::Queue;
+}
+
+pub fn should_resume(queued: i64, p: Policy) -> bool
+  ensures result == (queued < p.resume_below)
+{
+  return queued < p.resume_below;
+}
+
+// ---------------------------------------------------------------- handshake
+
+// What was agreed for permessage-deflate. `server_reset`: compress every message on its own.
+pub struct Agreed { deflate: bool, server_reset: bool, client_reset: bool, server_bits: bool }
+
+pub fn declined() -> Agreed
+  ensures !result.deflate && !result.server_reset && !result.client_reset && !result.server_bits
+{
+  return Agreed { deflate: false, server_reset: false, client_reset: false, server_bits: false };
+}
+
+fn find(buf: [u8], lo: i64, hi: i64, c: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+  ensures lo <= result && result <= hi
+{
+  let mut i: i64 = lo;
+  let mut quoted: bool = false;
+  while i < hi && (quoted || buf[i] != c)
+    invariant lo <= i && i <= hi
+    decreases hi - i
+  {
+    if quoted && buf[i] == 92 && i + 1 < hi {
+      i = i + 1;
+    } else if buf[i] == 34 {
+      quoted = !quoted;
+    }
+    i = i + 1;
+  }
+  return i;
+}
+
+// The window bits written at buf[lo..hi], quoted or not: 8..15, else 0.
+fn window_bits(buf: [u8], lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+  ensures result == 0 || (8 <= result && result <= 15)
+{
+  let mut a: i64 = lo;
+  let mut b: i64 = hi;
+  if b - a >= 2 && buf[a] == 34 && buf[b - 1] == 34 { a = a + 1; b = b - 1; }
+  if b - a == 1 && (buf[a] == 56 || buf[a] == 57) { return buf[a] - 48; }
+  if b - a == 2 && buf[a] == 49 && 48 <= buf[a + 1] && buf[a + 1] <= 53 { return buf[a + 1] - 38; }
+  return 0;
+}
+
+// One offer, buf[lo..hi]: "permessage-deflate" with its parameters. Declined for another extension, an unknown
+// or repeated parameter, a bad value, or a server window smaller than ours (RFC 7692, 7).
+fn one_offer(buf: [u8], lo: i64, hi: i64) -> Agreed
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+{
+  let mut semi: i64 = find(buf, lo, hi, 59);
+  let first: i64 = crate::http1::skip_ows(buf, lo, semi);
+  if !crate::http1::same_name(buf, first, crate::http1::trim_ows_end(buf, first, semi), "permessage-deflate") {
+    return declined();
+  }
+  let mut server_reset: bool = false;
+  let mut client_reset: bool = false;
+  let mut server_bits: bool = false;
+  let mut client_bits: bool = false;
+  while semi < hi
+    invariant lo <= semi && semi <= hi
+    decreases hi - semi
+  {
+    let end: i64 = find(buf, semi + 1, hi, 59);
+    let eq: i64 = find(buf, semi + 1, end, 61);
+    let a: i64 = crate::http1::skip_ows(buf, semi + 1, eq);
+    let b: i64 = crate::http1::trim_ows_end(buf, a, eq);
+    let mut valued: bool = false;
+    let mut bits: i64 = 0;
+    if eq < end {
+      valued = true;
+      let va: i64 = crate::http1::skip_ows(buf, eq + 1, end);
+      bits = window_bits(buf, va, crate::http1::trim_ows_end(buf, va, end));
+    }
+    if crate::http1::same_name(buf, a, b, "server_no_context_takeover") {
+      if valued || server_reset { return declined(); }
+      server_reset = true;
+    } else if crate::http1::same_name(buf, a, b, "client_no_context_takeover") {
+      if valued || client_reset { return declined(); }
+      client_reset = true;
+    } else if crate::http1::same_name(buf, a, b, "server_max_window_bits") {
+      if server_bits || bits != 15 { return declined(); }
+      server_bits = true;
+    } else if crate::http1::same_name(buf, a, b, "client_max_window_bits") {
+      if client_bits || (valued && bits == 0) { return declined(); }
+      client_bits = true;
+    } else {
+      return declined();
+    }
+    semi = end;
+  }
+  return Agreed { deflate: true, server_reset: server_reset, client_reset: client_reset, server_bits: server_bits };
+}
+
+// The first acceptable offer of one Sec-WebSocket-Extensions value.
+pub fn negotiate(offer: [u8], allowed: bool) -> Agreed
+  ensures !allowed ==> !result.deflate
+{
+  if !allowed { return declined(); }
+  let mut i: i64 = 0;
+  while i < len(offer)
+    invariant 0 <= i && i <= len(offer) + 1
+    decreases len(offer) + 1 - i
+  {
+    let comma: i64 = find(offer, i, len(offer), 44);
+    let a: Agreed = one_offer(offer, i, comma);
+    if a.deflate { return a; }
+    i = comma + 1;
+  }
+  return declined();
+}
+
+// The first acceptable offer over all Sec-WebSocket-Extensions fields of a request.
+pub fn negotiate_fields(buf: [u8], fields: Vec<crate::http1::Field>, allowed: bool) -> Agreed
+  requires crate::http1::fields_within(buf, fields, len(buf))
+  ensures !allowed ==> !result.deflate
+{
+  let mut k: i64 = 0;
+  while k < len(fields)
+    invariant 0 <= k && k <= len(fields)
+    decreases len(fields) - k
+  {
+    let f: crate::http1::Field = vec_get::<crate::http1::Field>(fields, k);
+    if crate::http1::same_name(buf, f.name_lo, f.name_hi, "sec-websocket-extensions") {
+      let a: Agreed = negotiate(subview(buf, f.value_lo, f.value_hi), allowed);
+      if a.deflate { return a; }
+    }
+    k = k + 1;
+  }
+  return declined();
+}
+
+// Some field `name` lists `token` (lower case), in any case.
+fn listed(buf: [u8], fields: Vec<crate::http1::Field>, name: str, token: str) -> bool
+  requires crate::http1::fields_within(buf, fields, len(buf))
+{
+  let mut k: i64 = 0;
+  while k < len(fields)
+    invariant 0 <= k && k <= len(fields)
+    decreases len(fields) - k
+  {
+    let f: crate::http1::Field = vec_get::<crate::http1::Field>(fields, k);
+    if crate::http1::same_name(buf, f.name_lo, f.name_hi, name)
+      && crate::http1::list_has(buf, f.value_lo, f.value_hi, token) { return true; }
+    k = k + 1;
+  }
+  return false;
+}
+
+// The subprotocol `name` is offered (exact bytes, as RFC 6455 compares them).
+pub fn offers_protocol(buf: [u8], fields: Vec<crate::http1::Field>, name: str) -> bool
+  requires crate::http1::fields_within(buf, fields, len(buf))
+{
+  let mut k: i64 = 0;
+  while k < len(fields)
+    invariant 0 <= k && k <= len(fields)
+    decreases len(fields) - k
+  {
+    let f: crate::http1::Field = vec_get::<crate::http1::Field>(fields, k);
+    if crate::http1::same_name(buf, f.name_lo, f.name_hi, "sec-websocket-protocol") {
+      let mut i: i64 = f.value_lo;
+      while i <= f.value_hi
+        invariant f.value_lo <= i && i <= f.value_hi + 1 && f.value_hi <= len(buf)
+        decreases f.value_hi + 1 - i
+      {
+        let comma: i64 = crate::http1::item_end(buf, i, f.value_hi);
+        let a: i64 = crate::http1::skip_ows(buf, i, comma);
+        let b: i64 = crate::http1::trim_ows_end(buf, a, comma);
+        if b - a == len(name) && eq_range(buf, a, name, 0, len(name)) { return true; }
+        i = comma + 1;
+      }
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// Where the first offered subprotocol is: an empty range when none is offered.
+pub struct Range { lo: i64, hi: i64 }
+
+pub fn first_protocol(buf: [u8], fields: Vec<crate::http1::Field>) -> Range
+  requires crate::http1::fields_within(buf, fields, len(buf))
+  ensures 0 <= result.lo && result.lo <= result.hi && result.hi <= len(buf)
+{
+  let mut k: i64 = 0;
+  while k < len(fields)
+    invariant 0 <= k && k <= len(fields)
+    decreases len(fields) - k
+  {
+    let f: crate::http1::Field = vec_get::<crate::http1::Field>(fields, k);
+    if crate::http1::same_name(buf, f.name_lo, f.name_hi, "sec-websocket-protocol") {
+      let mut i: i64 = f.value_lo;
+      while i <= f.value_hi
+        invariant f.value_lo <= i && i <= f.value_hi + 1 && f.value_hi <= len(buf)
+        decreases f.value_hi + 1 - i
+      {
+        let comma: i64 = crate::http1::item_end(buf, i, f.value_hi);
+        let a: i64 = crate::http1::skip_ows(buf, i, comma);
+        let b: i64 = crate::http1::trim_ows_end(buf, a, comma);
+        if b > a { return Range { lo: a, hi: b }; }
+        i = comma + 1;
+      }
+    }
+    k = k + 1;
+  }
+  return Range { lo: 0, hi: 0 };
+}
+
+fn base64_char(c: i64) -> bool {
+  return (65 <= c && c <= 90) || (97 <= c && c <= 122) || (48 <= c && c <= 57) || c == 43 || c == 47;
+}
+
+// buf[lo..hi] is the base64 of 16 bytes: 22 symbols and "==".
+fn key_ok(buf: [u8], lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+  ensures result ==> hi - lo == 24
+{
+  if hi - lo != 24 || buf[lo + 22] != 61 || buf[lo + 23] != 61 { return false; }
+  let mut i: i64 = lo;
+  while i < lo + 22
+    invariant lo <= i && i <= lo + 22
+    decreases lo + 22 - i
+  {
+    if !base64_char(buf[i]) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// Refused: answer with `status`; for 426 also send "Sec-WebSocket-Version: 13". Accepted: the key is the 24
+// bytes at `key`.
+pub enum Upgrade { Refused(status: i64), Accepted(key: i64) }
+
+// RFC 6455, 4.2.1. The Origin and the path are the application's to check.
+pub fn check_upgrade(buf: [u8], req: crate::http1::Request) -> Upgrade
+  requires crate::http1::fields_within(buf, req.fields, len(buf))
+  requires 0 <= req.method_lo && req.method_lo <= req.method_hi && req.method_hi <= len(buf)
+  requires 0 <= req.length
+  ensures is_variant(result, Upgrade::Accepted) ==> 0 <= variant_field(result, Upgrade::Accepted, key)
+    && variant_field(result, Upgrade::Accepted, key) + 24 <= len(buf)
+    && req.minor == 1 && req.method_hi - req.method_lo == 3
+    && eq_range(buf, req.method_lo, "GET", 0, 3)
+  ensures is_variant(result, Upgrade::Refused) ==> variant_field(result, Upgrade::Refused, status) == 400
+    || variant_field(result, Upgrade::Refused, status) == 405
+    || variant_field(result, Upgrade::Refused, status) == 426
+{
+  if req.method_hi - req.method_lo != 3 || !eq_range(buf, req.method_lo, "GET", 0, 3) { return Upgrade::Refused(405); }
+  if req.minor != 1 || req.length != 0 || (req.framing == crate::http1::Framing::Chunked) { return Upgrade::Refused(400); }
+  if crate::http1::find_field(buf, req.fields, "host") < 0 { return Upgrade::Refused(400); }
+  if !listed(buf, req.fields, "upgrade", "websocket") || !listed(buf, req.fields, "connection", "upgrade") {
+    return Upgrade::Refused(400);
+  }
+  let v: i64 = crate::http1::find_field(buf, req.fields, "sec-websocket-version");
+  if v < 0 { return Upgrade::Refused(426); }
+  let version: crate::http1::Field = vec_get::<crate::http1::Field>(req.fields, v);
+  if version.value_hi - version.value_lo != 2 || !eq_range(buf, version.value_lo, "13", 0, 2) {
+    return Upgrade::Refused(426);
+  }
+  let k: i64 = crate::http1::find_field(buf, req.fields, "sec-websocket-key");
+  if k < 0 { return Upgrade::Refused(400); }
+  let key: crate::http1::Field = vec_get::<crate::http1::Field>(req.fields, k);
+  if !key_ok(buf, key.value_lo, key.value_hi) { return Upgrade::Refused(400); }
+  return Upgrade::Accepted(key.value_lo);
+}
+
+// Sec-WebSocket-Accept for the 24 key bytes (RFC 6455, 4.2.2).
+pub fn accept_value(key: [u8]) -> [u8] ! alloc
+  requires len(key) == 24
+  ensures len(result) == 28
+{
+  let mut text: [u8] = alloc(0, 0);
+  arr_append(inout text, key, 0, 24);
+  arr_append(inout text, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", 0, 36);
+  let sum: [u8; 20] = crate::digest::sha1_digest(text);
+  let bytes: [u8] = copy(sum);
+  return crate::wire::encode(bytes);
+}
+
+fn all_tchar(s: [u8]) -> bool {
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s)
+    decreases len(s) - i
+  {
+    if !crate::http1::is_tchar(s[i]) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn push_text(inout out: [u8], s: str) -> () ! alloc
+  requires len(out) <= OUT_LIMIT && len(s) <= 4096
+  ensures len(out) == len(old(out)) + len(s)
+  ensures forall a in 0..len(old(out)): out[a] == old(out)[a]
+{
+  arr_append(inout out, s, 0, len(s));
+}
+
+// Appends the 101 response. `protocol` is the chosen subprotocol, empty for none. False (nothing appended) when
+// `protocol` is not a token.
+pub fn write_accept(inout out: [u8], key: [u8], protocol: [u8], agreed: Agreed) -> bool ! alloc
+  requires len(key) == 24 && len(out) <= 1048576
+  ensures !result ==> len(out) == len(old(out))
+  ensures forall a in 0..len(old(out)): out[a] == old(out)[a]
+{
+  if len(protocol) > 1024 || !all_tchar(protocol) { return false; }
+  let value: [u8] = accept_value(key);
+  push_text(inout out, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ");
+  arr_append(inout out, value, 0, len(value));
+  push_text(inout out, "\r\n");
+  if len(protocol) > 0 {
+    push_text(inout out, "Sec-WebSocket-Protocol: ");
+    arr_append(inout out, protocol, 0, len(protocol));
+    push_text(inout out, "\r\n");
+  }
+  if agreed.deflate {
+    push_text(inout out, "Sec-WebSocket-Extensions: permessage-deflate");
+    if agreed.server_reset { push_text(inout out, "; server_no_context_takeover"); }
+    if agreed.client_reset { push_text(inout out, "; client_no_context_takeover"); }
+    if agreed.server_bits { push_text(inout out, "; server_max_window_bits=15"); }
+    push_text(inout out, "\r\n");
+  }
+  push_text(inout out, "\r\n");
+  return true;
+}

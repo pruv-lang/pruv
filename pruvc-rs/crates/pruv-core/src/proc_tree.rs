@@ -803,6 +803,10 @@ mod pruv_tree {
     const WAIT_TIMEOUT: u32 = 258;
     const ERROR_ACCESS_DENIED: i32 = 5;
     const ERROR_INVALID_PARAMETER: i32 = 87;
+    // GetExitCodeProcess of a process that has not set its status.
+    const STILL_ACTIVE: u32 = 259;
+    // How long a Job end waits for a leader that is ending by itself.
+    const ENDING_MS: u32 = 5000;
 
     // Tree owns the handle. Group queries borrow its value only while holding
     // JOBS: Drop takes the same lock before the OwnedHandle can close. Keep
@@ -858,7 +862,7 @@ mod pruv_tree {
 
     impl Tree {
         pub(super) fn kill(&self, _child: &mut Child) -> io::Result<()> {
-            self.terminate()
+            self.terminate_settled()
         }
     }
 
@@ -883,6 +887,14 @@ mod pruv_tree {
             checked(unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) })
         }
 
+        // For a caller that reports the leader's status. A process has that
+        // status a while before it has ended, and ending its Job in between
+        // replaces it with the Job's, so such a leader is waited for first.
+        pub(super) fn terminate_settled(&self) -> io::Result<()> {
+            settle(self.pid);
+            self.terminate()
+        }
+
         // Ends the Job and waits, at most `ms`, until no process of it is left.
         // The Job stops counting a process before that process has closed its
         // handles (its current folder among them), so each member is held from
@@ -891,7 +903,7 @@ mod pruv_tree {
             let job = self.job.as_raw_handle();
             let mut held = Vec::new();
             hold(job, &mut held)?;
-            self.terminate()?;
+            self.terminate_settled()?;
             let until = super::pruv_clock::Instant::now() + Duration::from_millis(ms.into());
             let mut waited = 0;
             while waited < held.len() {
@@ -1377,6 +1389,16 @@ mod pruv_tree {
         let raw = unsafe { OpenProcess(SYNCHRONIZE | rights, 0, pid as u32) };
         if raw.is_null() { return Err(io::Error::last_os_error()); }
         Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
+    }
+
+    // Waits, at most ENDING_MS, for a leader that has set its status and has not
+    // ended. A running one is left to the Job.
+    fn settle(leader: u32) {
+        let Ok(process) = open(leader.into(), PROCESS_QUERY_LIMITED_INFORMATION) else { return };
+        let mut code = 0;
+        if unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } != 0 && code != STILL_ACTIVE {
+            unsafe { WaitForSingleObject(process.as_raw_handle(), ENDING_MS) };
+        }
     }
 
     pub(super) fn raw(pid: i64, group: bool, sig: i64) -> i64 {

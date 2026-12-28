@@ -1040,7 +1040,10 @@ may block until the leader exits when the system refuses both KILLs. With
 kill_after_ms 0, KILL comes first and stdin closes after it.
 
 Windows has no TERM and no grace: End terminates the Job at once, and a leader
-stopped this way returns Ok(1). It then waits until no process of the Job is
+stopped this way returns Ok(1). A leader that has already set its exit status
+returns that status: it has the status a while before it has ended, and ending
+the Job in between would replace it, so such a leader is waited for first (at
+most 5000 ms). End then waits until no process of the Job is
 left, so the folder a member had as its current one can be removed when End
 returns. The wait is on the process handles of the members, not on the leader
 alone and not by polling, lasts at most 5000 ms and does not depend on

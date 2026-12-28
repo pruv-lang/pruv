@@ -1,0 +1,1 @@
+{"name": "bench_ws", "version": "0.1.0", "root": "bench.pruv", "dependencies": {"ws": {"path": "../../pkgs/ws", "version": "0.1"}}}
