@@ -1362,7 +1362,7 @@ impl Ast {
 
     /// `self` with every conversion `to_fp(rm, int2bv(x))` replaced by `cast(x', width)`, also under quantifiers, where
     /// `x'` is `x` rewritten the same way (`Z3_substitute` leaves a term with a quantifier's variable unchanged, so the
-    /// term is rebuilt). `memo` maps a term id to its image; `bound` records each replaced width and whether its
+    /// term is rebuilt). `memo` maps a term id to its image; `seen` records each replaced width and whether its
     /// operand mentions a quantifier's variable. Quantifier patterns keep their terms: they only steer instantiation.
     pub fn replace_int_to_fp(
         &self,

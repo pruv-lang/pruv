@@ -926,11 +926,15 @@ impl<'a> FnVerifier<'a> {
             let same = in_int_range(z, &x, &intwidth::I64).implies(&a.eq(b));
             pc2.push(z.forall(std::slice::from_ref(&x), &same, &apps));
         }
+        // in an invariant search this attempt counts against the budget like every other one
+        if self.probe.as_mut().is_some_and(|p| !p.tick()) {
+            return false;
+        }
         self.run_attempt(&pc2, &g2, &ob2, CAST_ABSTRACT, idx).1 == Sat::Unsat
     }
 
     /// `stage`: 0 without lemmas, 1 with the aggregate lemmas, 2 with those and the count range split (verify.py
-    /// `run(2)`). The two abstract stages use no lemmas and have their own resource caps.
+    /// `run(2)`). The abstract stages use no lemmas.
     /// `FP_ABSTRACT` (abstract attempt): no lemmas, the FP facts added, every registered FP term replaced by its
     /// fresh constant, rlimit at most `FP_ABSTRACT_RLIMIT`.
     fn run_attempt(
