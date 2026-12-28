@@ -358,6 +358,8 @@ pub fn block(inout b: Bits, input: [u8], lit: [u16], lit_count: [u16], lit_sym: 
 // ---------------------------------------------------------------- the decoder
 // The public type and its promises are in root.pruv.
 
+// Where inflate is, in the order the stream passes through it. Numbers rather than
+// an enum: an enum cannot be ordered, passed `inout` or named in a `pred`.
 pub const HEAD: i64 = 0;          // zlib header, or the ten fixed gzip header bytes
 const XLEN: i64 = 1;
 const EXTRA: i64 = 2;
@@ -388,7 +390,7 @@ pub pred fn tables_ok(s: crate::Inflate) -> bool {
 // Everything but the accounting in `s.io`.
 pub pred fn state_ok(s: crate::Inflate) -> bool {
   return tables_ok(s) && 0 <= s.b.n && s.b.n <= 63
-    && 0 <= s.mode && s.mode <= BAD_LEN && 0 <= s.last && s.last <= 1
+    && 0 <= s.mode && s.mode <= BAD_LEN
     && 0 <= s.left && s.left <= 65535 && 0 <= s.have && s.have <= 65535
     && 0 <= s.flags && s.flags <= 255 && 0 <= s.hcrc && s.hcrc <= 4294967295
     && 0 <= s.nlit && s.nlit <= 286 && 0 <= s.ndist && s.ndist <= 30
@@ -490,7 +492,7 @@ fn header(inout s: crate::Inflate, input: [u8]) -> i64
 
 // After the last block the stream continues on a byte boundary.
 fn end_block(inout s: crate::Inflate) -> ()
-  requires tables_ok(s) && 0 <= s.b.n && s.b.n <= 63 && 0 <= s.last && s.last <= 1
+  requires tables_ok(s) && 0 <= s.b.n && s.b.n <= 63
   ensures tables_ok(s) && s.io == old(s.io)
   ensures 0 <= s.b.n && s.b.n <= old(s.b.n) && s.b.used == old(s.b.used)
   ensures s.mode == BLOCK || s.mode == TRAILER
@@ -498,7 +500,7 @@ fn end_block(inout s: crate::Inflate) -> ()
   ensures s.flags == old(s.flags) && s.hcrc == old(s.hcrc) && s.fixed == old(s.fixed)
   ensures s.nlit == old(s.nlit) && s.ndist == old(s.ndist) && s.ncode == old(s.ncode)
 {
-  if s.last == 1 {
+  if s.last {
     let pad: i64 = s.b.n % 8;
     drop_bits(inout s.b, pad);
     s.mode = TRAILER;
@@ -541,7 +543,7 @@ fn block_start(inout s: crate::Inflate, input: [u8]) -> i64
   ensures s.io == old(s.io)
 {
   if !need(inout s.b, input, 3) { return 1; }
-  s.last = band(s.b.hold, 1);
+  s.last = band(s.b.hold, 1) == 1;
   let kind: i64 = band(ushr(s.b.hold, 1), 3);
   drop_bits(inout s.b, 3);
   if kind == 0 {
@@ -549,9 +551,9 @@ fn block_start(inout s: crate::Inflate, input: [u8]) -> i64
     drop_bits(inout s.b, pad);
     s.mode = STORED_LEN;
   } else if kind == 1 {
-    if s.fixed != 1 {
+    if !s.fixed {
       fixed_tables(inout s.lens, inout s.lit, inout s.lit_count, inout s.lit_sym, inout s.dst, inout s.dst_count, inout s.dst_sym);
-      s.fixed = 1;
+      s.fixed = true;
     }
     s.mode = SYM;
   } else if kind == 2 {
@@ -652,7 +654,7 @@ fn lengths(inout s: crate::Inflate, input: [u8]) -> i64
     s.nlit = nlit;
     s.ndist = ndist;
     s.ncode = ncode;
-    s.fixed = 0;
+    s.fixed = false;
     s.lens.fill(0);
     s.have = 0;
     s.mode = CLLENS;

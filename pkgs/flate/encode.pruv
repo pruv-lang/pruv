@@ -135,13 +135,13 @@ pub fn open_block(inout k: Sink, inout pend: [u8]) -> ()
 
 // A sync flush: end the block and add an empty stored block, so that everything
 // so far can be decoded and the output ends with 00 00 FF FF.
-pub fn sync_block(inout k: Sink, inout pend: [u8], open: i64) -> ()
+pub fn sync_block(inout k: Sink, inout pend: [u8], open: bool) -> ()
   requires 0 <= k.n && k.n <= 31 && k.len == 0 && len(pend) == PEND_CAP
   ensures 0 <= k.n && k.n <= 31 && 4 <= k.len && k.len <= 16 && len(pend) == PEND_CAP
   // The marker of a sync flush.
   ensures pend[k.len - 4] == 0 && pend[k.len - 3] == 0 && pend[k.len - 2] == 255 && pend[k.len - 1] == 255
 {
-  if open == 1 { put(inout k, inout pend, 0, 7); }
+  if open { put(inout k, inout pend, 0, 7); }
   put(inout k, inout pend, 0, 3);
   align(inout k, inout pend);
   store_le(inout pend, k.len, 4294901760, 4);
@@ -149,11 +149,11 @@ pub fn sync_block(inout k: Sink, inout pend: [u8], open: i64) -> ()
 }
 
 // The end of the stream: an empty last block and the trailer of the format.
-pub fn last_block(inout k: Sink, inout pend: [u8], open: i64, format: i64, check: i64, total: i64) -> ()
+pub fn last_block(inout k: Sink, inout pend: [u8], open: bool, format: i64, check: i64, total: i64) -> ()
   requires 0 <= k.n && k.n <= 31 && k.len == 0 && len(pend) == PEND_CAP
   ensures 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= 24 && len(pend) == PEND_CAP
 {
-  if open == 1 { put(inout k, inout pend, 0, 7); }
+  if open { put(inout k, inout pend, 0, 7); }
   put(inout k, inout pend, 3, 3);
   put(inout k, inout pend, 0, 7);
   align(inout k, inout pend);
@@ -299,12 +299,12 @@ pub fn pump(inout s: crate::Deflate, input: [u8], inout out: [u8], flushing: boo
     copy_range(inout s.win, s.end, input, s.io.used, take);
     s.end = s.end + take;
     s.io.used = s.io.used + take;
-    if take > 0 { s.io.dirty = 1; }
+    if take > 0 { s.io.dirty = true; }
     let mut ahead: i64 = AHEAD;
     if flushing && s.io.used == len(input) { ahead = 1; }
-    if s.io.open == 0 && s.end - s.pos >= ahead {
+    if !s.io.open && s.end - s.pos >= ahead {
       open_block(inout s.sink, inout s.pend);
-      s.io.open = 1;
+      s.io.open = true;
     }
     let before: i64 = s.pos;
     compress(s.win, inout s.head, s.codes, s.bits, s.len_code, s.len_bits, s.dist_rev, s.dist_extra, inout s.pend, inout s.sink, inout s.pos, s.end, ahead);
