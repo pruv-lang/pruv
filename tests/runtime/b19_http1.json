@@ -1,0 +1,16 @@
+{
+  "backends": [
+    "rust"
+  ],
+  "flags_matrix": [
+    [],
+    [
+      "--no-verify",
+      "--foreign-checks",
+      "all"
+    ]
+  ],
+  "manifest": "tests/runtime/b19_http1.manifest",
+  "exit": 0,
+  "stdout_contains": "http1 ok"
+}

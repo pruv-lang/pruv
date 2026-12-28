@@ -1,0 +1,1 @@
+{"name":"b19_wire","version":"0.1.0","root":"b19_wire.pruv","dependencies":{"wire":{"path":"../../pkgs/wire","version":"0.1"}}}

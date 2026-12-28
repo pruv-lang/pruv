@@ -13,7 +13,7 @@ Three bridges carry their own notices:
 
 | Item | Files | Licence |
 |---|---|---|
-| base64 0.22.1 | bench/perf/base64/upstream/, matched.rs, base64.pruv; tests/runtime/p2_rt_kernels.pruv | MIT OR Apache-2.0 |
+| base64 0.22.1 | bench/perf/base64/upstream/, matched.rs, base64.pruv; pkgs/wire/wire.pruv; tests/runtime/p2_rt_kernels.pruv | MIT OR Apache-2.0 |
 | kostya/benchmarks | bench/perf/base64/reference.rs; bench/perf/brainfuck/ (except gen.py); bench/perf/primes/ | MIT |
 | The Computer Language Benchmarks Game | bench/perf/{binarytrees,fannkuch,revcomp}/ | BSD-3-Clause |
 | attractivechaos/plb2 | bench/perf/{nqueen,bedcov,sudoku}/; tests/runtime/p2_rt_kernels.pruv | CC0-1.0 |
@@ -26,8 +26,8 @@ Three bridges carry their own notices:
 ## base64
 
 Source: https://github.com/marshallpierce/rust-base64, version 0.22.1. The files in
-bench/perf/base64/upstream are excerpts of the crate; matched.rs and base64.pruv are adapted
-from it. Used under the MIT licence:
+bench/perf/base64/upstream are excerpts of the crate; matched.rs, base64.pruv and
+pkgs/wire/wire.pruv are adapted from it. Used under the MIT licence:
 
 ~~~text
 The MIT License (MIT)

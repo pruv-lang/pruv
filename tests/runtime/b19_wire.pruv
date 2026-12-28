@@ -1,0 +1,34 @@
+// Host entries over pkgs/wire for tests/runtime/b19_wire.rs.
+mod wire;
+
+pub fn enc(input: [u8]) -> [u8] ! alloc
+  requires len(input) <= 1073741824
+{
+  return crate::wire::encode(input);
+}
+
+pub fn enc_url(input: [u8]) -> [u8] ! alloc
+  requires len(input) <= 1073741824
+{
+  return crate::wire::encode_url(input);
+}
+
+// [1, decoded bytes...] or [0]
+pub fn dec(input: [u8], url: bool, pad: bool) -> [u8] ! alloc
+  requires len(input) <= 1073741824
+{
+  let dt: [u8] = crate::wire::decode_table(url);
+  let d: crate::wire::Decoded = crate::wire::decode(input, dt, pad);
+  let mut out: [u8] = alloc(0, 0);
+  if !d.ok {
+    arr_push(inout out, 0);
+    return out;
+  }
+  arr_push(inout out, 1);
+  arr_append(inout out, d.bytes, 0, len(d.bytes));
+  return out;
+}
+
+pub fn cut(b: [u8]) -> i64 {
+  return crate::wire::utf8_cut(b);
+}

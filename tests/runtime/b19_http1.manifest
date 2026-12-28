@@ -1,0 +1,1 @@
+{"name":"b19_http1","version":"0.1.0","root":"b19_http1.pruv","dependencies":{"http1":{"path":"../../pkgs/http1","version":"0.1"}}}
