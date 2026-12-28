@@ -23,7 +23,10 @@ ciphertext before it writes any plaintext. The fields of `Aes` and `Des3` are no
 
 - No input length makes the code index out of bounds, overflow or panic. Length limits are `requires` of the caller
   (`data` up to 2^36 - 32 bytes for GCM, up to 2^40 bytes otherwise).
-- The result of a CBC decrypt is -1 or a length below `len(data)`; on -1 and on a bad tag `out` is all zeros.
+- The result of a CBC decrypt is -1 or a length below `len(data)`, at most one block shorter than it, and -1 for
+  empty data or a length that is not a multiple of the block.
+- When a CBC decrypt returns -1 or `aes_gcm_decrypt` returns false, `out` is all zeros.
+- The tag comparison returns true only when every byte of the given tag equals the computed one.
 
 ## Tested only
 
@@ -34,12 +37,13 @@ ends). Wycheproof AES-GCM, AES-CBC-PKCS5 and HMAC-SHA-384/512 vectors pass too; 
 
 ## How it is built
 
-Nothing indexes a table with a secret and nothing branches on one, except the final accept or reject.
+Nothing indexes a table with a secret and nothing branches on one, except the final accept or reject and, after an
+accepted padding, the plaintext length that the result shows.
 
 - AES is bitsliced: four blocks are held in eight 64-bit words and the S-box is the 113-gate circuit of Boyar and Peralta.
   ShiftRows and MixColumns are shifts and masks, so there is no table and no lookup. The inverse S-box is the same circuit
-  between two linear maps. Speed is measured against hand Rust of the same algorithm (see the report), not against
-  table-driven AES.
+  between two linear maps. Its speed has not been compared with table-driven
+  AES.
 - GHASH multiplies bit by bit with masks, no 4-bit tables (a table index would be a secret).
 - DES permutations loop over public tables; the S-boxes are 64-bit constants read by shifting with the six input bits.
 - Padding and the tag are compared by OR-ing the differences of every byte, with no early exit.

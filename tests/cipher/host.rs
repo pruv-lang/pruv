@@ -131,6 +131,17 @@ fn published() {
     ok(sol::aes_gcm_one(&key, &unhex("cafebabefacedbaddecaf888"), &aad, &ct4, &unhex("5bc94fbc3221a5db94fae95ae7121a47")), &plain);
     let ct5 = unhex("61353b4c2806934a777ff51fa22a4755699b2a714fcdc6f83766e5f97b6c742373806900e49f24b22b097544d4896b424989b5e1ebac0f07c23f4598");
     ok(sol::aes_gcm_one(&key, &unhex("cafebabefacedbad"), &aad, &ct5, &unhex("3612d2e79e3b0785561be14aaca2fccb")), &plain);
+    // Wycheproof AES-GCM tcId 77: a 16-byte IV whose 32-bit block counter wraps inside the message
+    ok(
+        sol::aes_gcm_one(
+            &unhex("00112233445566778899aabbccddeeff"),
+            &unhex("f95fde4a751913202aeeee32a0b55753"),
+            &[],
+            &unhex("00078d109d92143fcd5df56721b884fac64ac7762cc09eea2a3c68e92a17bdb575f87bda18be564e"),
+            &unhex("152a65045fe674f97627427af5be22da"),
+        ),
+        &[0; 40],
+    );
 }
 
 fn blocks(rng: &mut Rng) {
@@ -207,7 +218,26 @@ fn cbc(rng: &mut Rng) {
         assert_eq!(status, 16 - pad as u64 + 1);
         assert!(body[(16 - pad as usize)..].iter().all(|&b| b == 0));
     }
-    let _ = accepted;
+    assert!(accepted > 0, "no random ciphertext had a valid padding");
+    // one wrong padding byte and nothing else: flip that byte in the block before the last one (or in the IV)
+    for blocks in [1usize, 2] {
+        for pad in 2..=16usize {
+            let key = rng.bytes(16);
+            let iv = rng.bytes(16);
+            let ct = cbc_encrypt(&key, &iv, &rng.bytes(16 * blocks - pad));
+            for j in 1..pad {
+                let (mut iv, mut ct) = (iv.clone(), ct.clone());
+                if blocks == 1 {
+                    iv[15 - j] ^= 0x80;
+                } else {
+                    ct[15 - j] ^= 0x80;
+                }
+                let (status, body) = split(&sol::aes_cbc_one(&key, &iv, &ct));
+                assert_eq!(status, 0, "wrong padding byte accepted: pad {pad}, byte {j}");
+                assert!(body.iter().all(|&b| b == 0));
+            }
+        }
+    }
     // lengths that are not a multiple of 16, and empty input, are rejected
     for n in [0usize, 1, 15, 17, 33, 100] {
         let key = rng.bytes(16);
@@ -231,10 +261,17 @@ fn gcm(rng: &mut Rng) {
             let (status, body) = split(&sol::aes_gcm_one(&key, &nonce, &aad, &ct, &tag));
             assert_eq!(status, n as u64 + 1, "gcm key {klen} nonce {nlen} len {n}");
             assert_eq!(body, &plain[..]);
-            // a truncated tag of 12 bytes is accepted when it is a prefix
-            let (status, body) = split(&sol::aes_gcm_one(&key, &nonce, &aad, &ct, &tag[..12]));
-            assert_eq!(status, n as u64 + 1);
-            assert_eq!(body, &plain[..]);
+            // a truncated tag of 12 to 15 bytes is accepted when it is a prefix, and rejected with one changed bit
+            for tlen in 12..16 {
+                let (status, body) = split(&sol::aes_gcm_one(&key, &nonce, &aad, &ct, &tag[..tlen]));
+                assert_eq!(status, n as u64 + 1);
+                assert_eq!(body, &plain[..]);
+                let mut short = tag[..tlen].to_vec();
+                short[rng.below(tlen)] ^= 1 << rng.below(8);
+                let (status, body) = split(&sol::aes_gcm_one(&key, &nonce, &aad, &ct, &short));
+                assert_eq!(status, 0, "gcm accepted a changed {tlen}-byte tag, len {n}");
+                assert!(body.iter().all(|&b| b == 0));
+            }
             // any single changed bit of the tag, the ciphertext, the data or the nonce rejects, with no output
             let mut cases: Vec<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)> = Vec::new();
             let mut t = tag.clone();
@@ -310,7 +347,26 @@ fn des3(rng: &mut Rng) {
         assert_eq!(status, 8 - pad as u64 + 1);
         assert!(body[(8 - pad as usize)..].iter().all(|&b| b == 0));
     }
-    for _ in 0..300 {
+    for blocks in [1usize, 2] {
+        for pad in 2..=8usize {
+            let key = rng.bytes(24);
+            let iv = rng.bytes(8);
+            let ct = enc(&key, &iv, &rng.bytes(8 * blocks - pad));
+            for j in 1..pad {
+                let (mut iv, mut ct) = (iv.clone(), ct.clone());
+                if blocks == 1 {
+                    iv[7 - j] ^= 0x80;
+                } else {
+                    ct[7 - j] ^= 0x80;
+                }
+                let (status, body) = split(&sol::des3_cbc_one(&key, &iv, &ct));
+                assert_eq!(status, 0, "3des wrong padding byte accepted: pad {pad}, byte {j}");
+                assert!(body.iter().all(|&b| b == 0));
+            }
+        }
+    }
+    let mut accepted = 0;
+    for _ in 0..600 {
         let key = rng.bytes(24);
         let iv = rng.bytes(8);
         let blocks = 1 + rng.below(6);
@@ -318,6 +374,7 @@ fn des3(rng: &mut Rng) {
         let (status, body) = split(&sol::des3_cbc_one(&key, &iv, &ct));
         match dec(&key, &iv, &ct) {
             Some(p) => {
+                accepted += 1;
                 assert_eq!(status, p.len() as u64 + 1);
                 assert_eq!(&body[..p.len()], &p[..]);
             }
@@ -327,6 +384,7 @@ fn des3(rng: &mut Rng) {
             }
         }
     }
+    assert!(accepted > 0, "no random 3des ciphertext had a valid padding");
     for n in [0usize, 1, 7, 9, 15, 100] {
         let (status, body) = split(&sol::des3_cbc_one(&rng.bytes(24), &rng.bytes(8), &rng.bytes(n)));
         assert_eq!(status, 0, "len {n}");
