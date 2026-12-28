@@ -1,0 +1,70 @@
+// R-6z1-15: proved equalities of f64_pow / f64_ln hold at run time whatever the optimizer knows about an argument
+// (a constant base, exponent or both against the same value in a variable).
+
+pub fn same(b: i64, n: i64) -> bool
+  requires 0 <= n && n < 2000
+  ensures b == 10 ==> result
+{
+  let e: f64 = f64(n) / 7.0;
+  let x: f64 = f64_pow(f64(b), e);
+  let y: f64 = f64_pow(10.0, e);
+  if f64_is_nan(x) { return true; }
+  return x == y;
+}
+
+pub fn base8(b: i64, n: i64) -> bool
+  requires -2000 <= n && n < 2000
+  ensures b == 8 ==> result
+{
+  let e: f64 = f64(n) / 7.0;
+  let x: f64 = f64_pow(f64(b), e);
+  let y: f64 = f64_pow(8.0, e);
+  if f64_is_nan(x) { return true; }
+  return x == y;
+}
+
+pub fn exponents(k: i64, n: i64) -> bool
+  requires 0 <= n && n < 2000
+  ensures k == 2 ==> result
+{
+  let x: f64 = f64(n) / 7.0;
+  let a: f64 = f64_pow(x, f64(k) / 1.0);
+  let b: f64 = f64_pow(x, f64(k) / -2.0);
+  let c: f64 = f64_pow(x, f64(k) / 4.0);
+  let d: f64 = f64_pow(x, f64(k) + 1.0);
+  if k != 2 { return false; }
+  assert(f64(k) / 1.0 == 2.0);
+  assert(f64(k) / -2.0 == -1.0);
+  assert(f64(k) / 4.0 == 0.5);
+  assert(f64(k) + 1.0 == 3.0);
+  let two: bool = f64_is_nan(a) || a == f64_pow(x, 2.0);
+  let minus: bool = f64_is_nan(b) || b == f64_pow(x, -1.0);
+  let half: bool = f64_is_nan(c) || c == f64_pow(x, 0.5);
+  let three: bool = f64_is_nan(d) || d == f64_pow(x, 3.0);
+  return two && minus && half && three;
+}
+
+pub fn constants(k: i64) -> bool
+  ensures k == 3 ==> result
+{
+  let x: f64 = f64(k);
+  let p: f64 = f64_pow(x, 0.1);
+  let l: f64 = f64_ln(x);
+  if k != 3 { return false; }
+  assert(x == 3.0);
+  let pow: bool = f64_is_nan(p) || p == f64_pow(3.0, 0.1);
+  let ln: bool = f64_is_nan(l) || l == f64_ln(3.0);
+  return pow && ln;
+}
+
+// a signaling and a quiet NaN are one value to the proof
+pub fn nans(s: u64, q: u64) -> bool
+  ensures s == 9218868437227405313 && q == 9221120237041090560 ==> result
+{
+  let a: f64 = f64_from_bits(s);
+  let b: f64 = f64_from_bits(q);
+  if !f64_is_nan(a) || !f64_is_nan(b) { return false; }
+  let zero: bool = f64_is_nan(f64_pow(a, 0.0)) == f64_is_nan(f64_pow(b, 0.0));
+  let one: bool = f64_is_nan(f64_pow(1.0, a)) == f64_is_nan(f64_pow(1.0, b));
+  return zero && one;
+}

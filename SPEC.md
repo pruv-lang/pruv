@@ -9682,16 +9682,25 @@ and R-6z1-7.
   [reserved name](tests/must_reject/r6z1_14_reserved_round.pruv),
   [reserved name in a module](tests/must_reject/g4_r6z1_14_reserved_round/root.pruv).
 - R-6z1-15 **Power and square root.** The pure builtins `f64_pow(x: f64, y: f64) -> f64` and
-  `f64_sqrt(x: f64) -> f64` are available in code and contracts. Rust emits `x.powf(y)` and `x.sqrt()`;
-  LLVM emits `llvm.pow.f64` and `llvm.sqrt.f64`. Power follows the target's Rust `powf` precision.
+  `f64_sqrt(x: f64) -> f64` are available in code and contracts. Both back ends emit IEEE square root
+  (Rust `x.sqrt()`, LLVM `llvm.sqrt.f64`).
   The prover treats power as one uninterpreted function of two FP64 values. Identical FP inputs give the
   same FP result, including its NaN classification. No numeric identity, finite range, sign or NaN
   propagation is assumed. IEEE equality still compares NaN unequal to itself and signed zeros equal.
+  At run time every evaluation goes through one definition that depends only on the two values, never on
+  what the call site knows about them. The optimizer may otherwise replace `powf` with a constant argument
+  by `exp2`, `exp10` or `ldexp`, or fold it at compile time, and those differ from the library `pow` in the
+  last bits. A NaN argument is first made the quiet NaN; an exponent of `2`, `-1` or `0.5` gives `x * x`,
+  `1.0 / x` or the square root (positive zero and positive infinity for `-0.0` and negative infinity); every
+  other pair is a call of the library `pow` whose arguments the optimizer cannot see (Rust) or may not treat
+  as the builtin (LLVM `nobuiltin`). Precision follows the target's library. A constant base therefore costs a
+  `pow` call where hand-written Rust may get `exp2` or `exp10`.
   Square root uses IEEE binary64 square root rounded to nearest, ties to even. Tests:
-  [proof and runtime](tests/spec/lang36_f64_math.pruv), [unproved power identity](tests/spec/lang36_pow_opaque.pruv).
+  [proof and runtime](tests/spec/lang36_f64_math.pruv), [unproved power identity](tests/spec/lang36_pow_opaque.pruv),
+  [equal arguments, equal bits](tests/runtime/b18pow_rt_f64_pow.pruv).
 
   The pure `f64_ln(x: f64) -> f64` computes the natural logarithm in code and contracts
-  (Rust `ln`, LLVM `llvm.log.f64`). Negative inputs and NaN produce NaN, either zero gives
+  (the library `log`, never folded at compile time or rewritten, for the same reason as power). Negative inputs and NaN produce NaN, either zero gives
   negative infinity, and positive infinity gives positive infinity. Precision follows the target.
   Like power, the proof treats it as an uninterpreted function, here with one FP64 argument.
   [Runtime comparison](tests/spec/lang53.pruv), [wrong type](tests/must_reject/lang53_ln.pruv).

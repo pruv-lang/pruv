@@ -2,7 +2,7 @@
   "run": {
     "backends": ["rust", "llvm"],
     "exit": 0,
-    "gen_contains": [".powf(", ".sqrt()"],
-    "ll_contains": ["call double @llvm.pow.f64(", "call double @llvm.sqrt.f64("]
+    "gen_contains": ["pruv_f64_pow(", ".sqrt()"],
+    "ll_contains": ["call double @pruv_f64_pow(", "call double @llvm.sqrt.f64("]
   }
 }

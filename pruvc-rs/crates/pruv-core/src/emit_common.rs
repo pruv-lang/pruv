@@ -2086,3 +2086,88 @@ pub fn fuse_map(f: &Function) -> Option<FusePlan> {
         idx: i.to_string(),
     })
 }
+
+// R-6z1-15: the proof reads f64_pow / f64_ln as functions, so every run-time evaluation with equal arguments must
+// give the same bits. LLVM rewrites a call with a constant argument (pow to exp2/exp10/ldexp, or folds it with the
+// compiler host's libm), so both back ends use the one definition below: each branch depends on argument values only
+// (the three exact IEEE forms keep a constant exponent as cheap as hand Rust), the libm call is hidden from the
+// optimizer, and every NaN is quieted (glibc gives pow(sNaN, 0.0) = NaN and pow(qNaN, 0.0) = 1.0).
+/// The Rust back end's helpers, emitted only for programs that call f64_pow or f64_ln
+const F64_LIBM_RUST: &str = r##"#[allow(dead_code)]
+#[inline(always)]
+fn pruv_f64_opaque(mut x: f64) -> f64 {
+#[cfg(target_arch = "aarch64")]
+unsafe { core::arch::asm!("/* {0:d} */", inout(vreg) x, options(pure, nomem, nostack, preserves_flags)) }
+#[cfg(target_arch = "x86_64")]
+unsafe { core::arch::asm!("/* {0} */", inout(xmm_reg) x, options(pure, nomem, nostack, preserves_flags)) }
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+{ x = core::hint::black_box(x); }
+x
+}
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_f64_pow(x: f64, y: f64) -> f64 {
+let x = if x.is_nan() { f64::NAN } else { x };
+let y = if y.is_nan() { f64::NAN } else { y };
+if y == 2.0 { return x * x; }
+if y == -1.0 { return 1.0 / x; }
+if y == 0.5 { return if x == f64::NEG_INFINITY { f64::INFINITY } else { x.sqrt().abs() }; }
+pruv_f64_opaque(x).powf(pruv_f64_opaque(y))
+}
+#[allow(dead_code)]
+#[inline(always)]
+fn pruv_f64_ln(x: f64) -> f64 { pruv_f64_opaque(x).ln() }"##;
+
+/// The LLVM back end's f64_pow: the same definition; `nobuiltin` keeps the libm calls (this one and f64_ln's) as written
+const F64_POW_LLVM: &str =
+    "define internal double @pruv_f64_pow(double %x, double %y) alwaysinline nounwind {
+entry:
+  %x.nan = fcmp uno double %x, 0.0
+  %a = select i1 %x.nan, double 0x7FF8000000000000, double %x
+  %y.nan = fcmp uno double %y, 0.0
+  %b = select i1 %y.nan, double 0x7FF8000000000000, double %y
+  %two = fcmp oeq double %b, 2.0
+  br i1 %two, label %square, label %not.two
+square:
+  %sq = fmul double %a, %a
+  ret double %sq
+not.two:
+  %minus = fcmp oeq double %b, -1.0
+  br i1 %minus, label %recip, label %not.minus
+recip:
+  %rc = fdiv double 1.0, %a
+  ret double %rc
+not.minus:
+  %half = fcmp oeq double %b, 0.5
+  br i1 %half, label %root, label %libm
+root:
+  %ninf = fcmp oeq double %a, 0xFFF0000000000000
+  %s = call double @llvm.sqrt.f64(double %a)
+  %abs = call double @llvm.fabs.f64(double %s)
+  %rt = select i1 %ninf, double 0x7FF0000000000000, double %abs
+  ret double %rt
+libm:
+  %p = call double @pow(double %a, double %b) nobuiltin
+  ret double %p
+}
+declare double @pow(double, double) nounwind willreturn speculatable memory(none)";
+
+/// Puts the Rust helpers in front of the functions (at `mark`) when the module calls one.
+pub(crate) fn insert_f64_libm(out: &mut Vec<String>, mark: usize) {
+    if out
+        .iter()
+        .any(|s| s.contains("pruv_f64_pow(") || s.contains("pruv_f64_ln("))
+    {
+        out.insert(mark, F64_LIBM_RUST.to_string());
+    }
+}
+
+/// The LLVM definitions for the same two builtins.
+pub(crate) fn f64_libm_llvm(pow: bool, log: bool) -> impl Iterator<Item = String> {
+    let log_decl = "declare double @log(double) nounwind willreturn speculatable memory(none)";
+    let parts = [(pow, F64_POW_LLVM), (log, log_decl)];
+    parts
+        .into_iter()
+        .filter(|(used, _)| *used)
+        .map(|(_, text)| text.to_string())
+}

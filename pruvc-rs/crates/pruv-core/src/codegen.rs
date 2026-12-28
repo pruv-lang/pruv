@@ -1887,8 +1887,8 @@ let pruv_rv = if pruv_rx - pruv_rr >= 0.5 {{ pruv_rr + 1.0 }} else {{ pruv_rr }}
 if pruv_rv == 0.0 {{ pruv_rv.copysign(pruv_rx) }} else {{ pruv_rv }} }}",
             at(0)
         ),
-        "f64_pow" => format!("({}).powf({})", at(0), at(1)),
-        "f64_ln" => format!("({}).ln()", at(0)),
+        "f64_pow" => format!("pruv_f64_pow({}, {})", at(0), at(1)),
+        "f64_ln" => format!("pruv_f64_ln({})", at(0)),
         "f64_sqrt" => format!("({}).sqrt()", at(0)),
         "f64_min" => format!("({}).min({})", at(0), at(1)),
         "f64_max" => format!("({}).max({})", at(0), at(1)),
@@ -13837,6 +13837,7 @@ fn gen_rust_concrete_core(
         }
         manifest = Some(m);
     }
+    crate::emit_common::insert_f64_libm(&mut g.out, mark); // R-6z1-15
     let mut s = g.out.join("\n");
     s.push('\n');
     let mut text = inline_policy(s);
