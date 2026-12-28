@@ -6591,12 +6591,18 @@ whatever a descendant holds (R-6l-5).
 - R-6l-5e **A loop reads its sockets, listeners and pipes on the caller thread.** The hand is one loop around `poll`
   over non-blocking descriptors. `ev_add_socket` and `ev_add_listener` switch the socket or listener to non-blocking and
   start no thread (unix and windows); on unix `ev_add_process` does the same with the child's output pipes (`fcntl`
-  `O_NONBLOCK`). `ev_wait` collects every descriptor of the loop into one array that the loop keeps and waits in
-  `poll(2)` (`WSAPoll` on windows) until one is ready or the next timer or deadline. The readiness one poll found is
+  `O_NONBLOCK`). `ev_wait` collects every descriptor of the loop into one array that the loop keeps and waits until
+  one is ready or the next timer or deadline: through epoll on Linux and Android and kqueue on the 64-bit Apple
+  targets, which keep the descriptors registered between waits, so idle ones cost the kernel nothing, and through
+  `poll(2)` on other unix targets (`WSAPoll` on windows); a blocked write and `ev_proc_wait_for` use `poll`. A
+  descriptor leaves the ready set before it is closed; if the set refuses one, the loop polls from then on. The
+  user-space part of a wait is proportional to the slots up to the highest one in use. The readiness one poll found is
   reported one event per `ev_wait` before the next poll. `ev_read_into` / `ev_proc_read_into` with nothing queued reads
   the descriptor straight into `dst` (one `read`, no queue, no chunk allocation), and `ev_read` / `ev_proc_read` read at
   most 64 KiB into the shared buffer when nothing is queued (queued bytes are copied out as before, up to `max`). A read
-  with nothing ready gives 0 bytes. The queue takes bytes in four cases, each up to the 1 MiB cap per stream
+  with nothing ready gives 0 bytes. The read that answers a data event and finds only the end of the stream or a read
+  error (the poll can show plain data for a peer's close) publishes neither; the next `ev_wait` reports it as its own
+  end or slot error event. The queue takes bytes in four cases, each up to the 1 MiB cap per stream
   (`PRUV_EV_READ_CAP`): the poll says the data may be the end (a hang-up of a pipe; `POLLRDHUP` of a socket on Linux,
   `POLLHUP` on the Apple targets; on windows and other unix targets every ready socket), and the descriptor is read once
   to tell data from end of file; the stream already has bytes queued; `ev_wait` reported it ready twice with no read of
@@ -6616,7 +6622,7 @@ whatever a descendant holds (R-6l-5).
   discard thread, as R-6l-5 drained it. A blocking wait for a running child (`ev_proc_wait`) in a loop that reads other
   descriptors hands the child's outputs to discard threads and goes on reading the others. The verifier contract does
   not change; LLVM uses the same Rust runtime through the §6d shim.
-  **Failures and empty reads.** A `poll` that fails (not `EINTR`) is not trusted: every descriptor is tried without
+  **Failures and empty reads.** A wait that fails (not `EINTR`) is not trusted: every descriptor is tried without
   blocking, at most once a millisecond, so values and order stay the same. A socket or listener that cannot be switched
   to non-blocking makes the add fail with loop error 2. A direct pipe that cannot be switched gets a reader thread, and
   one whose reader thread cannot start gets slot error 2 (not the read error 7 its dropped sender records; the first
@@ -6629,14 +6635,15 @@ whatever a descendant holds (R-6l-5).
   `proc_write`, `proc_wait`), not at spawn: a child that is never read by its parent can be held at the pipe size until
   then, as documented in G10_PROC_SPEC. `nfds_t` is `unsigned long` on Linux, Android, Solaris and illumos and
   `unsigned int` elsewhere. Code: `pruv_ev_wait`, `pruv_ev_collect`, `pruv_ev_turn`, `pruv_ev_fill`, `pruv_ev_recv`,
-  `pruv_ev_pump`, `pruv_ev_read_queue`, `pruv_ev_send`, `pruv_ev_wait_for`, `pruv_ev_end`, `pruv_proc_start`,
+  `pruv_ev_pump`, `pruv_ev_set_wait`, `pruv_ev_forget`, `pruv_ev_read_queue`, `pruv_ev_send`, `pruv_ev_wait_for`, `pruv_ev_end`, `pruv_proc_start`,
   `pruv_proc_drain`, `pruv_ev_sys`, `pruv_ev_win`. Tests: [values and order](tests/runtime/g10a_sdl24_direct_read.pruv)
   (end of file, a deadline with nothing more, a line written in two pieces 300 ms apart and a last line without a
   newline, the cap: 512 KiB per stream with stderr left unread arrives whole; 1.5 MiB holds stdout until stderr is read;
   exactly 1 MiB on both streams then exit frees the slot through `ev_proc_wait_for`; both backends),
   [sockets and listeners](tests/runtime/g10a_a3l1_core.pruv) (60000 bytes read 7 at a time with events left unread; a
   peer that closes while the queue is at the cap; 40 ready sockets served one each; a slot reused after a remove; a
-  close with unaccepted connections), [drain bound](tests/runtime/g10a_sdl24_drain_busy.pruv) (hook `drain_busy`: every
+  close with unaccepted connections), [end behind a data event](tests/runtime/g10a_a3l1_end_race.pruv) (hook
+  `end_unseen`: the hang-up bit is never seen), [drain bound](tests/runtime/g10a_sdl24_drain_busy.pruv) (hook `drain_busy`: every
   drain read returns bytes while a grandchild holds the outputs 3 s; `ev_close` ends within 1.5 s),
   [deadline keeps no copy](tests/runtime/g10a_sdl24_read_deadline_memory.pruv) (2 x 4 MiB read until a wait hits its
   deadline: the heap peak grows by under 112 KiB with a 64 KiB caller buffer, no thread),

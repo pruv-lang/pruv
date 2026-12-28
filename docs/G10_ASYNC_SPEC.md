@@ -11,7 +11,7 @@ This is readiness multiplexing with timers and cancellation. It is **not** `asyn
 it adds no futures and no scheduler to the language.
 
 Python `pruvc` gets each feature first and `pruvc-rs` ports it in the same batch. The Rust source backend
-uses `std::net`, `std::process`, the OS `poll` (`WSAPoll` on Windows), one `Mutex` + `Condvar` and `std` threads
+uses `std::net`, `std::process`, the OS readiness wait (epoll, kqueue, `poll`, `WSAPoll`), one `Mutex` + `Condvar` and `std` threads
 where a pipe cannot be read without blocking; no crates. The LLVM backend reaches
 the same Rust runtime through the G6 Rust shim, exactly as `File`, `Process`, `Socket` and `Listener` do. There
 is no C event runtime in this slice.
@@ -38,7 +38,7 @@ and `proc §x` point there.
 - Local tests use only 127.0.0.1 and local fixture children and never depend on an outside network.
 
 Non-goals of this slice: `async fn` / `await`, taking a handle back out of a loop, non-blocking writes with
-output queues, UDP, TLS, sharing a loop across `par`, an OS poller other than `poll` (epoll, kqueue, IOCP),
+output queues, UDP, TLS, sharing a loop across `par`, a completion-port poller on Windows (IOCP),
 connect timeouts. See §9. The must-consume rule becomes a rule over {`Process`, `Socket`, `Listener`, `Loop`} in the same analyzer.
 The `File` auto-close policy does not change.
 
@@ -410,7 +410,8 @@ are the known limits of this slice:
   spawn a noisy child should add it to the loop at once.
 - **Threads.** Sockets and listeners, and on unix the output pipes of a process slot, use no thread: `ev_wait`
   polls them all on the caller thread. Off unix each output stream of a process slot has one reader thread
-  (SPEC R-6l-5e lists the other cases). `poll` costs time proportional to the number of slots per wake-up.
+  (SPEC R-6l-5e lists the other cases). A wake-up costs user-space time proportional to the slots up to the highest one
+  in use; in the kernel epoll (Linux) and kqueue (Apple) cost only the ready descriptors, `poll` and `WSAPoll` all.
 - **Timers** use the monotonic clock. A timer never fires before its deadline; it may be reported later,
   because the program only sees it at its next `ev_wait`. There is no ordering promise between timers and
   other events beyond the round-robin scan.
@@ -860,7 +861,7 @@ slot error 3 (socket) or 7 (process), an accept error 6.
    event table of §2.3: queue non-empty (1), pending connection (2), drained end not yet reported (3),
    unreported error (5), timer deadline passed (4). A failed or already-reported slot is skipped.
 2. The first ready slot is the event. Set `cursor` to it. A fired timer's slot is set to `Free` here.
-3. Unless some readiness of the last `poll` is still unreported, `poll` every descriptor of the loop, without
+3. Unless some readiness of the last wait is still unreported, wait on every descriptor of the loop, without
    waiting when an event is already at hand and else for `min(remaining timeout, nearest timer deadline - now)` (no
    limit when both are absent), then rescan. A loop with no descriptor (timers, thread-fed slots) waits on the condvar.
    Spurious wakeups only cause a rescan.
@@ -872,6 +873,8 @@ slot error 3 (socket) or 7 (process), an accept error 6.
   the slot has `ended`, EOF becomes true (and counts as the end event having been published); if it has an
   `err`, the slot is marked failed (code 3), the buffer is empty and EOF false. It signals the condvar so a
   reader thread stopped by backpressure resumes.
+  When the read that answers a data event finds only the end or an error, it gives nothing and publishes neither:
+  the next `ev_wait` reports the end (kind 3) or slot error (kind 5) event.
 - `ev_write` writes the non-blocking stream until all is taken, polling for room (and reading the other descriptors)
   without holding the loop lock; a write error is code 4, no room within the socket's write timeout code 5; a broken pipe never aborts the process (`std` suppresses `SIGPIPE`; no handlers are
   installed). `ev_shutdown_write` calls `shutdown(Shutdown::Write)`; failure is code 4.
@@ -930,6 +933,7 @@ the user API.
 | `write_for` | the stdin writer thread of `ev_proc_write_for` (unix: the direct write) reports a write error | half-close, no code (§8b) |
 | `writer_panic` | the stdin writer thread of `ev_proc_write_for` panics (writer thread only, not on unix) | half-close, then code 8 when the slot ends (§8b) |
 | `queue_len` | not a failure: `ev_proc_wait`, `ev_proc_wait_for` (ending the slot) and `ev_proc_write_for` record the longest stream queue under the loop lock where they return (`PRUV_HOOK_QUEUED`; an empty `ev_proc_write_for`, or one that fails its argument check (bad or closed slot, `ms` outside 0..=86400000), returns before that and records nothing); re-exported for the LLVM host driver (SPEC R-6l-5f) | none |
+| `end_unseen` | not a failure: the poll's hang-up bit is dropped, so a peer's close looks like plain data (SPEC R-6l-5e) | none |
 | `end_defer` | not a failure: the first empty `ev_proc_read` / `ev_proc_read_into` of each process stream after that slot's end event (kind 3) returns zero bytes without publishing the stream's end, once per slot index and stream per program run; the next read publishes it (SPEC R-6n-2a) | none |
 
 The test build also keeps a counter of live loop work threads that the Rust host driver can read, so thread leaks are
@@ -1315,7 +1319,8 @@ Tests:
 - A per-slot cause observer that tells a deadline from a closed pipe after `ev_proc_write_for` (§8b rule 5).
 - UDP and TLS in loops.
 - Sharing a loop across `par` branches.
-- An OS poller whose cost does not grow with the number of idle slots (epoll, kqueue, IOCP) instead of `poll`.
+- A Windows poller whose cost does not grow with the number of idle sockets (IOCP) instead of `WSAPoll`.
+- A ready list kept between waits, so a wait does no user-space work per idle slot.
 - Connect timeouts and a non-blocking connect that becomes a slot.
 - A per-slot error observer (the cause of a failed slot, today only visible in the `Err` of `ev_close`).
 - Per-slot socket options (a write timeout for accepted sockets, `TCP_NODELAY` control).

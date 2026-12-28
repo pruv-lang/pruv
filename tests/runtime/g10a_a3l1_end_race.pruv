@@ -1,0 +1,38 @@
+// A ready socket can turn out to have only its end: the poll may show plain data for a peer's close (the async hook
+// end_unseen hides the hang-up bit every time). The read that answers that data event gives no byte and no end; the
+// end still arrives as its own event. -1 no end event, -2 a byte came, -3 the end was published by the read.
+pub fn end_race(port: i64) -> i64 ! async, net, proc, alloc
+  requires 0 <= port && port <= 65535
+{
+  let s: Socket = net_connect("127.0.0.1", port);
+  let mut l: Loop = ev_new(1);
+  l = ev_add_socket(move l, move s);
+  let mut buf: [u8] = alloc(16, 0);
+  let mut n: i64 = 0;
+  let mut ends: i64 = 0;
+  let mut bytes: bool = false;
+  let mut early: bool = false;
+  let mut rounds: i64 = 16;
+  while ends == 0 && ev_ok(l) && rounds > 0
+    invariant 0 <= ends && ends <= 1
+    decreases rounds
+  {
+    l = ev_wait(move l, 2000);
+    let kind: i64 = ev_event_kind(l);
+    if kind == 1 {
+      if ev_ok(l) && ev_kind(l, 0) == 1 {
+        l = ev_read_into(move l, 0, inout buf, inout n);
+        if n != 0 { bytes = true; }
+        if ev_ok(l) && ev_kind(l, 0) == 1 && ev_eof(l, 0) { early = true; }
+      }
+    } else {
+      if kind == 3 { ends = 1; } else { rounds = 1; }
+    }
+    rounds = rounds - 1;
+  }
+  let r: Result<i64> = ev_close(move l);
+  if bytes { return -2; }
+  if early { return -3; }
+  if ends != 1 { return -1; }
+  return 1;
+}

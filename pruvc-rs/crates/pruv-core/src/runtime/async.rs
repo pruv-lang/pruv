@@ -49,7 +49,7 @@ impl PruvEvShared {
 // sockets and listeners are non-blocking and are read on the caller thread; a socket keeps its write timeout
 enum PruvEvResource { Free, Socket(::std::net::TcpStream, Option<::std::time::Duration>), Listener(::std::net::TcpListener), Process(pruv_Process), Timer(pruv_clock::Instant) }
 #[allow(non_camel_case_types)]
-struct pruv_Loop { shared: ::std::sync::Arc<PruvEvShared>, slots: Vec<PruvEvResource>, public: Vec<PruvEvPublic>, error: i64, first_err: i64, last: i64, event_slot: i64, event_kind: i64, cursor: usize, buf: Vec<u8>, exit: i64, writers: Vec<Option<PruvEvWriter>>, now: i64, fds: Vec<pruv_ev_os::PollFd>, who: Vec<(usize,usize)>, rbuf: Vec<u8> }
+struct pruv_Loop { shared: ::std::sync::Arc<PruvEvShared>, slots: Vec<PruvEvResource>, public: Vec<PruvEvPublic>, error: i64, first_err: i64, last: i64, event_slot: i64, event_kind: i64, cursor: usize, buf: Vec<u8>, exit: i64, writers: Vec<Option<PruvEvWriter>>, now: i64, fds: Vec<pruv_ev_os::PollFd>, who: Vec<(usize,usize)>, rbuf: Vec<u8>, top: usize, set: PruvEvSet }
 struct PruvEvJob { data: Vec<u8>, off: usize, busy: bool, err: bool, stop: bool, done: bool }
 // the writer marks `done` and wakes the job condvar as its last step (also when it panics), so a close waits on
 // the condvar and then joins, with no sleep poll
@@ -72,12 +72,14 @@ fn pruv_ev_fail(l: &mut pruv_Loop, e: i64) { if l.error == 0 { l.error=e; } pruv
 fn pruv_ev_mark(l: &mut pruv_Loop, i: usize, e: i64) { pruv_ev_remember(l,e); l.public[i].failed=true; l.public[i].open=false; l.public[i].eof=false; l.shared.state.lock().unwrap()[i].reported=true; }
 fn pruv_ev_new(cap: i64) -> pruv_Loop {
     let n = cap.clamp(1,4096) as usize;
-    let mut l=pruv_Loop { shared: ::std::sync::Arc::new(PruvEvShared { state: ::std::sync::Mutex::new((0..n).map(|_| PruvEvQueue::default()).collect()), cv: ::std::sync::Condvar::new(), wake: ::std::sync::OnceLock::new(), woken: ::std::sync::atomic::AtomicBool::new(false) }), slots: (0..n).map(|_| PruvEvResource::Free).collect(), public: vec![PruvEvPublic::default();n], error:0, first_err:0, last:-1, event_slot:-1, event_kind:0, cursor:n-1, buf:Vec::new(), exit:0, writers:(0..n).map(|_| None).collect(), now:pruv_ev_clock(), fds:Vec::new(), who:Vec::new(), rbuf:Vec::new() };
+    let mut l=pruv_Loop { shared: ::std::sync::Arc::new(PruvEvShared { state: ::std::sync::Mutex::new((0..n).map(|_| PruvEvQueue::default()).collect()), cv: ::std::sync::Condvar::new(), wake: ::std::sync::OnceLock::new(), woken: ::std::sync::atomic::AtomicBool::new(false) }), slots: (0..n).map(|_| PruvEvResource::Free).collect(), public: vec![PruvEvPublic::default();n], error:0, first_err:0, last:-1, event_slot:-1, event_kind:0, cursor:n-1, buf:Vec::new(), exit:0, writers:(0..n).map(|_| None).collect(), now:pruv_ev_clock(), fds:Vec::new(), who:Vec::new(), rbuf:Vec::new(), top:0, set:PruvEvSet { os:None, armed:Vec::new(), off:false } };
     if cap<1 || cap>4096 { pruv_ev_fail(&mut l,1); } l
 }
 fn pruv_ev_count(l: &pruv_Loop) -> i64 { l.public.iter().filter(|p|p.kind!=0).count() as i64 }
 fn pruv_ev_valid(l: &pruv_Loop, slot: i64, kind: i64) -> bool { l.error==0 && slot>=0 && (slot as usize)<l.slots.len() && (kind==0 || l.public[slot as usize].kind==kind) }
 fn pruv_ev_free(l: &pruv_Loop) -> Option<usize> { l.public.iter().position(|p|p.kind==0) }
+// `top` is one past the highest slot in use: the wait looks only below it, so a large capacity costs nothing per event
+fn pruv_ev_trim(l: &mut pruv_Loop) { while l.top>0 && l.public[l.top-1].kind==0 { l.top-=1; } }
 fn pruv_ev_spawn<F: FnOnce()+Send+'static>(f: F) -> Option<::std::thread::JoinHandle<()>> {
     //@hook spawn return None;
     let guard=PruvEvThread::new();
@@ -139,7 +141,7 @@ fn pruv_ev_socket(mut l: pruv_Loop, mut s: pruv_Socket) -> pruv_Loop {
     let limit=match (stream.write_timeout(), stream.set_nonblocking(true)) { (Ok(t), Ok(()))=>t, _=>{pruv_ev_fail(&mut l,2);return l;} };
     l.shared.state.lock().unwrap()[i]=PruvEvQueue::default();
     //@hook read l.shared.state.lock().unwrap()[i].err=3;
-    l.slots[i]=PruvEvResource::Socket(stream,limit); l.public[i]=PruvEvPublic {kind:1,open:s.write_open,..Default::default()}; l.last=i as i64; l
+    l.slots[i]=PruvEvResource::Socket(stream,limit); l.public[i]=PruvEvPublic {kind:1,open:s.write_open,..Default::default()}; l.top=l.top.max(i+1); l.last=i as i64; l
 }
 fn pruv_ev_listener(mut l: pruv_Loop, mut x: pruv_Listener) -> pruv_Loop {
     l.last=-1;
@@ -149,9 +151,9 @@ fn pruv_ev_listener(mut l: pruv_Loop, mut x: pruv_Listener) -> pruv_Loop {
     if lis.set_nonblocking(true).is_err() { pruv_ev_fail(&mut l,2); return l; }
     l.shared.state.lock().unwrap()[i]=PruvEvQueue::default();
     //@hook accept l.shared.state.lock().unwrap()[i].err=6;
-    l.slots[i]=PruvEvResource::Listener(lis);l.public[i].kind=2;l.last=i as i64;l
+    l.slots[i]=PruvEvResource::Listener(lis);l.public[i].kind=2;l.top=l.top.max(i+1);l.last=i as i64;l
 }
-fn pruv_ev_timer(mut l: pruv_Loop, ms: i64) -> pruv_Loop { l.last=-1; if let Some(i)=pruv_ev_free(&l) {if l.error==0 && (0..=86400000).contains(&ms) {l.slots[i]=PruvEvResource::Timer(pruv_clock::Instant::now()+::std::time::Duration::from_millis(ms as u64));l.public[i].kind=4;l.last=i as i64;return l;}} pruv_ev_fail(&mut l,1);l }
+fn pruv_ev_timer(mut l: pruv_Loop, ms: i64) -> pruv_Loop { l.last=-1; if let Some(i)=pruv_ev_free(&l) {if l.error==0 && (0..=86400000).contains(&ms) {l.slots[i]=PruvEvResource::Timer(pruv_clock::Instant::now()+::std::time::Duration::from_millis(ms as u64));l.public[i].kind=4;l.top=l.top.max(i+1);l.last=i as i64;return l;}} pruv_ev_fail(&mut l,1);l }
 fn pruv_ev_process(mut l: pruv_Loop, mut p: pruv_Process) -> pruv_Loop {
     l.last=-1; let i=match pruv_ev_free(&l){Some(i) if l.error==0 && p.error==0 && p.session.is_none()=>i,_=>{let _=pruv_proc_finish(p,true);pruv_ev_fail(&mut l,1);return l;}};
     let mut forced=false;
@@ -167,7 +169,7 @@ fn pruv_ev_process(mut l: pruv_Loop, mut p: pruv_Process) -> pruv_Loop {
     #[cfg(unix)]
     for q in [&mut p.outq,&mut p.errq] { if let Some(q)=q { if let Some(f)=q.pipe.as_ref() { if !pruv_ev_sys::set_nonblocking(::std::os::unix::io::AsRawFd::as_raw_fd(f),true) && !pruv_proc_start(q) { bad=true; } } } }
     if bad { l.shared.state.lock().unwrap()[i].err=2; }
-    l.public[i]=PruvEvPublic{kind:3,open:p.stdin_open,ends:[false,p.errq.is_none()],..Default::default()};l.slots[i]=PruvEvResource::Process(p);l.last=i as i64;l
+    l.public[i]=PruvEvPublic{kind:3,open:p.stdin_open,ends:[false,p.errq.is_none()],..Default::default()};l.slots[i]=PruvEvResource::Process(p);l.top=l.top.max(i+1);l.last=i as i64;l
 }
 // R-6r-4a: one monotonic clock for every loop, in milliseconds since its first reading
 fn pruv_ev_clock() -> i64 { static T0: ::std::sync::OnceLock<pruv_clock::Instant> = ::std::sync::OnceLock::new(); T0.get_or_init(pruv_clock::Instant::now).elapsed().as_millis().min(1u128 << 62) as i64 }
@@ -186,7 +188,8 @@ fn pruv_ev_wait_until(mut l: pruv_Loop, d: i64) -> pruv_Loop {
 // the first ready slot after the cursor with its event kind, else the earliest deadline to wait for
 fn pruv_ev_scan(l: &pruv_Loop, q: &[PruvEvQueue], now: pruv_clock::Instant, deadline: Option<pruv_clock::Instant>) -> (Option<(usize,i64)>, Option<pruv_clock::Instant>) {
     let mut next=deadline;
-    for step in 1..=l.slots.len() {let i=(l.cursor+step)%l.slots.len();if l.public[i].failed{continue;}
+    let from=if l.cursor+1<l.top {l.cursor+1} else {0};
+    for step in 0..l.top {let i=(from+step)%l.top;if l.public[i].failed{continue;}
         let s=&q[i];
         let kind=match &l.slots[i] {
             PruvEvResource::Free=>0,
@@ -206,7 +209,7 @@ fn pruv_ev_wait(mut l: pruv_Loop, ms: i64) -> pruv_Loop {
         let mut q=sh.state.lock().unwrap(); let mut now=pruv_clock::Instant::now();
         let (mut event,next)=pruv_ev_scan(&l,&q,now,deadline);
         // no readiness of the last poll is left unused: look at the descriptors again, waiting only when no event is at hand
-        if !(0..l.slots.len()).any(|i| !l.public[i].failed && (q[i].ready[0] || q[i].ready[1])) {
+        if !(0..l.top).any(|i| !l.public[i].failed && (q[i].ready[0] || q[i].ready[1])) {
             let fed=pruv_ev_collect(&mut l,&q,None);
             if !l.fds.is_empty() {
                 drop(q);
@@ -225,7 +228,7 @@ fn pruv_ev_wait(mut l: pruv_Loop, ms: i64) -> pruv_Loop {
             l.cursor=i;l.event_slot=i as i64;l.event_kind=k;
             // ready data is reported once per poll; reported twice with no read since, the next poll queues it
             if k==1 { for s in 0..2 { if q[i].ready[s] { q[i].ready[s]=false; q[i].seen[s]=q[i].seen[s].saturating_add(1); } } }
-            if k==3 {q[i].reported=true;} let err=q[i].err;drop(q);if k==5{pruv_ev_mark(&mut l,i,err);}if k==4{l.slots[i]=PruvEvResource::Free;l.public[i]=PruvEvPublic::default();}return l;
+            if k==3 {q[i].reported=true;} let err=q[i].err;drop(q);if k==5{pruv_ev_mark(&mut l,i,err);}if k==4{l.slots[i]=PruvEvResource::Free;l.public[i]=PruvEvPublic::default();pruv_ev_trim(&mut l);}return l;
         }
         if deadline.map_or(false,|d|now>=d){return l;}
     }
@@ -272,6 +275,8 @@ fn pruv_ev_read_queue(mut l: pruv_Loop, slot: i64, stream: i64, max: usize, proc
         // a socket or direct pipe with nothing queued is read now, on the caller thread, straight into the caller's
         // buffer (ev_read / ev_proc_read: into the loop buffer, at most one chunk); nothing ready gives 0 bytes, as an empty queue
         if q[i].err == 0 && !q[i].ended[k] {
+            // a data event reported for this stream and not yet answered by a read
+            let reported = q[i].seen[k] > 0;
             q[i].ready[k] = false;
             // an empty destination still observes end of file: the stream is read once into the queue (bytes stay
             // queued for the next read), an end of file is published below
@@ -294,6 +299,9 @@ fn pruv_ev_read_queue(mut l: pruv_Loop, slot: i64, stream: i64, max: usize, proc
                     Err(()) => q[i].err = if proc { 7 } else { 3 },
                 }
             }
+            // the read that answers a data event leaves an end or error it finds to the next wait, which reports it
+            // as its own event
+            if reported && (q[i].ended[k] || q[i].err != 0) { q[i].seen[k] = 0; return (l, 0); }
         }
         if q[i].err != 0 {
             let e = q[i].err;
@@ -394,6 +402,76 @@ mod pruv_ev_sys {
         }
     }
     unsafe extern "C" { pub fn fcntl(fd: i32, cmd: i32, ...) -> i32; pub fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32; }
+    // the kernel's ready set of the wait: a descriptor is registered once and a wait returns only the ready ones, so an
+    // idle descriptor costs nothing per wait (epoll on Linux / Android, level triggered; EPOLL* = POLL* in the low bits)
+    #[cfg(any(target_os="linux",target_os="android"))]
+    #[cfg_attr(target_arch="x86_64", repr(C, packed))] #[cfg_attr(not(target_arch="x86_64"), repr(C))]
+    #[derive(Clone, Copy)] pub struct EpollEvent { events: u32, data: u64 }
+    #[cfg(any(target_os="linux",target_os="android"))]
+    pub struct Set { fd: ::std::os::unix::io::OwnedFd, got: Vec<EpollEvent> }
+    #[cfg(any(target_os="linux",target_os="android"))]
+    impl Set {
+        pub fn new() -> Option<Set> {
+            // EPOLL_CLOEXEC is O_CLOEXEC
+            let fd = unsafe { epoll_create1(if cfg!(any(target_arch="sparc",target_arch="sparc64")) { 0x400000 } else { 0x80000 }) };
+            if fd < 0 { return None; }
+            Some(Set { fd: unsafe { ::std::os::unix::io::FromRawFd::from_raw_fd(fd) }, got: Vec::new() })
+        }
+        fn ctl(&mut self, op: i32, fd: Raw, events: u32, key: usize) -> bool { let mut e = EpollEvent { events, data: key as u64 }; unsafe { epoll_ctl(raw(&self.fd), op, fd, &mut e) == 0 } }
+        pub fn add(&mut self, fd: Raw, events: i16, key: usize) -> bool { self.ctl(1, fd, events as u16 as u32, key) }
+        pub fn del(&mut self, fd: Raw) { let _ = self.ctl(2, fd, 0, 0); }
+        // false: the wait failed (errno)
+        pub fn wait(&mut self, ms: i32, n: usize, mut found: impl FnMut(usize, i16)) -> bool {
+            self.got.resize(n.max(1), EpollEvent { events: 0, data: 0 });
+            let got = unsafe { epoll_wait(raw(&self.fd), self.got.as_mut_ptr(), self.got.len() as i32, ms) };
+            if got < 0 { return false; }
+            for e in &self.got[..got as usize] { let (events, data) = (e.events, e.data); found(data as usize, events as i16); }
+            true
+        }
+    }
+    #[cfg(any(target_os="linux",target_os="android"))]
+    unsafe extern "C" { pub fn epoll_create1(flags: i32) -> i32; pub fn epoll_ctl(set: i32, op: i32, fd: i32, event: *mut EpollEvent) -> i32; pub fn epoll_wait(set: i32, events: *mut EpollEvent, n: i32, timeout: i32) -> i32; }
+    // the same on the 64-bit Apple targets with kqueue: an end of file (EV_EOF) is the POLLHUP of poll
+    #[cfg(all(any(target_os="macos",target_os="ios",target_os="tvos",target_os="watchos",target_os="visionos"),target_pointer_width="64"))]
+    #[repr(C)] #[derive(Clone, Copy)] pub struct Kevent { ident: usize, filter: i16, flags: u16, fflags: u32, data: isize, udata: usize }
+    #[cfg(all(any(target_os="macos",target_os="ios",target_os="tvos",target_os="watchos",target_os="visionos"),target_pointer_width="64"))]
+    #[repr(C)] pub struct Timespec { sec: i64, nsec: i64 }
+    #[cfg(all(any(target_os="macos",target_os="ios",target_os="tvos",target_os="watchos",target_os="visionos"),target_pointer_width="64"))]
+    pub struct Set { fd: ::std::os::unix::io::OwnedFd, got: Vec<Kevent> }
+    #[cfg(all(any(target_os="macos",target_os="ios",target_os="tvos",target_os="watchos",target_os="visionos"),target_pointer_width="64"))]
+    impl Set {
+        pub fn new() -> Option<Set> {
+            let fd = unsafe { kqueue() };
+            if fd < 0 { return None; }
+            Some(Set { fd: unsafe { ::std::os::unix::io::FromRawFd::from_raw_fd(fd) }, got: Vec::new() })
+        }
+        // EVFILT_READ with EV_ADD (1) or EV_DELETE (2)
+        fn ctl(&mut self, flags: u16, fd: Raw, key: usize) -> bool { let c = Kevent { ident: fd as usize, filter: -1, flags, fflags: 0, data: 0, udata: key }; unsafe { kevent(raw(&self.fd), &c, 1, ::std::ptr::null_mut(), 0, ::std::ptr::null()) == 0 } }
+        pub fn add(&mut self, fd: Raw, _events: i16, key: usize) -> bool { self.ctl(1, fd, key) }
+        pub fn del(&mut self, fd: Raw) { let _ = self.ctl(2, fd, 0); }
+        pub fn wait(&mut self, ms: i32, n: usize, mut found: impl FnMut(usize, i16)) -> bool {
+            self.got.resize(n.max(1), Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 });
+            let t = Timespec { sec: (ms / 1000) as i64, nsec: (ms % 1000) as i64 * 1_000_000 };
+            let limit: *const Timespec = if ms < 0 { ::std::ptr::null() } else { &t };
+            let got = unsafe { kevent(raw(&self.fd), ::std::ptr::null(), 0, self.got.as_mut_ptr(), self.got.len() as i32, limit) };
+            if got < 0 { return false; }
+            // EV_EOF 0x8000 (with a socket error in fflags), EV_ERROR 0x4000
+            for e in &self.got[..got as usize] { found(e.udata, POLLIN | if e.flags & 0x8000 != 0 { if e.fflags != 0 { 0x18 } else { 0x10 } } else { 0 } | if e.flags & 0x4000 != 0 { 8 } else { 0 }); }
+            true
+        }
+    }
+    #[cfg(all(any(target_os="macos",target_os="ios",target_os="tvos",target_os="watchos",target_os="visionos"),target_pointer_width="64"))]
+    unsafe extern "C" { pub fn kqueue() -> i32; pub fn kevent(set: i32, changes: *const Kevent, n_changes: i32, events: *mut Kevent, n_events: i32, timeout: *const Timespec) -> i32; }
+    // the other unix targets poll
+    #[cfg(not(any(target_os="linux",target_os="android",all(any(target_os="macos",target_os="ios",target_os="tvos",target_os="watchos",target_os="visionos"),target_pointer_width="64"))))]
+    pub struct Set {}
+    #[cfg(not(any(target_os="linux",target_os="android",all(any(target_os="macos",target_os="ios",target_os="tvos",target_os="watchos",target_os="visionos"),target_pointer_width="64"))))]
+    impl Set {
+        pub fn new() -> Option<Set> { None }
+        pub fn add(&mut self, _fd: Raw, _events: i16, _key: usize) -> bool { false }
+        pub fn del(&mut self, _fd: Raw) {}
+        pub fn wait(&mut self, _ms: i32, _n: usize, _found: impl FnMut(usize, i16)) -> bool { false }
+    }
 }
 #[cfg(unix)]
 use self::pruv_ev_sys as pruv_ev_os;
@@ -407,6 +485,13 @@ mod pruv_ev_os {
     pub type Raw = i32;
     pub fn raw<T>(_x: &T) -> Raw { 0 }
     pub fn wait(_fds: &mut [PollFd], _ms: i32) -> bool { false }
+    pub struct Set {}
+    impl Set {
+        pub fn new() -> Option<Set> { None }
+        pub fn add(&mut self, _fd: Raw, _events: i16, _key: usize) -> bool { false }
+        pub fn del(&mut self, _fd: Raw) {}
+        pub fn wait(&mut self, _ms: i32, _n: usize, _found: impl FnMut(usize, i16)) -> bool { false }
+    }
 }
 // 0: all written, 1: write error, 2: deadline passed with bytes left
 #[cfg(unix)]
@@ -474,7 +559,7 @@ fn pruv_ev_pipe_of(st: &Option<PruvProcStream>) -> Option<&::std::fs::File> { st
 fn pruv_ev_direct(p: &pruv_Process) -> bool { pruv_ev_pipe_of(&p.outq).is_some() || pruv_ev_pipe_of(&p.errq).is_some() }
 // true while the loop has a descriptor it reads itself: a blocked call then goes on reading
 fn pruv_ev_sources(l: &pruv_Loop) -> bool {
-    l.slots.iter().zip(&l.public).any(|(s,p)| !p.failed && match s { PruvEvResource::Socket(..) | PruvEvResource::Listener(..)=>true, PruvEvResource::Process(x)=>pruv_ev_direct(x), _=>false })
+    l.slots[..l.top].iter().zip(&l.public).any(|(s,p)| !p.failed && match s { PruvEvResource::Socket(..) | PruvEvResource::Listener(..)=>true, PruvEvResource::Process(x)=>pruv_ev_direct(x), _=>false })
 }
 // every descriptor the loop reads, into its one poll array; `out` is the descriptor a blocked write waits for.
 // True when a process slot is also fed by reader threads, which the poll does not see.
@@ -482,7 +567,7 @@ fn pruv_ev_collect(l: &mut pruv_Loop, q: &[PruvEvQueue], out: Option<pruv_ev_os:
     use pruv_ev_os::{PollFd, POLLIN, POLLOUT, POLLFIN, raw};
     l.fds.clear(); l.who.clear();
     let mut fed=false;
-    for (i,s) in l.slots.iter().enumerate() {
+    for (i,s) in l.slots[..l.top].iter().enumerate() {
         if l.public[i].failed { continue; }
         let x=&q[i];
         match s {
@@ -513,6 +598,34 @@ fn pruv_ev_arm(l: &mut pruv_Loop, ms: i32) -> i32 {
     let w=::std::net::UdpSocket::bind("127.0.0.1:0").ok().filter(|w| w.local_addr().and_then(|a| w.connect(a)).is_ok() && w.set_nonblocking(true).is_ok());
     match w { Some(w)=>{ let _=l.shared.wake.set(w); 0 }, None=>if ms<0 || ms>10 {10} else {ms} }
 }
+// the ready set of `ev_wait` and what it holds (key and descriptor), in the order the collect produces: each wait
+// registers only what changed. A blocked write, `ev_wait_for` and targets without a ready set poll the array
+struct PruvEvSet { os: Option<pruv_ev_os::Set>, armed: Vec<(usize,pruv_ev_os::Raw)>, off: bool }
+fn pruv_ev_key(who: (usize,usize)) -> usize { if who.1==4 { usize::MAX } else { who.0*4+who.1 } }
+// the descriptors of slot i leave the set before they are closed (their numbers are used again)
+fn pruv_ev_forget(set: &mut PruvEvSet, i: usize) {
+    if let Some(os)=set.os.as_mut() { set.armed.retain(|&(key,fd)| { let keep=key/4!=i; if !keep { os.del(fd); } keep }); }
+}
+// the wait of the collected descriptors through the ready set; None: there is none, the caller polls
+fn pruv_ev_set_wait(l: &mut pruv_Loop, ms: i32) -> Option<bool> {
+    if l.set.off { return None; }
+    if l.set.os.is_none() { l.set.os=pruv_ev_os::Set::new(); }
+    let set=&mut l.set;
+    let Some(os)=set.os.as_mut() else { set.off=true; return None; };
+    // most waits ask for what the set already holds; removals first: a number closed since the last wait may be in use again under another key
+    let same=set.armed.len()==l.who.len() && set.armed.iter().zip(l.who.iter().zip(&l.fds)).all(|(a,(w,f))| a.0==pruv_ev_key(*w) && a.1==f.fd);
+    if !same {
+    let mut n=0;
+    for &(key,fd) in &set.armed { while n<l.who.len() && pruv_ev_key(l.who[n])<key { n+=1; } if n==l.who.len() || pruv_ev_key(l.who[n])!=key || l.fds[n].fd!=fd { os.del(fd); } }
+    let mut a=0; let mut ok=true;
+    for n in 0..l.who.len() { let key=pruv_ev_key(l.who[n]); let f=&l.fds[n]; while a<set.armed.len() && set.armed[a].0<key { a+=1; } if set.armed.get(a)!=Some(&(key,f.fd)) { ok&=os.add(f.fd,f.events,key); } }
+    // a descriptor the set refuses: poll from now on
+    if !ok { *set=PruvEvSet { os:None, armed:Vec::new(), off:true }; return None; }
+    set.armed.clear(); set.armed.extend(l.who.iter().zip(&l.fds).map(|(w,f)|(pruv_ev_key(*w),f.fd)));
+    }
+    let (who,fds)=(&l.who,&mut l.fds);
+    Some(os.wait(ms,who.len(),|key,revents| if let Ok(n)=who.binary_search_by_key(&key,|w|pruv_ev_key(*w)) { fds[n].revents=revents; }))
+}
 // one poll of the collected descriptors and what it found. A stream with plain data is only marked ready when `lazy`
 // (the caller's read takes it straight from the kernel), else it is read into its slot queue; a listener accepts
 fn pruv_ev_turn(l: &mut pruv_Loop, ms: i32, lazy: bool) {
@@ -520,9 +633,10 @@ fn pruv_ev_turn(l: &mut pruv_Loop, ms: i32, lazy: bool) {
     if l.fds.is_empty() { if ms>0 { ::std::thread::sleep(::std::time::Duration::from_millis(ms as u64)); } return; }
     let mut bad=false;
     //@hook poll_fail bad=true;
-    if !bad { bad=!pruv_ev_os::wait(&mut l.fds,ms) && ::std::io::Error::last_os_error().kind()!=::std::io::ErrorKind::Interrupted; }
+    if !bad { let ok=match if lazy { pruv_ev_set_wait(l,ms) } else { None } { Some(ok)=>ok, None=>pruv_ev_os::wait(&mut l.fds,ms) }; bad=!ok && ::std::io::Error::last_os_error().kind()!=::std::io::ErrorKind::Interrupted; }
     // a poll that fails is not trusted: every descriptor is tried (none of them blocks), at most once a millisecond
     if bad { if ms!=0 { ::std::thread::sleep(::std::time::Duration::from_millis(1)); } for f in l.fds.iter_mut() { f.revents=POLLIN|POLLBAD; } }
+    //@hook end_unseen for f in l.fds.iter_mut() { f.revents&=!POLLFIN; }
     let sh=l.shared.clone(); let mut q=sh.state.lock().unwrap();
     for n in 0..l.fds.len() {
         let r=l.fds[n].revents; if r==0 { continue; }
@@ -621,6 +735,14 @@ mod pruv_ev_win {
     pub type Raw = usize;
     pub fn raw<T: ::std::os::windows::io::AsRawSocket>(x: &T) -> Raw { x.as_raw_socket() as usize }
     pub fn wait(fds: &mut [PollFd], ms: i32) -> bool { unsafe { WSAPoll(fds.as_mut_ptr(), fds.len() as u32, ms) >= 0 } }
+    // no ready set here: every wait is a WSAPoll
+    pub struct Set {}
+    impl Set {
+        pub fn new() -> Option<Set> { None }
+        pub fn add(&mut self, _fd: Raw, _events: i16, _key: usize) -> bool { false }
+        pub fn del(&mut self, _fd: Raw) {}
+        pub fn wait(&mut self, _ms: i32, _n: usize, _found: impl FnMut(usize, i16)) -> bool { false }
+    }
     #[link(name = "ws2_32")]
     unsafe extern "system" {
         fn WSAPoll(fds: *mut PollFd, n: u32, timeout: i32) -> i32;
@@ -728,6 +850,7 @@ fn pruv_ev_accept(mut l: pruv_Loop, slot: i64) -> pruv_Loop {
 }
 fn pruv_ev_end(l: &mut pruv_Loop, i: usize, wait: bool) {
     {let mut q=l.shared.state.lock().unwrap();q[i].closing=true;l.shared.cv.notify_all();}
+    pruv_ev_forget(&mut l.set,i);
     let mut code=0;
     match ::std::mem::replace(&mut l.slots[i],PruvEvResource::Free) {
         PruvEvResource::Socket(s,_)=>{let _=s.shutdown(::std::net::Shutdown::Both);},
@@ -752,7 +875,7 @@ fn pruv_ev_end(l: &mut pruv_Loop, i: usize, wait: bool) {
             //@hook reap code=8;
         },_=>{}
     }
-    l.public[i]=PruvEvPublic::default();l.shared.state.lock().unwrap()[i]=PruvEvQueue::default();if code!=0{pruv_ev_remember(l,code);}
+    l.public[i]=PruvEvPublic::default();pruv_ev_trim(l);l.shared.state.lock().unwrap()[i]=PruvEvQueue::default();if code!=0{pruv_ev_remember(l,code);}
     //@hook queue_len if wait { pruv_hook_queued(l); }
 }
 fn pruv_ev_remove(mut l: pruv_Loop, slot: i64, wait: bool) -> pruv_Loop {l.last=-1;if !pruv_ev_valid(&l,slot,if wait{3}else{0}) || l.public[slot as usize].kind==0 {pruv_ev_fail(&mut l,1);return l;}pruv_ev_end(&mut l,slot as usize,wait);l}
