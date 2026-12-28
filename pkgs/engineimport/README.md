@@ -12,8 +12,8 @@ License: MIT or Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
 | Path | Role |
 | --- | --- |
 | `pruv.json`, `*.pruv` | The package (`root.pruv` holds the public entries) |
-| `lib/` | Pruv dependencies: json, jstr, lex, parse, access, text, time, claudehead, tailtext (all 0.1.0) |
-| `adapter/` | `pruv_str` Rust adapter crate used by the generated code |
+| `lib/` | Pruv dependencies: text, time, claudehead, tailtext, select (all 0.1.0) |
+| `../json/` | The shared JSON package (json, jstr, lex, parse, access) and the `pruv_str` adapter crate used by the generated code. The bundle holds it as `json/` |
 | `native/` | Node-API layer only: `build.rs` for napi-build and the `pruv_fs` adapter crate for PruvBytes |
 | `build.py` | Builds the core crate (host or wasm32) or a Node-API addon from this directory |
 | `bundle.py` | Packs the bundle and checks that an unpacked copy builds |
@@ -68,8 +68,8 @@ values and refuse to import when `rejected` is not empty.
 | `items` | 1..100000 | Plan items kept |
 | `text` | 1..100000 | UTF-16 units kept per plan item |
 
-The ranges keep the proofs bounded. For example, `window` × the JSON record limit must stay below the
-tool-count bound. Fixed rules that are not limits stay as they are: the OpenCode export limit (32 MiB),
+The ranges keep the proofs bounded. For example, `window` × the tool calls counted per history record must
+stay below the tool-count bound. Fixed rules that are not limits stay as they are: the OpenCode export limit (32 MiB),
 40 Codex pages, 50 listings, Grok summaries and metadata (64 KiB), and the 120-unit title.
 
 ## Build
@@ -92,7 +92,7 @@ py -3 build.py --pruvc C:\path\to\pruvc.exe node --async
 ```
 
 `--wasm` needs `rustup target add wasm32-unknown-unknown`. The core crate (`out/core`, crate name
-`engineimport`) depends only on `adapter/`, so it builds with `--offline`. The Node-API builds compile
+`engineimport`) depends only on `json/adapter/`, so it builds with `--offline`. The Node-API builds compile
 the same Pruv source with `--emit napi` and need the pinned crates `napi =3.17.0`, `napi-derive =3.8.0`
 and `napi-build =2.7.0`. The async build also needs `pruv_fs` from `native/fs` and its pinned crates.
 For an offline build, fetch these crates into the cargo cache or a vendor directory first. The async

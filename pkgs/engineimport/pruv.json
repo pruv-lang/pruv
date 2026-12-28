@@ -4,23 +4,23 @@
   "root": "root.pruv",
   "dependencies": {
     "json": {
-      "path": "lib/json",
+      "path": "../json/lib/json",
       "version": "0.1.0"
     },
     "jstr": {
-      "path": "lib/jstr",
+      "path": "../json/lib/jstr",
       "version": "0.1.0"
     },
     "lex": {
-      "path": "lib/lex",
+      "path": "../json/lib/lex",
       "version": "0.1.0"
     },
     "parse": {
-      "path": "lib/parse",
+      "path": "../json/lib/parse",
       "version": "0.1.0"
     },
     "access": {
-      "path": "lib/access",
+      "path": "../json/lib/access",
       "version": "0.1.0"
     },
     "text": {

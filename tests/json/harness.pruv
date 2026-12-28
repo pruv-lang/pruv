@@ -1,0 +1,115 @@
+// Host entries over pkgs/json for host.rs. A tape is returned as [i64]: [1, records..] for a document,
+// [0, kind, position] for a rejected input.
+mod json;
+mod jstr;
+mod lex;
+mod parse;
+mod access;
+mod write;
+
+fn rejected(kind: i64, position: i64) -> [i64] ! alloc {
+  let mut out: [i64] = alloc(3, 0);
+  out[1] = kind;
+  out[2] = position;
+  return out;
+}
+
+pub fn parse_json(data: [u8]) -> [i64] ! alloc {
+  match crate::parse::parse_json(data) {
+    crate::json::JsonParse::Failed(e) => { return rejected(e.kind, e.position); }
+    crate::json::JsonParse::Parsed(d) => {
+      let mut out: [i64] = alloc(1, 1);
+      arr_append(inout out, d.tape, 0, len(d.tape));
+      return out;
+    }
+  }
+}
+
+// parse_counted keeps the 128-container limit.
+pub fn parse_counted(data: [u8]) -> [i64] ! alloc {
+  match crate::parse::parse_counted(data, false) {
+    crate::json::JsonParse::Failed(e) => { return rejected(e.kind, e.position); }
+    crate::json::JsonParse::Parsed(d) => {
+      let mut out: [i64] = alloc(1, 1);
+      arr_append(inout out, d.tape, 0, len(d.tape));
+      return out;
+    }
+  }
+}
+
+// The WTF-8 text of the string token data[start..end].
+pub fn text(data: [u8], start: i64, end: i64) -> [u8] ! alloc
+  requires 0 <= start && start <= end && end <= len(data) && end <= crate::json::MAX_INPUT
+{
+  let mut out: [u8] = alloc(0, 0);
+  crate::jstr::wtf8_append(inout out, data, start, end);
+  return out;
+}
+
+pub fn quote(data: [u8]) -> [u8] ! alloc {
+  let mut out: [u8] = alloc(0, 0);
+  crate::write::push_wtf8(inout out, data);
+  return out;
+}
+
+pub fn number(x: f64) -> [u8] ! alloc {
+  let mut out: [u8] = alloc(0, 0);
+  crate::write::push_number(inout out, x);
+  return out;
+}
+
+// {"a":[],"b":{},"c":[null,true,false,1.5,"x"],"d":{"e":[1,2]}} through every writer function.
+pub fn sample() -> [u8] ! alloc {
+  let mut out: [u8] = alloc(0, 0);
+  arr_push(inout out, 123);
+  crate::write::push_separator(inout out);
+  crate::write::push_key(inout out, "a");
+  crate::write::push_separator(inout out);
+  arr_push(inout out, 91, 93);
+  crate::write::push_separator(inout out);
+  crate::write::push_key(inout out, "b");
+  arr_push(inout out, 123, 125);
+  crate::write::push_separator(inout out);
+  crate::write::push_key(inout out, "c");
+  arr_push(inout out, 91);
+  crate::write::push_separator(inout out);
+  crate::write::push_null(inout out);
+  crate::write::push_separator(inout out);
+  crate::write::push_bool(inout out, true);
+  crate::write::push_separator(inout out);
+  crate::write::push_bool(inout out, false);
+  crate::write::push_separator(inout out);
+  crate::write::push_number(inout out, 1.5);
+  crate::write::push_separator(inout out);
+  crate::write::push_string(inout out, "x");
+  arr_push(inout out, 93);
+  crate::write::push_separator(inout out);
+  crate::write::push_key(inout out, "d");
+  arr_push(inout out, 123);
+  crate::write::push_separator(inout out);
+  crate::write::push_key(inout out, "e");
+  arr_push(inout out, 91);
+  crate::write::push_separator(inout out);
+  crate::write::push_number(inout out, 1.0);
+  crate::write::push_separator(inout out);
+  crate::write::push_number(inout out, 2.0);
+  arr_push(inout out, 93, 125, 125);
+  return out;
+}
+
+// The text of the root object's member `key` (the last one wins), or "?" without a string member.
+pub fn field(data: [u8], key: str) -> [u8] ! alloc {
+  let mut out: [u8] = alloc(0, 0);
+  match crate::parse::parse_json(data) {
+    crate::json::JsonParse::Failed(e) => {}
+    crate::json::JsonParse::Parsed(d) => {
+      let id: i64 = crate::access::field(d, 0, key);
+      if id >= 0 {
+        let code: i64 = crate::access::wtf8_append(d, id, inout out);
+        if code == 0 { return out; }
+      }
+    }
+  }
+  arr_push(inout out, 63);
+  return out;
+}

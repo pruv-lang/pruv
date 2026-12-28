@@ -41,7 +41,7 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 [dependencies]
-pruv_str = {{ package = "pruv-str-adapter", path = "{(PKG / "adapter").as_posix()}" }}
+pruv_str = {{ package = "pruv-str-adapter", path = "{(PKG.parent / "json/adapter").as_posix()}" }}
 {fs}napi = {{ version = "=3.17.0", default-features = false, features = ["napi8"] }}
 napi-derive = "=3.8.0"
 [build-dependencies]

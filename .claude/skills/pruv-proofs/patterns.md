@@ -49,7 +49,7 @@ after lemma calls, or after adding an unrelated declaration ("the catalog entry 
 Fix: `assert` the fact right after the step that establishes it and again at the back edge (or before `return`),
 so the invariant check is a lookup. Asserts are erased; generated code does not change. Keep each invariant one simple
 fact; avoid a quantifier left of `==>` inside another quantifier (SPEC §8). Real case
-(pkgs/engineimport/lib/parse/parse.pruv):
+(pkgs/json/lib/parse/parse.pruv):
 
 ```pruv
     reveal contained in { crate::json::count_subtree(tape, id, value_start, len(tape) / 6); }

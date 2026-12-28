@@ -8,7 +8,7 @@ on:
       - bridge/fs/**
       - bench/l3/ocr/**
       - pkgs/documents/**
-      - pkgs/engineimport/adapter/**
+      - pkgs/json/adapter/**
       - .github/workflows/ocr-bridge.yml
 permissions:
   contents: read

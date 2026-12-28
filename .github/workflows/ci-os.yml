@@ -339,6 +339,13 @@ jobs:
         if: contains(matrix.parts, 'host')
         run: cargo test --locked --features fault --manifest-path bridge/watch/Cargo.toml
 
+      - name: JSON parser and writer in pkgs/json against Node's JSON (all platforms)
+        if: contains(matrix.parts, 'host')
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/json/check.py "$compiler"
+
       - name: Upload m3_all logs
         if: always()
         uses: actions/upload-artifact@v4
