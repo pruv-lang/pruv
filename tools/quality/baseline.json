@@ -17,7 +17,7 @@
   "crates/pruv-core/src/check.rs::pat_compile": 327,
   "crates/pruv-core/src/check.rs::stmt": 970,
   "crates/pruv-core/src/check.rs::value_match": 364,
-  "crates/pruv-core/src/codegen.rs": 18091,
+  "crates/pruv-core/src/codegen.rs": 16485,
   "crates/pruv-core/src/codegen.rs::c": 1020,
   "crates/pruv-core/src/codegen.rs::catalog_call_base": 707,
   "crates/pruv-core/src/codegen.rs::e_inner": 1734,

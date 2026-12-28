@@ -33,7 +33,7 @@ fn net_stop_runtime(clock: bool) -> String {
         "    #[cfg(windows)]\n    fn wait_ms",
         "    trait CaptureSink",
     );
-    let runtime = include_str!("../net_stop.rs")
+    let runtime = include_str!("../runtime/net_stop.rs")
         .replace("    //@polling\n", polling())
         .replace(
             "    //@handles\n",
@@ -142,7 +142,7 @@ pub(crate) fn net_hooked(text: &str, hook: &str) -> String {
 /// The runtime of net_write_some, for a program that uses it. A socket with a
 /// Stop already waits under one limit in pruv_net_stop::Io.
 fn net_write_runtime(stop: bool, hook: &str) -> String {
-    let mut text = include_str!("../net_write.rs").replace("    //@polling\n", polling());
+    let mut text = include_str!("../runtime/net_write.rs").replace("    //@polling\n", polling());
     if stop {
         let edits = [
             (
