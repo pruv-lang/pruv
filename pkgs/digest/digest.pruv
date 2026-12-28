@@ -1,0 +1,627 @@
+// SHA-1, SHA-256, HMAC, HKDF-SHA-256 and PBKDF2, written in Pruv.
+// Use it with `mod digest;` and `--lib pkgs/digest`; see README.md.
+//
+// Nothing here branches on, or indexes with, a secret byte or word: branches and indexes depend only on lengths,
+// round numbers and iteration counts. No claim is made about the machine code (no constant-time barrier yet).
+//
+// Callers treat Sha1, Sha256, HmacSha1 and HmacSha256 as values made by the `_new` functions and do not build or
+// change their fields.
+
+// Stream lengths are counted modulo 2^61 bytes, so no input length or split can overflow. SHA-1 and SHA-256 are
+// defined for messages under 2^61 bytes (2^64 bits), and 64 divides 2^61.
+const STREAM_MOD: u64 = 2305843009213693952;
+
+// Hand Rust a.wrapping_add(b). Pruv has no u32 wrapping add (gap): the widened add and remainder compile to the
+// same single 32-bit add.
+#[inline(always)]
+fn add32(a: u32, b: u32) -> u32
+{
+  return u32((u64(a) + u64(b)) % 4294967296);
+}
+
+// Hand Rust x.rotate_left(n). Pruv has no rotate built-in (gap): both backends compile the two shifts to a rotate.
+#[inline(always)]
+fn rotl(x: u32, n: u32) -> u32
+  requires 0 < n && n < 32
+{
+  return (x << n) | (x >> (32 - n));
+}
+
+#[inline(always)]
+fn rotr(x: u32, n: u32) -> u32
+  requires 0 < n && n < 32
+{
+  return (x >> n) | (x << (32 - n));
+}
+
+// store_be takes no fixed array (gap), so words are stored through a slice. A whole local is lent in place.
+// The stored value is not promised: the verifier cannot prove that load_be reads back a u32 that store_be wrote
+// (gap). The byte order is checked by the published vectors.
+#[inline(always)]
+fn put_be32(inout a: [u8], at: i64, v: u32) -> ()
+  requires 0 <= at && at <= len(a) - 4
+  ensures forall k in 0..at: a[k] == old(a)[k]
+  ensures forall k in at + 4..len(a): a[k] == old(a)[k]
+{
+  store_be(inout a, at, i64(v), 4);
+}
+
+// load_be takes no fixed array either (gap).
+#[inline(always)]
+fn get_be32(a: [u8], at: i64) -> u32
+  requires 0 <= at && at <= len(a) - 4
+  ensures i64(result) == load_be(a, at, 4)
+{
+  return u32(load_be(a, at, 4));
+}
+
+// copy_range takes no fixed array as its source (gap), so the source is lent as a slice here.
+#[inline(always)]
+fn copy_at(inout out: [u8], at: i64, src: [u8], n: i64) -> ()
+  requires 0 <= at && 0 <= n && n <= len(src) && at <= len(out) - n
+  ensures forall k in 0..n: out[at + k] == src[k]
+  ensures forall k in 0..at: out[k] == old(out)[k]
+  ensures forall k in at + n..len(out): out[k] == old(out)[k]
+{
+  copy_range(inout out, at, src, 0, n);
+}
+
+// Merkle-Damgard padding: the 0x80 byte after the message tail, then zeros to the end of the block.
+fn pad_mark(inout block: [u8], used: i64) -> ()
+  requires len(block) == 64 && 0 <= used && used < 64
+  ensures forall k in 0..used: block[k] == old(block)[k]
+  ensures block[used] == 128
+  ensures forall k in used + 1..64: block[k] == 0
+{
+  block[used] = 128;
+  for k in used + 1..64
+    invariant forall t in 0..used: block[t] == old(block)[t]
+    invariant block[used] == 128
+    invariant forall t in used + 1..k: block[t] == 0
+  {
+    block[k] = 0;
+  }
+}
+
+// The message length in bits, big-endian, in the last eight bytes of the last block.
+fn pad_length(inout block: [u8], bytes: u64) -> ()
+  requires len(block) == 64
+  ensures forall k in 0..56: block[k] == old(block)[k]
+{
+  let bits: u64 = (bytes % STREAM_MOD) * 8;
+  put_be32(inout block, 56, u32(bits / 4294967296));
+  put_be32(inout block, 60, u32(bits % 4294967296));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// SHA-256 (FIPS 180-4)
+
+pub struct Sha256 {
+  state: [u32; 8],
+  block: [u8; 64],  // block[0 .. len % 64] is the part of the stream not compressed yet
+  len: u64,         // bytes taken so far, modulo 2^61
+}
+
+// Hand Rust K[i] on a constant table. A const table takes only constant indexes (gap), and a local array literal is
+// copied to the stack on every call by the Rust back end. Both back ends compile these returns to a lookup table (a
+// match used as a value stays a chain of compares on the LLVM back end).
+#[inline(always)]
+fn sha256_k(i: i64) -> u32
+  requires 0 <= i && i < 64
+{
+  match i {
+    0 => { return 1116352408; } 1 => { return 1899447441; } 2 => { return 3049323471; } 3 => { return 3921009573; }
+    4 => { return 961987163; } 5 => { return 1508970993; } 6 => { return 2453635748; } 7 => { return 2870763221; }
+    8 => { return 3624381080; } 9 => { return 310598401; } 10 => { return 607225278; } 11 => { return 1426881987; }
+    12 => { return 1925078388; } 13 => { return 2162078206; } 14 => { return 2614888103; } 15 => { return 3248222580; }
+    16 => { return 3835390401; } 17 => { return 4022224774; } 18 => { return 264347078; } 19 => { return 604807628; }
+    20 => { return 770255983; } 21 => { return 1249150122; } 22 => { return 1555081692; } 23 => { return 1996064986; }
+    24 => { return 2554220882; } 25 => { return 2821834349; } 26 => { return 2952996808; } 27 => { return 3210313671; }
+    28 => { return 3336571891; } 29 => { return 3584528711; } 30 => { return 113926993; } 31 => { return 338241895; }
+    32 => { return 666307205; } 33 => { return 773529912; } 34 => { return 1294757372; } 35 => { return 1396182291; }
+    36 => { return 1695183700; } 37 => { return 1986661051; } 38 => { return 2177026350; } 39 => { return 2456956037; }
+    40 => { return 2730485921; } 41 => { return 2820302411; } 42 => { return 3259730800; } 43 => { return 3345764771; }
+    44 => { return 3516065817; } 45 => { return 3600352804; } 46 => { return 4094571909; } 47 => { return 275423344; }
+    48 => { return 430227734; } 49 => { return 506948616; } 50 => { return 659060556; } 51 => { return 883997877; }
+    52 => { return 958139571; } 53 => { return 1322822218; } 54 => { return 1537002063; } 55 => { return 1747873779; }
+    56 => { return 1955562222; } 57 => { return 2024104815; } 58 => { return 2227730452; } 59 => { return 2361852424; }
+    60 => { return 2428436474; } 61 => { return 2756734187; } 62 => { return 3204031479; } 63 => { return 3329325298; } _ => { return 0; }
+  }
+}
+
+fn sha256_compress(inout state: [u32; 8], block: [u8]) -> ()
+  requires len(block) == 64
+{
+  let mut w: [u32; 16] = [0; 16];
+  for i in 0..16 {
+    w[i] = u32(load_be(block, i * 4, 4));
+  }
+  let mut a: u32 = state[0];
+  let mut b: u32 = state[1];
+  let mut c: u32 = state[2];
+  let mut d: u32 = state[3];
+  let mut e: u32 = state[4];
+  let mut f: u32 = state[5];
+  let mut g: u32 = state[6];
+  let mut h: u32 = state[7];
+  for i in 0..64 {
+    if i >= 16 {
+      let x: u32 = w[(i + 1) & 15];
+      let y: u32 = w[(i + 14) & 15];
+      let s0: u32 = rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3);
+      let s1: u32 = rotr(y, 17) ^ rotr(y, 19) ^ (y >> 10);
+      w[i & 15] = add32(add32(add32(w[i & 15], s0), w[(i + 9) & 15]), s1);
+    }
+    let big1: u32 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+    let ch: u32 = g ^ (e & (f ^ g));
+    let t1: u32 = add32(add32(add32(add32(h, big1), ch), sha256_k(i)), w[i & 15]);
+    let big0: u32 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+    let maj: u32 = (a & b) ^ (c & (a ^ b));
+    let t2: u32 = add32(big0, maj);
+    h = g;
+    g = f;
+    f = e;
+    e = add32(d, t1);
+    d = c;
+    c = b;
+    b = a;
+    a = add32(t1, t2);
+  }
+  state[0] = add32(state[0], a);
+  state[1] = add32(state[1], b);
+  state[2] = add32(state[2], c);
+  state[3] = add32(state[3], d);
+  state[4] = add32(state[4], e);
+  state[5] = add32(state[5], f);
+  state[6] = add32(state[6], g);
+  state[7] = add32(state[7], h);
+}
+
+pub fn sha256_new() -> Sha256
+  ensures result.len == 0
+{
+  return Sha256 {
+    state: [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225],
+    block: [0; 64],
+    len: 0,
+  };
+}
+
+// Adds data to the stream. Afterwards the buffer holds exactly the last len % 64 bytes of the stream: the bytes
+// that come from data are data's last bytes, and the others are the ones buffered before.
+pub fn sha256_update(inout h: Sha256, data: [u8]) -> ()
+  ensures h.len == (old(h).len % STREAM_MOD + u64(len(data))) % STREAM_MOD
+  ensures forall k in 0..i64(h.len % 64): len(data) - i64(h.len % 64) + k >= 0 ==>
+    i64(h.block[k]) == data[len(data) - i64(h.len % 64) + k]
+  ensures forall k in 0..i64(h.len % 64): len(data) - i64(h.len % 64) + k < 0 ==> h.block[k] == old(h).block[k]
+{
+  let used: i64 = i64(h.len % 64);
+  let n: i64 = len(data);
+  h.len = (h.len % STREAM_MOD + u64(n)) % STREAM_MOD;
+  let mut off: i64 = 0;
+  if used > 0 {
+    let room: i64 = 64 - used;
+    if n < room {
+      copy_range(inout h.block, used, data, 0, n);
+      return;
+    }
+    copy_range(inout h.block, used, data, 0, room);
+    sha256_compress(inout h.state, h.block);
+    off = room;
+  }
+  while n - off >= 64
+    invariant 0 <= off && off <= n
+    invariant (used + off) % 64 == 0
+    invariant h.len == (old(h).len % STREAM_MOD + u64(len(data))) % STREAM_MOD
+    decreases n - off
+  {
+    sha256_compress(inout h.state, subview(data, off, off + 64));
+    off = off + 64;
+  }
+  copy_range(inout h.block, 0, data, off, n - off);
+}
+
+// The digest of the stream. h is not changed and can take more data.
+pub fn sha256_finish(h: Sha256) -> [u8; 32]
+{
+  let mut block: [u8; 64] = h.block;
+  let used: i64 = i64(h.len % 64);
+  pad_mark(inout block, used);
+  let mut state: [u32; 8] = h.state;
+  if used >= 56 {
+    sha256_compress(inout state, block);
+    block = [0; 64];
+  }
+  pad_length(inout block, h.len);
+  sha256_compress(inout state, block);
+  let mut out: [u8; 32] = [0; 32];
+  for i in 0..8 {
+    put_be32(inout out, i * 4, state[i]);
+  }
+  return out;
+}
+
+pub fn sha256_digest(data: [u8]) -> [u8; 32]
+{
+  let mut h: Sha256 = sha256_new();
+  sha256_update(inout h, data);
+  return sha256_finish(h);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// SHA-1 (FIPS 180-4). Broken for collisions: only for protocols that still require it.
+
+pub struct Sha1 {
+  state: [u32; 5],
+  block: [u8; 64],  // block[0 .. len % 64] is the part of the stream not compressed yet
+  len: u64,         // bytes taken so far, modulo 2^61
+}
+
+fn sha1_compress(inout state: [u32; 5], block: [u8]) -> ()
+  requires len(block) == 64
+{
+  let mut w: [u32; 16] = [0; 16];
+  for i in 0..16 {
+    w[i] = u32(load_be(block, i * 4, 4));
+  }
+  let mut a: u32 = state[0];
+  let mut b: u32 = state[1];
+  let mut c: u32 = state[2];
+  let mut d: u32 = state[3];
+  let mut e: u32 = state[4];
+  for i in 0..80 {
+    if i >= 16 {
+      w[i & 15] = rotl(w[(i + 13) & 15] ^ w[(i + 8) & 15] ^ w[(i + 2) & 15] ^ w[i & 15], 1);
+    }
+    let mut f: u32 = 0;
+    let mut k: u32 = 0;
+    if i < 20 {
+      f = d ^ (b & (c ^ d));
+      k = 1518500249;
+    } else if i < 40 {
+      f = b ^ c ^ d;
+      k = 1859775393;
+    } else if i < 60 {
+      f = (b & c) | (d & (b | c));
+      k = 2400959708;
+    } else {
+      f = b ^ c ^ d;
+      k = 3395469782;
+    }
+    let t: u32 = add32(add32(add32(add32(rotl(a, 5), f), e), k), w[i & 15]);
+    e = d;
+    d = c;
+    c = rotl(b, 30);
+    b = a;
+    a = t;
+  }
+  state[0] = add32(state[0], a);
+  state[1] = add32(state[1], b);
+  state[2] = add32(state[2], c);
+  state[3] = add32(state[3], d);
+  state[4] = add32(state[4], e);
+}
+
+pub fn sha1_new() -> Sha1
+  ensures result.len == 0
+{
+  return Sha1 {
+    state: [1732584193, 4023233417, 2562383102, 271733878, 3285377520],
+    block: [0; 64],
+    len: 0,
+  };
+}
+
+// The same buffering as sha256_update.
+pub fn sha1_update(inout h: Sha1, data: [u8]) -> ()
+  ensures h.len == (old(h).len % STREAM_MOD + u64(len(data))) % STREAM_MOD
+  ensures forall k in 0..i64(h.len % 64): len(data) - i64(h.len % 64) + k >= 0 ==>
+    i64(h.block[k]) == data[len(data) - i64(h.len % 64) + k]
+  ensures forall k in 0..i64(h.len % 64): len(data) - i64(h.len % 64) + k < 0 ==> h.block[k] == old(h).block[k]
+{
+  let used: i64 = i64(h.len % 64);
+  let n: i64 = len(data);
+  h.len = (h.len % STREAM_MOD + u64(n)) % STREAM_MOD;
+  let mut off: i64 = 0;
+  if used > 0 {
+    let room: i64 = 64 - used;
+    if n < room {
+      copy_range(inout h.block, used, data, 0, n);
+      return;
+    }
+    copy_range(inout h.block, used, data, 0, room);
+    sha1_compress(inout h.state, h.block);
+    off = room;
+  }
+  while n - off >= 64
+    invariant 0 <= off && off <= n
+    invariant (used + off) % 64 == 0
+    invariant h.len == (old(h).len % STREAM_MOD + u64(len(data))) % STREAM_MOD
+    decreases n - off
+  {
+    sha1_compress(inout h.state, subview(data, off, off + 64));
+    off = off + 64;
+  }
+  copy_range(inout h.block, 0, data, off, n - off);
+}
+
+pub fn sha1_finish(h: Sha1) -> [u8; 20]
+{
+  let mut block: [u8; 64] = h.block;
+  let used: i64 = i64(h.len % 64);
+  pad_mark(inout block, used);
+  let mut state: [u32; 5] = h.state;
+  if used >= 56 {
+    sha1_compress(inout state, block);
+    block = [0; 64];
+  }
+  pad_length(inout block, h.len);
+  sha1_compress(inout state, block);
+  let mut out: [u8; 20] = [0; 20];
+  for i in 0..5 {
+    put_be32(inout out, i * 4, state[i]);
+  }
+  return out;
+}
+
+pub fn sha1_digest(data: [u8]) -> [u8; 20]
+{
+  let mut h: Sha1 = sha1_new();
+  sha1_update(inout h, data);
+  return sha1_finish(h);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// HMAC (RFC 2104). The key length decides whether the key is hashed first; key bytes decide nothing.
+
+pub struct HmacSha256 {
+  inner: Sha256,  // has taken key xor ipad, then the message
+  outer: Sha256,  // has taken key xor opad
+}
+
+pub fn hmac_sha256_new(key: [u8]) -> HmacSha256
+  ensures result.inner.len == 64 && result.outer.len == 64
+{
+  let mut pad: [u8; 64] = [0; 64];
+  if len(key) > 64 {
+    let digest: [u8; 32] = sha256_digest(key);
+    copy_at(inout pad, 0, digest, 32);
+  } else {
+    copy_range(inout pad, 0, key, 0, len(key));
+  }
+  for i in 0..64 {
+    pad[i] = pad[i] ^ 54;
+  }
+  let mut inner: Sha256 = sha256_new();
+  sha256_update(inout inner, pad);
+  for i in 0..64 {
+    pad[i] = pad[i] ^ 106;  // ipad xor opad
+  }
+  let mut outer: Sha256 = sha256_new();
+  sha256_update(inout outer, pad);
+  return HmacSha256 { inner: inner, outer: outer };
+}
+
+pub fn hmac_sha256_update(inout m: HmacSha256, data: [u8]) -> ()
+  ensures m.inner.len == (old(m).inner.len % STREAM_MOD + u64(len(data))) % STREAM_MOD
+{
+  sha256_update(inout m.inner, data);
+}
+
+pub fn hmac_sha256_finish(m: HmacSha256) -> [u8; 32]
+{
+  let digest: [u8; 32] = sha256_finish(m.inner);
+  let mut outer: Sha256 = m.outer;
+  sha256_update(inout outer, digest);
+  return sha256_finish(outer);
+}
+
+pub fn hmac_sha256(key: [u8], data: [u8]) -> [u8; 32]
+{
+  let mut m: HmacSha256 = hmac_sha256_new(key);
+  hmac_sha256_update(inout m, data);
+  return hmac_sha256_finish(m);
+}
+
+pub struct HmacSha1 {
+  inner: Sha1,  // has taken key xor ipad, then the message
+  outer: Sha1,  // has taken key xor opad
+}
+
+pub fn hmac_sha1_new(key: [u8]) -> HmacSha1
+  ensures result.inner.len == 64 && result.outer.len == 64
+{
+  let mut pad: [u8; 64] = [0; 64];
+  if len(key) > 64 {
+    let digest: [u8; 20] = sha1_digest(key);
+    copy_at(inout pad, 0, digest, 20);
+  } else {
+    copy_range(inout pad, 0, key, 0, len(key));
+  }
+  for i in 0..64 {
+    pad[i] = pad[i] ^ 54;
+  }
+  let mut inner: Sha1 = sha1_new();
+  sha1_update(inout inner, pad);
+  for i in 0..64 {
+    pad[i] = pad[i] ^ 106;  // ipad xor opad
+  }
+  let mut outer: Sha1 = sha1_new();
+  sha1_update(inout outer, pad);
+  return HmacSha1 { inner: inner, outer: outer };
+}
+
+pub fn hmac_sha1_update(inout m: HmacSha1, data: [u8]) -> ()
+  ensures m.inner.len == (old(m).inner.len % STREAM_MOD + u64(len(data))) % STREAM_MOD
+{
+  sha1_update(inout m.inner, data);
+}
+
+pub fn hmac_sha1_finish(m: HmacSha1) -> [u8; 20]
+{
+  let digest: [u8; 20] = sha1_finish(m.inner);
+  let mut outer: Sha1 = m.outer;
+  sha1_update(inout outer, digest);
+  return sha1_finish(outer);
+}
+
+pub fn hmac_sha1(key: [u8], data: [u8]) -> [u8; 20]
+{
+  let mut m: HmacSha1 = hmac_sha1_new(key);
+  hmac_sha1_update(inout m, data);
+  return hmac_sha1_finish(m);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// HKDF-SHA-256 (RFC 5869)
+
+// The pseudorandom key. An empty salt is the same as 32 zero bytes.
+pub fn hkdf_sha256_extract(salt: [u8], ikm: [u8]) -> [u8; 32]
+{
+  return hmac_sha256(salt, ikm);
+}
+
+// Fills out with output keying material. 8160 is 255 * 32, the RFC limit.
+pub fn hkdf_sha256_expand(prk: [u8], info: [u8], inout out: [u8]) -> ()
+  requires len(prk) >= 32
+  requires len(out) <= 8160
+{
+  let keyed: HmacSha256 = hmac_sha256_new(prk);
+  let mut t: [u8; 32] = [0; 32];
+  let mut done: i64 = 0;
+  while done < len(out)
+    invariant 0 <= done && done <= len(out)
+    invariant done % 32 == 0 || done == len(out)
+    decreases len(out) - done
+  {
+    let mut m: HmacSha256 = keyed;
+    if done > 0 {
+      hmac_sha256_update(inout m, t);
+    }
+    hmac_sha256_update(inout m, info);
+    let counter: [u8; 1] = [u8(done / 32 + 1)];
+    hmac_sha256_update(inout m, counter);
+    t = hmac_sha256_finish(m);
+    let mut take_n: i64 = len(out) - done;
+    if take_n > 32 {
+      take_n = 32;
+    }
+    copy_at(inout out, done, t, take_n);
+    done = done + take_n;
+  }
+}
+
+pub fn hkdf_sha256(salt: [u8], ikm: [u8], info: [u8], inout out: [u8]) -> ()
+  requires len(out) <= 8160
+{
+  let prk: [u8; 32] = hkdf_sha256_extract(salt, ikm);
+  hkdf_sha256_expand(prk, info, inout out);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// PBKDF2 (RFC 8018) with HMAC. Each iteration is two compressions of one fixed, already padded block, started from
+// the two keyed states. The limit on len(out) is the RFC's (2^32 - 1) blocks.
+
+pub fn pbkdf2_hmac_sha256(password: [u8], salt: [u8], iterations: u32, inout out: [u8]) -> ()
+  requires iterations >= 1
+  requires len(out) <= 137438953440
+{
+  let keyed: HmacSha256 = hmac_sha256_new(password);
+  let mut done: i64 = 0;
+  while done < len(out)
+    invariant 0 <= done && done <= len(out)
+    invariant done % 32 == 0 || done == len(out)
+    decreases len(out) - done
+  {
+    let mut first: HmacSha256 = keyed;
+    hmac_sha256_update(inout first, salt);
+    let mut index: [u8; 4] = [0; 4];
+    put_be32(inout index, 0, u32(done / 32 + 1));
+    hmac_sha256_update(inout first, index);
+    // U_1 followed by the padding of a 64 + 32 byte message.
+    let mut block: [u8; 64] = [0; 64];
+    let u1: [u8; 32] = hmac_sha256_finish(first);
+    copy_at(inout block, 0, u1, 32);
+    let mut t: [u32; 8] = [0; 8];
+    for j in 0..8 {
+      t[j] = get_be32(block, j * 4);
+    }
+    block[32] = 128;
+    pad_length(inout block, 96);
+    for i in 1..iterations {
+      let mut state: [u32; 8] = keyed.inner.state;
+      sha256_compress(inout state, block);
+      for j in 0..8 {
+        put_be32(inout block, j * 4, state[j]);
+      }
+      state = keyed.outer.state;
+      sha256_compress(inout state, block);
+      for j in 0..8 {
+        put_be32(inout block, j * 4, state[j]);
+        t[j] = t[j] ^ state[j];
+      }
+    }
+    let mut bytes: [u8; 32] = [0; 32];
+    for j in 0..8 {
+      put_be32(inout bytes, j * 4, t[j]);
+    }
+    let mut take_n: i64 = len(out) - done;
+    if take_n > 32 {
+      take_n = 32;
+    }
+    copy_at(inout out, done, bytes, take_n);
+    done = done + take_n;
+  }
+}
+
+pub fn pbkdf2_hmac_sha1(password: [u8], salt: [u8], iterations: u32, inout out: [u8]) -> ()
+  requires iterations >= 1
+  requires len(out) <= 85899345900
+{
+  let keyed: HmacSha1 = hmac_sha1_new(password);
+  let mut done: i64 = 0;
+  while done < len(out)
+    invariant 0 <= done && done <= len(out)
+    invariant done % 20 == 0 || done == len(out)
+    decreases len(out) - done
+  {
+    let mut first: HmacSha1 = keyed;
+    hmac_sha1_update(inout first, salt);
+    let mut index: [u8; 4] = [0; 4];
+    put_be32(inout index, 0, u32(done / 20 + 1));
+    hmac_sha1_update(inout first, index);
+    // U_1 followed by the padding of a 64 + 20 byte message.
+    let mut block: [u8; 64] = [0; 64];
+    let u1: [u8; 20] = hmac_sha1_finish(first);
+    copy_at(inout block, 0, u1, 20);
+    let mut t: [u32; 5] = [0; 5];
+    for j in 0..5 {
+      t[j] = get_be32(block, j * 4);
+    }
+    block[20] = 128;
+    pad_length(inout block, 84);
+    for i in 1..iterations {
+      let mut state: [u32; 5] = keyed.inner.state;
+      sha1_compress(inout state, block);
+      for j in 0..5 {
+        put_be32(inout block, j * 4, state[j]);
+      }
+      state = keyed.outer.state;
+      sha1_compress(inout state, block);
+      for j in 0..5 {
+        put_be32(inout block, j * 4, state[j]);
+        t[j] = t[j] ^ state[j];
+      }
+    }
+    let mut bytes: [u8; 20] = [0; 20];
+    for j in 0..5 {
+      put_be32(inout bytes, j * 4, t[j]);
+    }
+    let mut take_n: i64 = len(out) - done;
+    if take_n > 20 {
+      take_n = 20;
+    }
+    copy_at(inout out, done, bytes, take_n);
+    done = done + take_n;
+  }
+}

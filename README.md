@@ -217,6 +217,7 @@ in Rust on the first try.
 
 - [Using Pruv from Node and Electron](bridge/node/README.md)
 - [Reading and indexing documents](pkgs/documents/README.md): text, CSV, spreadsheets, Word, PDF, images
+- [Hashes and key derivation](pkgs/digest/README.md): SHA-1, SHA-256, HMAC, HKDF and PBKDF2, written in Pruv
 - [Ordering functions in a release library with `pruv-order`](docs/PRUV_ORDER.md): the tool places the functions a
   call uses next to each other, so the call loads fewer pages of code
 - [Contributing](CONTRIBUTING.md) · [Reporting a security problem](SECURITY.md)

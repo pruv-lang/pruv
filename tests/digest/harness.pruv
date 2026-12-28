@@ -1,0 +1,135 @@
+// Host entries over pkgs/digest for host.rs. Fixed arrays cannot cross the host boundary, so results are copied
+// into [u8]. The *_split entries take the digest once mid-stream (finish leaves the stream usable) and once at
+// the end, and return the two one after the other.
+mod digest;
+
+pub fn sha256_split(data: [u8], a: i64, b: i64) -> [u8] ! alloc
+  requires 0 <= a && a <= b && b <= len(data)
+  ensures len(result) == 64
+{
+  let mut h: crate::digest::Sha256 = crate::digest::sha256_new();
+  crate::digest::sha256_update(inout h, subview(data, 0, a));
+  let first: [u8; 32] = crate::digest::sha256_finish(h);
+  crate::digest::sha256_update(inout h, subview(data, a, b));
+  crate::digest::sha256_update(inout h, subview(data, b, len(data)));
+  let all: [u8; 32] = crate::digest::sha256_finish(h);
+  let mut out: [u8] = alloc(64, 0);
+  for i in 0..32
+    invariant len(out) == 64
+  {
+    out[i] = i64(first[i]);
+    out[32 + i] = i64(all[i]);
+  }
+  return out;
+}
+
+pub fn sha256_one(data: [u8]) -> [u8] ! alloc
+  ensures len(result) == 32
+{
+  let d: [u8; 32] = crate::digest::sha256_digest(data);
+  return copy(d);
+}
+
+pub fn sha1_split(data: [u8], a: i64, b: i64) -> [u8] ! alloc
+  requires 0 <= a && a <= b && b <= len(data)
+  ensures len(result) == 40
+{
+  let mut h: crate::digest::Sha1 = crate::digest::sha1_new();
+  crate::digest::sha1_update(inout h, subview(data, 0, a));
+  let first: [u8; 20] = crate::digest::sha1_finish(h);
+  crate::digest::sha1_update(inout h, subview(data, a, b));
+  crate::digest::sha1_update(inout h, subview(data, b, len(data)));
+  let all: [u8; 20] = crate::digest::sha1_finish(h);
+  let mut out: [u8] = alloc(40, 0);
+  for i in 0..20
+    invariant len(out) == 40
+  {
+    out[i] = i64(first[i]);
+    out[20 + i] = i64(all[i]);
+  }
+  return out;
+}
+
+pub fn sha1_one(data: [u8]) -> [u8] ! alloc
+  ensures len(result) == 20
+{
+  let d: [u8; 20] = crate::digest::sha1_digest(data);
+  return copy(d);
+}
+
+pub fn hmac_sha256_split(key: [u8], data: [u8], a: i64) -> [u8] ! alloc
+  requires 0 <= a && a <= len(data)
+  ensures len(result) == 64
+{
+  let mut m: crate::digest::HmacSha256 = crate::digest::hmac_sha256_new(key);
+  crate::digest::hmac_sha256_update(inout m, subview(data, 0, a));
+  crate::digest::hmac_sha256_update(inout m, subview(data, a, len(data)));
+  let all: [u8; 32] = crate::digest::hmac_sha256_finish(m);
+  let one: [u8; 32] = crate::digest::hmac_sha256(key, data);
+  let mut out: [u8] = alloc(64, 0);
+  for i in 0..32
+    invariant len(out) == 64
+  {
+    out[i] = i64(all[i]);
+    out[32 + i] = i64(one[i]);
+  }
+  return out;
+}
+
+pub fn hmac_sha1_split(key: [u8], data: [u8], a: i64) -> [u8] ! alloc
+  requires 0 <= a && a <= len(data)
+  ensures len(result) == 40
+{
+  let mut m: crate::digest::HmacSha1 = crate::digest::hmac_sha1_new(key);
+  crate::digest::hmac_sha1_update(inout m, subview(data, 0, a));
+  crate::digest::hmac_sha1_update(inout m, subview(data, a, len(data)));
+  let all: [u8; 20] = crate::digest::hmac_sha1_finish(m);
+  let one: [u8; 20] = crate::digest::hmac_sha1(key, data);
+  let mut out: [u8] = alloc(40, 0);
+  for i in 0..20
+    invariant len(out) == 40
+  {
+    out[i] = i64(all[i]);
+    out[20 + i] = i64(one[i]);
+  }
+  return out;
+}
+
+pub fn hkdf_run(salt: [u8], ikm: [u8], info: [u8], n: i64) -> [u8] ! alloc
+  requires 0 <= n && n <= 8160
+  ensures len(result) == n
+{
+  let mut out: [u8] = alloc(n, 0);
+  crate::digest::hkdf_sha256(salt, ikm, info, inout out);
+  return out;
+}
+
+pub fn hkdf_expand_run(prk: [u8], info: [u8], n: i64) -> [u8] ! alloc
+  requires len(prk) >= 32
+  requires 0 <= n && n <= 8160
+  ensures len(result) == n
+{
+  let mut out: [u8] = alloc(n, 0);
+  crate::digest::hkdf_sha256_expand(prk, info, inout out);
+  return out;
+}
+
+pub fn pbkdf2_sha256_run(password: [u8], salt: [u8], iterations: u32, n: i64) -> [u8] ! alloc
+  requires iterations >= 1
+  requires 0 <= n && n <= 1048576
+  ensures len(result) == n
+{
+  let mut out: [u8] = alloc(n, 0);
+  crate::digest::pbkdf2_hmac_sha256(password, salt, iterations, inout out);
+  return out;
+}
+
+pub fn pbkdf2_sha1_run(password: [u8], salt: [u8], iterations: u32, n: i64) -> [u8] ! alloc
+  requires iterations >= 1
+  requires 0 <= n && n <= 1048576
+  ensures len(result) == n
+{
+  let mut out: [u8] = alloc(n, 0);
+  crate::digest::pbkdf2_hmac_sha1(password, salt, iterations, inout out);
+  return out;
+}
