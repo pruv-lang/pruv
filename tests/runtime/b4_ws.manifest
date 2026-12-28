@@ -1,0 +1,1 @@
+{"name": "b4_ws", "version": "0.1.0", "root": "b4_ws.pruv", "dependencies": {"ws": {"path": "../../pkgs/ws", "version": "0.1"}, "http1": {"path": "../../pkgs/http1", "version": "0.1"}}}

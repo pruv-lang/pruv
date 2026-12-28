@@ -1,0 +1,72 @@
+// The loops of bench/ws over pkgs/ws, as a server or client would write them. hand.rs has the same loops.
+mod ws;
+
+// Takes every frame of buf[0..], unmasking in place. The payload bytes delivered, or -1 for a refused or cut frame.
+pub fn drain(inout buf: [u8], deflate: bool, masked: bool) -> i64 ! alloc
+  requires len(buf) <= 1073741824
+{
+  let rules: crate::ws::Rules = crate::ws::Rules { max: 8388608, deflate: deflate, masked: masked };
+  let mut m: crate::ws::Message = crate::ws::new_message(deflate);
+  let mut at: i64 = 0;
+  let mut sum: i64 = 0;
+  while at < len(buf)
+    invariant 0 <= at && at <= len(buf) && len(buf) == len(old(buf))
+    invariant crate::ws::message_ok(m) && is_some(m.z) == deflate
+    decreases len(buf) - at
+  {
+    let frame: crate::ws::Frame = crate::ws::next_frame(inout buf, at, rules, inout m);
+    match frame {
+      crate::ws::Frame::More => { return -1; }
+      crate::ws::Frame::Bad(code) => { return -1; }
+      crate::ws::Frame::Part(used) => { at = at + used; }
+      crate::ws::Frame::Data(op, lo, hi, used) => { sum = wrapping_add(sum, hi - lo); at = at + used; }
+      crate::ws::Frame::Joined(op, used) => { sum = wrapping_add(sum, len(m.data)); at = at + used; }
+      crate::ws::Frame::Control(op, lo, hi, used) => { at = at + used; }
+    }
+  }
+  return sum;
+}
+
+// A client writing `plain` as binary frames of `piece` bytes into one reused buffer. Bytes written.
+pub fn write_all(plain: [u8], piece: i64, key: i64) -> i64 ! alloc
+  requires 1 <= piece && piece <= 1048576 && len(plain) <= 1073741824 && 0 <= key && key <= 4294967295
+{
+  let mut out: [u8] = alloc(0, 0);
+  let mut at: i64 = 0;
+  let mut sum: i64 = 0;
+  while at < len(plain)
+    invariant 0 <= at && at <= len(plain) && len(out) <= 2097152
+    decreases len(plain) - at
+  {
+    let mut n: i64 = len(plain) - at;
+    if n > piece { n = piece; }
+    arr_truncate(inout out, 0);
+    crate::ws::write_masked_frame(inout out, crate::ws::BINARY, true, false, subview(plain, at, at + n), key);
+    sum = wrapping_add(sum, len(out));
+    at = at + n;
+  }
+  return sum;
+}
+
+// A server queuing `plain` as binary messages of `piece` bytes and handing each to the socket. Bytes queued,
+// or -1 when the cap refused one.
+pub fn queue_all(plain: [u8], piece: i64, deflate: bool) -> i64 ! alloc
+  requires 1 <= piece && piece <= 1048576 && len(plain) <= 1073741824
+{
+  let mut q: crate::ws::SendQueue = crate::ws::new_queue(8388608, deflate, false);
+  let mut at: i64 = 0;
+  let mut sum: i64 = 0;
+  while at < len(plain)
+    invariant 0 <= at && at <= len(plain) && crate::ws::queue_ok(q)
+    decreases len(plain) - at
+  {
+    let mut n: i64 = len(plain) - at;
+    if n > piece { n = piece; }
+    if !crate::ws::queue_frame(inout q, crate::ws::BINARY, subview(plain, at, at + n)) { return -1; }
+    let waiting: i64 = crate::ws::queued(q);
+    sum = wrapping_add(sum, waiting);
+    crate::ws::sent(inout q, waiting);
+    at = at + n;
+  }
+  return sum;
+}

@@ -1,0 +1,45 @@
+// The invariant `forall ... exists` is preserved by a loop that appends. The solver neither instantiates the assumed
+// formula at the goal's index nor guesses the witnesses of the new element, so the witnesses are chosen for it.
+pub pred fn field_at(s: [u16], lo: i64, hi: i64, at: i64) -> bool {
+  return 0 <= lo && lo < at && at+4 <= hi && hi <= len(s)
+    && (forall k in 0..4: i64(s[at+k]) == i64("key:"[k]))
+    && (forall k in lo..hi: s[k] != 10)
+    && (lo == 0 || s[lo-1] == 10) && (hi == len(s) || s[hi] == 10);
+}
+
+fn find(s: [u16], lo: i64, hi: i64) -> i64
+  ensures result >= 0 ==> 0 <= lo && lo < result && result+4 <= hi && hi <= len(s)
+    && (forall k in 0..4: i64(s[result+k]) == i64("key:"[k]))
+{
+  if lo < 0 || hi > len(s) { return -1; }
+  for k in lo..hi {
+    if k > lo && k <= hi-4 && s[k] == 107 && s[k+1] == 101 && s[k+2] == 121 && s[k+3] == 58 { return k; }
+  }
+  return -1;
+}
+
+fn lines(s: [u16]) -> Vec<f64> ! alloc
+  ensures len(result) % 2 == 0
+  ensures forall j in 0..len(result)/2: exists a in 0..len(s): exists b in 0..len(s)+1: exists c in 0..len(s):
+    field_at(s,a,b,c) && result[2*j] == f64(a) && result[2*j+1] == f64(b)
+{
+  let mut rows: Vec<f64> = vec_new::<f64>();
+  let mut start: i64 = 0;
+  for i in 0..(len(s)+1)
+    invariant 0 <= start && start <= i
+    invariant forall k in start..i: k < len(s) && s[k] != 10
+    invariant start == 0 || start == len(s)+1 || (start <= len(s) && s[start-1] == 10)
+    invariant len(rows) % 2 == 0
+    invariant forall j in 0..len(rows)/2: exists a in 0..len(s): exists b in 0..len(s)+1: exists c in 0..len(s):
+      field_at(s,a,b,c) && rows[2*j] == f64(a) && rows[2*j+1] == f64(b)
+  {
+    if i < len(s) && s[i] != 10 { continue; }
+    let at: i64 = find(s,start,i);
+    if at >= 0 && len(rows) <= 1000 {
+      rows = vec_push::<f64>(move rows,f64(start));
+      rows = vec_push::<f64>(move rows,f64(i));
+    }
+    start = i+1;
+  }
+  return move rows;
+}

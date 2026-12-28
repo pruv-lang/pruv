@@ -843,6 +843,7 @@ pub fn drain(win: [u8], wpos: i64, inout rpos: i64, inout out: [u8], made: i64) 
   ensures len(out) == old(len(out)) && made <= result && result <= len(out)
   ensures rpos == old(rpos) + (result - made) && rpos <= wpos
   ensures rpos < wpos ==> result == len(out)
+  ensures forall k in 0..made: out[k] == old(out)[k]
   ensures forall k in result..len(out): out[k] == old(out)[k]
 {
   let mut k: i64 = wpos - rpos;
@@ -856,13 +857,17 @@ pub fn drain(win: [u8], wpos: i64, inout rpos: i64, inout out: [u8], made: i64) 
 // nothing but the trailer can follow (0).
 pub fn pump(inout s: crate::Inflate, input: [u8], inout out: [u8]) -> i64
   requires state_ok(s) && 0 <= s.b.used && s.b.used <= len(input)
-  requires 0 <= s.io.rpos && s.io.rpos <= s.wpos && 0 <= s.io.total && s.io.total <= s.io.budget - (s.wpos - s.io.rpos) && s.io.made == 0
+  requires 0 <= s.io.rpos && s.io.rpos <= s.wpos && 0 <= s.io.total && s.io.total <= s.io.budget - (s.wpos - s.io.rpos)
+  // `made` is where in `out` the delivery starts and, on return, where it ends.
+  requires 0 <= s.io.made && s.io.made <= len(out)
   requires s.mode == TRAILER_LEN || s.mode == DONE ==> s.io.rpos == s.wpos
   ensures state_ok(s) && 0 <= s.b.used && s.b.used <= len(input)
   ensures s.io.format == old(s.io.format) && s.io.budget == old(s.io.budget) && s.io.check == old(s.io.check)
   ensures s.io.want == old(s.io.want) && s.io.want_len == old(s.io.want_len) && s.io.used == old(s.io.used)
   ensures 0 <= s.io.rpos && s.io.rpos <= s.wpos && 0 <= s.io.total && s.io.total <= s.io.budget - (s.wpos - s.io.rpos)
-  ensures len(out) == old(len(out)) && 0 <= s.io.made && s.io.made <= len(out) && s.io.total == old(s.io.total) + s.io.made
+  ensures len(out) == old(len(out)) && old(s.io.made) <= s.io.made && s.io.made <= len(out)
+  ensures s.io.total == old(s.io.total) + (s.io.made - old(s.io.made))
+  ensures forall k in 0..old(s.io.made): out[k] == old(out)[k]
   ensures forall k in s.io.made..len(out): out[k] == old(out)[k]
   ensures 0 <= result && result <= 2
   ensures result == 0 ==> s.mode >= TRAILER && s.io.rpos == s.wpos
@@ -878,7 +883,9 @@ pub fn pump(inout s: crate::Inflate, input: [u8], inout out: [u8]) -> i64
     invariant s.io.format == old(s.io.format) && s.io.budget == old(s.io.budget) && s.io.check == old(s.io.check)
     invariant s.io.want == old(s.io.want) && s.io.want_len == old(s.io.want_len) && s.io.used == old(s.io.used)
     invariant 0 <= s.io.rpos && s.io.rpos <= s.wpos && 0 <= s.io.total && s.io.total <= s.io.budget - (s.wpos - s.io.rpos)
-    invariant len(out) == old(len(out)) && 0 <= s.io.made && s.io.made <= len(out) && s.io.total == old(s.io.total) + s.io.made
+    invariant len(out) == old(len(out)) && old(s.io.made) <= s.io.made && s.io.made <= len(out)
+    invariant s.io.total == old(s.io.total) + (s.io.made - old(s.io.made))
+    invariant forall k in 0..old(s.io.made): out[k] == old(out)[k]
     invariant forall k in s.io.made..len(out): out[k] == old(out)[k]
     invariant s.mode == TRAILER_LEN || s.mode == DONE ==> s.mode == old(s.mode) && s.io.total == old(s.io.total) && s.io.rpos == s.wpos
     invariant 0 <= live && live <= 1

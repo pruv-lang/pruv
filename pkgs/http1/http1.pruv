@@ -167,7 +167,7 @@ fn scan_field_bytes(buf: [u8], at: i64, end: i64) -> i64
   return i;
 }
 
-fn skip_ows(buf: [u8], at: i64, end: i64) -> i64
+pub fn skip_ows(buf: [u8], at: i64, end: i64) -> i64
   requires 0 <= at && at <= end && end <= len(buf)
   ensures at <= result && result <= end
   ensures forall k in at..result: buf[k] == 32 || buf[k] == 9
@@ -184,7 +184,7 @@ fn skip_ows(buf: [u8], at: i64, end: i64) -> i64
   return i;
 }
 
-fn trim_ows_end(buf: [u8], lo: i64, hi: i64) -> i64
+pub fn trim_ows_end(buf: [u8], lo: i64, hi: i64) -> i64
   requires 0 <= lo && lo <= hi && hi <= len(buf)
   ensures lo <= result && result <= hi
   ensures forall k in result..hi: buf[k] == 32 || buf[k] == 9
@@ -433,7 +433,7 @@ pub fn find_field(buf: [u8], fields: Vec<Field>, name: str) -> i64
 }
 
 // The end of the list item starting at buf[at]: the next comma, or hi.
-fn item_end(buf: [u8], at: i64, hi: i64) -> i64
+pub fn item_end(buf: [u8], at: i64, hi: i64) -> i64
   requires 0 <= at && at <= hi && hi <= len(buf)
   ensures at <= result && result <= hi
   ensures forall k in at..result: buf[k] != 44
@@ -462,7 +462,7 @@ pub pred fn none_listed(buf: [u8], lo: i64, upto: i64, hi: i64, token: str) -> b
 }
 
 // Whether the comma-separated list buf[lo..hi] has `token` (lower case).
-fn list_has(buf: [u8], lo: i64, hi: i64, token: str) -> bool
+pub fn list_has(buf: [u8], lo: i64, hi: i64, token: str) -> bool
   requires 0 <= lo && lo <= hi && hi <= len(buf)
   ensures result == !none_listed(buf, lo, hi + 1, hi, token)
 {

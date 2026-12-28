@@ -122,6 +122,24 @@ os._exit(23)`);
   assert.equal(await m.finish(late), 23);
   console.log('inherited stdout, repeated EOF and exit status passed');
 
+  // A leader has its status, which is what signal 0 asks, before it has ended.
+  // End in between reports that status, not the one the Job gives. The fiber
+  // callback is Sleep itself, which ExitProcess runs: it holds the leader there.
+  const now = ready('ending-now'), file = ready('ending');
+  const ending = python(`import ctypes
+k=ctypes.WinDLL('kernel32')
+k.FlsAlloc.argtypes=[ctypes.c_void_p]
+k.FlsSetValue.argtypes=[ctypes.c_uint,ctypes.c_void_p]
+assert k.FlsSetValue(k.FlsAlloc(ctypes.cast(k.Sleep,ctypes.c_void_p)),1000)
+open(${JSON.stringify(file)},'w').write(str(os.getpid())+' ')
+${pause(now)}os._exit(29)`);
+  await until(() => written(file), 'missing PID');
+  const endingPid = pidOf(file);
+  fs.writeFileSync(now, '');
+  await until(() => gone(endingPid), 'leader did not exit');
+  assert.equal(await m.finish(ending), 29);
+  console.log('status of an ending leader passed');
+
   const exit = ready('exit');
   const orphan = python(`subprocess.Popen([sys.executable,'-c','import time;time.sleep(15)'],close_fds=False)
 ${pause(exit)}os._exit(29)`);

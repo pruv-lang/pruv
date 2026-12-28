@@ -429,6 +429,11 @@ fn kids(e: &Expr) -> impl Iterator<Item = &Expr> {
     e.children(ast::ChildMode::SkipInoutAndTriggers)
 }
 
+/// Is there an `exists` in `e`, itself included?
+fn has_witness(e: &Expr) -> bool {
+    matches!(e, Expr::Quant(q) if q.kind == "exists") || kids(e).any(has_witness)
+}
+
 // R-6b-3: keep UTF-8 quantified facts local to functions that use them.
 fn uses_utf8(f: &ast::Function, funcs: &HashMap<String, &ast::Function>) -> bool {
     fn contains(e: &Expr, matches: &impl Fn(&ast::Call) -> bool) -> bool {
@@ -5467,15 +5472,13 @@ impl<'a> FnVerifier<'a> {
                     ));
                 }
                 let rng = self.z.and(&[k.ge(&lo), k.lt(&hi)]);
+                let witness = has_witness(e);
+                let named = |f: Ast| if witness { f.source_named() } else { f };
                 if x.kind == "forall" {
                     let f = rng.implies(&body);
                     if trig.is_empty() {
-                        let fact = self.z.forall(std::slice::from_ref(&k), &f, &[]);
+                        let fact = named(self.z.forall(std::slice::from_ref(&k), &f, &[]));
                         if self.qstack.is_empty() {
-                            fn has_witness(e: &Expr) -> bool {
-                                matches!(e, Expr::Quant(q) if q.kind == "exists")
-                                    || kids(e).any(has_witness)
-                            }
                             if self.k != binder_id && has_witness(&x.body) {
                                 self.witnessed.insert(fact.id());
                             }
@@ -5494,11 +5497,11 @@ impl<'a> FnVerifier<'a> {
                         }
                         Ok(Val::Bool(fact))
                     } else {
-                        Ok(Val::Bool(self.z.forall_multi(
+                        Ok(Val::Bool(named(self.z.forall_multi(
                             std::slice::from_ref(&k),
                             &f,
                             &trig,
-                        )))
+                        ))))
                     }
                 } else {
                     if trig.is_empty()
@@ -5509,15 +5512,12 @@ impl<'a> FnVerifier<'a> {
                         }
                     }
                     let f = self.z.and(&[rng, body]);
-                    if trig.is_empty() {
-                        Ok(Val::Bool(self.z.exists(std::slice::from_ref(&k), &f, &[])))
+                    let fact = if trig.is_empty() {
+                        self.z.exists(std::slice::from_ref(&k), &f, &[])
                     } else {
-                        Ok(Val::Bool(self.z.exists_multi(
-                            std::slice::from_ref(&k),
-                            &f,
-                            &trig,
-                        )))
-                    }
+                        self.z.exists_multi(std::slice::from_ref(&k), &f, &trig)
+                    };
+                    Ok(Val::Bool(named(fact)))
                 }
             }
             Expr::Call(x) if ast::ValueIf::matches(x) => {
@@ -13265,21 +13265,12 @@ impl<'a> FnVerifier<'a> {
         };
         // A conjunction is judged per conjunct (a struct predicate `ok(h)` unfolds to facts over each field), so the
         // `h.turns` conjuncts drop while the `h.pl` conjuncts stay.
-        fn conjuncts(f: &Ast, out: &mut Vec<Ast>) {
-            if f.is_app() && f.decl_name().as_deref() == Some("and") {
-                for c in f.children() {
-                    conjuncts(&c, out);
-                }
-            } else {
-                out.push(f.clone());
-            }
-        }
         let mut dropped = Vec::new();
         let mut kept = Vec::new();
         for f in std::mem::take(&mut b.pc) {
             if related(&f) {
                 let mut cs = Vec::new();
-                conjuncts(&f, &mut cs);
+                f.conjuncts(&mut cs);
                 if cs.len() < 2 || cs.iter().all(|c| related(c)) {
                     kept.push(f);
                     continue;

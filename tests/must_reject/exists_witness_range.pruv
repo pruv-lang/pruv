@@ -1,0 +1,7 @@
+// The assumed formula does not cover index 0: no witness may be taken from it there.
+fn keep(n: i64, take rows: Vec<i64>) -> Vec<i64> ! alloc
+  requires forall j in 1..len(rows): exists a in 0..n: exists b in 0..n: a < b && rows[j] == a
+  ensures forall j in 0..len(result): exists a in 0..n: exists b in 0..n: a < b && result[j] == a
+{
+  return move rows;
+}

@@ -334,10 +334,10 @@ def _record_verdict(src, flags, backend, c):
         VERDICTS.setdefault(key, []).append([c.kind, sorted(diags)])
 
 
-def pruvc(src, out, flags=(), backend="rust"):
+def pruvc(src, out, flags=(), backend="rust", timeout=300):
     """Always passes --backend explicitly (pruvc.py default is rust, so this equals the old omitted form)."""
     d = _driver()
-    c = d.run(d.argv(src, out, list(flags) + CACHE_FLAGS, backend), timeout=300).raise_if_timeout()
+    c = d.run(d.argv(src, out, list(flags) + CACHE_FLAGS, backend), timeout=timeout).raise_if_timeout()
     if VERDICTS is not None:
         _record_verdict(src, flags, backend, c)
     return c
@@ -1666,7 +1666,8 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
                                    env=dict(os.environ, **hook_env),
                                    capture_output=True, text=True, timeout=300)
             else:
-                c = pruvc(src, gen, list(flags) + xflags)
+                # "timeout": seconds for a test whose proof does not fit the default on a loaded CI runner
+                c = pruvc(src, gen, list(flags) + xflags, timeout=spec.get("timeout", 300))
         if c.returncode != 0:
             return False, "pruvc exit %d %s" % (c.returncode, c.stdout + c.stderr)
         if spec.get("g7_native_reject"):

@@ -5,6 +5,7 @@
 //! - `model`      : `Opt`/`Res` Datatype, user struct/enum `Model`, `_MODEL_SEQ`
 //! - `symbolic`   : `State`/`Arr`/`FnVerifier`: fresh, wf, havoc, aggregate lemmas, expression `ev`, domain `dom`, statement `exec`, `run`
 //! - `obligation` : `prove` (pc → guard → (lemmas) → Not(ob), rlimit-decided with a wall-clock safety net, seen key), counterexample `cex`/`fmt_val`, trace
+//! - `witness`    : witnesses for a `forall ... exists` goal (instances of same-shape premises, matched facts)
 //! - `samples`    : builders hand-porting the obligations of the 6 sample .pruv files (prototype; used by `pruv-proof-spike`)
 //!
 //! The public entry point is [`verify_program`]. For the same input, the SMT-LIB text passed to z3 per obligation, the verdicts and the error JSON
@@ -28,6 +29,7 @@ pub mod proof_cache;
 pub mod samples;
 pub mod store;
 pub mod symbolic;
+mod witness;
 
 use pruv_core::ast::Program;
 use pruv_core::diagnostic::PruvError;
