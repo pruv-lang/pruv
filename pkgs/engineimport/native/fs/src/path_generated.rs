@@ -873,7 +873,7 @@ pub fn resolved(win: bool, a: &str, b: &str) -> (::std::string::String, i64) {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_8_prefixed__pruv_body(full: &str) -> ::std::string::String {
     if (((unsafe { *full.as_bytes().get_unchecked((0i64) as usize) }) as i64) == 92i64) {
         if (((((unsafe { *full.as_bytes().get_unchecked((1i64) as usize) }) as i64) == 92i64) && (((unsafe { *full.as_bytes().get_unchecked((2i64) as usize) }) as i64) != 63i64)) && (((unsafe { *full.as_bytes().get_unchecked((2i64) as usize) }) as i64) != 46i64)) {
@@ -881,15 +881,46 @@ fn pruv_m_f_1_8_prefixed__pruv_body(full: &str) -> ::std::string::String {
         }
     } else {
         if ((pruv_m_f_1_9_is_letter(((unsafe { *full.as_bytes().get_unchecked((0i64) as usize) }) as i64)) && (((unsafe { *full.as_bytes().get_unchecked((1i64) as usize) }) as i64) == 58i64)) && (((unsafe { *full.as_bytes().get_unchecked((2i64) as usize) }) as i64) == 92i64)) {
-            return pruv_g6_string_push_str(pruv_g6_string_from("\u{5c}\u{5c}?\u{5c}"), full);
+            let mut out: ::std::string::String = pruv_g6_string_with_capacity(((full.len() as i64) + 4i64));
+            out = pruv_g6_string_push_str(out, "\u{5c}\u{5c}?\u{5c}");
+            return pruv_g6_string_push_str(out, full);
         }
     }
     return pruv_g6_string_from(full);
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn pruv_m_f_1_14_resolved_drive(p: &str) -> bool {
+    if (((((p.len() as i64) < 3i64) || (!pruv_m_f_1_9_is_letter(((unsafe { *p.as_bytes().get_unchecked((0i64) as usize) }) as i64)))) || (((unsafe { *p.as_bytes().get_unchecked((1i64) as usize) }) as i64) != 58i64)) || (((unsafe { *p.as_bytes().get_unchecked((2i64) as usize) }) as i64) != 92i64)) {
+        return false;
+    }
+    let mut i: i64 = 3i64;
+    let mut start: i64 = 3i64;
+    while (i < (p.len() as i64)) {
+        if ((((unsafe { *p.as_bytes().get_unchecked((i) as usize) }) as i64) == 47i64) || (((unsafe { *p.as_bytes().get_unchecked((i) as usize) }) as i64) == 0i64)) {
+            return false;
+        }
+        if (((unsafe { *p.as_bytes().get_unchecked((i) as usize) }) as i64) == 92i64) {
+            if (((i == start) || (((i - start) == 1i64) && (((unsafe { *p.as_bytes().get_unchecked((start) as usize) }) as i64) == 46i64))) || pruv_m_f_1_9_is_dotdot__pruv_body(p, start, i)) {
+                return false;
+            }
+            start = (i + 1i64);
+        }
+        i = (i + 1i64);
+    }
+    if ((p.len() as i64) == 3i64) {
+        return true;
+    }
+    return (((i > start) && (!(((i - start) == 1i64) && (((unsafe { *p.as_bytes().get_unchecked((start) as usize) }) as i64) == 46i64)))) && (!pruv_m_f_1_9_is_dotdot__pruv_body(p, start, i)));
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 fn namespaced__pruv_body(p: &str) -> ::std::option::Option<::std::string::String> {
+    if (((p.len() as i64) <= 1099511627768i64) && pruv_m_f_1_14_resolved_drive(p)) {
+        return Some::<::std::string::String>(pruv_m_f_1_8_prefixed__pruv_body(p));
+    }
     if (((p.len() as i64) == 0i64) || (p).contains(&("\u{0}")[..])) {
         return None::<::std::string::String>;
     }

@@ -94,10 +94,16 @@ for (const win of [false, true]) {
     }
   }
 }
-// The form every Windows file call takes.
-for (const a of [...inputs, ...inputs.map(a => 'C:\\' + a), ...inputs.map(a => '\\\\server\\share\\' + a)]) {
+// The form every Windows file call takes. The drive paths sit on both sides of the
+// shortcut that skips the resolver.
+const drives = ['C:', 'C:a', 'C:\\', 'c:\\a', 'C:\\a\\b.txt', 'C:\\a\\', 'C:\\\\a', 'C:\\a\\\\b', 'C:\\.', 'C:\\..',
+  'C:\\a\\.', 'C:\\a\\..', 'C:\\a\\.\\b', 'C:\\a\\..\\b', 'C:\\...', 'C:\\.a\\..b', 'C:\\a. \\b.', 'C:\\a ',
+  'C:\\a/b', 'C:/a', 'C:\\x:y', 'C:\\CON', 'C:\\한글\\🌳', 'CC:\\a', '1:\\a', 'é:\\a', '[:\\a', 'C:\\..\\b', 'C:\\.\\b'];
+for (const a of [...drives, ...inputs, ...inputs.map(a => 'C:\\' + a), ...inputs.map(a => '\\\\server\\share\\' + a)]) {
   assert.equal(m.verbatim(a), path.win32.toNamespacedPath(a), 'namespaced ' + JSON.stringify(a));
 }
+// Unlike Node, a path with a NUL keeps the caller's text for the OS call to refuse.
+assert.equal(m.verbatim('C:\\a\0b'), 'C:\\a\0b');
 console.log('Matched both path grammars on', inputs.length, 'distinct inputs');
 
 // Checks the copy and remove outcomes of a session folder.

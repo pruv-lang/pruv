@@ -609,9 +609,35 @@ fn prefixed(full: str) -> String ! alloc
       return string_push_str(string_from("\\\\?\\UNC\\"), subview(full, 2, len(full)));
     }
   } else if is_letter(full[0]) && full[1] == 58 && full[2] == 92 {
-    return string_push_str(string_from("\\\\?\\"), full);
+    let mut out: String = string_with_capacity(len(full) + 4);
+    out = string_push_str(move out, "\\\\?\\");
+    return string_push_str(move out, full);
   }
   return string_from(full);
+}
+
+// True only for a drive path that resolving leaves as it is: X:\ followed by
+// names separated by single backslashes, none of them "." or "..", with no
+// slash or NUL. Most file calls pass such a path, so it skips the resolver.
+fn resolved_drive(p: str) -> bool
+  ensures result ==> len(p) > 2
+{
+  if len(p) < 3 || !is_letter(p[0]) || p[1] != 58 || p[2] != 92 { return false; }
+  let mut i: i64 = 3;
+  let mut start: i64 = 3;
+  while i < len(p)
+    invariant 3 <= start && start <= i && i <= len(p)
+    decreases len(p) - i
+  {
+    if p[i] == 47 || p[i] == 0 { return false; }
+    if p[i] == 92 {
+      if i == start || (i - start == 1 && p[start] == 46) || is_dotdot(p, start, i) { return false; }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if len(p) == 3 { return true; }
+  return i > start && !(i - start == 1 && p[start] == 46) && !is_dotdot(p, start, i);
 }
 
 // Node's path.toNamespacedPath, applied to every Windows file call: the path is
@@ -621,6 +647,7 @@ fn prefixed(full: str) -> String ! alloc
 pub fn namespaced(p: str) -> Option<String> ! fs, alloc
   ensures is_some(result) ==> len(some_val(result)) > 2
 {
+  if len(p) <= 1099511627768 && resolved_drive(p) { return Some(prefixed(p)); }
   if len(p) == 0 || p.contains("\0") { return None; }
   let (full, err): (String, i64) = resolved(true, p, "");
   if err != 0 || len(full) <= 2 || len(full) > 1099511627768 { return None; }
