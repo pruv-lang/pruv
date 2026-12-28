@@ -1,0 +1,13 @@
+// spec: R-6-2i reject
+// only F's ensures is known, not its body
+fn norm(s: str) -> String ! alloc
+  ensures len(result) <= 9
+{
+  if len(s) > 9 { return string_new(); }
+  return string_from(s);
+}
+fn g(s: str) -> bool
+  ensures string_eq(norm(s), s)
+{
+  return true;
+}

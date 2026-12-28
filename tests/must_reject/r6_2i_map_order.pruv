@@ -1,0 +1,19 @@
+// Map iteration order is unspecified, also in a callee
+fn last() -> i64 ! alloc {
+  let mut m: HashMap<String, i64> = map_new::<String, i64>();
+  m = map_insert::<String, i64>(move m, string_from("a"), 1);
+  m = map_insert::<String, i64>(move m, string_from("b"), 2);
+  let mut x: i64 = 0;
+  for (k, v) in m {
+    x = v * 1;
+  }
+  return x;
+}
+fn f() -> i64 ! alloc {
+  return last();
+}
+fn g(s: str) -> bool
+  ensures f() == f()
+{
+  return true;
+}

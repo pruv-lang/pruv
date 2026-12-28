@@ -1,0 +1,112 @@
+// spec: R-6-2i accept
+// A contract applies verified `! alloc` functions: only their ensures is known, and a code call equals the symbol
+fn norm(s: str) -> String ! alloc
+  ensures len(result) <= 9
+{
+  if len(s) > 9 { return string_new(); }
+  return string_from(s);
+}
+
+fn opt(s: str) -> Option<String> ! alloc
+  ensures len(s) > 0 ==> is_some(result)
+{
+  if len(s) == 0 { return None::<String>; }
+  return Some::<String>(string_from(s));
+}
+
+fn count(s: str) -> i64 ! alloc
+  ensures result == len(s)
+{
+  let t: String = string_from(s);
+  return len(t);
+}
+
+fn inside(root: str, path: str) -> bool ! alloc
+  ensures result ==> norm(path).starts_with(norm(root))
+{
+  let r: String = norm(root);
+  let p: String = norm(path);
+  return p.starts_with(r);
+}
+
+pred fn same_forms(a: str, b: str) -> bool {
+  return is_some(opt(a)) && is_some(opt(b)) && string_eq(some_val(opt(a)), some_val(opt(b)));
+}
+
+fn same_opt(a: str, b: str) -> bool ! alloc
+  ensures result ==> same_forms(a, b)
+{
+  let Some(l) = opt(a) else { return false; };
+  let Some(r) = opt(b) else { return false; };
+  assert string_eq(l, some_val(opt(a)));
+  return string_eq(l, r);
+}
+
+struct Name {
+  text: String,
+  uses: i64,
+}
+
+fn touch(inout n: Name) -> i64 ! alloc
+  requires n.uses < 100
+  ensures result == count(n.text)
+{
+  n.uses = n.uses + 1;
+  return count(n.text);
+}
+
+fn walk(s: str) -> i64 ! alloc
+  ensures result == count(s)
+{
+  let total: i64 = count(s);
+  let mut i: i64 = 0;
+  while i < 3
+    invariant 0 <= i && i <= 3 && total == count(s)
+    decreases 3 - i
+  {
+    i = i + 1;
+  }
+  return total;
+}
+
+fn pushed(s: str) -> i64 ! alloc
+  ensures result == 1
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from(s));
+  return len(v);
+}
+
+fn keep(inout v: [i64]) -> ()
+  requires len(v) == 1
+  ensures len(v) == 1 && v[0] == old(v)[0]
+{
+}
+
+fn both(a: i64) -> i64 ! alloc
+  requires 0 <= a && a < 100
+  ensures result == a + a
+{
+  let mut x: [i64] = alloc(1, a);
+  let mut y: [i64] = alloc(1, a);
+  par { keep(inout x); keep(inout y); }
+  return x[0] + y[0];
+}
+
+fn uses_both() -> i64 ! alloc
+  ensures result == both(2) && result == 4 && pushed("a") == 1
+{
+  let p: i64 = pushed("a");
+  return both(2);
+}
+
+fn repeat(n: i64) -> String ! alloc
+  requires 0 <= n && n <= 9
+  ensures len(result) == n
+  ensures n > 0 ==> len(result) == len(repeat(n - 1)) + 1
+  decreases n
+{
+  if n == 0 { return string_new(); }
+  let s: String = repeat(n - 1);
+  return string_push_str(move s, "x");
+}

@@ -1,0 +1,6 @@
+// An allocating function in its own ensures needs a measure
+fn f(s: str) -> String ! alloc
+  ensures len(result) == len(f(s))
+{
+  return string_from(s);
+}

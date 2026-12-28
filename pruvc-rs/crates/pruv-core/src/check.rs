@@ -3038,6 +3038,7 @@ impl Checker {
                     format!("function {} cannot be applied in a contract: it calls the trusted function {}", n, t),
                     "state the property with ensures of a function that calls only verified functions"));
             }
+            determinism::check_repeatable(prog, |g| r.contains(g), n, (*line, *col))?;
             applied.insert(n.clone());
         }
         determinism::check_self_binders(prog, &applied)?;
@@ -17158,6 +17159,13 @@ impl Checker {
     /// The reason each function cannot be expanded in a contract, or a raw copy of its body when its signature and
     /// statements allow it (checked before any body is typed, so every template starts from source).
     fn x_prepare(&mut self, prog: &Program) -> Res<()> {
+        // R-6-2i: an allocating function is always applied as its symbol, whatever its body; known before any
+        // body is scanned, so a pred may name one declared later
+        for f in &prog.functions {
+            if determinism::alloc_only(&f.effects) && determinism::x_sym_body(f, &self.tt) {
+                self.x_sym.insert(f.name.clone());
+            }
+        }
         for f in &prog.functions {
             let r = x_sig_reason(f, &self.decls)
                 .or_else(|| x_scan_block(f, &f.body, self))
@@ -17205,15 +17213,7 @@ impl Checker {
                     ),
                 ));
             }
-            if f.deterministic()
-                || r.is_some()
-                    && !f.opaque
-                    && !f.pred
-                    && !f.lemma
-                    && f.foreign.is_none()
-                    && !f.body.is_empty()
-                    && x_sym_sig(f, &self.tt)
-            {
+            if f.deterministic() || r.is_some() && determinism::x_sym_body(f, &self.tt) {
                 self.x_sym.insert(f.name.clone());
             }
             self.x_raw.insert(
@@ -20117,8 +20117,11 @@ impl Checker {
                 "a lemma body calls only lemmas and catalog builtins without effects",
             ));
         }
-        // R-6d-14: a deterministic trusted fn may allocate; its application is a value, not a call
-        if c && !f.effects.is_empty() && !f.deterministic {
+        // R-6d-14, R-6-2i: a deterministic trusted fn and a verified fn whose only effect is alloc may be applied;
+        // the application is a value, not a call
+        let value = f.deterministic
+            || determinism::alloc_only(&f.effects) && self.x_sym.contains(&n) && !self.x_sym_off;
+        if c && !f.effects.is_empty() && !value {
             return Err(terr(
                 line,
                 col,
@@ -20683,8 +20686,9 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
 }
 
 /// R-6-2h: the signature of a function a contract may apply as its ensures-symbol: not generic, values
-/// in (no inout or take), scalar, array, str or Vec<String> parameters, a bool or integer result, no cost clause.
-fn x_sym_sig(f: &Function, tt: &TypeTable) -> bool {
+/// in (no inout or take), scalar, array, str or Vec<String> parameters, a bool or integer result (R-6-2i: or an
+/// owned text of an allocating function), no cost clause.
+pub(crate) fn x_sym_sig(f: &Function, tt: &TypeTable) -> bool {
     f.tparams.is_empty()
         && f.cost.is_none()
         && f.params.iter().all(|p| {
@@ -20694,7 +20698,7 @@ fn x_sym_sig(f: &Function, tt: &TypeTable) -> bool {
                     || crate::llvmgen::fieldless_enum(tt, &p.ty)
             }
         })
-        && determinism::x_scalar(&f.ret)
+        && determinism::x_result(f)
 }
 
 /// R-6-2e: the body of a function with `requires` R expands as `if R { body } else { return U; }`,
@@ -20949,11 +20953,13 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
             {
                 return Some(format!("it calls the generic function {}", c.name));
             }
-            if checker
-                .funcs
-                .get(&c.name)
-                .is_some_and(|f| f.ret.int_width().is_none() && f.ret != boolt() && !f.foreign)
-            {
+            // R-6-2i: an allocating function in x_sym is applied, not expanded, so its result type is free
+            if checker.funcs.get(&c.name).is_some_and(|f| {
+                f.ret.int_width().is_none()
+                    && f.ret != boolt()
+                    && !f.foreign
+                    && !(determinism::alloc_only(&f.effects) && checker.x_sym.contains(&c.name))
+            }) {
                 return Some(format!(
                     "it calls {} returning an aggregate or other non-expandable type",
                     c.name

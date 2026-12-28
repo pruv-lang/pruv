@@ -1,0 +1,10 @@
+// The sign of a zero minimum is either one
+fn low(n: i64) -> bool {
+  let z: f64 = 0.0;
+  return 1.0 / f64_min(z, -z) > 0.0;
+}
+fn g(s: str) -> bool
+  ensures low(1) == low(1)
+{
+  return true;
+}

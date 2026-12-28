@@ -1,0 +1,9 @@
+// The optimizer may replace a power with a constant base at one call site only
+fn low(n: i64) -> bool {
+  return f64_pow(10.0, f64(n) / 7.0) > 1.0;
+}
+fn g(n: i64) -> bool
+  ensures low(n) == low(n)
+{
+  return true;
+}

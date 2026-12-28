@@ -1,10 +1,13 @@
-//! R-6d-14 deterministic trusted functions and R-6-2j recursive definitions: what a contract may apply
+//! R-6d-14 deterministic trusted functions, R-6-2i allocating applications and R-6-2j recursive definitions:
+//! what a contract may apply
 #![allow(clippy::result_large_err)] // Res, as the rest of the checker
 
 use crate::ast::*;
-use crate::check::{terr, x_names};
+use crate::check::{terr, x_names, x_sym_sig};
 use crate::diagnostic::PruvError;
-use std::collections::HashSet;
+use crate::foreign_shim::{walk_stmts, Node};
+use crate::typeinfo::TypeTable;
+use std::collections::{HashMap, HashSet};
 
 type Res<T> = Result<T, PruvError>;
 
@@ -20,6 +23,89 @@ pub(crate) fn x_value(key: &str) -> bool {
             key,
             "str" | "array" | "array_u8" | "array_u16" | "array_bool"
         )
+}
+
+/// R-6-2i: a verified function whose only effect is `alloc`; a contract application of it is a value, never a run
+pub(crate) fn alloc_only(effects: &[String]) -> bool {
+    !effects.is_empty() && effects.iter().all(|e| e == "alloc")
+}
+
+/// R-6-2i: the result of an application: a scalar, or for an allocating function an owned text
+pub(crate) fn x_result(f: &Function) -> bool {
+    x_scalar(&f.ret)
+        || alloc_only(&f.effects) && matches!(f.ret.as_str(), "string" | "option<string>")
+}
+
+/// R-6-2i: an operation after which equal arguments need not give one result that satisfies `ensures`. An
+/// application never runs, so its meaning needs one total function behind the body. `arr_push` assumes a
+/// run-time stop, map and `par for` order are unspecified, a NaN payload and the sign of a zero minimum may
+/// differ by site, and a constant operand lets the optimizer replace one `f64_pow` or `f64_ln` call only.
+pub(crate) fn unrepeatable(f: &Function) -> Option<&'static str> {
+    let mut found = None;
+    walk_stmts(&f.body, &mut |node| {
+        let what = match node {
+            Node::ForMap(_) => Some("a map loop"),
+            Node::Expr(Expr::Call(c)) => match c.name.as_str() {
+                "arr_push" => Some("arr_push"),
+                "f64_to_bits" => Some("f64_to_bits"),
+                "f64_min" => Some("f64_min"),
+                "f64_max" => Some("f64_max"),
+                "f64_pow" => Some("f64_pow"),
+                "f64_ln" => Some("f64_ln"),
+                _ => None,
+            },
+            _ => None,
+        };
+        found = found.or(what);
+    });
+    found.or_else(|| has_par_for(&f.body).then_some("par for"))
+}
+
+/// R-6-2h: a verified function a contract may apply as its ensures-symbol
+pub(crate) fn x_sym_body(f: &Function, tt: &TypeTable) -> bool {
+    !f.opaque
+        && !f.pred
+        && !f.lemma
+        && f.foreign.is_none()
+        && !f.body.is_empty()
+        && x_sym_sig(f, tt)
+}
+
+/// R-6-2i: the symbol of `n` stands for one function, so its whole proof (`reached`) must be repeatable
+pub(crate) fn check_repeatable(
+    prog: &Program,
+    reached: impl Fn(&String) -> bool,
+    n: &str,
+    (line, col): (i64, i64),
+) -> Res<()> {
+    let first = prog
+        .functions
+        .iter()
+        .filter(|f| reached(&f.name))
+        .filter_map(|f| unrepeatable(f).map(|what| (f.name.as_str(), what)))
+        .min();
+    match first {
+        Some((in_fn, what)) => Err(terr(
+            line,
+            col,
+            "call_in_contract",
+            format!("function {n} cannot be applied in a contract: {in_fn} uses {what}, so equal arguments need not give equal results"),
+            "state the property with ensures of a function without that operation",
+        )),
+        None => Ok(()),
+    }
+}
+
+/// `walk_stmts` reports the expressions of a `par for`, not the statement itself
+fn has_par_for(body: &[Stmt]) -> bool {
+    body.iter().any(|st| match st {
+        Stmt::ParFor(_) => true,
+        Stmt::If(s) => has_par_for(&s.then) || has_par_for(&s.els),
+        Stmt::While(s) => has_par_for(&s.body),
+        Stmt::ForMap(s) => has_par_for(&s.body),
+        Stmt::Match(s) => s.arms.iter().any(|a| has_par_for(&a.body)) || has_par_for(&s.els),
+        _ => false,
+    })
 }
 
 /// R-6d-14: a deterministic trusted fn takes values and returns a value, so a contract can name its result
@@ -41,14 +127,16 @@ pub(crate) fn check_signature(f: &Function) -> Res<()> {
     ))
 }
 
-/// R-6d-14: only proof-only clauses (ensures, invariant, assert) apply a deterministic trusted fn. A requires can run
-/// at run time, and a trusted contract must not rest on a trusted symbol. Expansions are already in place here.
+/// R-6d-14, R-6-2i: only proof-only clauses (ensures, invariant, assert) apply a deterministic trusted fn or an
+/// allocating function. A requires can run at run time, and a trusted contract must not rest on a trusted symbol.
+/// Expansions are already in place here.
 pub(crate) fn check_positions(prog: &Program) -> Res<()> {
-    let names: HashSet<&str> = prog
+    // name -> a trusted fn
+    let names: HashMap<&str, bool> = prog
         .functions
         .iter()
-        .filter(|f| f.deterministic())
-        .map(|f| f.name.as_str())
+        .filter(|f| f.deterministic() || !f.trusted() && alloc_only(&f.effects))
+        .map(|f| (f.name.as_str(), f.trusted()))
         .collect();
     if names.is_empty() {
         return Ok(());
@@ -57,12 +145,19 @@ pub(crate) fn check_positions(prog: &Program) -> Res<()> {
         let mut found: Option<(i64, i64, String)> = None;
         e.walk(&mut |node| {
             if let Expr::Call(c) = node {
-                if found.is_none() && names.contains(c.name.as_str()) {
+                if found.is_none() && names.contains_key(c.name.as_str()) {
                     found = Some((c.line, c.col, c.name.clone()));
                 }
             }
         });
         match found {
+            Some((line, col, n)) if !names[n.as_str()] => Err(terr(
+                line,
+                col,
+                "effect_in_contract",
+                format!("function {} allocates; it cannot be applied in {}", n, at),
+                "apply it in an ensures, invariant or assert",
+            )),
             Some((line, col, n)) => Err(terr(
                 line,
                 col,

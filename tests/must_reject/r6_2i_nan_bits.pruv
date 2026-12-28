@@ -1,0 +1,11 @@
+// A NaN payload may differ between two runs of one body
+fn bits(n: i64) -> u64 {
+  let z: f64 = 0.0;
+  let q: f64 = z / z;
+  return f64_to_bits(q);
+}
+fn g(s: str) -> bool
+  ensures bits(1) == bits(1)
+{
+  return true;
+}

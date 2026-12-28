@@ -1,0 +1,10 @@
+// spec: R-6-2i reject
+// some_val of an application needs is_some
+fn opt(s: str) -> Option<String> ! alloc {
+  return Some::<String>(string_from(s));
+}
+fn g(s: str) -> bool
+  ensures len(some_val(opt(s))) >= 0
+{
+  return true;
+}

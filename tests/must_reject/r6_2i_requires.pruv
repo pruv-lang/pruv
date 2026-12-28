@@ -1,0 +1,12 @@
+// An application never runs, so a requires (checked at run time) takes none
+fn norm(s: str) -> String ! alloc
+  ensures len(result) <= 9
+{
+  if len(s) > 9 { return string_new(); }
+  return string_from(s);
+}
+fn g(s: str) -> i64
+  requires len(norm(s)) > 0
+{
+  return 0;
+}

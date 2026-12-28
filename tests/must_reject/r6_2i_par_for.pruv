@@ -1,0 +1,23 @@
+// A par for worker reuses a scratch, so a result may depend on scheduling
+fn init() -> [i64] ! alloc ensures len(result) == 1 {
+  return alloc(1, 0);
+}
+fn item(i: i64, inout x: [i64]) -> i64
+  requires len(x) == 1
+{
+  let old_x: i64 = x[0];
+  x[0] = i;
+  return old_x;
+}
+fn f() -> i64 ! alloc {
+  let mut d: [i64] = alloc(8, 0);
+  par for i in 0..8 workers 4 scratch x: [i64] = init() {
+    d[i] = item(i, inout x);
+  }
+  return d[3];
+}
+fn g(s: str) -> bool
+  ensures f() == f()
+{
+  return true;
+}
