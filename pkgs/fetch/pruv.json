@@ -1,0 +1,6 @@
+{"name":"fetch","version":"0.1.0","root":"fetch.pruv","dependencies":{
+  "http1":{"path":"../http1","version":"0.1.0"},
+  "flate":{"path":"../flate","version":"0.1.0"},
+  "tls":{"path":"../tls","version":"0.1.0"},
+  "brotli":{"path":"../brotli","version":"0.1.0"}
+}}

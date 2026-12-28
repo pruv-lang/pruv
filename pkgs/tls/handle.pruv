@@ -1,0 +1,91 @@
+// The TLS connection of bridge/tls (rustls) as a byte-in, byte-out handle. It does no I/O: the caller owns the
+// socket, the deadline and the loop that moves the bytes. `client.pruv` drives it over a blocking socket and
+// pkgs/fetch over its own exchange. Build with --rust-extern pruv_tls=bridge/tls.
+
+pub trusted rust type Tls = "::pruv_tls::Tls" drop;
+trusted rust fn tls_client(server_name: str, extra_ca: [u8], inout err: i64) -> Option<Tls> ! alloc, fs
+  ensures err == 0 || err == 1 || err == 2 || err == 7 = "::pruv_tls::tls_client";
+trusted rust fn tls_feed(inout t: Tls, input: [u8]) -> i64 ! alloc, fs
+  ensures 0 <= result && result <= len(input) = "::pruv_tls::tls_feed";
+trusted rust fn tls_feed_end(inout t: Tls) -> () ensures true = "::pruv_tls::tls_feed_end";
+trusted rust fn tls_take(inout t: Tls, inout out: [u8]) -> i64
+  ensures 0 <= result && result <= len(out) && len(out) == old(len(out)) = "::pruv_tls::tls_take";
+trusted rust fn tls_read(inout t: Tls, inout out: [u8], at: i64) -> i64
+  requires 0 <= at && at <= len(out)
+  ensures -2 <= result && result <= len(out) - at && len(out) == old(len(out)) = "::pruv_tls::tls_read";
+trusted rust fn tls_write(inout t: Tls, data: [u8]) -> i64 ! alloc
+  ensures 0 <= result && result <= len(data) = "::pruv_tls::tls_write";
+trusted rust fn tls_close(inout t: Tls) -> () ! alloc ensures true = "::pruv_tls::tls_close";
+trusted rust fn tls_handshaking(t: Tls) -> bool ensures true = "::pruv_tls::tls_handshaking";
+trusted rust fn tls_error(t: Tls) -> i64
+  ensures 0 <= result && result <= 9 = "::pruv_tls::tls_error";
+trusted rust fn tls_peer_sha256(t: Tls, inout out: [u8]) -> bool
+  requires len(out) >= 32 ensures len(out) == old(len(out)) = "::pruv_tls::tls_peer_sha256";
+
+// A client that will accept only a certificate for `server_name` (a DNS name or an IP address), chained to the
+// bundled Mozilla roots or to a certificate of `extra_ca` (PEM; empty for none). `err` is 0, 1 (name),
+// 2 (extra CA) or 7. No switch turns verification off.
+pub fn open(server_name: str, extra_ca: [u8], inout err: i64) -> Option<Tls> ! alloc, fs
+  ensures err == 0 || err == 1 || err == 2 || err == 7
+{
+  return tls_client(server_name, extra_ca, inout err);
+}
+
+// Takes network bytes. Returns how many were taken.
+pub fn feed(inout t: Tls, input: [u8]) -> i64 ! alloc, fs
+  ensures 0 <= result && result <= len(input)
+{
+  return tls_feed(inout t, input);
+}
+
+// The transport reached its end.
+pub fn feed_end(inout t: Tls) -> () {
+  tls_feed_end(inout t);
+}
+
+// Moves bytes to be sent to the peer into `out`; 0 means none are pending.
+pub fn take_out(inout t: Tls, inout out: [u8]) -> i64
+  ensures 0 <= result && result <= len(out) && len(out) == old(len(out))
+{
+  return tls_take(inout t, inout out);
+}
+
+// Reads plaintext into out[at..]: the count, 0 for none yet, -1 a clean end (close_notify), -2 a failure.
+pub fn read(inout t: Tls, inout out: [u8], at: i64) -> i64
+  requires 0 <= at && at <= len(out)
+  ensures -2 <= result && result <= len(out) - at && len(out) == old(len(out))
+{
+  return tls_read(inout t, inout out, at);
+}
+
+// Queues plaintext; returns how many bytes of `data` were accepted.
+pub fn write(inout t: Tls, data: [u8]) -> i64 ! alloc
+  ensures 0 <= result && result <= len(data)
+{
+  return tls_write(inout t, data);
+}
+
+// Queues close_notify.
+pub fn close(inout t: Tls) -> () ! alloc {
+  tls_close(inout t);
+}
+
+pub fn handshaking(t: Tls) -> bool {
+  return tls_handshaking(t);
+}
+
+// The first error: 0 none, 1 server name, 2 extra CA, 3 unknown issuer, 4 name mismatch, 5 expired or not yet
+// valid, 6 other certificate fault, 7 protocol, 8 truncated, 9 alert from the peer.
+pub fn error(t: Tls) -> i64
+  ensures 0 <= result && result <= 9
+{
+  return tls_error(t);
+}
+
+// Writes the SHA-256 of the peer's certificate into the first 32 bytes of `out`; false before the handshake ends.
+pub fn peer_sha256(t: Tls, inout out: [u8]) -> bool
+  requires len(out) >= 32
+  ensures len(out) == old(len(out))
+{
+  return tls_peer_sha256(t, inout out);
+}

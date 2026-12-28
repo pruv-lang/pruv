@@ -287,6 +287,13 @@ jobs:
           cargo test --locked --release --manifest-path bridge/tls/Cargo.toml
           python tests/tls/check.py "$compiler"
 
+      - name: HTTP and HTTPS client of pkgs/fetch against loopback servers (all platforms)
+        if: contains(matrix.parts, 'host')
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/fetch/check.py "$compiler"
+
       - name: DEFLATE, zlib and gzip in pkgs/flate against Python's zlib (all platforms)
         if: contains(matrix.parts, 'host')
         run: |
