@@ -5926,7 +5926,7 @@ mutate|tests/runtime/g10n_r17_copy_contract.pruv	6 cases: error parse/syntax 3, 
 mutate|tests/runtime/g10n_r18_stop.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, error type/foreign_p	0/check=ded934a0aabc	1/check=98dcaa4f93d3	2/check=324db4824d1a	3/check=b6ccc2fb204d	4/check=1f263ef1debe	5/check=4b3a87176c7d
 mutate|tests/runtime/g10p_exec.pruv	6 cases: error parse/syntax 4, error type/foreign_path 2	0/check=df934eca9054	1/check=2342d7337f23	2/check=6a4fe884eb7c	3/check=f97dc95ad89b	4/check=1a908a2a4427	5/check=201bd2e127c6
 mutate|tests/runtime/g10p_exec_tail.pruv	6 cases: error type/foreign_path 3, error parse/bad_char 2, error parse/syntax 1	0/check=3fd7d779ec37	1/check=3728f4b91cfa	2/check=7a773484e747	3/check=aef82982e078	4/check=bc82c44bca41	5/check=b207dee6b9d6
-mutate|tests/runtime/g10p_live.pruv	6 cases: error parse/syntax 4, error type/borrow_signature 1, ok 1	0/check=1df4abdaec7e	1/check=7f7f808f135b	2/check=085ca5e7c6e1	3/check=fd914019f86a	4/check=995f06411780	5/check=95210081191c
+mutate|tests/runtime/g10p_live.pruv	6 cases: error parse/syntax 4, error type/unknown_name 1, ok 1	0/check=cb84969bbfdc	1/check=4d93c38b8b9a	2/check=b330e318b81a	3/check=fd914019f86a	4/check=2b378ac7bf0d	5/check=73e38424a85d
 mutate|tests/runtime/g10p_pid.pruv	6 cases: error parse/syntax 3, ok 3	0/check=8891cd4f6403	1/check=2e82ca19c5ce	2/check=20478ab09dfb	3/check=9ddd8cb34c32	4/check=5b0259278d20	5/check=ef826f7eed96
 mutate|tests/runtime/g10p_r01_args.pruv	6 cases: error parse/syntax 5, ok 1	0/check=cb786c7d07de	1/check=78f2573cc1d9	2/check=d2dd3c35055c	3/check=fd914019f86a	4/check=8b8a2ae7d0c7	5/check=4d51bc728102
 mutate|tests/runtime/g10p_r02_cwd.pruv	6 cases: error parse/syntax 2, ok 2, error parse/reserved_name 1, error type/unk	0/check=9cc0c2f01212	1/check=fd914019f86a	2/check=1e19203af11e	3/check=9dd35f9a456e	4/check=e49478fc6a47	5/check=01b46ee499bb
@@ -7009,7 +7009,7 @@ runtime|tests/runtime/g10n_r17_copy_contract.pruv	1 case: ok 1	check=6ff6c528ce1
 runtime|tests/runtime/g10n_r18_stop.pruv	1 case: error type/foreign_path 1	check=6cb79bdc811d
 runtime|tests/runtime/g10p_exec.pruv	1 case: error type/foreign_path 1	check=e7b5ea2f780f
 runtime|tests/runtime/g10p_exec_tail.pruv	1 case: error type/foreign_path 1	check=1daa9477fecf
-runtime|tests/runtime/g10p_live.pruv	1 case: ok 1	check=103c6e2530d1
+runtime|tests/runtime/g10p_live.pruv	1 case: ok 1	check=0f1baad77d93
 runtime|tests/runtime/g10p_pid.pruv	1 case: ok 1	check=d4f59b5efe5f
 runtime|tests/runtime/g10p_r01_args.pruv	1 case: ok 1	check=34a357bbf420
 runtime|tests/runtime/g10p_r02_cwd.pruv	1 case: ok 1	check=e49478fc6a47

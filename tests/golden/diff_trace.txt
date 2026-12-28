@@ -2886,7 +2886,7 @@ runtime|tests/runtime/g10n_r17_copy_contract.pruv	1 case: obl=18 1	default=fd931
 runtime|tests/runtime/g10n_r18_stop.pruv	1 case: obl=0 1	default=ab23372d354b
 runtime|tests/runtime/g10p_exec.pruv	1 case: obl=0 1	default=fe3a9541bd55
 runtime|tests/runtime/g10p_exec_tail.pruv	1 case: obl=0 1	default=3c3024e7c90f
-runtime|tests/runtime/g10p_live.pruv	1 case: obl=5 1	default=f74ccc442440
+runtime|tests/runtime/g10p_live.pruv	1 case: obl=13 1	default=cf351b3b9f6d
 runtime|tests/runtime/g10p_pid.pruv	1 case: obl=1 1	default=c12ef58efe15
 runtime|tests/runtime/g10p_r01_args.pruv	1 case: obl=25 1	default=1d1816b0922c
 runtime|tests/runtime/g10p_r02_cwd.pruv	1 case: obl=17 1	default=24e647786efa

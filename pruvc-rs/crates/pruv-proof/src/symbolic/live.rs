@@ -44,7 +44,7 @@ impl FnVerifier<'_> {
                 self.assume(
                     st,
                     g,
-                    z.and(&[err.ge_i(0), err.le_i(2), some.eq(&err.eq(&z.int(0)))]),
+                    z.and(&[err.ge_i(0), err.le_i(3), some.eq(&err.eq(&z.int(0)))]),
                 );
                 (9, Val::Int(err))
             }

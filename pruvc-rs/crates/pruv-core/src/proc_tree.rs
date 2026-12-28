@@ -95,7 +95,7 @@ mod pruv_tree {
     use ::std::{collections::BTreeMap, ffi::{CString, OsString}, fs::File, io,
         os::{fd::{AsRawFd, OwnedFd}, raw::c_char, unix::{ffi::{OsStrExt, OsStringExt}, process::ExitStatusExt}},
         process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus},
-        ptr::null, sync::Mutex};
+        path::Path, ptr::null, sync::Mutex};
 
     // posix_spawn's objects and a signal set are opaque: a word or two on macOS,
     // under 400 bytes on Linux.
@@ -258,6 +258,37 @@ mod pruv_tree {
         unsafe { environ }
     }
 
+    // posix_spawnp searches the parent's PATH; a command with its own PATH, or
+    // without the parent's environment, searches the child's, as std does.
+    fn child_path<'a>(cmd: &'a Command, how: &PruvProcStart) -> Option<&'a [u8]> {
+        (how.clear_env || cmd.get_envs().any(|(name, _)| name == "PATH")).then(|| {
+            cmd.get_envs().find(|(name, _)| *name == "PATH").and_then(|(_, value)| value)
+                .map_or(&b"/bin:/usr/bin"[..], OsStrExt::as_bytes)
+        })
+    }
+
+    // Whether no file answers to the program of a command that failed to start,
+    // looked for where `start_child` looks. What cannot be looked into (a folder
+    // without permission) counts as a place where the file may be.
+    pub(super) fn no_program(cmd: &Command, how: &PruvProcStart) -> bool {
+        let program = Path::new(cmd.get_program());
+        let cwd = cmd.get_current_dir().unwrap_or(Path::new(""));
+        let absent = |dir: &[u8]| {
+            let at = cwd.join(::std::ffi::OsStr::from_bytes(dir)).join(program);
+            matches!(::std::fs::metadata(at), Err(e) if matches!(e.raw_os_error(), Some(ENOENT | ENOTDIR)))
+        };
+        if program.as_os_str().as_bytes().contains(&b'/') { return absent(b""); }
+        let parent;
+        let path = match child_path(cmd, how) {
+            Some(path) => path,
+            None => {
+                parent = ::std::env::var_os("PATH");
+                parent.as_deref().map_or(&b"/bin:/usr/bin"[..], OsStrExt::as_bytes)
+            }
+        };
+        path.split(|&b| b == b':').all(absent)
+    }
+
     fn start_child(cmd: &Command, how: &PruvProcStart, session: bool) -> io::Result<Child> {
         let program = cmd.get_program();
         let words = || ::std::iter::once(program).chain(cmd.get_args());
@@ -352,11 +383,8 @@ mod pruv_tree {
         let mut run = |spawn: Spawn, path: *const c_char, argv: *const *const c_char| unsafe {
             spawn(&mut pid, path, &actions.0, &attributes.0, argv, envp)
         };
-        // posix_spawnp searches the parent's PATH; a command with its own PATH
-        // searches the child's, as std does.
         let name = program.as_bytes();
-        let own_path = !name.contains(&b'/')
-            && (how.clear_env || cmd.get_envs().any(|(name, _)| name == "PATH"));
+        let own_path = if name.contains(&b'/') { None } else { child_path(cmd, how) };
         // One buffer for every folder of that PATH.
         let (mut short_full, mut long_full) = ([0u8; SHORT_TEXT], Vec::new());
         // `script` is a file without a `#!` line that std would hand to the shell.
@@ -364,11 +392,7 @@ mod pruv_tree {
         if name.contains(&b'/') {
             code = run(posix_spawn, argv[0], argv.as_ptr());
             if cfg!(target_os = "macos") { script = argv[0]; }
-        } else if !own_path {
-            code = run(posix_spawnp, argv[0], argv.as_ptr());
-        } else {
-            let path = cmd.get_envs().find(|(name, _)| *name == "PATH").and_then(|(_, value)| value)
-                .map_or(&b"/bin:/usr/bin"[..], OsStrExt::as_bytes);
+        } else if let Some(path) = own_path {
             let full = room(&mut short_full, &mut long_full, path.len() + name.len() + 3, 0);
             let mut denied = false;
             for dir in path.split(|&b| b == b':') {
@@ -394,6 +418,8 @@ mod pruv_tree {
             }
             if code == ENOEXEC { script = full.as_ptr().cast(); }
             if denied && matches!(code, ENOENT | ENOTDIR) { code = EACCES; }
+        } else {
+            code = run(posix_spawnp, argv[0], argv.as_ptr());
         }
         if code == ENOEXEC && !script.is_null() {
             let mut words = vec![b"/bin/sh\0".as_ptr().cast::<c_char>(), script];
@@ -1081,6 +1107,11 @@ mod pruv_tree {
     }
 
     pub(super) fn application(cmd: &Command, keep_suffix: bool) -> io::Result<Vec<u16>> {
+        search_program(cmd, keep_suffix, Path::is_file)
+    }
+
+    // `found` says whether a candidate of the search is the one to take.
+    fn search_program(cmd: &Command, keep_suffix: bool, found: fn(&Path) -> bool) -> io::Result<Vec<u16>> {
         fn directory(get: unsafe extern "system" fn(*mut u16, u32) -> u32) -> Option<PathBuf> {
             let mut buf = vec![0u16; 260];
             loop {
@@ -1110,7 +1141,7 @@ mod pruv_tree {
             if complete { return Ok(named(program)); }
             let mut name = program.to_owned();
             name.push(".exe");
-            return Ok(named(if Path::new(&name).is_file() { &name } else { program }));
+            return Ok(named(if found(Path::new(&name)) { &name } else { program }));
         }
         let mut name = program.to_owned();
         if !file.as_encoded_bytes().contains(&b'.') { name.push(".exe"); }
@@ -1121,7 +1152,7 @@ mod pruv_tree {
         // implicit current-directory search and limits the module token length.
         let candidate = |dir: PathBuf| {
             let path = dir.join(&name);
-            path.is_file().then(|| named(path.as_os_str()))
+            found(&path).then(|| named(path.as_os_str()))
         };
         let search = |paths: &OsStr| ::std::env::split_paths(paths)
             .filter(|dir| !dir.as_os_str().is_empty()).find_map(candidate);
@@ -1132,6 +1163,22 @@ mod pruv_tree {
             .or_else(|| directory(GetWindowsDirectoryW).and_then(candidate))
             .or_else(|| ::std::env::var_os("PATH").as_deref().and_then(search))
             .ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+
+    // Whether no file answers to the program of a command that failed to start,
+    // looked for where `start_child` looks. What cannot be looked into (access
+    // denied, an app execution alias) counts as a file that may be there.
+    pub(super) fn no_program(cmd: &Command, _how: &PruvProcStart) -> bool {
+        fn there(path: &Path) -> bool {
+            const FILE_NOT_FOUND: i32 = 2;
+            const PATH_NOT_FOUND: i32 = 3;
+            !matches!(::std::fs::metadata(path),
+                Err(e) if matches!(e.raw_os_error(), Some(FILE_NOT_FOUND | PATH_NOT_FOUND)))
+        }
+        match search_program(cmd, false, there) {
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+            Ok(app) => !there(Path::new(&OsString::from_wide(&app[..app.len() - 1]))),
+        }
     }
 
     pub(super) struct Process<'a> {

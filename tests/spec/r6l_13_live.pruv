@@ -11,7 +11,7 @@ fn open_with(file: str, script: [u8], keep_stdin_open: bool, stderr_cap: i64) ->
   let mut err: i64 = 0;
   let child: Option<LiveProcess> = proc_live_spawn(file, args, false, "", proc_args_new(),
     proc_args_new(), true, keep_stdin_open, stderr_cap, inout err);
-  assert 0 <= err && err <= 2;
+  assert 0 <= err && err <= 3;
   assert is_some(child) == (err == 0);
   let line: [u8] = alloc(4096, 42);
   let log: [u8] = alloc(0, 0);

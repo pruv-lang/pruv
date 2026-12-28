@@ -933,7 +933,21 @@ Arguments and environment follow the rules of proc_exec_tail. The child leads
 its own session and process group, or runs in its own Job on Windows (SPEC R-6l-14).
 Stdout is a pipe. Stdin is a pipe when keep_stdin_open is true and null
 otherwise. Stderr is a pipe when stderr_cap is above 0 and null otherwise. Some
-means success (err 0). None means invalid input (1) or spawn failure (2).
+means success (err 0). None means invalid input (1), a program that was not
+found (3) or any other spawn failure (2), as SPEC R-6l-13 defines them.
+
+The difference between 2 and 3 is decided after the start has failed, by looking
+at the file system, because Unix reports a missing program, a missing working
+directory and a missing `#!` interpreter with the same error. On Unix a program
+containing `/` is that path, taken from the working directory when relative. A
+bare name is looked for in each entry of the PATH that the start searches: the
+child's when env_names sets PATH or inherit_env is false (`/bin:/usr/bin` when
+it then has none), else the parent's. Windows looks for a bare name in the
+child's PATH, the folder of the running executable, the system folder, the
+Windows folder and the parent's PATH, adding `.exe` to a name without a suffix;
+a `.cmd` or `.bat` file is therefore not found under its name without the suffix.
+A Windows path is taken from the parent's current directory when relative, and
+`.exe` is tried first.
 
 Read waits on stdout and the cancellation descriptor, then reads directly into
 the suffix once. Windows starts one overlapped read into the suffix and waits for

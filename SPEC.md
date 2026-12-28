@@ -6429,8 +6429,16 @@ whatever a descendant holds (R-6l-5).
   `proc_live_spawn` starts a new session (a group and a Job on Windows, R-6l-14)
   with piped stdout. `keep_stdin_open` makes stdin a pipe, `stderr_cap` above 0
   (at most 1048576) makes stderr a pipe whose last stderr_cap bytes are kept;
-  otherwise both are null. It returns Some exactly when err is 0. Invalid input
-  gives 1, spawn failure gives 2.
+  otherwise both are null. It returns Some exactly when err is 0, and
+  `0 <= err && err <= 3`. Invalid input gives 1. 3 means the program was not
+  found: the start failed, the working directory is empty or a directory, and no
+  file answers to the program where it is looked for (the path itself, or every
+  folder of the searched PATH; on Windows the search of R-6l-13 in
+  [the process spec](docs/G10_PROC_SPEC.md#live-stdout)). Every other failed
+  start gives 2, among them a missing working directory (whether or not the
+  program exists), a file that is there but cannot run, a script whose `#!`
+  interpreter is missing, and a place where the OS does not say that the file is
+  absent (a folder without search permission, a name too long to look up).
   `proc_live_read` requires `0 <= start && start <= len(buf)`. It preserves the
   length and bytes before start and ensures `-4 <= result && start + result <= len(buf)`.
   A positive count comes from one read, 0 requires both EOF and leader exit,

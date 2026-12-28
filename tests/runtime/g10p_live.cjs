@@ -292,7 +292,7 @@ os._exit(31)`));
 
 async function run(dir) {
   assert.equal(await m.spawnError(shell, Buffer.from([0])), 1);
-  assert.equal(await m.spawnError(path.join(dir, 'missing'), Buffer.alloc(0)), 2);
+  assert.equal(await m.spawnError(path.join(dir, 'missing'), Buffer.alloc(0)), 3);
   assert.equal(await m.spawnError(win ? shell : '/usr/bin/true', Buffer.from([255])), win ? 1 : 0);
   console.log('spawn errors and raw bytes passed');
   await parallelReaders(dir);
