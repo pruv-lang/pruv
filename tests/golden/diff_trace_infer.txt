@@ -1,37 +1,37 @@
 # golden diff_trace_infer.txt: diff_trace --infer: Rust pruv-trace-dump trace per (group, input)
 bench_noinv|bench/inference/agg_noinv/p01.pruv	1 case: obl=51 1	--infer=3b1e52c22152
-bench_noinv|bench/inference/agg_noinv/p02.pruv	1 case: obl=119 1	--infer=665847073569
+bench_noinv|bench/inference/agg_noinv/p02.pruv	1 case: obl=119 1	--infer=a55213a9d4bd
 bench_noinv|bench/inference/agg_noinv/p03.pruv	1 case: obl=32 1	--infer=5a72fc9751be
 bench_noinv|bench/inference/agg_noinv/p04.pruv	1 case: obl=30 1	--infer=d72eabb4e927
 bench_noinv|bench/inference/agg_noinv/p05.pruv	1 case: obl=87 1	--infer=a5215e5adfab
-bench_noinv|bench/inference/agg_noinv/p06.pruv	1 case: obl=97 1	--infer=182436c2bd08
+bench_noinv|bench/inference/agg_noinv/p06.pruv	1 case: obl=97 1	--infer=34a381a8bf47
 bench_noinv|bench/inference/agg_noinv/p07.pruv	1 case: obl=72 1	--infer=a897d06df2f4
 bench_noinv|bench/inference/agg_noinv/p08.pruv	1 case: obl=48 1	--infer=83aff2df355c
 bench_noinv|bench/inference/agg_noinv/p09.pruv	1 case: obl=59 1	--infer=d468d1f38259
 bench_noinv|bench/inference/agg_noinv/p10.pruv	1 case: obl=20 1	--infer=ecdc9b83d3a1
 bench_refine|bench/solutions/pruv_refine/p01.pruv	1 case: obl=58 1	--infer=e4363905062a
-bench_refine|bench/solutions/pruv_refine/p02.pruv	1 case: obl=134 1	--infer=5b75f718d53a
+bench_refine|bench/solutions/pruv_refine/p02.pruv	1 case: obl=134 1	--infer=ac7c22df85c0
 bench_refine|bench/solutions/pruv_refine/p03.pruv	1 case: obl=37 1	--infer=18f712c47541
 bench_refine|bench/solutions/pruv_refine/p04.pruv	1 case: obl=44 1	--infer=a650cbb68e6a
 bench_refine|bench/solutions/pruv_refine/p05.pruv	1 case: obl=104 1	--infer=4270c9433422
-bench_refine|bench/solutions/pruv_refine/p06.pruv	1 case: obl=152 1	--infer=9d7a2b1dde83
+bench_refine|bench/solutions/pruv_refine/p06.pruv	1 case: obl=152 1	--infer=11524e75d1f0
 bench_refine|bench/solutions/pruv_refine/p07.pruv	1 case: obl=83 1	--infer=06e409471c11
 bench_refine|bench/solutions/pruv_refine/p08.pruv	1 case: obl=55 1	--infer=83724511c06c
 bench_refine|bench/solutions/pruv_refine/p09.pruv	1 case: obl=66 1	--infer=a65e07c793b9
 bench_refine|bench/solutions/pruv_refine/p10.pruv	1 case: obl=22 1	--infer=20f2ab4ebe1d
 bench|bench/solutions/pruv_agg/p01.pruv	1 case: obl=58 1	--infer=eca6469ba8da
-bench|bench/solutions/pruv_agg/p02.pruv	1 case: obl=134 1	--infer=5b75f718d53a
+bench|bench/solutions/pruv_agg/p02.pruv	1 case: obl=134 1	--infer=ac7c22df85c0
 bench|bench/solutions/pruv_agg/p03.pruv	1 case: obl=37 1	--infer=18f712c47541
 bench|bench/solutions/pruv_agg/p04.pruv	1 case: obl=44 1	--infer=a650cbb68e6a
 bench|bench/solutions/pruv_agg/p05.pruv	1 case: obl=104 1	--infer=edce6f4a19ff
-bench|bench/solutions/pruv_agg/p06.pruv	1 case: obl=152 1	--infer=332c59332423
+bench|bench/solutions/pruv_agg/p06.pruv	1 case: obl=152 1	--infer=59be412bf520
 bench|bench/solutions/pruv_agg/p07.pruv	1 case: obl=83 1	--infer=06e409471c11
 bench|bench/solutions/pruv_agg/p08.pruv	1 case: obl=55 1	--infer=83724511c06c
 bench|bench/solutions/pruv_agg/p09.pruv	1 case: obl=66 1	--infer=daf6add7cb43
 bench|bench/solutions/pruv_agg/p10.pruv	1 case: obl=22 1	--infer=99ba7e82e205
 check_edge|tests/check_edge/ok_all_ty.pruv	1 case: obl=2 1	--infer=2d049a22795e
 check_edge|tests/check_edge/ok_arrays.pruv	1 case: obl=5 1	--infer=e36998381d8c
-check_edge|tests/check_edge/ok_contract_agg.pruv	1 case: obl=50 1	--infer=0f466c77f990
+check_edge|tests/check_edge/ok_contract_agg.pruv	1 case: obl=50 1	--infer=3efc3d5976cf
 check_edge|tests/check_edge/ok_control_misc.pruv	1 case: obl=55 1	--infer=d12568baebfb
 check_edge|tests/check_edge/ok_effects.pruv	1 case: obl=2 1	--infer=ff539da90dfd
 check_edge|tests/check_edge/ok_int_bounds.pruv	1 case: obl=1 1	--infer=39af82722925
@@ -105,23 +105,23 @@ examples|examples/g6_string_build.pruv	1 case: obl=3 1	--infer=474615038623
 examples|examples/g6_vec_running_sum.pruv	1 case: obl=61 1	--infer=f9a7018a5f5f
 examples|examples/g7_disjoint.pruv	1 case: obl=15 1	--infer=7dc05fb15aee
 examples|examples/g7_shared_reads.pruv	1 case: obl=14 1	--infer=cb7a1eb84b5f
-examples|examples/g8_std_clamp.pruv	1 case: obl=415 1	--infer=578cd0488711
-examples|examples/g8_std_index.pruv	1 case: obl=419 1	--infer=99fb01c4a3a9
+examples|examples/g8_std_clamp.pruv	1 case: obl=415 1	--infer=151fd6f041cc
+examples|examples/g8_std_index.pruv	1 case: obl=419 1	--infer=4dd23db57ba7
 examples|examples/g9_buffer_copy.pruv	1 case: obl=16 1	--infer=59c0a902e61e
 examples|examples/g9_even_odd.pruv	1 case: obl=17 1	--infer=61407ee3489f
 examples|examples/g9_json_build.pruv	1 case: obl=37 1	--infer=cf91956cdede
 examples|examples/g9_linked_struct.pruv	1 case: obl=24 1	--infer=30d2f5b40b1d
 examples|examples/g9_parser.pruv	1 case: obl=38 1	--infer=70fec21d90c5
 examples|examples/g9_phase_measure.pruv	1 case: obl=15 1	--infer=791079fc71ec
-examples|examples/g9_suffix_scan.pruv	1 case: obl=41 1	--infer=0852250e28b3
+examples|examples/g9_suffix_scan.pruv	1 case: obl=41 1	--infer=fd3374b3f68c
 examples|examples/g9_tree_walk.pruv	1 case: obl=37 1	--infer=3fa063e053ba
 examples|examples/p1_small_ints.pruv	1 case: obl=21 1	--infer=f2297a521050
 examples|examples/p2_u16_keys.pruv	1 case: obl=126 1	--infer=ff09f8ead424
 examples|examples/prefix.pruv	1 case: obl=93 1	--infer=2012ee809ebb
 examples|examples/sum.pruv	1 case: obl=53 1	--infer=40e3de39a4f1
-fuzz|fuzz:41	40 cases: obl=5 5, obl=6 4, obl=2 3, obl=4 3, ...	0/--infer=b7ecc0d767dc	1/--infer=557afcb27d79	2/--infer=383141a378da	3/--infer=cdab8b57978d	4/--infer=540997c44454	5/--infer=b7ecc0d767dc	6/--infer=9995701df80e	7/--infer=67880fbf9aa9	8/--infer=918ad2dd09b9	9/--infer=f767f9b9640d	10/--infer=ad87e05afa8d	11/--infer=10ca50df197d	12/--infer=a0d7ca8cc40b	13/--infer=8e7a4d0d9a2c	14/--infer=59645b9be3b1	15/--infer=4c36a2ba5cd2	16/--infer=c22a9668ce71	17/--infer=110214fdb964	18/--infer=15958c33b4e8	19/--infer=08d9b98341dd	20/--infer=1439a2a5d4fe	21/--infer=8c8a380bf30e	22/--infer=8bd4d1bd9709	23/--infer=d4eb0f1a3e4a	24/--infer=e2cf457cf6d5	25/--infer=c7a087ba2ca1	26/--infer=70358d615176	27/--infer=d43e37f9a385	28/--infer=21c89ce236cf	29/--infer=9258cfea2706	30/--infer=352537788e87	31/--infer=2912e44ce169	32/--infer=8fe8fc4bb7d0	33/--infer=98bfc5a66585	34/--infer=45b5d4bd34b3	35/--infer=4168fca32aad	36/--infer=8aa02dd333f0	37/--infer=0c90b2340328	38/--infer=8b6b4a9fc95e	39/--infer=0331e7e3db5c
-fuzz|fuzz:56	40 cases: obl=7 4, obl=10 3, obl=13 2, obl=2 2, ...	0/--infer=770a76c845b6	1/--infer=5910eafd2ee2	2/--infer=0481aba11592	3/--infer=6afc7ebf9a6d	4/--infer=e46b6e9548b1	5/--infer=85e226a9375d	6/--infer=cb5d4b9e3e7b	7/--infer=aedd1939a4bf	8/--infer=341bb13f62dc	9/--infer=06634db9c553	10/--infer=61164ab82b48	11/--infer=0c0ae7844f42	12/--infer=819c723a4163	13/--infer=f1eedac435e8	14/--infer=14bac2792dfb	15/--infer=d95016033b23	16/--infer=5e16bdefcab2	17/--infer=46d0cb88e475	18/--infer=daa0f88e0262	19/--infer=15f33885f163	20/--infer=c2b0701685d7	21/--infer=24cbdbb6928f	22/--infer=e25c18aaaa90	23/--infer=d47f909bddb1	24/--infer=6f574f41b4ba	25/--infer=56571c756780	26/--infer=f037d94c44c8	27/--infer=6795c8ea6ab8	28/--infer=3ad2b9a400ae	29/--infer=b67d55d5aa7e	30/--infer=484f971395ee	31/--infer=e8c632ece59c	32/--infer=51d1c61b5b11	33/--infer=611667ae202f	34/--infer=55f7e5755183	35/--infer=4be331582a4e	36/--infer=51aec10ce807	37/--infer=2ac875ee7497	38/--infer=2f012cbe0d74	39/--infer=55f7e5755183
-fuzz|fuzz:57	40 cases: obl=6 6, obl=3 3, obl=7 3, obl=8 3, ...	0/--infer=d9dc6d679090	1/--infer=81ae3a542916	2/--infer=da019a5dd9dc	3/--infer=e1921b63abe8	4/--infer=a693eab8ab58	5/--infer=33cc103f83f2	6/--infer=6c64acc675f0	7/--infer=7a2f7dbfec8f	8/--infer=072f54f996aa	9/--infer=a7a0d426988e	10/--infer=45b0152184a9	11/--infer=39f25fb97981	12/--infer=55044cf6a94d	13/--infer=094869f26c6c	14/--infer=f59f35ef8ba2	15/--infer=b165ff57f6c1	16/--infer=110214fdb964	17/--infer=e1750d9b81c5	18/--infer=e2b1a381d466	19/--infer=9184092f3520	20/--infer=b8bb5ba6d0e0	21/--infer=4617799b5da8	22/--infer=8837c34b5ce2	23/--infer=7bc5f9aa8cbe	24/--infer=84bfc1f691ab	25/--infer=3527eacb7422	26/--infer=11c0bd3c773e	27/--infer=56a42ec14f50	28/--infer=9b026e036dc2	29/--infer=d5aa1bcd11c0	30/--infer=839ec0900970	31/--infer=3204c8091602	32/--infer=f6f32bf172f9	33/--infer=3527eacb7422	34/--infer=b131810015b7	35/--infer=c060daf51acf	36/--infer=562037b1c9a6	37/--infer=1d148b05e37a	38/--infer=8da4cba5d0d8	39/--infer=537c724f7b37
+fuzz|fuzz:41	40 cases: obl=5 5, obl=6 4, obl=2 3, obl=4 3, ...	0/--infer=b7ecc0d767dc	1/--infer=557afcb27d79	2/--infer=383141a378da	3/--infer=cdab8b57978d	4/--infer=540997c44454	5/--infer=b7ecc0d767dc	6/--infer=50f76efb7b4b	7/--infer=67880fbf9aa9	8/--infer=0f4196656741	9/--infer=653490256955	10/--infer=30e54d64eee7	11/--infer=6b69024b9cf8	12/--infer=a0d7ca8cc40b	13/--infer=8e7a4d0d9a2c	14/--infer=ed2bf9f9ba89	15/--infer=6a6bb68a3416	16/--infer=6deb80ca515c	17/--infer=110214fdb964	18/--infer=15958c33b4e8	19/--infer=a35abba6c0db	20/--infer=1439a2a5d4fe	21/--infer=a71797c8580e	22/--infer=8bd4d1bd9709	23/--infer=8a48ab17f1ab	24/--infer=e2cf457cf6d5	25/--infer=c7a087ba2ca1	26/--infer=70358d615176	27/--infer=f9578876b735	28/--infer=2b53e8153bfa	29/--infer=9258cfea2706	30/--infer=291b2df5892a	31/--infer=2912e44ce169	32/--infer=5f9fd48d7330	33/--infer=325d85860e78	34/--infer=03e04b0537db	35/--infer=f9c387de0df8	36/--infer=3eda8edbeecb	37/--infer=53eb33f0127a	38/--infer=68071ee3c193	39/--infer=07802200e3e9
+fuzz|fuzz:56	40 cases: obl=7 4, obl=10 3, obl=13 2, obl=2 2, ...	0/--infer=770a76c845b6	1/--infer=5910eafd2ee2	2/--infer=0481aba11592	3/--infer=6afc7ebf9a6d	4/--infer=e46b6e9548b1	5/--infer=5c6e4e3e4303	6/--infer=34705dad2803	7/--infer=aedd1939a4bf	8/--infer=341bb13f62dc	9/--infer=06634db9c553	10/--infer=7d8e42f98e06	11/--infer=076268e29674	12/--infer=819c723a4163	13/--infer=f1eedac435e8	14/--infer=14bac2792dfb	15/--infer=d95016033b23	16/--infer=5e16bdefcab2	17/--infer=46d0cb88e475	18/--infer=947f3342a162	19/--infer=a9af3c576f41	20/--infer=c2b0701685d7	21/--infer=33beccd6b32f	22/--infer=7b36d69657f5	23/--infer=a770b1b694a6	24/--infer=2fa31452c95a	25/--infer=56571c756780	26/--infer=ac0df45990be	27/--infer=e9910ccf1fe2	28/--infer=3ad2b9a400ae	29/--infer=f20830610cea	30/--infer=0303e52fabfe	31/--infer=d8073d62078d	32/--infer=51d1c61b5b11	33/--infer=611667ae202f	34/--infer=55f7e5755183	35/--infer=453d27c35671	36/--infer=51aec10ce807	37/--infer=c3792cc941a6	38/--infer=b1f66687e581	39/--infer=55f7e5755183
+fuzz|fuzz:57	40 cases: obl=6 6, obl=3 3, obl=7 3, obl=8 3, ...	0/--infer=d9dc6d679090	1/--infer=81ae3a542916	2/--infer=da019a5dd9dc	3/--infer=e1921b63abe8	4/--infer=a693eab8ab58	5/--infer=0880d38b09c3	6/--infer=6c64acc675f0	7/--infer=7a2f7dbfec8f	8/--infer=072f54f996aa	9/--infer=a7a0d426988e	10/--infer=1645496f600f	11/--infer=a4cbe7f5b252	12/--infer=55044cf6a94d	13/--infer=d5e4d9aaa62a	14/--infer=f59f35ef8ba2	15/--infer=b165ff57f6c1	16/--infer=110214fdb964	17/--infer=ddd98bbca18e	18/--infer=e2b1a381d466	19/--infer=8ef200aa7247	20/--infer=b8bb5ba6d0e0	21/--infer=4baa80223cd9	22/--infer=8837c34b5ce2	23/--infer=147522a4b467	24/--infer=eab7b84b5e89	25/--infer=2fdd158f47ef	26/--infer=11c0bd3c773e	27/--infer=578feeb67924	28/--infer=9b026e036dc2	29/--infer=d5aa1bcd11c0	30/--infer=e7198718bd36	31/--infer=6b67bafce103	32/--infer=93e3e95e3502	33/--infer=2fdd158f47ef	34/--infer=32ee7d8ed3dd	35/--infer=4b9350121619	36/--infer=562037b1c9a6	37/--infer=1d148b05e37a	38/--infer=70a671663723	39/--infer=5e2b4bdfd5a9
 g4_reject|tests/must_reject/g4_lgaps20_fixed_module_oob/root.pruv	1 case: obl=3 1	--infer=94ce23575263
 g4_reject|tests/must_reject/g4_p12b_const_init_path/root.pruv	1 case: obl=0 1	--infer=dbda3f0a4036
 g4_reject|tests/must_reject/g4_p12b_cycle/root.pruv	1 case: obl=0 1	--infer=774f0f9d914c
@@ -277,7 +277,7 @@ g9|tests/g9/proof/p03_three_cycle_range.pruv	1 case: obl=22 1	--infer=dc9aafe035
 g9|tests/g9/proof/p04_three_phase_count.pruv	1 case: obl=18 1	--infer=65d159b9e87d
 g9|tests/g9/proof/p05_sum_suffix.pruv	1 case: obl=15 1	--infer=242ff0be8174
 g9|tests/g9/proof/p06_count_positive.pruv	1 case: obl=20 1	--infer=36127b3203c5
-g9|tests/g9/proof/p07_linear_search.pruv	1 case: obl=16 1	--infer=464dea45d644
+g9|tests/g9/proof/p07_linear_search.pruv	1 case: obl=16 1	--infer=db485eb287b2
 g9|tests/g9/proof/p08_tree_contains.pruv	1 case: obl=13 1	--infer=84c34293be85
 g9|tests/g9/proof/p09_tree_node_total.pruv	1 case: obl=11 1	--infer=2b5e3ad3d9fb
 g9|tests/g9/proof/p10_tree_depth.pruv	1 case: obl=12 1	--infer=1b547c7759a9
@@ -309,6 +309,7 @@ g9|tests/g9/proof/p35_variant_buffer_len.pruv	1 case: obl=2 1	--infer=58813a4281
 g9|tests/g9/proof/p36_ctor_payload_operand.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 g9|tests/g9/proof/p37_payload_subfield_read.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 g9|tests/g9/proof/p38_spec_tree_count.pruv	1 case: obl=11 1	--infer=d359334fc612
+g9|tests/g9/proof/p39_exists_same_formula.pruv	1 case: obl=3 1	--infer=f22ba65effd4
 inference|tests/inference/inf_absent_shapes.pruv	1 case: obl=59 1	--infer=1a607ba77dc1
 inference|tests/inference/inf_budget.pruv	1 case: obl=1197 1	--infer=9841f90b1a63
 inference|tests/inference/inf_budget_fallback.pruv	1 case: obl=530 1	--infer=66b7e3768337
@@ -318,8 +319,8 @@ inference|tests/inference/inf_dot.pruv	1 case: obl=59 1	--infer=d468d1f38259
 inference|tests/inference/inf_early_return.pruv	1 case: obl=32 1	--infer=2cb91e3e5b77
 inference|tests/inference/inf_g2a_bool_sibling.pruv	1 case: obl=24 1	--infer=dd4f20b32ae8
 inference|tests/inference/inf_g2a_infer_bool.pruv	1 case: obl=59 1	--infer=7f91cc4bcec7
-inference|tests/inference/inf_max.pruv	1 case: obl=118 1	--infer=48090f223bb9
-inference|tests/inference/inf_min.pruv	1 case: obl=118 1	--infer=ba46bddda766
+inference|tests/inference/inf_max.pruv	1 case: obl=118 1	--infer=e4ff77c58b02
+inference|tests/inference/inf_min.pruv	1 case: obl=118 1	--infer=364307c7767f
 inference|tests/inference/inf_nested.pruv	1 case: obl=92 1	--infer=f13909d31f37
 inference|tests/inference/inf_prefix_copy.pruv	1 case: obl=47 1	--infer=7ae32068bd17
 inference|tests/inference/inf_prefix_store.pruv	1 case: obl=48 1	--infer=2269c75b50f3
@@ -333,9 +334,9 @@ inference|tests/inference/inf_rej_call_in_term.pruv	1 case: obl=27 1	--infer=d17
 inference|tests/inference/inf_rej_cond_index.pruv	1 case: obl=34 1	--infer=a009d5531153
 inference|tests/inference/inf_rej_dependent.pruv	1 case: obl=87 1	--infer=1d85ae3d670c
 inference|tests/inference/inf_rej_early_domain.pruv	1 case: obl=29 1	--infer=5d6d5e956b3d
-inference|tests/inference/inf_rej_empty_max.pruv	1 case: obl=126 1	--infer=a3494c09e1f0
+inference|tests/inference/inf_rej_empty_max.pruv	1 case: obl=126 1	--infer=bf5355431934
 inference|tests/inference/inf_rej_false_entry.pruv	1 case: obl=17 1	--infer=1af38cc37ddb
-inference|tests/inference/inf_rej_max_wrong.pruv	1 case: obl=118 1	--infer=f6a5fddbef2c
+inference|tests/inference/inf_rej_max_wrong.pruv	1 case: obl=118 1	--infer=c3548a595748
 inference|tests/inference/inf_rej_nested_outer.pruv	1 case: obl=54 1	--infer=e68e43f5e306
 inference|tests/inference/inf_rej_once.pruv	1 case: obl=29 1	--infer=87eb63851031
 inference|tests/inference/inf_rej_prefix_wrong_post.pruv	1 case: obl=48 1	--infer=04b129097a4f
@@ -437,6 +438,7 @@ must_reject|tests/must_reject/entry_bytes_param.pruv	1 case: obl=0 1	--infer=0b0
 must_reject|tests/must_reject/entry_event_take.pruv	1 case: obl=0 1	--infer=952afabc7d0c
 must_reject|tests/must_reject/entry_index_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/entry_index_map.pruv	1 case: obl=0 1	--infer=14010affdf34
+must_reject|tests/must_reject/exists_binder_roles.pruv	1 case: obl=3 1	--infer=db7adc29f112
 must_reject|tests/must_reject/fs_access_missing_effect.pruv	1 case: obl=0 1	--infer=5d4ae24310fa
 must_reject|tests/must_reject/g10_borrow_close.pruv	1 case: obl=0 1	--infer=01f573610833
 must_reject|tests/must_reject/g10_branch_move.pruv	1 case: obl=0 1	--infer=863ca2ccb591
@@ -878,7 +880,7 @@ must_reject|tests/must_reject/g45_byte.pruv	1 case: obl=3 1	--infer=e64512160a20
 must_reject|tests/must_reject/g45_byte_bounds.pruv	1 case: obl=2 1	--infer=af0fc7d113fe
 must_reject|tests/must_reject/g45_byte_option.pruv	1 case: obl=2 1	--infer=8be970e24a79
 must_reject|tests/must_reject/g45_byte_tag.pruv	1 case: obl=3 1	--infer=3c868fec1b0b
-must_reject|tests/must_reject/g45_filter.pruv	1 case: obl=2 1	--infer=80844a37e6ca
+must_reject|tests/must_reject/g45_filter.pruv	1 case: obl=2 1	--infer=fc0592ba8492
 must_reject|tests/must_reject/g45_raw.pruv	1 case: obl=2 1	--infer=a0c2df29e260
 must_reject|tests/must_reject/g45_shift.pruv	1 case: obl=4 1	--infer=859c4b112ee1
 must_reject|tests/must_reject/g45_sort.pruv	1 case: obl=4 1	--infer=0b280e717f7a
@@ -2299,10 +2301,10 @@ must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	--infer=3b01600
 must_reject|tests/must_reject/r6p_9_raw_u8.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/r6t_4d_fixed_inout_push.pruv	1 case: obl=0 1	--infer=f0b78cde8fe2
 must_reject|tests/must_reject/r6z1_14_reserved_round.pruv	1 case: obl=0 1	--infer=563f846e4c7e
-must_reject|tests/must_reject/r6z1_9a_char.pruv	1 case: obl=6 1	--infer=03821faaa3b1
-must_reject|tests/must_reject/r6z1_9a_nocond.pruv	1 case: obl=6 1	--infer=d872fd2046c6
+must_reject|tests/must_reject/r6z1_9a_char.pruv	1 case: obl=6 1	--infer=7eeb433ed3c4
+must_reject|tests/must_reject/r6z1_9a_nocond.pruv	1 case: obl=6 1	--infer=c307137ce872
 must_reject|tests/must_reject/r6z1_9a_odd.pruv	1 case: obl=3 1	--infer=f001b624207a
-must_reject|tests/must_reject/r6z1_9a_offset.pruv	1 case: obl=6 1	--infer=f4d395cebeb5
+must_reject|tests/must_reject/r6z1_9a_offset.pruv	1 case: obl=6 1	--infer=db4b470a1225
 must_reject|tests/must_reject/r6z1_arr_index.pruv	1 case: obl=1 1	--infer=479a8ab4d5bc
 must_reject|tests/must_reject/r6z1_arr_search.pruv	1 case: obl=0 1	--infer=bce46a7c0720
 must_reject|tests/must_reject/r6z1_arr_sort.pruv	1 case: obl=0 1	--infer=04de4acb3b2d
@@ -3107,7 +3109,7 @@ runtime|tests/runtime/g3_r21_repeated_instances.pruv	1 case: obl=8 1	--infer=821
 runtime|tests/runtime/g3_r22_contract_budget.pruv	1 case: obl=14 1	--infer=7105c5006df0
 runtime|tests/runtime/g3_r23_str_with_generics.pruv	1 case: obl=7 1	--infer=533cd131174f
 runtime|tests/runtime/g3_r24_instance_order.pruv	1 case: obl=8 1	--infer=dcbf939113c2
-runtime|tests/runtime/g45_contracts.pruv	1 case: obl=83 1	--infer=774353e4f72e
+runtime|tests/runtime/g45_contracts.pruv	1 case: obl=83 1	--infer=1f141afb9dfa
 runtime|tests/runtime/g45_width_guard.pruv	1 case: obl=18 1	--infer=6d8624536f9f
 runtime|tests/runtime/g5_r01_i64_update.pruv	1 case: obl=7 1	--infer=f2e999f5ad05
 runtime|tests/runtime/g5_r02_u8_bool_update.pruv	1 case: obl=15 1	--infer=bdea0d8fe869
@@ -3177,7 +3179,7 @@ runtime|tests/runtime/g9_l11_payload_path_budget.pruv	1 case: obl=9 1	--infer=a8
 runtime|tests/runtime/g9_l12_ctor_operand_llvm.pruv	1 case: obl=6 1	--infer=653221f565c8
 runtime|tests/runtime/g9_r01_scalar_recursion.pruv	1 case: obl=16 1	--infer=45e70a54b8c2
 runtime|tests/runtime/g9_r02_mutual_recursion.pruv	1 case: obl=32 1	--infer=6ebae9c272d7
-runtime|tests/runtime/g9_r03_array_recursion.pruv	1 case: obl=51 1	--infer=5afcf49a0bb9
+runtime|tests/runtime/g9_r03_array_recursion.pruv	1 case: obl=51 1	--infer=f64219af4c1f
 runtime|tests/runtime/g9_r04_tree_measures.pruv	1 case: obl=51 1	--infer=739531889050
 runtime|tests/runtime/g9_r05_tree_sum.pruv	1 case: obl=25 1	--infer=c7ab2443f988
 runtime|tests/runtime/g9_r06_mirror_clone.pruv	1 case: obl=12 1	--infer=200e9deb5835

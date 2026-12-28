@@ -527,7 +527,7 @@ fn s5_nested_quant(z: &Z3, pre: &Prelude, trace: &mut Trace) {
         let k = v.quant_enter("i");
         let body = k.eq(&n);
         v.quant_exit();
-        let ob = v.exists_q(&k, &lo, &hi, &body);
+        let ob = v.exists_q(&k, &lo, &hi, &body).source_named();
         v.prove(&st, &[], &ob, node, "ensures", None);
     }
     // ensures forall i in 0..n: count(j in 0..i: j < i) <= i

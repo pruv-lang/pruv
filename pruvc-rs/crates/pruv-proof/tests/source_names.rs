@@ -39,6 +39,21 @@ fn a_binder_called_a_does_not_meet_the_printers_let_aliases() {
     s.add(&fact.not());
     let text = s.to_smt2();
     assert!(smt2_reads_back(&text), "{}", text);
-    assert!(text.contains("a!s"), "{}", text);
+    assert!(text.contains("a!s1"), "{}", text);
     assert_eq!(s.check(), Sat::Unsat, "{}", text);
+}
+
+/// The proof cache key prints nested binders of one name as they are, so two formulas that differ only in which binder
+/// an occurrence means must not get one name for both.
+#[test]
+fn nested_binders_get_names_apart_in_the_cache_key() {
+    let z = Z3::new();
+    let (outer, inner) = (z.int_const("x!q1"), z.int_const("x!q2"));
+    let key = |body: &pruv_proof::sys::Ast| {
+        let above = z.exists(std::slice::from_ref(&inner), body, &[]);
+        z.forall(std::slice::from_ref(&outer), &above, &[])
+            .source_named()
+            .benchmark()
+    };
+    assert_ne!(key(&outer.lt(&inner)), key(&inner.lt(&inner)));
 }
