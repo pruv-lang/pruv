@@ -205,6 +205,15 @@ pub struct Sort {
     raw: RawSort,
 }
 
+/// The binder name `name!s` for a binder constant `name!qN`, `name!dkN` or `name!djN`; None for any other symbol.
+/// The `!s` suffix keeps the name apart from what the SMT-LIB printer makes up: a `let` alias is `a!N`, and a
+/// binder it has to set apart from an enclosing one becomes `name!s!N`.
+fn source_name(name: &str) -> Option<String> {
+    let (base, tag) = name.rsplit_once('!')?;
+    let n = ["q", "dk", "dj"].iter().find_map(|p| tag.strip_prefix(p))?;
+    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then(|| format!("{}!s", base))
+}
+
 #[derive(Clone)]
 pub struct Ast {
     z: Z3,
@@ -1405,6 +1414,72 @@ impl Ast {
         };
         memo.insert(self.id(), out.clone());
         out
+    }
+
+    /// The same formula with every binder `name!qN` / `name!dkN` / `name!djN` called `name!s`. z3 keeps bound
+    /// occurrences as de Bruijn indices, so only the names change and the meaning cannot. Two copies of one source
+    /// formula (an invariant assumed and the same one to prove) then are one term; with different names z3 sees two
+    /// and has to find every existential witness again.
+    pub fn source_named(&self) -> Ast {
+        self.source_named_in(&mut HashMap::new())
+    }
+
+    fn source_named_in(&self, memo: &mut HashMap<u32, Ast>) -> Ast {
+        if let Some(done) = memo.get(&self.id()) {
+            return done.clone();
+        }
+        let out = if self.is_quantifier() {
+            self.renamed_quantifier(&self.body().source_named_in(memo))
+        } else if self.kind() == K_APP {
+            let args = self.children();
+            let new: Vec<Ast> = args.iter().map(|a| a.source_named_in(memo)).collect();
+            if args.iter().zip(&new).all(|(a, b)| a.same(b)) {
+                self.clone()
+            } else {
+                self.update(&new)
+            }
+        } else {
+            self.clone()
+        };
+        memo.insert(self.id(), out.clone());
+        out
+    }
+
+    /// This quantifier over `body`, its binders under their source names (patterns and weight kept).
+    fn renamed_quantifier(&self, body: &Ast) -> Ast {
+        let c = self.z.raw();
+        // SAFETY: S1 S2 S3 — kind()==QUANTIFIER; the indices are below the counts z3 reports, the arrays are
+        // borrowed only for the call, and the body keeps the sort and the de Bruijn indices of the old one.
+        unsafe {
+            if z::Z3_is_lambda(c, self.raw) {
+                return self.update(std::slice::from_ref(body));
+            }
+            let n = z::Z3_get_quantifier_num_bound(c, self.raw);
+            let sorts: Vec<_> = (0..n)
+                .map(|i| nn(z::Z3_get_quantifier_bound_sort(c, self.raw, i)))
+                .collect();
+            let names: Vec<RawSymbol> = (0..n)
+                .map(|i| {
+                    let sym = nn(z::Z3_get_quantifier_bound_name(c, self.raw, i));
+                    let name = take_string(z::Z3_get_symbol_string(c, sym));
+                    source_name(&name).map_or(sym, |n| self.z.sym(&n))
+                })
+                .collect();
+            let pats: Vec<RawPattern> = (0..z::Z3_get_quantifier_num_patterns(c, self.raw))
+                .map(|i| nn(z::Z3_get_quantifier_pattern_ast(c, self.raw, i)))
+                .collect();
+            self.z.wrap(nn(z::Z3_mk_quantifier(
+                c,
+                z::Z3_is_quantifier_forall(c, self.raw),
+                z::Z3_get_quantifier_weight(c, self.raw),
+                pats.len() as c_uint,
+                pats.as_ptr(),
+                n,
+                sorts.as_ptr(),
+                names.as_ptr(),
+                body.raw,
+            )))
+        }
     }
 
     /// The operand and width if `self` is `to_fp(rm, int2bv(x))`.

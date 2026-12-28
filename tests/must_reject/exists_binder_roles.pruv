@@ -1,0 +1,7 @@
+// The claim names the other witness than the premise: one spelling of the binders must not make them one formula.
+fn keep(n: i64, take rows: Vec<i64>) -> Vec<i64> ! alloc
+  requires forall j in 0..len(rows): exists a in 0..n: exists b in 0..n: a < b && rows[j] == a
+  ensures forall j in 0..len(result): exists a in 0..n: exists b in 0..n: a < b && result[j] == b
+{
+  return move rows;
+}
