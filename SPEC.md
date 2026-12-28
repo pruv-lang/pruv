@@ -2205,7 +2205,9 @@ fn tree_count(t: Tree) -> i64
   under the same length conditions as `str`.
   `String` and `Option<String>` values are allowed with `i64` or `String` keys (Rust
   `HashMap<K, String>` / `HashMap<K, Option<String>>`). `map_insert` takes an owned value; `map_get` on a `String` value
-  is a borrowed `str` view (Rust `m.get(k).map(String::as_str)`, no copy) and on an `Option<String>` value a borrowed
+  is a borrowed `str` view (Rust `m.get(k).map(String::as_str)`, no copy), read only as the scrutinee of `match`,
+  `if let`, `while let` or `let ... else` (any other use is `type/foreign_owned_type`,
+  [reject](tests/must_reject/lgfck_map_get_let.pruv)), and on an `Option<String>` value a borrowed
   binder matched like a `ref_local` one; `map_remove` / `map_take` work as for other owned values. The verifier holds
   the value text like a struct `String` field, so contracts can state `map_contains(m, k)` and the value length
   ([accept](tests/spec/r6e_5_text_value.pruv), [wrong ensures](tests/spec/r6e_5_text_value_wrong.pruv),

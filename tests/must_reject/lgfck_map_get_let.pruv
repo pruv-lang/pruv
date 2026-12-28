@@ -1,0 +1,8 @@
+// A `String` map value is read as a borrowed view in a match scrutinee only: binding the lookup with `let` would copy
+// the String, which the emitted Rust cannot do
+pub fn run() -> i64 ! alloc {
+  let mut h: HashMap<i64, String> = map_new::<i64, String>();
+  h = map_insert::<i64, String>(move h, 1, string_from("abc"));
+  let o: Option<String> = map_get::<i64, String>(h, 1);
+  return len(h);
+}

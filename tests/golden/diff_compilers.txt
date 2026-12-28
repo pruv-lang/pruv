@@ -688,7 +688,7 @@ must_reject|must_reject/g10p_live_bound.pruv	2 cases: exit 2	llvm=c97b058f099a	r
 must_reject|must_reject/g10p_live_effect.pruv	2 cases: exit 2	llvm=c97b058f099a	rust=c97b058f099a
 must_reject|must_reject/g10p_live_flag.pruv	2 cases: exit 2	llvm=ed0c37d3c14c	rust=ed0c37d3c14c
 must_reject|must_reject/g10p_live_grace.pruv	2 cases: exit 2	llvm=75f73352c5a9	rust=75f73352c5a9
-must_reject|must_reject/g10p_live_llvm.pruv	2 cases: exit 2	llvm=f62eb78d42f5	rust=a63458dd5e80
+must_reject|must_reject/g10p_live_llvm.pruv	2 cases: exit 2	llvm=f62eb78d42f5	rust=cf2291ec8aac
 must_reject|must_reject/g10p_live_moved.pruv	2 cases: exit 2	llvm=0c267931fba0	rust=0c267931fba0
 must_reject|must_reject/g10p_live_overwrite.pruv	2 cases: exit 2	llvm=e4fa33465d1f	rust=e4fa33465d1f
 must_reject|must_reject/g10p_live_reserved.pruv	2 cases: exit 2	llvm=091be034a259	rust=091be034a259
@@ -1758,6 +1758,7 @@ must_reject|must_reject/lgaps9_str_bytes_escape.pruv	2 cases: exit 2	llvm=386b97
 must_reject|must_reject/lgaps9_str_bytes_len.pruv	2 cases: exit 2	llvm=bf5bcc882fb4	rust=bf5bcc882fb4
 must_reject|must_reject/lgaps9_views_subview_len.pruv	2 cases: exit 2	llvm=0b37769bc998	rust=0b37769bc998
 must_reject|must_reject/lgaps9_views_subview_sum.pruv	2 cases: exit 2	llvm=27d244e74916	rust=27d244e74916
+must_reject|must_reject/lgfck_map_get_let.pruv	2 cases: exit 2	llvm=710e29aabf9e	rust=710e29aabf9e
 must_reject|must_reject/lmapai_nested_vec_depth.pruv	2 cases: exit 2	llvm=995bbbadb868	rust=995bbbadb868
 must_reject|must_reject/lmapai_nested_vec_missing_move.pruv	2 cases: exit 2	llvm=6d3961f6de2b	rust=6d3961f6de2b
 must_reject|must_reject/lmapplan132_option_enum_i32_payload.pruv	2 cases: exit 2	llvm=a4c1140f17a9	rust=a4c1140f17a9
@@ -3100,8 +3101,8 @@ runtime|runtime/g10n_r18_stop [--foreign-checks all]	2 cases: exit 2	llvm=ab824b
 runtime|runtime/g10n_r18_stop [--foreign-checks off]	2 cases: exit 2	llvm=ab824bb140d6	rust=ab824bb140d6
 runtime|runtime/g10n_r18_stop [--no-verify]	2 cases: exit 2	llvm=ab824bb140d6	rust=ab824bb140d6
 runtime|runtime/g10n_r18_stop [default]	2 cases: exit 2	llvm=ab824bb140d6	rust=ab824bb140d6
-runtime|runtime/g10p_live [--foreign-checks all]	2 cases: exit 2	llvm=f62eb78d42f5	rust=c1a1ec476bca
-runtime|runtime/g10p_live [default]	2 cases: exit 2	llvm=f62eb78d42f5	rust=5d335d96165a
+runtime|runtime/g10p_live [--foreign-checks all]	2 cases: exit 2	llvm=f62eb78d42f5	rust=f759a36cc966
+runtime|runtime/g10p_live [default]	2 cases: exit 2	llvm=f62eb78d42f5	rust=e06143ed026f
 runtime|runtime/g10p_pid	2 cases: exit 2	llvm=4e9d0c98dcdd	rust=8eb0f5ad3fcc
 runtime|runtime/g10p_r01_args [--foreign-checks all]	2 cases: exit 2	llvm=979ad649755b	rust=8ad808e6e06e
 runtime|runtime/g10p_r01_args [--foreign-checks off]	2 cases: exit 2	llvm=dbc39e92f72a	rust=6c1d84a9406a
@@ -4318,6 +4319,9 @@ runtime|runtime/lgaps20_option_fixed [--no-verify]	2 cases: exit 2	llvm=3769d6ca
 runtime|runtime/lgaps20_option_fixed [default]	2 cases: exit 2	llvm=281b68137d6c	rust=34c57e1437e5
 runtime|runtime/lgaps9_str_bytes [--no-verify]	2 cases: exit 2	llvm=8668d49c1404	rust=6cd828107755
 runtime|runtime/lgaps9_str_bytes [default]	2 cases: exit 2	llvm=320768987691	rust=19ef5d7eed8f
+runtime|runtime/lgfck_values [--foreign-checks all --no-verify]	2 cases: exit 2	llvm=96225ac93892	rust=96225ac93892
+runtime|runtime/lgfck_values [--foreign-checks all]	2 cases: exit 2	llvm=96225ac93892	rust=96225ac93892
+runtime|runtime/lgfck_values [default]	2 cases: exit 2	llvm=96225ac93892	rust=96225ac93892
 runtime|runtime/lgllvm5_take_bytes_fail	2 cases: exit 2	llvm=a19a4494d809	rust=247f86fe748b
 runtime|runtime/lgmapl3_host_map [--no-verify]	2 cases: exit 2	llvm=9d8949c694e0	rust=b3ab5b88df75
 runtime|runtime/lgmapl3_host_map [default]	2 cases: exit 2	llvm=612fd9e3c52c	rust=d9867f37fd9b

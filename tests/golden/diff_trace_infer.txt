@@ -1675,6 +1675,7 @@ must_reject|tests/must_reject/lgaps9_str_bytes_escape.pruv	1 case: obl=0 1	--inf
 must_reject|tests/must_reject/lgaps9_str_bytes_len.pruv	1 case: obl=1 1	--infer=11eba76955b5
 must_reject|tests/must_reject/lgaps9_views_subview_len.pruv	1 case: obl=5 1	--infer=2045f5952500
 must_reject|tests/must_reject/lgaps9_views_subview_sum.pruv	1 case: obl=5 1	--infer=38c14c9536a5
+must_reject|tests/must_reject/lgfck_map_get_let.pruv	1 case: obl=0 1	--infer=a4d4792e122b
 must_reject|tests/must_reject/lmapai_nested_vec_depth.pruv	1 case: obl=0 1	--infer=24f33ac45b5b
 must_reject|tests/must_reject/lmapai_nested_vec_missing_move.pruv	1 case: obl=0 1	--infer=ae2344700284
 must_reject|tests/must_reject/lmapplan132_option_enum_i32_payload.pruv	1 case: obl=0 1	--infer=7fd5dc6e8d2b
@@ -3363,6 +3364,7 @@ runtime|tests/runtime/lgaps17_utf8_subspan.pruv	1 case: obl=89 1	--infer=abe0f12
 runtime|tests/runtime/lgaps18_word_mask.pruv	1 case: obl=78 1	--infer=b2bffe4cb0a7
 runtime|tests/runtime/lgaps20_option_fixed.pruv	1 case: obl=30 1	--infer=bdfd8926748b
 runtime|tests/runtime/lgaps9_str_bytes.pruv	1 case: obl=24 1	--infer=d6a3e069a538
+runtime|tests/runtime/lgfck_values.pruv	1 case: obl=0 1	--infer=e355409ad2b8
 runtime|tests/runtime/lgllvm5_take_bytes_fail.pruv	1 case: obl=3 1	--infer=e0be4ee50eb6
 runtime|tests/runtime/lgmapl3_host_map.pruv	1 case: obl=56 1	--infer=d620419ebcfa
 runtime|tests/runtime/lgmapl3_record_contains.pruv	1 case: obl=13 1	--infer=e455b92f388c
