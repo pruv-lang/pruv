@@ -2803,6 +2803,7 @@ runtime|tests/runtime/b18pow_rt_f64_foreign.pruv	1 case: obl=1 1	--infer=a47a91d
 runtime|tests/runtime/b18pow_rt_f64_pow.pruv	1 case: obl=19 1	--infer=399801f71864
 runtime|tests/runtime/b19_http1.pruv	1 case: obl=0 1	--infer=334015cb149f
 runtime|tests/runtime/b19_wire.pruv	1 case: obl=0 1	--infer=4ae0a6a34401
+runtime|tests/runtime/b4_ws.pruv	1 case: obl=0 1	--infer=e497694a4edc
 runtime|tests/runtime/borrow_containers.pruv	1 case: obl=165 1	--infer=f2b857a0216d
 runtime|tests/runtime/cd_ensures_prev.pruv	1 case: obl=4 1	--infer=1dc3ddfa016b
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
