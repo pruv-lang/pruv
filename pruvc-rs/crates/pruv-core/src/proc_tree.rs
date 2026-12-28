@@ -803,6 +803,10 @@ mod pruv_tree {
     const WAIT_TIMEOUT: u32 = 258;
     const ERROR_ACCESS_DENIED: i32 = 5;
     const ERROR_INVALID_PARAMETER: i32 = 87;
+    // GetExitCodeProcess of a process that has not set its status.
+    const STILL_ACTIVE: u32 = 259;
+    // How long a Job end waits for a leader that is ending by itself.
+    const ENDING_MS: u32 = 5000;
 
     // Tree owns the handle. Group queries borrow its value only while holding
     // JOBS: Drop takes the same lock before the OwnedHandle can close. Keep
@@ -880,6 +884,7 @@ mod pruv_tree {
 
     impl Tree {
         pub(super) fn terminate(&self) -> io::Result<()> {
+            settle(self.pid);
             checked(unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) })
         }
 
@@ -1379,12 +1384,25 @@ mod pruv_tree {
         Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
     }
 
+    // A process has its exit status a while before it has ended, and ending its
+    // Job in between replaces that status with the Job's. Wait such a leader out;
+    // a running one is left to the Job.
+    fn settle(leader: u32) {
+        let Ok(process) = open(leader.into(), PROCESS_QUERY_LIMITED_INFORMATION) else { return };
+        let mut code = 0;
+        if unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } != 0 && code != STILL_ACTIVE {
+            unsafe { WaitForSingleObject(process.as_raw_handle(), ENDING_MS) };
+        }
+    }
+
     pub(super) fn raw(pid: i64, group: bool, sig: i64) -> i64 {
         if !matches!(sig, 0 | 1 | 15 | 9) || !(1..=u32::MAX as i64).contains(&pid) { return 3; }
         let failure = |e: io::Error| if e.raw_os_error() == Some(ERROR_ACCESS_DENIED) { 2 } else { 3 };
         // An unregistered Job gives no evidence of absence. All nonzero selectors
         // terminate forcibly on Windows.
         if group {
+            // Before the lock, which a wait must not hold.
+            if sig != 0 { settle(pid as u32); }
             let jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
             let Some(&value) = jobs.get(pid as u32) else { return 3 };
             let job = value as RawHandle;
