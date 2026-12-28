@@ -1,0 +1,9 @@
+trusted deterministic rust fn smaller(a: i64, b: i64) -> i64
+  ensures result <= a && result <= b
+  = "::std::cmp::min";
+
+pub fn capped(x: i64) -> i64
+  ensures result == smaller(x, 10)
+{
+  return smaller(x, 10);
+}

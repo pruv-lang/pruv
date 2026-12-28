@@ -1,0 +1,8 @@
+// spec: R-6d-14 accept
+// A public promise may apply a private deterministic trusted fn
+mod a;
+pub fn g(x: i64) -> i64
+  ensures result <= 10
+{
+  return crate::a::capped(x);
+}

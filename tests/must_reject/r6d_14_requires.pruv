@@ -1,0 +1,7 @@
+// A requires can run at run time, so it does not apply a trusted fn
+trusted deterministic rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
+fn f() -> i64
+  requires is_windows()
+{
+  return 0;
+}

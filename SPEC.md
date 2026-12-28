@@ -430,8 +430,9 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     the argument ranges and F's `requires` as `verify/contract_domain`. A code call of F also equals the symbol, so
     `ensures result == F(x)` proves at a call. F's body is never expanded: a fact the `ensures` does not give fails
     (`verify/ensures`). It is `type/call_in_contract` when F's own proof (its code calls, its contracts' expansions and
-    applications) reaches the function whose contract applies F (a cycle, including F applied in its own contract or
-    assert) or reaches a trusted function. These paths include closure targets and implicit struct invariant clauses.
+    applications) reaches the function whose contract applies F (a cycle, including F applied in its own `requires`
+    or `assert`; a function with `decreases` applying itself in its own `ensures` is R-6-2j) or reaches a trusted
+    function that is not declared deterministic (R-6d-14). These paths include closure targets and implicit struct invariant clauses.
     Run-time requires call F's verified body behind the same argument-range and `requires` guard (undefined otherwise) on both back ends. Equal arrays with different contents past their length
     give different applications. Tests: [accept](tests/spec/g14b_5_loop_fn_contract.pruv),
     [unreached](tests/spec/g14b_5_loop_fn_requires_guarded_ok.pruv),
@@ -441,6 +442,24 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     [conditional arguments](tests/spec/gf35_total_args.pruv), [predicate owner](tests/spec/gf35_pred_owner.pruv),
     [float slice](tests/must_reject/gf35_float_symbol.pruv), [own contract](tests/must_reject/g14b_5_loop_fn_self.pruv), [effect](tests/must_reject/g14b_5_loop_fn_effect.pruv),
     [inout](tests/must_reject/g14b_5_loop_fn_inout.pruv), [runtime](tests/runtime/g14b_rt_contract_calls.pruv).
+  - R-6-2j **Recursive definitions**. A function with `decreases` that R-6-2h admits may apply itself in its own
+    `ensures`, for example `ensures at < len(data) ==> result == data[at] + total(data,at+1+data[at])`. It is proved
+    by induction on the measure: inside the proof of F, or of a function in F's recursive group, an application `F(a)`
+    gets F's `ensures` only when the measure of `a` is at least 0 and smaller than the measure at entry of the function
+    being proved; otherwise it has no facts. Elsewhere the facts hold for every argument that meets the ranges and
+    `requires`. An application in a contract unfolds one level: the applications inside its instantiated `ensures` are
+    plain symbols until the program applies them itself, so a caller names each step it needs (typically in a loop
+    invariant). A code call assumes the callee's `ensures` as before, and the applications written there get their
+    one level. The
+    self-application must be written directly in F's `ensures` and may not take a quantifier's variable. Through a
+    `pred`, in `requires`, `invariant` or `assert`, without `decreases`, or between two different functions it stays
+    `type/call_in_contract`. Under a caller's quantifier the `ensures` clauses that apply F are not part of the fact.
+    A recursive `ensures` does not by itself bound the result: an accumulating definition also needs the range
+    `ensures` that rules out overflow. Tests: [accept](tests/spec/r6_2j_recursive_definition.pruv),
+    [false ensures](tests/spec/r6_2j_recursive_wrong.pruv), [circular](tests/must_reject/r6_2j_self_circular.pruv),
+    [growing argument](tests/must_reject/r6_2j_self_growing.pruv), [no measure](tests/must_reject/r6_2j_no_measure.pruv),
+    [measure not decreasing](tests/must_reject/r6_2j_nondecreasing.pruv),
+    [binder](tests/must_reject/r6_2j_self_binder.pruv), [runtime](tests/runtime/b10det_rt_deterministic.pruv).
   - R-6-3 **Quantifier triggers**: `forall i in lo..hi trigger t1, ..., tn: e` (and `exists`) names the
     terms that let the verifier use the quantified fact: the verifier instantiates it only for an `i` where all of
     `t1..tn` appear as terms (one multi-pattern). Each `t` is an array read `a[x]` that mentions `i`. Triggers never
@@ -1139,7 +1158,9 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
 - R-6d-2a **Trusted calls without proof assumptions.** For R-6d-2 and optimizations using its program-wide
   trusted-function test (including the native push paths above), both backends disregard a `trusted rust fn` only
   when every `ensures` is literal `true`, all parameters are read-only integers, `f64`, `bool`, `str`, `[u8]` or `[u16]`,
-  and the result is an integer, `f64`, `bool` or `()`. Result refinements, `inout`, `take`, handles, host records,
+  and the result is an integer, `f64`, `bool` or `()`. A deterministic function (R-6d-14) is never disregarded,
+  applied by a contract or not: a proof can lean on equal results for equal arguments, also through a verified
+  function that only calls it. Result refinements, `inout`, `take`, handles, host records,
   `from` and `check_each` rule out this exception. Effects and `requires` are allowed. Callers still have to
   prove the preconditions. A named sort key (R-6z2-5) that reaches a trusted function, directly or through calls,
   is not a deterministic function in the proof: each call gets a fresh result and its sorts state only length and
@@ -1147,8 +1168,38 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   [read-only UTF-16 units](tests/spec/r6d_2a_u16.pruv),
   [text and byte views](tests/spec/r6d_2a_views.pruv), [all checks](tests/spec/r6d_2a_all.pruv),
   [unverified](tests/spec/r6d_2a_unverified.pruv), [elided push checks](tests/spec/r6d_2a_push.pruv),
+  [a deterministic fn](tests/spec/r6d_2a_deterministic.pruv),
   [a key reaching a trusted call](tests/spec/r6d_2a_key.pruv) and [its sort](tests/spec/r6d_2a_keysort.pruv), [a result bound next to an exempt
   function](tests/spec/r6d_2a_bound.pruv) and [mutation](tests/spec/r6d_2a_inout.pruv).
+- R-6d-14 **Deterministic trusted functions.** `trusted deterministic rust fn name(..) -> T ensures E = "::path";`
+  marks a host function whose result depends only on its argument values. A contract may then apply it: the
+  application is an uninterpreted symbol with the function's `ensures` (under its argument ranges and `requires`, as
+  in R-6-2h), and a code call equals the symbol. Applications to the same values are equal (as in R-6-2h, equal
+  arrays with different contents past their length give different applications); nothing else is known.
+  Without the marker a trusted function stays `type/foreign_contract`.
+  - **Trust.** This is part of the trusted base and nothing checks it: for every argument that meets the `requires`,
+    the host function returns (no panic or exit) a value within the representation limits (length at most 2^40, UTF-8
+    for `String`) that meets every `ensures`, and equal argument values give equal results during one program run.
+    A wrong declaration can make wrong code verify, also through arguments the program never passes to a code call, and,
+    as with any trusted `ensures`, a slice read proved from it can then go out of bounds.
+    `<out>.foreign.json` marks the entry with `"deterministic": true`.
+  - **Signature.** Parameters are `bool`, integers of at most 64 bits other than `char`, `str`, `[i64]`, `[u8]`,
+    `[u16]` or `[bool]`, without `inout` or `take`; the result is `bool`, an integer or `String`; the only effect is
+    `alloc`. Anything else is `type/foreign_signature`, so the function takes no handle or host record and cannot
+    mutate an argument.
+  - **Where.** An application is allowed in the `ensures`, `invariant` and `assert` of Pruv functions and in `pred`s
+    used there, and a verified function that calls such a function may be applied as in R-6-2h. A `pub fn` may apply
+    it in its contract although a trusted function cannot be `pub`. Applying it directly, or through an expanded body,
+    in a `requires`, a function or loop `decreases`, a struct invariant, an `opaque fn` body or a contract of a trusted
+    function is `type/foreign_contract` (a `cost` clause takes no call: `type/call_in_contract`). A `requires` that
+    applies a loop or recursive function which calls it runs that function at run time, as any code call does.
+  - Tests: [accept](tests/spec/r6d_14_deterministic.pruv), [other argument](tests/spec/r6d_14_deterministic_wrong.pruv),
+    [no marker](tests/must_reject/r6d_14_unmarked.pruv), [effect](tests/must_reject/r6d_14_effect.pruv),
+    [inout](tests/must_reject/r6d_14_inout.pruv), [requires](tests/must_reject/r6d_14_requires.pruv),
+    [requires through a body](tests/must_reject/r6d_14_requires_expanded.pruv),
+    [loop measure](tests/must_reject/r6d_14_loop_decreases.pruv),
+    [public promise](tests/spec/r6d_14_public/root.pruv),
+    [runtime](tests/runtime/b10det_rt_deterministic.pruv).
 - R-6d-3 **String places as `str` arguments.** A `String` local, parameter or field path (`s`,
   `item.title`, `st.a.b`) may be passed directly to a `str` parameter of a user `trusted rust fn`. The argument is
   lent for the call with no copy (Rust `s.as_str()`, LLVM the String's pointer and length); the prover sees the

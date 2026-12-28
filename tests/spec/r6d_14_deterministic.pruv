@@ -1,0 +1,61 @@
+// spec: R-6d-14 accept
+// A trusted fn declared deterministic is a symbol in contracts, and a code call equals it
+trusted deterministic rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
+trusted deterministic rust fn text_nfc(text: str) -> String ! alloc ensures true = "::pruv_text::nfc";
+
+fn upload_code(name: str) -> i64
+  ensures result == 0 && is_windows() ==> !(len(name) >= 2 && name[1] == 58)
+{
+  if len(name) >= 2 && is_windows() && name[1] == 58 { return 2; }
+  return 0;
+}
+
+fn same_place(a: str, b: str) -> bool ! alloc
+  ensures result ==> string_eq(text_nfc(a),text_nfc(b))
+{
+  let left: String = text_nfc(a);
+  let right: String = text_nfc(b);
+  return string_eq(left,right);
+}
+
+trusted deterministic rust fn host_name() -> String ! alloc
+  ensures 1 <= len(result) && len(result) <= 9
+  = "::pruv_text::host_name";
+
+fn count_names(n: i64) -> i64
+  requires 0 <= n && n <= 100
+  ensures result == n
+{
+  assert len(host_name()) <= 9;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    assert 1 <= len(host_name());
+    i = i + 1;
+  }
+  return i;
+}
+
+// A quantified ensures of the callee does not cost a loop its other ensures
+trusted deterministic rust fn empty_text() -> String ! alloc
+  ensures len(result) == 0
+  ensures forall k in 0..len(result): result[k] == 65
+  = "::std::string::String::new";
+
+fn keeps_length(n: i64) -> i64
+  requires 0 <= n && n <= 100
+  ensures result == n
+{
+  assert len(empty_text()) >= 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    assert len(empty_text()) == 0;
+    i = i + 1;
+  }
+  return i;
+}

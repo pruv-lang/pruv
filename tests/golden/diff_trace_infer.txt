@@ -2110,6 +2110,12 @@ must_reject|tests/must_reject/p9b_false_ensures.pruv	1 case: obl=2 1	--infer=d81
 must_reject|tests/must_reject/p9b_take_use.pruv	1 case: obl=0 1	--infer=cfdd3e7cfc5d
 must_reject|tests/must_reject/p9b_unknown_method.pruv	1 case: obl=0 1	--infer=af13fcd98219
 must_reject|tests/must_reject/par_for_refinement.pruv	1 case: obl=10 1	--infer=2636f8f98f1a
+must_reject|tests/must_reject/r6_2j_false_ensures.pruv	1 case: obl=12 1	--infer=4f1b690fce84
+must_reject|tests/must_reject/r6_2j_no_measure.pruv	1 case: obl=0 1	--infer=3cc9b147fb02
+must_reject|tests/must_reject/r6_2j_nondecreasing.pruv	1 case: obl=8 1	--infer=0ee949d66989
+must_reject|tests/must_reject/r6_2j_self_binder.pruv	1 case: obl=0 1	--infer=b92961f7ceda
+must_reject|tests/must_reject/r6_2j_self_circular.pruv	1 case: obl=3 1	--infer=250b2a3ab86b
+must_reject|tests/must_reject/r6_2j_self_growing.pruv	1 case: obl=3 1	--infer=79be01b91aab
 must_reject|tests/must_reject/r6a_builtin_variant_unknown.pruv	1 case: obl=0 1	--infer=3c3774e9517b
 must_reject|tests/must_reject/r6a_builtin_variant_unqualified.pruv	1 case: obl=0 1	--infer=18962cfa6387
 must_reject|tests/must_reject/r6d_12_audit_also_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
@@ -2141,6 +2147,13 @@ must_reject|tests/must_reject/r6d_12_result.pruv	1 case: obl=0 1	--infer=857740b
 must_reject|tests/must_reject/r6d_12_scoped.pruv	1 case: obl=0 1	--infer=09adb4873d36
 must_reject|tests/must_reject/r6d_12_tuple.pruv	1 case: obl=0 1	--infer=21b9d3cc05ee
 must_reject|tests/must_reject/r6d_12_vec_get_copy.pruv	1 case: obl=0 1	--infer=05254a963b4b
+must_reject|tests/must_reject/r6d_14_effect.pruv	1 case: obl=0 1	--infer=f6341240cb65
+must_reject|tests/must_reject/r6d_14_inout.pruv	1 case: obl=0 1	--infer=4804c0869bb3
+must_reject|tests/must_reject/r6d_14_loop_decreases.pruv	1 case: obl=0 1	--infer=60fa20af078c
+must_reject|tests/must_reject/r6d_14_requires.pruv	1 case: obl=0 1	--infer=d48d469709e3
+must_reject|tests/must_reject/r6d_14_requires_expanded.pruv	1 case: obl=0 1	--infer=d48d469709e3
+must_reject|tests/must_reject/r6d_14_unmarked.pruv	1 case: obl=0 1	--infer=81a6858cd5c2
+must_reject|tests/must_reject/r6d_14_wrong_contract.pruv	1 case: obl=0 1	--infer=fcbb2e3c8d21
 must_reject|tests/must_reject/r6e_25_deque_empty_some.pruv	1 case: obl=2 1	--infer=23fb9d4f1d30
 must_reject|tests/must_reject/r6e_25_deque_ensures.pruv	1 case: obl=2 1	--infer=3034f1b1d19d
 must_reject|tests/must_reject/r6e_25_deque_guard.pruv	1 case: obl=0 1	--infer=840342c33930
@@ -2754,6 +2767,7 @@ must_reject|tests/must_reject/vl_store.pruv	1 case: obl=0 1	--infer=3099bef923ae
 runtime|tests/runtime/b09lang_rt_holder_entry.pruv	1 case: obl=10 1	--infer=b817b2b33994
 runtime|tests/runtime/b09lang_rt_nested.pruv	1 case: obl=225 1	--infer=c4e8119c333c
 runtime|tests/runtime/b09str_rt_eq_range_string.pruv	1 case: obl=40 1	--infer=28d8f47d6697
+runtime|tests/runtime/b10det_rt_deterministic.pruv	1 case: obl=72 1	--infer=b7e3f1da4596
 runtime|tests/runtime/borrow_containers.pruv	1 case: obl=165 1	--infer=f2b857a0216d
 runtime|tests/runtime/cd_ensures_prev.pruv	1 case: obl=4 1	--infer=1dc3ddfa016b
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
