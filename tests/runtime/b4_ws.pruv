@@ -1,0 +1,251 @@
+// Host entries over pkgs/ws for tests/runtime/b4_ws.rs and tests/ws. The [i64] records are a test encoding
+// only.
+mod ws;
+mod http1;
+
+fn push_bytes(inout out: [i64], b: [u8]) -> () ! alloc
+  requires len(out) <= 4294967296 && len(b) <= 1073741824
+  ensures len(out) == len(old(out)) + len(b)
+{
+  let mut i: i64 = 0;
+  while i < len(b)
+    invariant 0 <= i && i <= len(b) && len(out) == len(old(out)) + i
+    decreases len(b) - i
+  {
+    arr_push(inout out, i64(b[i]));
+    i = i + 1;
+  }
+}
+
+fn push_event(inout out: [i64], kind: i64, op: i64, b: [u8]) -> () ! alloc
+  requires len(out) <= 2147483648 && len(b) <= 1073741824
+{
+  arr_push(inout out, kind, op, len(b));
+  push_bytes(inout out, b);
+}
+
+// The stream arrives `first` bytes, then `step` bytes at a time. Events, in order: [1, op, n, bytes] a message,
+// [2, op, n, bytes] a control frame, [3, code, 0] a refusal (stops), and last [0, offset, open op].
+pub fn receive(input: [u8], max: i64, deflate: bool, masked: bool, first: i64, step: i64) -> [i64] ! alloc
+  requires 0 <= max && max <= 1073741824 && len(input) <= 16777216
+  requires 1 <= first && first <= 16777216 && 1 <= step && step <= 16777216
+{
+  let rules: crate::ws::Rules = crate::ws::Rules { max: max, deflate: deflate, masked: masked };
+  let mut m: crate::ws::Message = crate::ws::new_message(deflate);
+  let mut buf: [u8] = alloc(0, 0);
+  let mut out: [i64] = alloc(0, 0);
+  let mut at: i64 = 0;
+  let mut want: i64 = first;
+  let mut done: bool = false;
+  while !done
+    invariant 0 <= at && at <= len(buf) && len(buf) <= len(input) && 0 <= want && want <= 33554432
+    invariant !done ==> want > len(buf)
+    invariant crate::ws::message_ok(m) && is_some(m.z) == deflate
+    decreases (if done { 0 } else { 1 + (len(input) - len(buf)) })
+  {
+    let have: i64 = len(buf);
+    let mut upto: i64 = want;
+    if upto > len(input) { upto = len(input); }
+    if upto > have { arr_append(inout buf, input, have, upto - have); }
+    let mut more: bool = false;
+    while !more
+      invariant 0 <= at && at <= len(buf) && len(buf) <= len(input)
+      invariant len(buf) == (if upto > have { upto } else { have })
+      invariant crate::ws::message_ok(m) && is_some(m.z) == deflate
+      decreases 2 * (len(buf) - at) + (if more { 0 } else { 1 })
+    {
+      if len(out) > 1073741824 { return out; }
+      let frame: crate::ws::Frame = crate::ws::next_frame(inout buf, at, rules, inout m);
+      match frame {
+        crate::ws::Frame::More => { more = true; }
+        crate::ws::Frame::Bad(code) => {
+          arr_push(inout out, 3, code, 0);
+          return out;
+        }
+        crate::ws::Frame::Part(used) => { at = at + used; }
+        crate::ws::Frame::Data(op, lo, hi, used) => {
+          push_event(inout out, 1, op, subview(buf, lo, hi));
+          at = at + used;
+        }
+        crate::ws::Frame::Joined(op, used) => {
+          push_event(inout out, 1, op, m.data);
+          at = at + used;
+        }
+        crate::ws::Frame::Control(op, lo, hi, used) => {
+          push_event(inout out, 2, op, subview(buf, lo, hi));
+          at = at + used;
+        }
+      }
+    }
+    if upto >= len(input) {
+      done = true;
+    } else {
+      want = upto + step;
+    }
+  }
+  if len(out) <= 4294967296 { arr_push(inout out, 0, at, m.op); }
+  return out;
+}
+
+// Queues a Close from a close payload: no code for an empty one, else two code bytes and the reason. False also
+// for a payload that may not go into a Close.
+fn close_with(inout q: crate::ws::SendQueue, payload: [u8]) -> bool ! alloc
+  requires crate::ws::queue_ok(q) && len(payload) <= 1073741824
+  ensures crate::ws::queue_ok(q)
+{
+  if len(payload) == 0 {
+    let none: [u8] = alloc(0, 0);
+    return crate::ws::queue_close(inout q, crate::ws::NO_STATUS, none);
+  }
+  if len(payload) < 2 || len(payload) > 125 { return false; }
+  let code: i64 = 256 * i64(payload[0]) + i64(payload[1]);
+  if !((1000 <= code && code <= 1003) || (1007 <= code && code <= 1014) || (3000 <= code && code <= 4999)) {
+    return false;
+  }
+  let mut reason: [u8] = alloc(0, 0);
+  arr_append(inout reason, payload, 2, len(payload) - 2);
+  if !utf8_valid(reason) { return false; }
+  return crate::ws::queue_close(inout q, code, reason);
+}
+
+// A script of triples over one send queue: (0, op, n) queues the next n bytes of `data`, as a Close payload for
+// op 8; (1, n, 0) lets the socket take up to n bytes. The result is [k, k pairs of (accepted, queued bytes), all bytes written]; what is
+// still queued at the end is written last.
+pub fn send(script: [i64], data: [u8], cap: i64, deflate: bool, reset_each: bool) -> [i64] ! alloc
+  requires 0 <= cap && cap <= 1073741824 && len(data) <= 1073741824 && len(script) <= 1048576
+{
+  let mut q: crate::ws::SendQueue = crate::ws::new_queue(cap, deflate, reset_each);
+  let mut results: [i64] = alloc(0, 0);
+  let mut wire: [i64] = alloc(0, 0);
+  let mut off: i64 = 0;
+  let mut s: i64 = 0;
+  while len(script) - s >= 3
+    invariant 0 <= s && s <= len(script) && 0 <= off && off <= len(data)
+    invariant crate::ws::queue_ok(q) && len(results) <= s
+    decreases len(script) - s
+  {
+    if len(wire) > 1073741824 { return wire; }
+    let cmd: i64 = script[s];
+    let a: i64 = script[s + 1];
+    let b: i64 = script[s + 2];
+    let mut ok: bool = false;
+    if cmd == 0 {
+      if 0 <= b && b <= len(data) - off {
+        if a == 8 {
+          ok = close_with(inout q, subview(data, off, off + b));
+          off = off + b;
+        } else if (a == 1 || a == 2 || a == 9 || a == 10) && crate::ws::can_send(a, true, false, b) {
+          ok = crate::ws::queue_frame(inout q, a, subview(data, off, off + b));
+          off = off + b;
+        }
+      }
+    } else {
+      let mut n: i64 = crate::ws::queued(q);
+      if 0 <= a && a < n { n = a; }
+      push_bytes(inout wire, subview(q.bytes, q.head, q.head + n));
+      crate::ws::sent(inout q, n);
+    }
+    let mut flag: i64 = 0;
+    if ok { flag = 1; }
+    arr_push(inout results, flag, crate::ws::queued(q));
+    s = s + 3;
+  }
+  let mut out: [i64] = alloc(0, 0);
+  arr_push(inout out, len(results) / 2);
+  arr_append(inout out, results, 0, len(results));
+  if len(wire) <= 2147483648 {
+    arr_append(inout out, wire, 0, len(wire));
+    let left: i64 = crate::ws::queued(q);
+    push_bytes(inout out, subview(q.bytes, q.head, q.head + left));
+  }
+  return out;
+}
+
+// One frame as a client (masked with `key`) or a server writes it.
+pub fn frame(op: i64, fin: bool, rsv1: bool, payload: [u8], masked: bool, key: i64) -> [u8] ! alloc
+  requires len(payload) <= 1073741824 && 0 <= key && key <= 4294967295
+{
+  let mut out: [u8] = alloc(0, 0);
+  if !crate::ws::can_send(op, fin, rsv1, len(payload)) { return out; }
+  if masked {
+    crate::ws::write_masked_frame(inout out, op, fin, rsv1, payload, key);
+  } else {
+    crate::ws::write_frame(inout out, op, fin, rsv1, payload);
+  }
+  return out;
+}
+
+// [status], with status 0 while the head is incomplete, or for an upgrade
+// [101, used, deflate, server_reset, client_reset, server_bits, first protocol lo, hi, offers `wanted`, n,
+// n response bytes]. The response selects `protocol`.
+pub fn handshake(buf: [u8], allowed: bool, protocol: [u8], wanted: str) -> [i64] ! alloc
+  requires len(buf) <= 1048576 && len(protocol) <= 1024
+{
+  let lim: crate::http1::Limits = crate::http1::Limits { head: 16384, fields: 100, body: 1024 };
+  let mut req: crate::http1::Request = crate::http1::new_request();
+  let r: crate::http1::Head = crate::http1::parse_request(buf, lim, inout req);
+  let mut out: [i64] = alloc(0, 0);
+  match r {
+    crate::http1::Head::More => { arr_push(inout out, 0); }
+    crate::http1::Head::Bad(status) => { arr_push(inout out, status); }
+    crate::http1::Head::Ready(used) => {
+      let up: crate::ws::Upgrade = crate::ws::check_upgrade(buf, req);
+      match up {
+        crate::ws::Upgrade::Refused(status) => { arr_push(inout out, status); }
+        crate::ws::Upgrade::Accepted(key) => {
+          let agreed: crate::ws::Agreed = crate::ws::negotiate_fields(buf, req.fields, allowed);
+          let first: crate::ws::Range = crate::ws::first_protocol(buf, req.fields);
+          let mut response: [u8] = alloc(0, 0);
+          let wrote: bool = crate::ws::write_accept(inout response, subview(buf, key, key + 24), protocol, agreed);
+          let mut d: i64 = 0;
+          if agreed.deflate { d = 1; }
+          let mut sr: i64 = 0;
+          if agreed.server_reset { sr = 1; }
+          let mut cr: i64 = 0;
+          if agreed.client_reset { cr = 1; }
+          let mut sb: i64 = 0;
+          if agreed.server_bits { sb = 1; }
+          let mut offered: i64 = 0;
+          if crate::ws::offers_protocol(buf, req.fields, wanted) { offered = 1; }
+          arr_push(inout out, 101, used, d, sr, cr, sb, first.lo, first.hi, offered);
+          if wrote && len(response) <= 1048576 {
+            arr_push(inout out, len(response));
+            push_bytes(inout out, response);
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// [deflate, server_reset, client_reset, server_bits] for one Sec-WebSocket-Extensions value.
+pub fn offer(value: [u8], allowed: bool) -> [i64] ! alloc {
+  let a: crate::ws::Agreed = crate::ws::negotiate(value, allowed);
+  let mut out: [i64] = alloc(4, 0);
+  if a.deflate { out[0] = 1; }
+  if a.server_reset { out[1] = 1; }
+  if a.client_reset { out[2] = 1; }
+  if a.server_bits { out[3] = 1; }
+  return out;
+}
+
+// 0 queue, 1 drop, 2 pause, 3 terminate; plus 4 when a paused producer may resume.
+pub fn policy(queued: i64, bytes: i64, pause_at: i64, resume_below: i64, drop_at: i64, drop_over: i64,
+              kill_over: i64) -> i64
+  requires 0 <= queued && queued <= 1073741824 && 0 <= bytes && bytes <= 1073741824
+{
+  let p: crate::ws::Policy = crate::ws::Policy {
+    pause_at: pause_at, resume_below: resume_below, drop_at: drop_at, drop_over: drop_over, kill_over: kill_over,
+  };
+  let mut code: i64 = 0;
+  let what: crate::ws::Send = crate::ws::send_policy(queued, bytes, p);
+  match what {
+    crate::ws::Send::Queue => { code = 0; }
+    crate::ws::Send::Drop => { code = 1; }
+    crate::ws::Send::Pause => { code = 2; }
+    crate::ws::Send::Terminate => { code = 3; }
+  }
+  if crate::ws::should_resume(queued, p) { code = code + 4; }
+  return code;
+}
