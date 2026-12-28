@@ -1,0 +1,22 @@
+// The pushed number is one past the found index, so no witness fits the appended element.
+fn find(xs: [i64]) -> i64
+  ensures result >= 0 ==> result < len(xs) && xs[result] == 7
+{
+  for k in 0..len(xs) { if xs[k] == 7 { return k; } }
+  return -1;
+}
+
+fn sevens(xs: [i64], n: i64) -> Vec<i64> ! alloc
+  requires 0 <= n && n <= 100
+  ensures forall j in 0..len(result): exists a in 0..len(xs): xs[a] == 7 && result[j] == a
+{
+  let mut r: Vec<i64> = vec_new::<i64>();
+  for i in 0..n
+    invariant len(r) <= i
+    invariant forall j in 0..len(r): exists a in 0..len(xs): xs[a] == 7 && r[j] == a
+  {
+    let at: i64 = find(xs);
+    if at >= 0 { r = vec_push::<i64>(move r, at + 1); }
+  }
+  return move r;
+}

@@ -1260,22 +1260,103 @@ impl Ast {
             .filter(|p| !same_range || p.arg(0).same(&range));
         let first = premises.next()?;
         let index = self.z.fresh_int_const("index");
-        // SAFETY: S1 S2. Each body has at most one free de Bruijn
-        // variable of sort Int. Z3 shifts it through nested binders.
-        let at = |body: Ast| unsafe {
-            self.z.wrap(nn(z::Z3_substitute_vars(
-                self.z.raw(),
-                body.raw,
-                1,
-                &index.raw,
-            )))
-        };
+        let at = |body: Ast| body.bind(std::slice::from_ref(&index));
         let mut local = vec![at(first)];
         if !same_range {
             local.extend(premises.map(at));
         }
         Some((local, at(goal)))
     }
+    /// This term with its free de Bruijn variables replaced by `terms`, given in binder order. The terms must be
+    /// closed (no free variable of their own) and of the binders' sorts.
+    fn bind(&self, terms: &[Ast]) -> Ast {
+        // Z3 numbers the last binder 0.
+        let to: Vec<RawAst> = terms.iter().rev().map(|a| a.raw).collect();
+        // SAFETY: S1 S2 S3. Z3 shifts the closed terms through nested binders.
+        unsafe {
+            self.z.wrap(nn(z::Z3_substitute_vars(
+                self.z.raw(),
+                self.raw,
+                to.len() as c_uint,
+                to.as_ptr(),
+            )))
+        }
+    }
+
+    /// The body of a `forall` (true) or `exists` (false) whose binders are all integers, and the binder names.
+    pub(crate) fn int_quantifier(&self) -> Option<(bool, Vec<String>)> {
+        if !self.is_quantifier() {
+            return None;
+        }
+        let c = self.z.raw();
+        // SAFETY: S1 S2 S4 — kind()==QUANTIFIER; i < num_bound; the string is copied immediately.
+        unsafe {
+            if z::Z3_is_lambda(c, self.raw) {
+                return None;
+            }
+            let mut names = Vec::new();
+            for i in 0..z::Z3_get_quantifier_num_bound(c, self.raw) {
+                let sort = Sort {
+                    z: self.z.clone(),
+                    raw: nn(z::Z3_get_quantifier_bound_sort(c, self.raw, i)),
+                };
+                if !sort.is_int() {
+                    return None;
+                }
+                let sym = nn(z::Z3_get_quantifier_bound_name(c, self.raw, i));
+                names.push(take_string(z::Z3_get_symbol_string(c, sym)));
+            }
+            Some((z::Z3_is_quantifier_forall(c, self.raw), names))
+        }
+    }
+
+    /// The body of a quantifier with its binders replaced by `terms` (see `bind`).
+    pub(crate) fn instance(&self, terms: &[Ast]) -> Ast {
+        self.body().bind(terms)
+    }
+
+    /// The operands of a conjunction.
+    pub(crate) fn and_args(&self) -> Option<Vec<Ast>> {
+        self.decl_is(z::DeclKind::And).then(|| self.children())
+    }
+
+    /// Append the conjuncts of this formula to `out` in order, nested conjunctions flattened.
+    pub(crate) fn conjuncts(&self, out: &mut Vec<Ast>) {
+        match self.and_args() {
+            Some(args) => args.iter().for_each(|a| a.conjuncts(out)),
+            None => out.push(self.clone()),
+        }
+    }
+
+    /// The two sides of an implication.
+    pub(crate) fn implies_args(&self) -> Option<(Ast, Ast)> {
+        (self.decl_is(z::DeclKind::Implies) && self.num_args() == 2)
+            .then(|| (self.arg(0), self.arg(1)))
+    }
+
+    /// Bind the variables `holes` of the pattern `self` so that it becomes the closed term `fact`. A numeral or a
+    /// quantifier matches only itself.
+    pub(crate) fn matches(&self, fact: &Ast, holes: &[Ast], bound: &mut [Option<Ast>]) -> bool {
+        if let Some(i) = holes.iter().position(|h| h.same(self)) {
+            return match &bound[i] {
+                Some(t) => t.same(fact),
+                None => {
+                    bound[i] = Some(fact.clone());
+                    fact.sort().is_int()
+                }
+            };
+        }
+        if self.kind() != K_APP || fact.kind() != K_APP || self.num_args() == 0 {
+            return self.same(fact);
+        }
+        let c = self.z.raw();
+        // SAFETY: S1 S2 — both are applications of the same context.
+        let decl = |q: &Ast| unsafe { nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, q.raw)))) };
+        decl(self) == decl(fact)
+            && self.num_args() == fact.num_args()
+            && (0..self.num_args()).all(|i| self.arg(i).matches(&fact.arg(i), holes, bound))
+    }
+
     fn body(&self) -> Ast {
         // SAFETY: S1 S2 — kind()==QUANTIFIER.
         unsafe {

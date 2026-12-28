@@ -7419,6 +7419,7 @@
 {"backend": null, "compiler": "rs", "flags": [], "group": "g9_proof", "mode": "default", "sample": "tests/g9/proof/p37_payload_subfield_read.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "g9_proof", "mode": "default", "sample": "tests/g9/proof/p38_spec_tree_count.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "g9_proof", "mode": "default", "sample": "tests/g9/proof/p39_exists_same_formula.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "g9_proof", "mode": "default", "sample": "tests/g9/proof/p40_exists_witness.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "l3_abi", "mode": "c_handle", "sample": "tests/l3/abi/check_c_handle.py"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "l3_abi", "mode": "raw_entries", "sample": "tests/l3/abi/check_raw_entries.py"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "l3_frontend", "mode": "default", "sample": "tests/l3/frontend/arg_exprs.pruv"}
@@ -7543,6 +7544,10 @@
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/entry_event_take.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/entry_index_map.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/exists_binder_roles.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/exists_witness_guard.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/exists_witness_range.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/exists_witness_shape.pruv"}
+{"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/exists_witness_wrong.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10_borrow_close.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10_branch_move.pruv"}
 {"backend": null, "compiler": "rs", "flags": [], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g10_double_close.pruv"}

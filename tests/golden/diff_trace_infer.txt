@@ -310,6 +310,7 @@ g9|tests/g9/proof/p36_ctor_payload_operand.pruv	1 case: obl=0 1	--infer=a887fdcb
 g9|tests/g9/proof/p37_payload_subfield_read.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 g9|tests/g9/proof/p38_spec_tree_count.pruv	1 case: obl=11 1	--infer=d359334fc612
 g9|tests/g9/proof/p39_exists_same_formula.pruv	1 case: obl=3 1	--infer=f22ba65effd4
+g9|tests/g9/proof/p40_exists_witness.pruv	1 case: obl=103 1	--infer=c032c9ddce5a
 inference|tests/inference/inf_absent_shapes.pruv	1 case: obl=59 1	--infer=1a607ba77dc1
 inference|tests/inference/inf_budget.pruv	1 case: obl=1197 1	--infer=9841f90b1a63
 inference|tests/inference/inf_budget_fallback.pruv	1 case: obl=530 1	--infer=66b7e3768337
@@ -438,7 +439,11 @@ must_reject|tests/must_reject/entry_bytes_param.pruv	1 case: obl=0 1	--infer=0b0
 must_reject|tests/must_reject/entry_event_take.pruv	1 case: obl=0 1	--infer=952afabc7d0c
 must_reject|tests/must_reject/entry_index_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/entry_index_map.pruv	1 case: obl=0 1	--infer=14010affdf34
-must_reject|tests/must_reject/exists_binder_roles.pruv	1 case: obl=3 1	--infer=db7adc29f112
+must_reject|tests/must_reject/exists_binder_roles.pruv	1 case: obl=3 1	--infer=4addfeb48dbc
+must_reject|tests/must_reject/exists_witness_guard.pruv	1 case: obl=46 1	--infer=335fb5b737ee
+must_reject|tests/must_reject/exists_witness_range.pruv	1 case: obl=3 1	--infer=1bb1b599467d
+must_reject|tests/must_reject/exists_witness_shape.pruv	1 case: obl=3 1	--infer=26325a904376
+must_reject|tests/must_reject/exists_witness_wrong.pruv	1 case: obl=57 1	--infer=3c6dd8bc06b2
 must_reject|tests/must_reject/fs_access_missing_effect.pruv	1 case: obl=0 1	--infer=5d4ae24310fa
 must_reject|tests/must_reject/g10_borrow_close.pruv	1 case: obl=0 1	--infer=01f573610833
 must_reject|tests/must_reject/g10_branch_move.pruv	1 case: obl=0 1	--infer=863ca2ccb591
@@ -2301,7 +2306,7 @@ must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	--infer=3b01600
 must_reject|tests/must_reject/r6p_9_raw_u8.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/r6t_4d_fixed_inout_push.pruv	1 case: obl=0 1	--infer=f0b78cde8fe2
 must_reject|tests/must_reject/r6z1_14_reserved_round.pruv	1 case: obl=0 1	--infer=563f846e4c7e
-must_reject|tests/must_reject/r6z1_9a_char.pruv	1 case: obl=6 1	--infer=7eeb433ed3c4
+must_reject|tests/must_reject/r6z1_9a_char.pruv	1 case: obl=6 1	--infer=3a709fabb190
 must_reject|tests/must_reject/r6z1_9a_nocond.pruv	1 case: obl=6 1	--infer=c307137ce872
 must_reject|tests/must_reject/r6z1_9a_odd.pruv	1 case: obl=3 1	--infer=f001b624207a
 must_reject|tests/must_reject/r6z1_9a_offset.pruv	1 case: obl=6 1	--infer=db4b470a1225

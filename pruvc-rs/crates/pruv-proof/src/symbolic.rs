@@ -5512,19 +5512,12 @@ impl<'a> FnVerifier<'a> {
                         }
                     }
                     let f = self.z.and(&[rng, body]);
-                    if trig.is_empty() {
-                        Ok(Val::Bool(named(self.z.exists(
-                            std::slice::from_ref(&k),
-                            &f,
-                            &[],
-                        ))))
+                    let fact = if trig.is_empty() {
+                        self.z.exists(std::slice::from_ref(&k), &f, &[])
                     } else {
-                        Ok(Val::Bool(named(self.z.exists_multi(
-                            std::slice::from_ref(&k),
-                            &f,
-                            &trig,
-                        ))))
-                    }
+                        self.z.exists_multi(std::slice::from_ref(&k), &f, &trig)
+                    };
+                    Ok(Val::Bool(named(fact)))
                 }
             }
             Expr::Call(x) if ast::ValueIf::matches(x) => {
@@ -13272,21 +13265,12 @@ impl<'a> FnVerifier<'a> {
         };
         // A conjunction is judged per conjunct (a struct predicate `ok(h)` unfolds to facts over each field), so the
         // `h.turns` conjuncts drop while the `h.pl` conjuncts stay.
-        fn conjuncts(f: &Ast, out: &mut Vec<Ast>) {
-            if f.is_app() && f.decl_name().as_deref() == Some("and") {
-                for c in f.children() {
-                    conjuncts(&c, out);
-                }
-            } else {
-                out.push(f.clone());
-            }
-        }
         let mut dropped = Vec::new();
         let mut kept = Vec::new();
         for f in std::mem::take(&mut b.pc) {
             if related(&f) {
                 let mut cs = Vec::new();
-                conjuncts(&f, &mut cs);
+                f.conjuncts(&mut cs);
                 if cs.len() < 2 || cs.iter().all(|c| related(c)) {
                     kept.push(f);
                     continue;

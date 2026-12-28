@@ -310,6 +310,7 @@ g9|tests/g9/proof/p36_ctor_payload_operand.pruv	1 case: obl=0 1	default=c0f6163a
 g9|tests/g9/proof/p37_payload_subfield_read.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 g9|tests/g9/proof/p38_spec_tree_count.pruv	1 case: obl=11 1	default=4d80415bcb04
 g9|tests/g9/proof/p39_exists_same_formula.pruv	1 case: obl=3 1	default=584428d959bd
+g9|tests/g9/proof/p40_exists_witness.pruv	1 case: obl=69 1	default=c32cfb6dfb6c
 inference|tests/inference/inf_absent_shapes.pruv	1 case: obl=16 1	default=358eb8b5bdb6
 inference|tests/inference/inf_budget.pruv	1 case: obl=255 1	default=0c61d222d99e
 inference|tests/inference/inf_budget_fallback.pruv	1 case: obl=5 1	default=26d786552dc2
@@ -438,7 +439,11 @@ must_reject|tests/must_reject/entry_bytes_param.pruv	1 case: obl=0 1	default=26b
 must_reject|tests/must_reject/entry_event_take.pruv	1 case: obl=0 1	default=bd8d4f8328bc
 must_reject|tests/must_reject/entry_index_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/entry_index_map.pruv	1 case: obl=0 1	default=7bb5e127b7c4
-must_reject|tests/must_reject/exists_binder_roles.pruv	1 case: obl=3 1	default=8ad2a5b3fd20
+must_reject|tests/must_reject/exists_binder_roles.pruv	1 case: obl=3 1	default=333e7abfc4dd
+must_reject|tests/must_reject/exists_witness_guard.pruv	1 case: obl=24 1	default=5dbd7b0f56d3
+must_reject|tests/must_reject/exists_witness_range.pruv	1 case: obl=3 1	default=7f5fff09f0a3
+must_reject|tests/must_reject/exists_witness_shape.pruv	1 case: obl=3 1	default=f5d7eb2b1ffe
+must_reject|tests/must_reject/exists_witness_wrong.pruv	1 case: obl=31 1	default=f114b3a1fcdb
 must_reject|tests/must_reject/fs_access_missing_effect.pruv	1 case: obl=0 1	default=1a6e31d661b1
 must_reject|tests/must_reject/g10_borrow_close.pruv	1 case: obl=0 1	default=0f4be36f7f37
 must_reject|tests/must_reject/g10_branch_move.pruv	1 case: obl=0 1	default=8804471b52cc
@@ -2301,7 +2306,7 @@ must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	default=f793371
 must_reject|tests/must_reject/r6p_9_raw_u8.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/r6t_4d_fixed_inout_push.pruv	1 case: obl=0 1	default=f1694a0f319c
 must_reject|tests/must_reject/r6z1_14_reserved_round.pruv	1 case: obl=0 1	default=0e15748b31b5
-must_reject|tests/must_reject/r6z1_9a_char.pruv	1 case: obl=6 1	default=8e1c3300c970
+must_reject|tests/must_reject/r6z1_9a_char.pruv	1 case: obl=6 1	default=b64806fb8014
 must_reject|tests/must_reject/r6z1_9a_nocond.pruv	1 case: obl=6 1	default=af8dff734d1f
 must_reject|tests/must_reject/r6z1_9a_odd.pruv	1 case: obl=3 1	default=7dba3ad4825b
 must_reject|tests/must_reject/r6z1_9a_offset.pruv	1 case: obl=6 1	default=5e067e3fcc5a
