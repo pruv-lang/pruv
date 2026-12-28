@@ -1,0 +1,1 @@
+{"flags": ["--foreign-checks", "all"], "gen_contains": ["let pruv_expected = v.clone();"]}
