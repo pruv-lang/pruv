@@ -6438,7 +6438,8 @@ whatever a descendant holds (R-6l-5).
   start gives 2, among them a missing working directory (whether or not the
   program exists), a file that is there but cannot run, a script whose `#!`
   interpreter is missing, and a place where the OS does not say that the file is
-  absent (a folder without search permission, a name too long to look up).
+  absent (a folder without search permission, a name too long to look up, on
+  Windows a program path that ends in a separator).
   `proc_live_read` requires `0 <= start && start <= len(buf)`. It preserves the
   length and bytes before start and ensures `-4 <= result && start + result <= len(buf)`.
   A positive count comes from one read, 0 requires both EOF and leader exit,
