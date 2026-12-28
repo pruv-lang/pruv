@@ -137,7 +137,9 @@ pub fn open_block(inout k: Sink, inout pend: [u8]) -> ()
 // so far can be decoded and the output ends with 00 00 FF FF.
 pub fn sync_block(inout k: Sink, inout pend: [u8], open: i64) -> ()
   requires 0 <= k.n && k.n <= 31 && k.len == 0 && len(pend) == PEND_CAP
-  ensures 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= 16 && len(pend) == PEND_CAP
+  ensures 0 <= k.n && k.n <= 31 && 4 <= k.len && k.len <= 16 && len(pend) == PEND_CAP
+  // The marker of a sync flush.
+  ensures pend[k.len - 4] == 0 && pend[k.len - 3] == 0 && pend[k.len - 2] == 255 && pend[k.len - 1] == 255
 {
   if open == 1 { put(inout k, inout pend, 0, 7); }
   put(inout k, inout pend, 0, 3);
@@ -269,6 +271,7 @@ pub fn pump(inout s: crate::Deflate, input: [u8], inout out: [u8], flushing: boo
   ensures result == 1 || result == 2
   ensures result == 1 ==> s.io.made == len(out) && s.io.sent < s.sink.len
   ensures result == 2 ==> (s.io.state == 2 || s.io.used == len(input)) && s.sink.len == 0 && s.io.sent == 0
+  ensures result == 2 && flushing && s.io.state != 2 ==> s.pos == s.end
 {
   while true
     invariant crate::deflate_ok(s) && s.io.format == old(s.io.format) && s.io.check == old(s.io.check)

@@ -12,7 +12,14 @@ mod encode;
 // an error is never reported as Done.
 // One gzip member is read; bytes after the stream stay with the caller. After
 // OverBudget the bytes delivered so far may stop short of the budget, because a
-// match is never copied in part.
+// match is never copied in part, and only `inflate_reset` continues from there
+// (a larger budget does not). A block marked last ends the stream and a reset
+// drops the window, so a permessage-deflate peer that ends messages that way
+// cannot keep its context (RFC 7692, 7.2.3.4).
+//
+// Proved: what is delivered is what `check` sums, and Done means that sum and
+// the length equal the stored ones. That the decoded bytes are what was
+// compressed, and that the stored values are read from the trailer, is tested.
 
 pub enum Status { NeedInput, OutputFull, Done, BadData, OverBudget, BadChecksum, BadLength }
 
@@ -78,7 +85,7 @@ pub fn inflate_new(format: i64, budget: i64) -> Inflate ! alloc
   let dst_count: [u16] = alloc(16, 0);
   let dst_sym: [u16] = alloc(32, 0);
   let lens: [u8] = alloc(320, 0);
-  let win: [u8] = alloc(98576, 0);
+  let win: [u8] = alloc(crate::decode::CAP, 0);
   let table: [u8] = crate::checksum::crc_table();
   let mut check: i64 = 0;
   if format == 1 { check = 1; }
@@ -161,7 +168,8 @@ pub fn inflate(inout s: Inflate, input: [u8], inout out: [u8]) -> Status
   ensures result == Status::Done && s.io.format != 0 ==> s.io.check == s.io.want
   ensures result == Status::Done && s.io.format == 2 ==> s.io.total % 4294967296 == s.io.want_len
   ensures result == Status::OutputFull ==> s.io.made == len(out)
-  ensures result == Status::NeedInput ==> s.io.used == len(input)
+  // Asking for more input, everything decoded so far has been delivered.
+  ensures result == Status::NeedInput ==> s.io.used == len(input) && s.io.rpos == s.wpos
 {
   s.b.used = 0;
   s.io.made = 0;
@@ -240,9 +248,9 @@ pub fn deflate_new(format: i64) -> Deflate ! alloc
   requires 0 <= format && format <= 2
   ensures deflate_ok(result) && result.io.format == format && result.io.state == 0 && result.io.total == 0
 {
-  let win: [u8] = alloc(65544, 0);
+  let win: [u8] = alloc(crate::encode::WIN_CAP, 0);
   let head: [u16] = alloc(32768, 0);
-  let pend: [u8] = alloc(16448, 0);
+  let pend: [u8] = alloc(crate::encode::PEND_CAP, 0);
   let mut codes: [u16] = alloc(288, 0);
   let mut bits: [u8] = alloc(288, 0);
   let mut len_code: [u16] = alloc(256, 0);
@@ -306,6 +314,8 @@ pub fn deflate(inout s: Deflate, input: [u8], inout out: [u8], flush: Flush) -> 
   ensures result == Status::OutputFull ==> s.io.made == len(out)
   ensures result != Status::OutputFull ==> s.io.sent == s.sink.len
   ensures result != Status::OutputFull && old(s.io.state) != 2 ==> s.io.used == len(input)
+  // A flush leaves no byte of the window unencoded.
+  ensures flush != Flush::No && result != Status::OutputFull && old(s.io.state) != 2 ==> s.pos == s.end
   ensures flush == Flush::Finish && result != Status::OutputFull ==> result == Status::Done
   ensures result == Status::Done ==> s.io.state == 2
 {

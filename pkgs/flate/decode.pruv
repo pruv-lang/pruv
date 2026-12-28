@@ -2,7 +2,7 @@
 // block decoder that writes into a sliding window.
 
 const LIMIT: i64 = 98304;      // the window slides once this much is decoded
-const CAP: i64 = 98576;        // LIMIT + the longest match + 8 bytes of slack
+pub const CAP: i64 = 98576;       // LIMIT + the longest match + 8 bytes of slack
 
 // Unread bits, lowest first. Bits above `n` are either zero or the bits that
 // follow in the input, so OR-ing them in again is harmless.
@@ -382,7 +382,7 @@ pub const BAD_LEN: i64 = 19;
 pub pred fn tables_ok(s: crate::Inflate) -> bool {
   return len(s.lit) == 1024 && len(s.lit_count) == 16 && len(s.lit_sym) == 288
     && len(s.dst) == 1024 && len(s.dst_count) == 16 && len(s.dst_sym) == 32
-    && len(s.lens) == 320 && len(s.win) == 98576 && len(s.table) == 8192;
+    && len(s.lens) == 320 && len(s.win) == CAP && len(s.table) == 8192;
 }
 
 // Everything but the accounting in `s.io`.
@@ -804,8 +804,8 @@ fn step(inout s: crate::Inflate, input: [u8], room: i64) -> i64
   if s.mode == STORED_LEN || s.mode == STORED { return stored(inout s, input, room); }
   if s.mode == TABLE || s.mode == CLLENS { return lengths(inout s, input); }
   if s.mode == LENS { return code_lengths(inout s, input); }
-  let mut stop: i64 = s.wpos + 98576;
-  if room < 98576 { stop = s.wpos + room; }
+  let mut stop: i64 = s.wpos + CAP;
+  if room < CAP { stop = s.wpos + room; }
   let r: i64 = block(inout s.b, input, s.lit, s.lit_count, s.lit_sym, s.dst, s.dst_count, s.dst_sym, inout s.win, inout s.wpos, stop);
   if r == 0 {
     end_block(inout s);
@@ -865,7 +865,7 @@ pub fn pump(inout s: crate::Inflate, input: [u8], inout out: [u8]) -> i64
   ensures 0 <= result && result <= 2
   ensures result == 0 ==> s.mode >= TRAILER && s.io.rpos == s.wpos
   ensures result == 1 ==> s.io.made == len(out) && s.io.rpos < s.wpos
-  ensures result == 2 ==> s.b.used == len(input) && s.mode <= TRAILER
+  ensures result == 2 ==> s.b.used == len(input) && s.mode <= TRAILER && s.io.rpos == s.wpos
   ensures s.mode == TRAILER_LEN || s.mode == DONE ==> s.mode == old(s.mode) && s.io.total == old(s.io.total) && s.io.rpos == s.wpos
 {
   // Bytes decoded by the last step are delivered before this returns.

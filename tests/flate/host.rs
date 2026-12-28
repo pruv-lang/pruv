@@ -145,7 +145,7 @@ macro_rules! suite {
             }
 
             /// Compresses `data` handed over in `piece` bytes at a time into `room` bytes of output.
-            /// Every `every`th piece and the last one are flushed with `mid` and `end`.
+            /// The last piece is flushed with `end`.
             pub fn deflate(s: &mut flate::Deflate, data: &[u8], piece: usize, room: usize, end: flate::Flush) -> Vec<u8> {
                 let mut out = Vec::new();
                 let mut buf = vec![0u8; room];
@@ -213,6 +213,9 @@ macro_rules! suite {
                         assert!(comp.ends_with(&[0, 0, 255, 255]), "a message ends with the sync marker");
                         // Nothing new since the flush: nothing to write.
                         assert!(deflate(&mut s, &[], usize::MAX, 64, flate::Flush::Sync).is_empty());
+                        // Exactly the room this message needs.
+                        let budget = r.io.total + data.len() as i64;
+                        flate::inflate_set_budget(&mut r, budget);
                         let got = inflate(&mut r, &comp, &[usize::MAX], 4096);
                         assert_eq!((got.status, got.used), ("need_input", comp.len()));
                         assert!(got.out == data, "message {count}");
