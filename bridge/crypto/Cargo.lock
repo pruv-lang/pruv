@@ -147,6 +147,7 @@ dependencies = [
  "ed25519-dalek",
  "sha1",
  "sha2",
+ "subtle",
 ]
 
 [[package]]

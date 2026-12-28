@@ -32,3 +32,12 @@ pub fn dec(input: [u8], url: bool, pad: bool) -> [u8] ! alloc
 pub fn cut(b: [u8]) -> i64 {
   return crate::wire::utf8_cut(b);
 }
+
+pub fn uuid(random: [u8]) -> [u8] ! alloc
+  requires len(random) == 16
+{
+  let text: [u8; 36] = crate::wire::uuid_v4_text(random);
+  let mut out: [u8] = alloc(0, 0);
+  arr_append(inout out, text, 0, 36);
+  return out;
+}

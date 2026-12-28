@@ -1,4 +1,4 @@
-// Small wire helpers: base64 and base64url, and cutting a byte stream at a UTF-8 boundary.
+// Small wire helpers: base64 and base64url, cutting a byte stream at a UTF-8 boundary, and UUID v4 text.
 //
 // base64 follows the algorithm of the base64 0.22.1 general-purpose engine (the same code as
 // bench/perf/base64): a 4x unrolled loop over big-endian words to encode, 8- and 4-symbol steps to decode,
@@ -387,4 +387,79 @@ pub fn utf8_cut(b: [u8]) -> i64
     back = back + 1;
   }
   return n;
+}
+
+// ---- UUID ----
+
+// One lower-case hex digit.
+pub fn hex_char(v: i64) -> i64
+  requires 0 <= v && v <= 15
+  ensures is_lower_hex(result)
+  ensures v <= 9 ==> result == 48 + v
+  ensures v > 9 ==> result == 87 + v
+{
+  if v < 10 { return 48 + v; }
+  return 87 + v;
+}
+
+pub fn is_lower_hex(c: i64) -> bool {
+  return (48 <= c && c <= 57) || (97 <= c && c <= 102);
+}
+
+// Where the two digits of byte i start in the 8-4-4-4-12 form.
+pub fn uuid_pos(i: i64) -> i64
+  requires 0 <= i && i < 16
+{
+  if i < 4 { return 2 * i; }
+  if i < 6 { return 2 * i + 1; }
+  if i < 8 { return 2 * i + 2; }
+  if i < 10 { return 2 * i + 3; }
+  return 2 * i + 4;
+}
+
+// Byte i of a version 4 UUID made from `b`: the version is the high half of byte 6, the variant the top two bits of
+// byte 8 (RFC 9562 section 5.4).
+pub fn uuid_byte(b: i64, i: i64) -> i64
+  requires 0 <= b && b <= 255
+  ensures 0 <= result && result <= 255
+{
+  if i == 6 { return 64 + b % 16; }
+  if i == 8 { return 128 + b % 64; }
+  return b;
+}
+
+// The text of a version 4 UUID from 16 random bytes.
+pub fn uuid_v4_text(random: [u8]) -> [u8; 36]
+  requires len(random) == 16
+  ensures result[8] == 45 && result[13] == 45 && result[18] == 45 && result[23] == 45
+  ensures result[14] == 52
+  ensures result[19] == 56 || result[19] == 57 || result[19] == 97 || result[19] == 98
+  ensures forall k in 0..36: k == 8 || k == 13 || k == 18 || k == 23 || is_lower_hex(i64(result[k]))
+  ensures forall i in 0..16: i64(result[uuid_pos(i)]) == hex_char(uuid_byte(random[i], i) / 16)
+  ensures forall i in 0..16: i64(result[uuid_pos(i) + 1]) == hex_char(uuid_byte(random[i], i) % 16)
+{
+  let mut out: [u8; 36] = [48; 36];
+  out[8] = 45;
+  out[13] = 45;
+  out[18] = 45;
+  out[23] = 45;
+  let mut i: i64 = 0;
+  while i < 16
+    invariant 0 <= i && i <= 16
+    invariant out[8] == 45 && out[13] == 45 && out[18] == 45 && out[23] == 45
+    invariant i > 6 ==> out[14] == 52
+    invariant i > 8 ==> out[19] == 56 || out[19] == 57 || out[19] == 97 || out[19] == 98
+    invariant forall k in 0..36: k == 8 || k == 13 || k == 18 || k == 23 || is_lower_hex(i64(out[k]))
+    invariant forall j in 0..i: i64(out[uuid_pos(j)]) == hex_char(uuid_byte(random[j], j) / 16)
+    invariant forall j in 0..i: i64(out[uuid_pos(j) + 1]) == hex_char(uuid_byte(random[j], j) % 16)
+    decreases 16 - i
+  {
+    let b: i64 = uuid_byte(random[i], i);
+    let at: i64 = uuid_pos(i);
+    assert forall j in 0..i: uuid_pos(j) + 1 < at;
+    out[at] = u8(hex_char(b / 16));
+    out[at + 1] = u8(hex_char(b % 16));
+    i = i + 1;
+  }
+  return out;
 }

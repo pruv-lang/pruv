@@ -8,6 +8,7 @@ publish = false
 sha2 = "=0.10.9"
 sha1 = "=0.10.6"
 ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["hazmat", "fast"] }
+subtle = "=2.6.1"
 
 # x86_64 already dispatches to SHA-NI without the assembly fallback (sha2 and sha1).
 # macOS aarch64 uses CommonCrypto; the assembly there gave nondeterministic digests on

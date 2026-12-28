@@ -42,5 +42,5 @@ the RustCrypto crates at length boundaries and split points, on both back ends).
 ## Not provided
 
 The code does not branch on or index with a secret, but nothing keeps the compiler from changing that: there is no
-constant-time barrier, no secret type and no zeroizing of keys. Comparing a tag against an expected value needs a
-constant-time comparison, which this package does not have. The hashes use no hardware instructions.
+constant-time barrier, no secret type and no zeroizing of keys. Compare a tag against an expected value with
+`bytes_equal_ct` of [pkgs/ct](../ct/README.md) (Rust back end only). The hashes use no hardware instructions.

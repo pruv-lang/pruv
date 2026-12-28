@@ -10,3 +10,15 @@ miniz_oxide = "=0.9.1"
 tz-rs = "=0.7.3"
 tzdb = { version = "=0.7.3", default-features = false, features = ["local"] }
 zlib-rs = "=0.6.9"
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_System_Kernel",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }

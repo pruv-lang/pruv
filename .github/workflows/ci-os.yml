@@ -272,6 +272,13 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
           python tests/cipher/check.py "$compiler"
 
+      - name: Constant-time compare, own-process facts and UUIDs against the operating system (all platforms)
+        if: contains(matrix.parts, 'host')
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/sys/check.py "$compiler"
+
       - name: TLS client handle and its loopback exchanges (all platforms)
         if: contains(matrix.parts, 'host')
         run: |

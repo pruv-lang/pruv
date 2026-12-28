@@ -1,0 +1,143 @@
+// Facts about the own process (id, parent id, resident memory, environment, exit) and random UUIDs. The operating
+// system calls are in bridge/host; what is decided or computed from their answers is here. Rust back end only.
+// Build with --rust-extern for pruv_host. See README.md.
+mod wire;
+
+trusted rust fn os_self_pid() -> i64 ! fs ensures 1 <= result && result <= 4294967295 = "::pruv_host::self_pid";
+trusted rust fn os_self_ppid() -> i64 ! fs ensures -1 <= result && result <= 4294967295 = "::pruv_host::self_ppid";
+trusted rust fn os_self_rss() -> i64 ! fs ensures -1 <= result = "::pruv_host::self_rss";
+trusted rust fn os_self_statm(inout out: [u8], inout page: i64) -> i64 ! fs
+  ensures 0 <= result && result <= len(out) = "::pruv_host::self_statm";
+trusted rust fn os_env_get(name: str, inout found: bool) -> String ! fs, alloc
+  ensures !found ==> len(result) == 0 = "::pruv_host::env_get";
+trusted rust fn os_exit(code: i64) -> () ! proc
+  requires 0 <= code && code <= 255
+  ensures false = "::pruv_host::exit_now";
+trusted rust fn os_random_bytes(inout out: [u8]) -> bool ! fs ensures true = "::pruv_host::random_bytes";
+
+// The id of this process.
+pub fn self_pid() -> i64 ! fs
+  ensures 1 <= result && result <= 4294967295
+{
+  return os_self_pid();
+}
+
+// The id of the parent process. -1: the operating system would not say (Windows only). 0: there is no visible parent
+// (the first process of a Linux PID namespace). On Windows the id was recorded at process creation, so that parent may
+// have exited since.
+pub fn self_ppid() -> i64 ! fs
+  ensures -1 <= result && result <= 4294967295
+{
+  return os_self_ppid();
+}
+
+// The second number of a Linux `statm` line (`size resident shared ...`, in pages) times the page size, from
+// text[0..n]. -1 when the text is not of that form, the page size is not in 1..=2^20 or the resident pages do not fit
+// 12 digits.
+pub fn statm_resident_bytes(text: [u8], n: i64, page: i64) -> i64
+  requires 0 <= n && n <= len(text)
+  ensures -1 <= result
+{
+  if page < 1 || page > 1048576 { return -1; }
+  let mut i: i64 = 0;
+  while i < n && 48 <= text[i] && text[i] <= 57
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    i = i + 1;
+  }
+  if i == 0 || i >= n || text[i] != 32 { return -1; }
+  i = i + 1;
+  let first: i64 = i;
+  let mut pages: i64 = 0;
+  while i < n && 48 <= text[i] && text[i] <= 57
+    invariant first <= i && i <= n
+    invariant 0 <= pages && pages <= 999999999999
+    decreases n - i
+  {
+    if pages > 99999999999 { return -1; }
+    pages = pages * 10 + (text[i] - 48);
+    i = i + 1;
+  }
+  // the number must be there and be followed by the next field, so a cut read is not taken as a smaller number
+  if i == first || i >= n || text[i] != 32 { return -1; }
+  return pages * page;
+}
+
+// The resident memory of this process in bytes (what a task manager or `ps` calls RSS or working set), or -1 when the
+// operating system does not give it.
+pub fn self_rss() -> i64 ! fs
+  ensures -1 <= result
+{
+  let direct: i64 = os_self_rss();
+  if direct >= 0 { return direct; }
+  let mut text: [u8; 128] = [0; 128];
+  let mut page: i64 = 0;
+  let n: i64 = os_self_statm(inout text, inout page);
+  return statm_resident_bytes(text, n, page);
+}
+
+// A name an environment variable can have: not empty, without '=' and NUL.
+pub fn env_name_ok(name: str) -> bool
+  ensures result == (len(name) > 0 && (forall k in 0..len(name): name[k] != 61 && name[k] != 0))
+{
+  if len(name) == 0 { return false; }
+  let mut i: i64 = 0;
+  while i < len(name)
+    invariant 0 <= i && i <= len(name)
+    invariant forall k in 0..i: name[k] != 61 && name[k] != 0
+    decreases len(name) - i
+  {
+    if name[i] == 61 || name[i] == 0 { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// The value of the environment variable `name`. `found` says whether it is set, so that unset and set-but-empty
+// differ; the result is empty when it is false. A name that fails env_name_ok is reported as not set. Parts of a value that are
+// not Unicode become U+FFFD. Names are case-insensitive on Windows.
+pub fn env_get(name: str, inout found: bool) -> String ! fs, alloc
+  ensures !found ==> len(result) == 0
+  ensures found ==> len(name) > 0 && (forall k in 0..len(name): name[k] != 61 && name[k] != 0)
+{
+  if !env_name_ok(name) {
+    found = false;
+    return string_new();
+  }
+  return os_env_get(name, inout found);
+}
+
+// Ends the process at once with `code`. Nothing after the call runs and no destructor runs.
+pub fn exit_now(code: i64) -> () ! proc
+  requires 0 <= code && code <= 255
+  ensures false
+{
+  os_exit(code);
+}
+
+// The 36 ASCII bytes of a UUID as text.
+fn uuid_string(text: [u8]) -> String ! alloc
+  requires len(text) == 36
+  requires forall k in 0..36: text[k] < 128
+  ensures len(result) == 36
+  ensures forall k in 0..36: result[k] == text[k]
+{
+  assert utf8_valid(text);
+  return string_from_utf8_lossy(text);
+}
+
+// A new random (version 4) UUID in the lower-case 8-4-4-4-12 text form. `ok` is false, and the result empty, when the
+// operating system's random source fails.
+pub fn uuid_v4(inout ok: bool) -> String ! fs, alloc
+  ensures !ok ==> len(result) == 0
+  ensures ok ==> len(result) == 36
+  ensures ok ==> result[8] == 45 && result[13] == 45 && result[18] == 45 && result[23] == 45
+  ensures ok ==> result[14] == 52
+  ensures ok ==> result[19] == 56 || result[19] == 57 || result[19] == 97 || result[19] == 98
+{
+  let mut random: [u8; 16] = [0; 16];
+  ok = os_random_bytes(inout random);
+  if !ok { return string_new(); }
+  return uuid_string(crate::wire::uuid_v4_text(random));
+}

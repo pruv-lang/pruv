@@ -1,0 +1,23 @@
+// Comparing secrets. `bytes_equal_ct` answers whether two byte strings are the same without an early exit at the
+// first differing byte, for tags, tokens and password hashes. The compare itself is the `subtle` crate behind
+// bridge/crypto, because the language has no optimization barrier yet; the name and the contract stay when the
+// inside is replaced. Rust back end only. Build with --rust-extern for pruv_crypto.
+//
+// With --foreign-checks all the contract is checked at run time with an ordinary compare, which does stop at the first
+// difference: do not use that mode on real secrets.
+
+trusted rust fn os_bytes_equal_ct(a: [u8], b: [u8]) -> bool
+  ensures result ==> len(a) == len(b)
+  ensures result ==> (forall k in 0..len(a): a[k] == b[k])
+  ensures !result && len(a) == len(b) ==> (exists k in 0..len(a): a[k] != b[k])
+  = "::pruv_crypto::bytes_equal_ct";
+
+// True exactly when `a` and `b` have the same length and the same bytes. The time depends on the lengths, not on the
+// contents: lengths are not treated as secret.
+pub fn bytes_equal_ct(a: [u8], b: [u8]) -> bool
+  ensures result ==> len(a) == len(b)
+  ensures result ==> (forall k in 0..len(a): a[k] == b[k])
+  ensures !result && len(a) == len(b) ==> (exists k in 0..len(a): a[k] != b[k])
+{
+  return os_bytes_equal_ct(a, b);
+}
