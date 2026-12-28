@@ -84,13 +84,34 @@ fn rewrite(data: &[u8], tape: &[i64]) -> Vec<u8> {
 }
 
 /// Ok(tape) or Err((kind, position)).
-fn parse(data: &[u8]) -> Result<Vec<i64>, (i64, i64)> {
-    let mut out = sol::parse_json(data);
+type Parsed = Result<Vec<i64>, (i64, i64)>;
+
+fn unpack(mut out: Vec<i64>) -> Parsed {
     if out[0] == 0 {
         return Err((out[1], out[2]));
     }
     out.remove(0);
     Ok(out)
+}
+
+fn parse(data: &[u8]) -> Parsed {
+    unpack(sol::parse_json(data))
+}
+
+/// parse and parse_object_line share parse_json's core: `parse` gives the same result, its object mode accepts an
+/// object root only, and the line entry reports invalid UTF-8 without an offset.
+fn compare_entries(data: &[u8], ours: &Parsed) {
+    let start = data.iter().position(|byte| !b" \t\r\n".contains(byte));
+    let valid = std::str::from_utf8(data).is_ok();
+    let object = match start {
+        Some(at) if valid && data[at] != b'{' => Err((6, at as i64)),
+        _ => ours.clone(),
+    };
+    let line = if valid { object.clone() } else { Err((4, 0)) };
+    let shown = || String::from_utf8_lossy(&data[..data.len().min(200)]).into_owned();
+    assert!(unpack(sol::parse_mode(data, false)) == *ours, "parse differs on {:?}", shown());
+    assert!(unpack(sol::parse_mode(data, true)) == object, "parse in object mode differs on {:?}", shown());
+    assert!(unpack(sol::parse_object_line(data)) == line, "parse_object_line differs on {:?}", shown());
 }
 
 fn max_depth(tape: &[i64]) -> usize {
@@ -157,6 +178,7 @@ fn documents(cases: &str, results: &str) {
         let parsed = parse(data);
         hand_compared += compare_with_hand(data, &parsed) as usize;
         compare_with_counted(data, &parsed);
+        compare_entries(data, &parsed);
         match parsed {
             Ok(tape) => write_case(&mut out, 1, &rewrite(data, &tape)),
             Err((kind, position)) => write_case(&mut out, 0, format!("{kind} {position}").as_bytes()),
@@ -199,6 +221,13 @@ fn fixed_expectations() {
     for (token, expected) in strings {
         assert_eq!(decoded(token.as_bytes()), *expected, "{token}");
     }
+    let keys = br#"{"k\u00e9":{},"\udc00":"v"}"#;
+    assert_eq!(sol::record_text(keys, 1), b">k\xc3\xa9", "a key record");
+    assert_eq!(sol::record_text(keys, 3), b">\xed\xb0\x80");
+    assert_eq!(sol::record_text(keys, 4), b">v");
+    assert_eq!(sol::record_text(keys, 2), [b'>', 2], "an object has no text");
+    assert_eq!(sol::record_text(keys, -1), [b'>', 3]);
+    assert_eq!(sol::record_text(keys, 5), [b'>', 3]);
     let document = br#"{"a":"first","b":2,"a":"\ud800","\u0063":"c","\ud800":"lone"}"#;
     assert_eq!(sol::field(document, "a"), b"\xed\xa0\x80", "the last duplicate wins");
     assert_eq!(sol::field(document, "c"), b"c");
@@ -250,8 +279,10 @@ fn deep() {
             assert_eq!(records, per_level * LEVELS as i64 + middle.len() as i64);
         }
         assert!(rewrite(&document, &tape) == document);
+        compare_entries(&document, &Ok(tape));
         let unclosed = open.repeat(LEVELS).into_bytes();
         assert_eq!(parse(&unclosed), Err((5, unclosed.len() as i64)));
+        compare_entries(&unclosed, &Err((5, unclosed.len() as i64)));
         assert_eq!(sol::parse_counted(&document)[..2], [0, 3]);
     }
 }
@@ -265,13 +296,18 @@ fn large() {
     let tape = parse(&many).unwrap();
     assert_eq!((tape.len() / WIDTH, tape[5]), (count + 1, count as i64));
     assert!(rewrite(&many, &tape) == many);
+    compare_entries(&many, &Ok(tape));
     let mut whole = vec![b'a'; 300 * MIB + 1];
-    whole[0] = b'"';
-    whole[300 * MIB - 1] = b'"';
-    whole[300 * MIB] = b' ';
-    assert_eq!(parse(&whole), Err((1, 0)));
+    whole[..6].copy_from_slice(br#"{"k":""#);
+    whole[300 * MIB - 2..].copy_from_slice(b"\"} ");
+    for over in [parse(&whole), unpack(sol::parse_mode(&whole, true)), unpack(sol::parse_object_line(&whole))] {
+        assert_eq!(over, Err((1, 0)));
+    }
     whole.truncate(300 * MIB);
-    assert_eq!(parse(&whole).unwrap(), [4, 0, 300 * MIB as i64, 1, -1, 1]);
+    let tape = parse(&whole).unwrap();
+    assert_eq!(tape[..6], [6, 0, 300 * MIB as i64, 3, -1, 1]);
+    assert_eq!(tape[12..], [4, 5, 300 * MIB as i64 - 1, 3, 0, 1]);
+    compare_entries(&whole, &Ok(tape));
 }
 
 fn main() {

@@ -72,6 +72,10 @@ The ranges keep the proofs bounded. For example, `window` × the tool calls coun
 stay below the tool-count bound. Fixed rules that are not limits stay as they are: the OpenCode export limit (32 MiB),
 40 Codex pages, 50 listings, Grok summaries and metadata (64 KiB), and the 120-unit title.
 
+JSON is parsed by `pkgs/json`: one document may be up to 300 MiB and nests without limit, so a Codex RPC document
+or page above 32 MiB and a history line with more than 128 levels are read. The parsed records take 48 bytes per
+value on top of the input. A history line with more than 33,554,432 values is skipped like a line that does not parse.
+
 ## Build
 
 Requires pruvc, Python 3 and Rust stable. The Node-API addon also needs Node.js. Commands run from

@@ -14,8 +14,8 @@ fn rejected(kind: i64, position: i64) -> [i64] ! alloc {
   return out;
 }
 
-pub fn parse_json(data: [u8]) -> [i64] ! alloc {
-  match crate::parse::parse_json(data) {
+fn packed(parsed: crate::json::JsonParse) -> [i64] ! alloc {
+  match parsed {
     crate::json::JsonParse::Failed(e) => { return rejected(e.kind, e.position); }
     crate::json::JsonParse::Parsed(d) => {
       let mut out: [i64] = alloc(1, 1);
@@ -25,16 +25,26 @@ pub fn parse_json(data: [u8]) -> [i64] ! alloc {
   }
 }
 
+pub fn parse_json(data: [u8]) -> [i64] ! alloc { return packed(crate::parse::parse_json(data)); }
+
+pub fn parse_mode(data: [u8], object: bool) -> [i64] ! alloc { return packed(crate::parse::parse(data, object)); }
+
+pub fn parse_object_line(data: [u8]) -> [i64] ! alloc { return packed(crate::parse::parse_object_line(data)); }
+
 // parse_counted keeps the 128-container limit.
-pub fn parse_counted(data: [u8]) -> [i64] ! alloc {
-  match crate::parse::parse_counted(data, false) {
-    crate::json::JsonParse::Failed(e) => { return rejected(e.kind, e.position); }
+pub fn parse_counted(data: [u8]) -> [i64] ! alloc { return packed(crate::parse::parse_counted(data, false)); }
+
+// '>' and then what access::wtf8_append adds for record `id`, or its error code negated.
+pub fn record_text(data: [u8], id: i64) -> [u8] ! alloc {
+  let mut out: [u8] = alloc(1, 62);
+  match crate::parse::parse_json(data) {
+    crate::json::JsonParse::Failed(e) => {}
     crate::json::JsonParse::Parsed(d) => {
-      let mut out: [i64] = alloc(1, 1);
-      arr_append(inout out, d.tape, 0, len(d.tape));
-      return out;
+      let code: i64 = crate::access::wtf8_append(d, id, inout out);
+      if code < 0 && code >= -3 { arr_push(inout out, -code); }
     }
   }
+  return out;
 }
 
 // The WTF-8 text of the string token data[start..end].
