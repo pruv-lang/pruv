@@ -6482,7 +6482,7 @@ impl<'a> Gen<'a> {
                         if self.is_ext(Some(&vt.to_key())) {
                             return Ok(lookup);
                         }
-                        format!("{lookup}.copied()")
+                        format!("{lookup}.{}()", vt.option_copy_method())
                     } else {
                         format!("{}.get(&{}).copied()", m0, key)
                     };
@@ -10442,7 +10442,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let method = match x.name.as_str() {
                 "string_from_utf8_lossy" => {
                     return Ok(format!(
-                        r#"{{ let pruv_bytes: &[u8] = {text}; let pruv_out = ::std::string::String::from_utf8_lossy(pruv_bytes); if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out.into_owned() }}"#
+                        r#"{{ let pruv_bytes: &[u8] = {text}; let pruv_out = match ::std::str::from_utf8(pruv_bytes) {{ Ok(pruv_valid) => ::std::borrow::Cow::Borrowed(pruv_valid), Err(_) => ::std::string::String::from_utf8_lossy(pruv_bytes) }}; if pruv_out.len() as u64 > (1u64 << 40) {{ panic!("pruv: invalid representation: string length exceeds 2^40") }} pruv_out.into_owned() }}"#
                     ));
                 }
                 "string_nfc" => {
@@ -10758,10 +10758,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     !self.is_ext(Some(&t.to_key())) && !self.holds_f64_payload(t, &mut Vec::new())
                 });
             // R-6e-22b: a moved row is not compared after the push (pruv_x is gone)
-            let compare_last = compare
-                && low.first().is_some_and(|t| {
-                    !t.is_owned_text() && !t.is_text_option() && !crate::check::nested_row(t)
-                });
+            let compare_last = compare && low.first().is_some_and(|t| !t.is_heap_value());
             let mut code = format!("{{ let pruv_x = {value}; let pruv_n = {place}.len();");
             if requires {
                 code.push_str(r#" if (pruv_n as u64) >= (1u64 << 40) { pruv_g6_req("vec_push", "len(v) < 2^40"); }"#);

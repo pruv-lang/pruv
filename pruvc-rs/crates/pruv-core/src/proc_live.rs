@@ -17,6 +17,11 @@ pub struct LiveProcess {
     // Set once an event loop has adopted stdout.
     #[cfg(windows)]
     bound: Option<Bound>,
+    // What an event loop keeps for this process (napi/poll.rs); dropping it
+    // lets the loop close it.
+    #[cfg(unix)]
+    #[allow(dead_code)]
+    bound: Option<Box<dyn ::std::any::Any + Send + Sync>>,
     #[cfg(unix)]
     exit: ExitWatch,
     #[cfg(unix)]
@@ -68,7 +73,6 @@ pub(super) fn spawn_live(
         stdout: child.stdout.take().map(Into::into),
         #[cfg(windows)]
         input: None,
-        #[cfg(windows)]
         bound: None,
         child,
         tree: Some(tree),

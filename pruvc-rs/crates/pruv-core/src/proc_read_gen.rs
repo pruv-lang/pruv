@@ -27,6 +27,10 @@ pub struct Seen { pub cancel: bool, pub exited: bool, pub room: bool }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hold { pub reading: bool, pub waits: bool, pub busy: bool, pub closing: bool, pub handles: i64, pub left: i64 }
 
+#[allow(dead_code, non_camel_case_types, non_snake_case, private_interfaces)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot { pub held: bool, pub armed: bool }
+
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline(always)]
@@ -131,6 +135,14 @@ pub fn live_leave(h: &mut Hold) -> bool {
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline(always)]
+pub fn live_got(h: &mut Hold) -> bool {
+    let stop: bool = (*h).reading;
+    h.reading = false;
+    return stop;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
 pub fn live_resume(h: Hold) -> bool {
     return (h.busy && (!h.closing));
 }
@@ -181,6 +193,69 @@ pub fn live_closed(h: &mut Hold) -> bool {
     }
     h.left = ((*h).left - 1i64);
     return (((((*h).left == 0i64) && (!(*h).reading)) && (!(*h).waits)) && (!(*h).busy));
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline]
+pub fn live_arm(s: &mut Slot, wanted: bool, same: bool) -> i64 {
+    if wanted {
+        if (!(*s).held) {
+            s.held = true;
+            s.armed = true;
+            return 3i64;
+        }
+        if (!same) {
+            s.armed = true;
+            return 2i64;
+        }
+        if (!(*s).armed) {
+            s.armed = true;
+            return 1i64;
+        }
+        return 0i64;
+    }
+    if (*s).armed {
+        s.armed = false;
+        return 4i64;
+    }
+    return 0i64;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
+pub fn live_fired(s: &mut Slot, parked: bool, failed: bool) -> bool {
+    let stop: bool = (((*s).armed && (!parked)) && (!failed));
+    s.armed = (((*s).armed && parked) && (!failed));
+    return stop;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline(always)]
+pub fn live_unlend(s: &mut Slot) -> bool {
+    let held: bool = (*s).held;
+    s.held = false;
+    s.armed = false;
+    return held;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
+#[inline]
+pub fn live_count(h: &mut Hold, out: bool, wake: bool, exit: bool, room: bool) -> bool {
+    let mut n: i64 = 1i64;
+    if out {
+        n = (n + 1i64);
+    }
+    if wake {
+        n = (n + 1i64);
+    }
+    if exit {
+        n = (n + 1i64);
+    }
+    if room {
+        n = (n + 1i64);
+    }
+    h.handles = n;
+    return true;
 }
 
 }
