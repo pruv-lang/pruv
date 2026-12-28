@@ -97,9 +97,6 @@ fn pruv_proc_fail(p: &mut pruv_Process, code: i64) {
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_proc_reader<R: ::std::io::Read>(mut r: R, tx: PruvEvTx, stream: i64) {
     let mut buf: ::std::vec::Vec<u8> = vec![0u8; PRUV_EV_CHUNK];
-    // test hook: fixed 3000-byte batches (reads until 3000 bytes or end of file), so the batch that reaches the 1 MiB
-    // queue cap is split (1048576 = 349 * 3000 + 1576: 1576 bytes queued, 1424 kept back; R-6l-5f) whatever the load
-    //@async_hook queue_len { let mut buf=[0u8; 3000]; loop { let mut n=0; while n<buf.len() { match ::std::io::Read::read(&mut r,&mut buf[n..]) { Ok(0)=>break, Ok(m)=>n+=m, Err(e) if e.kind()==::std::io::ErrorKind::Interrupted=>{}, Err(_)=>{ tx.send(Err(())); return; } } } if n>0 { tx.send(Ok(Some(buf[..n].to_vec()))); } if n<buf.len() { tx.send(Ok(None)); return; } } }
     //@hook read1 if stream == 1 { tx.send(Err(())); while let Ok(n) = ::std::io::Read::read(&mut r, &mut buf) { if n == 0 { break; } } return; }
     //@hook read2 if stream == 2 { tx.send(Err(())); while let Ok(n) = ::std::io::Read::read(&mut r, &mut buf) { if n == 0 { break; } } return; }
     //@async_hook proc_io { tx.send(Err(())); return; }
