@@ -1706,6 +1706,7 @@ trusted rust fn copy_exclusive(src: str, dst: str, inout err: i64) -> () ! fs en
 trusted rust fn lock_file(f: ReadFile, inout err: i64) -> bool ! fs ensures true = "::pruv_fs::lock_file";
 trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
 trusted rust fn create_new_mode(path: str, mode: i64, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new_mode";
+trusted rust fn create_truncate_mode(path: str, mode: i64, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_truncate_mode";
 trusted rust fn write_all(inout f: WriteFile, data: [u8], inout err: i64) -> () ! fs ensures true = "::pruv_fs::write_all";
 trusted rust fn write_at(inout f: WriteFile, offset: i64, data: [u8], inout err: i64) -> () ! fs
   requires offset >= 0
@@ -1760,6 +1761,7 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
 - R-6d-8j `lock_file` — Try an exclusive lock on an open read handle (flock on Unix, LockFileEx on Windows). False with zero error means contention. Retry later on a separate open. Do not relock the same handle. Close releases the lock when the last duplicate closes. Coordinate cooperating callers on a local lock file. Windows locks can also block data I/O.
 - R-6d-8k `create_new` — Use the exclusive open mode below. An existing name is never truncated.
 - R-6d-8k2 `create_new_mode` — create_new with requested permission bits 0 through 07777 subject to umask (Windows ignores them). Other modes give 2.
+- R-6d-8k3 `create_truncate_mode` — Create the file as `create_new_mode` does, or open the existing one and truncate it, as Node's `writeFile` does. An existing file keeps its mode and identity, and a final link is followed. A mode outside 0 through 07777 gives 2. An open, `write_all` or `close_write` that the OS fails leaves its error number in `last_os_error`; after a failure the file can be empty or partly written.
 - `mkdir` requests 0700 for each new directory on Unix, subject to umask. Recursive
   creation accepts an existing directory. Single creation requires a new name.
   `create_new` requests 0600 subject to umask and uses exclusive creation
@@ -5956,7 +5958,9 @@ as `str`; paths are relative to the process working directory.
 Pass ownership with `move f`; a moved/closed binding cannot be read until reassigned. Branch joins and loops
 follow §6d. Borrowing never transfers ownership. Every live owner is dropped on scope exit, including early
 return; drop closes the handle and ignores errors. Explicit close reports flush success; it does not sync
-to disk. OS failures become `file_ok == false`, not panics. Verification models each operation's result only
+to disk. OS failures become `file_ok == false`, not panics. A `File` carries no OS error number: a
+program that reports one opens with the `::pruv_fs` calls of §6d (`create_truncate_mode`, `write_all`,
+`close_write`, then `last_os_error`). Verification models each operation's result only
 through its catalog contract: writing and reopening a path does not prove its contents.
 
 ```

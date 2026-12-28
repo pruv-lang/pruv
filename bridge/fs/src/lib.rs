@@ -1149,15 +1149,9 @@ pub fn create_new(path: &str, err: &mut i64) -> Option<WriteFile> {
 
 /// create_new with requested Unix permission bits (0 through 07777), subject to umask.
 pub fn create_new_mode(path: &str, mode: i64, err: &mut i64) -> Option<WriteFile> {
-    if !(0..=0o7777).contains(&mode) {
-        output::<()>(Err(io::ErrorKind::InvalidInput.into()), err);
-        return None;
-    }
-    let mut options = OpenOptions::new();
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode as u32);
+    let mut options = write_options(mode, err)?;
     let path = &*native(path);
-    let result = options.write(true).create_new(true).open(path);
+    let result = options.create_new(true).open(path);
     // Windows denies access, not "exists", when the name is a directory or a directory link.
     #[cfg(windows)]
     let result = result.map_err(|e| {
@@ -1168,6 +1162,27 @@ pub fn create_new_mode(path: &str, mode: i64, err: &mut i64) -> Option<WriteFile
         }
     });
     output(result, err).map(WriteFile)
+}
+
+/// Creates `path` or truncates the existing file, as Node's `writeFile` opens
+/// it. An existing file keeps its mode and identity; a final link is followed.
+pub fn create_truncate_mode(path: &str, mode: i64, err: &mut i64) -> Option<WriteFile> {
+    let mut options = write_options(mode, err)?;
+    let result = options.create(true).truncate(true).open(&*native(path));
+    output(result, err).map(WriteFile)
+}
+
+/// Write access, with `mode` for a file the open creates (Unix).
+fn write_options(mode: i64, err: &mut i64) -> Option<OpenOptions> {
+    if !(0..=0o7777).contains(&mode) {
+        output::<()>(Err(io::ErrorKind::InvalidInput.into()), err);
+        return None;
+    }
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode as u32);
+    options.write(true);
+    Some(options)
 }
 
 pub fn write_all(file: &mut WriteFile, bytes: &[u8], err: &mut i64) {
@@ -1751,6 +1766,10 @@ mod tests {
         assert_eq!((err, last_os_error()), (NO_SPACE, 28));
         err = 0;
         write_at(&mut file, 0, b"x", &mut err);
+        assert_eq!((err, last_os_error()), (NO_SPACE, 28));
+        // A failed overwrite of an existing file reports the code too.
+        let mut file = create_truncate_mode("/dev/full", 0o600, &mut err).unwrap();
+        write_all(&mut file, b"x", &mut err);
         assert_eq!((err, last_os_error()), (NO_SPACE, 28));
         err = 0;
         let mut input = File::open("Cargo.toml").unwrap();
