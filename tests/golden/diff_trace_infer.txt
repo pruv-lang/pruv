@@ -347,6 +347,12 @@ must_reject|tests/must_reject/b09lang_string_slot_live_view.pruv	1 case: obl=0 1
 must_reject|tests/must_reject/b09lang_string_slot_move_out.pruv	1 case: obl=0 1	--infer=8140ac456603
 must_reject|tests/must_reject/b09lang_string_slot_root_in_arm.pruv	1 case: obl=0 1	--infer=c739a3df55f7
 must_reject|tests/must_reject/b09lang_vec_at_mut_bool.pruv	1 case: obl=0 1	--infer=e0d01b2172f9
+must_reject|tests/must_reject/b11_trait_cycle.pruv	1 case: obl=0 1	--infer=2afae51b6115
+must_reject|tests/must_reject/b11_trait_cycle_chain.pruv	1 case: obl=0 1	--infer=69bccf059847
+must_reject|tests/must_reject/b11_trait_cycle_closure.pruv	1 case: obl=0 1	--infer=439ea775d08f
+must_reject|tests/must_reject/b11_trait_cycle_decreases.pruv	1 case: obl=0 1	--infer=2afae51b6115
+must_reject|tests/must_reject/b11_trait_cycle_par.pruv	1 case: obl=0 1	--infer=025f73793586
+must_reject|tests/must_reject/b11_trait_cycle_two_traits.pruv	1 case: obl=0 1	--infer=2d31c388a7b1
 must_reject|tests/must_reject/bm25f_borrow.pruv	1 case: obl=0 1	--infer=7a28fccd4c1d
 must_reject|tests/must_reject/bm25f_moved.pruv	1 case: obl=0 1	--infer=8b457442fcf1
 must_reject|tests/must_reject/bm25g_shared.pruv	1 case: obl=0 1	--infer=fbb5d11171c7

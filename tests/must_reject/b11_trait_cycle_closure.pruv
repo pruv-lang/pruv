@@ -1,0 +1,9 @@
+// R-6z-6: a closure in a function the impl calls comes back.
+struct S { x: i64 }
+trait P { fn m(self) -> i64 ensures 1 == 2; }
+impl P for S { fn m(self) -> i64 ensures 1 == 2 { return h([1, 2]); } }
+fn h(a: [i64]) -> i64 ensures 1 == 2 { let b: bool = a.iter().all(|u: i64| -> bool { let n: i64 = f(); return true; }); assert 1 == 2; return 0; }
+fn g<T: P>(v: T) -> i64 ensures 1 == 2 { return v.m(); }
+fn f() -> i64 ensures 1 == 2 { let s: S = S { x: 0 }; return g::<S>(s); }
+
+fn bad() -> i64 ensures result == 1 { assert f() == 0; return 0; }

@@ -5,6 +5,7 @@
 //! which are the plain legacy names for every non-generic program. Type parameters and written type arguments are
 //! real AST fields (ast.rs); the checker records the instantiation (`inst`) and `enum_ty` on the nodes (Python check.py).
 
+mod dispatch_cycle;
 mod par_for;
 
 mod live;
@@ -2907,7 +2908,7 @@ impl Checker {
         // Before the cycle check, so a misplaced deterministic fn is reported as that
         determinism::check_positions(prog)?;
         // A generic trait call reaches its stub; the stub reaches every impl of that method
-        let last = |n: &str| n.rsplit("::").next().unwrap_or(n).to_string();
+        use crate::traits::last_segment as last;
         let mut stub_edges: Vec<(String, String)> = Vec::new();
         for st in prog.functions.iter() {
             let Some((tr, m)) = crate::traits::stub_parts(&st.name) else {
@@ -2917,15 +2918,8 @@ impl Checker {
                 if last(itr) != last(tr) {
                     continue;
                 }
-                let ty = last(ty);
-                let want = [
-                    format!("{ty}__{m}"),
-                    format!("{ty}__pruv_tc_{}__{m}", last(tr)),
-                ];
-                for f in prog.functions.iter() {
-                    if want.contains(&last(&f.name)) {
-                        stub_edges.push((st.name.clone(), f.name.clone()));
-                    }
+                for (_, f) in crate::traits::impl_fns(&prog.functions, tr, ty, m) {
+                    stub_edges.push((st.name.clone(), f.name.clone()));
                 }
             }
         }
@@ -6748,6 +6742,7 @@ impl Checker {
                 }
             }
         }
+        self.check_dispatch_cycles(functions, &via_closure)?;
         self.fn_sccs = found;
         Ok(())
     }
@@ -20243,8 +20238,8 @@ impl Checker {
         }
         self.used_effects.extend(f.effects.iter().cloned());
         self.x_edges.push((self.cur_name.clone(), n.clone()));
-        if !f.foreign {
-            // G9: foreign calls are leaves of the call graph
+        if !f.foreign || crate::traits::stub_parts(&n).is_some() {
+            // G9: foreign calls are leaves of the call graph; a trait stub goes on to its impls (dispatch_cycle)
             self.call_log
                 .push((self.cur_name.clone(), line, col, targs.clone(), n.clone()));
         }

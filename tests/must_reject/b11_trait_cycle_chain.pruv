@@ -1,0 +1,9 @@
+// R-6z-6: the impl re-enters a generic function that only passes its bound on.
+struct S { x: i64 }
+trait P { fn m(self) -> i64 ensures 1 == 2; }
+impl P for S { fn m(self) -> i64 ensures 1 == 2 { return h::<S>(self); } }
+fn g<T: P>(v: T) -> i64 ensures 1 == 2 { return v.m(); }
+fn h<T: P>(v: T) -> i64 ensures 1 == 2 { return g::<T>(v); }
+fn f() -> i64 ensures 1 == 2 { let s: S = S { x: 0 }; return h::<S>(s); }
+
+fn bad() -> i64 ensures result == 1 { assert f() == 0; return 0; }

@@ -1,0 +1,8 @@
+// R-6z-6: the cycle f -> g::<S> -> <S as P>::m -> f runs through a trait call.
+struct S { x: i64 }
+trait P { fn m(self) -> i64 ensures 1 == 2; }
+impl P for S { fn m(self) -> i64 ensures 1 == 2 { return f(); } }
+fn g<T: P>(v: T) -> i64 ensures 1 == 2 { return v.m(); }
+fn f() -> i64 ensures 1 == 2 { let s: S = S { x: 0 }; return g::<S>(s); }
+
+fn bad() -> i64 ensures result == 1 { assert f() == 0; return 0; }

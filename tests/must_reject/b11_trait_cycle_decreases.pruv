@@ -1,0 +1,8 @@
+// R-6z-6: a measure on f does not cover the trait call that comes back to it.
+struct S { x: i64 }
+trait P { fn m(self) -> i64 ensures 1 == 2; }
+impl P for S { fn m(self) -> i64 ensures 1 == 2 { return f(0); } }
+fn g<T: P>(v: T) -> i64 ensures 1 == 2 { return v.m(); }
+fn f(n: i64) -> i64 requires 0 <= n ensures 1 == 2 decreases n { let s: S = S { x: 0 }; return g::<S>(s); }
+
+fn bad() -> i64 ensures result == 1 { assert f(0) == 0; return 0; }

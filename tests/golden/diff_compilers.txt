@@ -430,6 +430,12 @@ must_reject|must_reject/b09lang_string_slot_live_view.pruv	2 cases: exit 2	llvm=
 must_reject|must_reject/b09lang_string_slot_move_out.pruv	2 cases: exit 2	llvm=88ff09980071	rust=88ff09980071
 must_reject|must_reject/b09lang_string_slot_root_in_arm.pruv	2 cases: exit 2	llvm=32c9850f8663	rust=32c9850f8663
 must_reject|must_reject/b09lang_vec_at_mut_bool.pruv	2 cases: exit 2	llvm=bd14a8e0b37a	rust=bd14a8e0b37a
+must_reject|must_reject/b11_trait_cycle.pruv	2 cases: exit 2	llvm=bcef2281594b	rust=bcef2281594b
+must_reject|must_reject/b11_trait_cycle_chain.pruv	2 cases: exit 2	llvm=03c8fd3dc71a	rust=03c8fd3dc71a
+must_reject|must_reject/b11_trait_cycle_closure.pruv	2 cases: exit 2	llvm=d08c186905c8	rust=d08c186905c8
+must_reject|must_reject/b11_trait_cycle_decreases.pruv	2 cases: exit 2	llvm=bcef2281594b	rust=bcef2281594b
+must_reject|must_reject/b11_trait_cycle_par.pruv	2 cases: exit 2	llvm=cf61b9bf4568	rust=cf61b9bf4568
+must_reject|must_reject/b11_trait_cycle_two_traits.pruv	2 cases: exit 2	llvm=ca754b63446f	rust=ca754b63446f
 must_reject|must_reject/bm25f_borrow.pruv	2 cases: exit 2	llvm=86d490de71f6	rust=86d490de71f6
 must_reject|must_reject/bm25f_moved.pruv	2 cases: exit 2	llvm=a5f81b899820	rust=a5f81b899820
 must_reject|must_reject/bm25g_shared.pruv	2 cases: exit 2	llvm=2c7c8147316b	rust=2c7c8147316b
