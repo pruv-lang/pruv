@@ -103,7 +103,9 @@ def engineimport_flags():
 
 def engineimport(work, cache):
     set_cache(cache)
-    return calls(lambda: RA.pruvc(str(ENGINEIMPORT / "root.pruv"), str(work / "engineimport.rs"), engineimport_flags()))
+    # The cold pass proves the whole bundle one query at a time, past the default limit; cvc5_check.py allows the same.
+    return calls(lambda: RA.pruvc(str(ENGINEIMPORT / "root.pruv"), str(work / "engineimport.rs"), engineimport_flags(),
+                                  timeout=3600))
 
 
 def mutants(work):
