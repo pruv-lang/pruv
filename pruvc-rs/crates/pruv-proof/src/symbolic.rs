@@ -7911,8 +7911,8 @@ impl<'a> FnVerifier<'a> {
         let dom: Vec<Sort> = parts.iter().map(|t| t.sort()).collect();
         let res = match Ty::from_name(&f.ret) {
             Ty::Bool => Val::Bool(self.ens_symbol(&f.name, "", &dom, self.z.bool_sort(), &parts)),
-            // A String result is two symbols, its bytes and its length
-            Ty::User(n) if n == "string" => {
+            // A String or a str / [u8] view result is two symbols, its bytes and its length
+            t if t == Ty::Str || t == Ty::Array(Elem::U8) || t == Ty::User("string".into()) => {
                 let int = self.z.int_sort();
                 let bytes = self.z.array_sort(&int, &int);
                 let a = self.ens_symbol(&f.name, "", &dom, bytes, &parts);
@@ -7950,15 +7950,22 @@ impl<'a> FnVerifier<'a> {
         cenv.set("result", res.clone());
         let ty = Ty::from_name(&f.ret);
         let mut cons = Vec::new();
-        // The contents of a String are quantified facts, pushed apart so that dropping them keeps the rest
+        // The contents of a text or view are quantified facts, pushed apart so that dropping them keeps the rest
         let mut repr = Vec::new();
         match &res {
             Val::Int(v) => cons.push(in_int_range(&self.z, v, expr_int_width(Some(&f.ret)))),
             Val::Arr(a) => {
                 cons.push(a.n.ge_i(0));
                 cons.push(a.n.le_i(MAX_LEN));
-                repr.extend(self.wf_of_val(&ty, &res)?);
-                repr.extend(self.str_utf8(&Ty::Str, &res));
+                match (&ty, a.elem.narrow_width()) {
+                    (Ty::User(_), _) => repr.extend(self.wf_of_val(&ty, &res)?),
+                    (_, Some(width)) => repr.push(self.narrow_elem_domain(&a.a, &a.n, width)),
+                    (_, None) => {}
+                }
+                // A [u8] view need not be UTF-8
+                if !matches!(ty, Ty::Array(_)) {
+                    repr.extend(self.str_utf8(&Ty::Str, &res));
+                }
             }
             Val::Dt(..) => repr.extend(self.wf_of_val(&ty, &res)?),
             _ => {}

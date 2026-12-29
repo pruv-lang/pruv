@@ -1,0 +1,14 @@
+// The application depends on the argument's contents, not on which text it is: a fact about the view of the old
+// contents does not hold for the changed contents
+fn whole(t: str) -> ref str from(t)
+  ensures len(result) == len(t)
+{
+  for i in 0..len(t) { }
+  return subview(t,0,len(t));
+}
+fn main() -> () ! alloc {
+  let mut s: String = string_from("ab");
+  let before: i64 = len(whole(s));
+  s = string_push_str(move s,"c");
+  assert len(whole(s)) == before;
+}

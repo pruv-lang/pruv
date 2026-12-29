@@ -1,0 +1,12 @@
+// a [u8] view is bytes: its application is not known to be UTF-8
+fn whole(a: [u8]) -> ref [u8] from(a)
+  ensures len(result) == len(a)
+{
+  for i in 0..len(a) { }
+  return subview(a,0,len(a));
+}
+fn g(a: [u8]) -> bool
+  ensures utf8_valid(whole(a))
+{
+  return true;
+}
