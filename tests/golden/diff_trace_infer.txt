@@ -2806,6 +2806,7 @@ runtime|tests/runtime/b18pow_rt_f64_pow.pruv	1 case: obl=19 1	--infer=399801f718
 runtime|tests/runtime/b19_http1.pruv	1 case: obl=0 1	--infer=334015cb149f
 runtime|tests/runtime/b19_wire.pruv	1 case: obl=0 1	--infer=4ae0a6a34401
 runtime|tests/runtime/b4_ws.pruv	1 case: obl=0 1	--infer=e497694a4edc
+runtime|tests/runtime/b9_vt.pruv	1 case: obl=0 1	--infer=f38f6ecd3493
 runtime|tests/runtime/borrow_containers.pruv	1 case: obl=165 1	--infer=f2b857a0216d
 runtime|tests/runtime/cd_ensures_prev.pruv	1 case: obl=4 1	--infer=1dc3ddfa016b
 runtime|tests/runtime/cd_euclid_mod.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
@@ -2832,6 +2833,7 @@ runtime|tests/runtime/g10_r08_byte_bounds.pruv	1 case: obl=2 1	--infer=339cca230
 runtime|tests/runtime/g10a_a3l1_blocked.pruv	1 case: obl=123 1	--infer=9feb88117eb3
 runtime|tests/runtime/g10a_a3l1_core.pruv	1 case: obl=426 1	--infer=736600429379
 runtime|tests/runtime/g10a_a3l1_end_race.pruv	1 case: obl=98 1	--infer=1a1368316549
+runtime|tests/runtime/g10a_a3l1_stale_wait.pruv	1 case: obl=64 1	--infer=071277ad65a0
 runtime|tests/runtime/g10a_r01_timer.pruv	1 case: obl=181 1	--infer=da0f789f53f9
 runtime|tests/runtime/g10a_r02_echo.pruv	1 case: obl=181 1	--infer=da0f789f53f9
 runtime|tests/runtime/g10a_r03_cancel.pruv	1 case: obl=186 1	--infer=d0b5a7d2cf65
