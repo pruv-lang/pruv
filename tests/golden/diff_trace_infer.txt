@@ -2827,6 +2827,7 @@ runtime|tests/runtime/g10_r05_drop.pruv	1 case: obl=21 1	--infer=d96e2fa7b47a
 runtime|tests/runtime/g10_r06_truncate_eof.pruv	1 case: obl=23 1	--infer=b3625b1ff45f
 runtime|tests/runtime/g10_r07_io_failure.pruv	1 case: obl=1 1	--infer=11772baf51a0
 runtime|tests/runtime/g10_r08_byte_bounds.pruv	1 case: obl=2 1	--infer=339cca230e23
+runtime|tests/runtime/g10a_a3l1_blocked.pruv	1 case: obl=123 1	--infer=9feb88117eb3
 runtime|tests/runtime/g10a_a3l1_core.pruv	1 case: obl=426 1	--infer=736600429379
 runtime|tests/runtime/g10a_a3l1_end_race.pruv	1 case: obl=98 1	--infer=1a1368316549
 runtime|tests/runtime/g10a_r01_timer.pruv	1 case: obl=181 1	--infer=da0f789f53f9
