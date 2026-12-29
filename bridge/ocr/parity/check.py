@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as temp:
     args = [sys.argv[1], source, "--backend", "rust", "--emit", "napi",
             "--napi-state", "crate::ocr::OcrState", "-o", docs / "addon.rs"]
     for name, path in [("pruv_fs", "bridge/fs"), ("pruv_ocr", "bridge/ocr"),
-                       ("pruv_str", "pkgs/engineimport/adapter")]:
+                       ("pruv_str", "pkgs/json/adapter")]:
         args += ["--rust-extern", f"{name}={root / path}"]
     for name in ("open", "status", "close", "image", "raw"):
         args += ["--napi-entry", f"crate::ocr::ocr_{name}"]

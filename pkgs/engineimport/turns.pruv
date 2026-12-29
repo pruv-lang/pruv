@@ -41,7 +41,7 @@ pub fn new_collector(l: crate::Limits) -> Collector ! alloc
 pub fn begin(inout c: Collector, prompt: str, take created: Option<String>) -> () ! alloc
   requires ok(c) && c.begun < 1000000000000
   requires is_some(created) ==> len(some_val(created)) == 24
-  requires len(prompt) <= 1000000000
+  requires len(prompt) <= crate::limits::TEXT_BYTES_MAX
   ensures ok(c) && c.lim == old(c).lim
   ensures c.begun == old(c).begun + 1 && c.active && !c.lost
   ensures len(c.drafts[len(c.drafts) - 1].reply) == 0 && c.drafts[len(c.drafts) - 1].used == 0 && c.drafts[len(c.drafts) - 1].tools == 0 && !is_some(c.drafts[len(c.drafts) - 1].completed)
@@ -111,7 +111,7 @@ pub fn tool(inout c: Collector, n: i64) -> ()
 pub fn answer(inout c: Collector, text: str, take at: Option<String>) -> () ! alloc
   requires ok(c)
   requires is_some(at) ==> len(some_val(at)) == 24
-  requires len(text) <= 1000000000
+  requires len(text) <= crate::limits::TEXT_BYTES_MAX
   ensures ok(c) && c.begun == old(c).begun && c.active == old(c).active && c.lost == old(c).lost
   ensures c.lim == old(c).lim
   ensures len(c.drafts) == len(old(c).drafts)
@@ -189,7 +189,7 @@ pub fn byte_boundary(s: [u8], i: i64) -> bool
 
 pub fn clip_len(s: [u8], max: i64) -> i64
   requires 0 <= max && max <= 100_000_000
-  requires len(s) <= 1_000_000_000
+  requires len(s) <= crate::limits::TEXT_BYTES_MAX
   ensures result <= max
   ensures result <= len(s)
   ensures byte_boundary(s, result)

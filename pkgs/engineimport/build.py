@@ -6,7 +6,7 @@
     python3 build.py --pruvc PATH node --async       # Node-API addon with async inspect/codex_page,
                                                      # PruvBytes and AbortSignal cancellation
 
-The core crate has no dependency besides the pruv_str adapter in adapter/, so it builds offline. The
+The core crate has no dependency besides the pruv_str adapter in json/adapter/, so it builds offline. The
 Node-API layer adds napi crates (pinned below) and the pruv_fs adapter in native/fs; with --offline it
 needs them in the local cargo registry or a vendored source. Output goes to --out (default ./out).
 """
@@ -19,6 +19,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# The shared JSON package: inside the bundle, or next to this package in the source tree.
+JSON = HERE / "json" if (HERE / "json").is_dir() else HERE.parent / "json"
 VERSION = json.loads((HERE / "pruv.json").read_text())["version"]
 STATE = ["--napi-state", "crate::catalog::CodexState"]
 ASYNC = ["--rust-extern", "pruv_fs=adapter", "--napi-async", "inspect", "--napi-async", "codex_page"]
@@ -60,7 +62,7 @@ publish = false
 [lib]
 name = "engineimport"
 [dependencies]
-pruv_str = {{ package = "pruv-str-adapter", path = {toml_path(HERE / "adapter")} }}
+pruv_str = {{ package = "pruv-str-adapter", path = {toml_path(JSON / "adapter")} }}
 [workspace]
 ''', encoding="utf-8")
     cargo(args, crate)
@@ -85,7 +87,7 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 [dependencies]
-pruv_str = {{ package = "pruv-str-adapter", path = {toml_path(HERE / "adapter")} }}
+pruv_str = {{ package = "pruv-str-adapter", path = {toml_path(JSON / "adapter")} }}
 {fs}{NAPI}[workspace]
 ''', encoding="utf-8")
     cargo(args, crate)

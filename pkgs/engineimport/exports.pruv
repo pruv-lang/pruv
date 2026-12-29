@@ -76,8 +76,8 @@ pub struct RawTurn {
 // Retain one extra scalar so the collector can still distinguish an
 // exact fit from a clipped answer at a multi-byte boundary.
 fn bounded(take text: String, room: i64) -> String ! alloc
-  requires len(text) <= 1000000000 && 0 <= room && room <= crate::limits::REPLY_MAX
-  ensures len(result) <= 1000000000
+  requires len(text) <= crate::limits::TEXT_BYTES_MAX && 0 <= room && room <= crate::limits::REPLY_MAX
+  ensures len(result) <= crate::limits::TEXT_BYTES_MAX
 {
   if len(text) <= room+4 { return move text; }
   let view: ref str = text;
@@ -85,7 +85,7 @@ fn bounded(take text: String, room: i64) -> String ! alloc
   let end: i64 = crate::turns::clip_len(b,room+4);
   let prefix: ref [u8] = subview(b,0,end);
   let out: String = string_from_utf8_lossy(prefix);
-  if len(out) > 1000000000 { return string_new(); }
+  if len(out) > crate::limits::TEXT_BYTES_MAX { return string_new(); }
   return move out;
 }
 
@@ -97,7 +97,7 @@ fn read_turn(d: crate::json::JsonDocument, turn: i64, reply: i64) -> RawTurn ! a
   ensures 0 <= result.tools && result.tools <= len(d.tape)
   ensures len(result.created) == 0 || len(result.created) == 24
   ensures len(result.completed) == 0 || len(result.completed) == 24
-  ensures forall j in 0..len(result.replies): len(result.replies[j]) <= 1000000000
+  ensures forall j in 0..len(result.replies): len(result.replies[j]) <= crate::limits::TEXT_BYTES_MAX
 {
   let mut prompt: String = string_new();
   let mut replies: Vec<String> = vec_new::<String>();
@@ -108,7 +108,7 @@ fn read_turn(d: crate::json::JsonDocument, turn: i64, reply: i64) -> RawTurn ! a
   while item >= 0
     invariant -1 <= item && item < len(d.tape)/6
     invariant item >= 0 ==> (tools <= item && len(replies) <= item && len(prompt) <= 7 * d.tape[6*item+1])
-    invariant forall j in 0..len(replies): len(replies[j]) <= 1000000000
+    invariant forall j in 0..len(replies): len(replies[j]) <= crate::limits::TEXT_BYTES_MAX
     invariant 0 <= reply_bytes && reply_bytes <= reply
     invariant 0 <= tools && tools <= len(d.tape)
     decreases if item < 0 { 0 } else { len(d.tape) - item }
@@ -157,7 +157,7 @@ pred fn ready(turn: RawTurn) -> bool {
   return 0 <= turn.tools && turn.tools <= 1000000000000000 && len(turn.prompt) <= crate::limits::TOTAL_MAX &&
     (len(turn.created) == 0 || len(turn.created) == 24) &&
     (len(turn.completed) == 0 || len(turn.completed) == 24) &&
-    (forall j in 0..len(turn.replies): len(turn.replies[j]) <= 1000000000);
+    (forall j in 0..len(turn.replies): len(turn.replies[j]) <= crate::limits::TEXT_BYTES_MAX);
 }
 
 fn collect_turn(inout c: crate::turns::Collector, turn: RawTurn) -> () ! alloc
@@ -290,7 +290,7 @@ fn accept(inout a: CodexAcc, take raw: RawTurn, borrowed_prompt: i64) -> bool ! 
   requires 0 <= raw.tools && raw.tools <= 1000000000000000
   requires len(raw.created) == 0 || len(raw.created) == 24
   requires len(raw.completed) == 0 || len(raw.completed) == 24
-  requires forall j in 0..len(raw.replies): len(raw.replies[j]) <= 1000000000
+  requires forall j in 0..len(raw.replies): len(raw.replies[j]) <= crate::limits::TEXT_BYTES_MAX
   ensures acc_ok(a) && a.pages == old(a).pages && result == !a.stopped
 {
   // Inspect plans before filtering turns or applying the budget.
@@ -395,7 +395,7 @@ pub fn decoded_page(inout a: CodexAcc, take fields: Vec<Field>, more: bool) -> (
       invariant 0 <= raw.reply_bytes && raw.reply_bytes <= a.lim.reply
       invariant len(raw.created) == 0 || len(raw.created) == 24
       invariant len(raw.completed) == 0 || len(raw.completed) == 24
-      invariant forall j in 0..len(raw.replies): len(raw.replies[j]) <= 1000000000
+      invariant forall j in 0..len(raw.replies): len(raw.replies[j]) <= crate::limits::TEXT_BYTES_MAX
       decreases len(values)-i
     {
       if interrupted() { codex_halt(inout a,"read-failed"); return; }
@@ -412,7 +412,7 @@ pub fn decoded_page(inout a: CodexAcc, take fields: Vec<Field>, more: bool) -> (
           } else if kind == "agentMessage" {
             if !commentary && raw.reply_bytes < a.lim.reply && !crate::text::is_blank(piece) {
               let room: i64 = a.lim.reply-raw.reply_bytes;
-              if len(piece) > 1000000000 { codex_halt(inout a,"read-failed"); return; }
+              if len(piece) > crate::limits::TEXT_BYTES_MAX { codex_halt(inout a,"read-failed"); return; }
               raw.reply_bytes = raw.reply_bytes + len(piece);
               if raw.reply_bytes > a.lim.reply { raw.reply_bytes = a.lim.reply; }
               raw.replies = vec_push::<String>(move raw.replies,bounded(move piece,room));

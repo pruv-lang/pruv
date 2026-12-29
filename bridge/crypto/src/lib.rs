@@ -1,4 +1,4 @@
-//! Streaming primitives for checked Rust entries. The Pruv declarations
+//! Streaming primitives and the constant-time compare for checked Rust entries. The Pruv declarations
 //! require the output slice to hold the digest (32 bytes for SHA-256, 20 for SHA-1).
 #![deny(unsafe_code)]
 
@@ -214,6 +214,17 @@ pub fn ed25519_finish(state: Ed25519) -> bool {
     state.finalize_and_verify().is_ok()
 }
 
+/// True when `a` and `b` have the same length and the same bytes. Bytes of equal
+/// length are all compared, with no early exit at the first difference, so the
+/// time does not depend on where they differ. Different lengths give false at
+/// once: lengths are not secret. `subtle` stands in until the language has an
+/// optimization barrier.
+#[inline]
+pub fn bytes_equal_ct(a: &[u8], b: &[u8]) -> bool {
+    use subtle::ConstantTimeEq;
+    a.ct_eq(b).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,6 +245,42 @@ mod tests {
             assert_eq!(&buf[32..], &[42; 3]);
             assert_eq!(sha256_finish(state), expected[..]);
         }
+    }
+
+    #[test]
+    fn constant_time_compare() {
+        assert!(bytes_equal_ct(b"", b""));
+        assert!(bytes_equal_ct(b"tag-bytes", b"tag-bytes"));
+        assert!(!bytes_equal_ct(b"tag-bytes", b"Tag-bytes"));
+        assert!(!bytes_equal_ct(b"tag-bytes", b"tag-byteS"));
+        assert!(!bytes_equal_ct(b"tag-bytes", b"tag-byte"));
+        assert!(!bytes_equal_ct(b"", b"\0"));
+    }
+
+    // No early exit: a difference in the first byte takes about as long as no difference. A compare that stops
+    // there takes almost no time, so the factor of two leaves room for a noisy machine.
+    #[test]
+    fn constant_time_compare_does_not_stop_early() {
+        use std::hint::black_box;
+        let a = vec![7u8; 1 << 20];
+        let same = a.clone();
+        let mut first = a.clone();
+        first[0] ^= 1;
+        let quickest = |b: &[u8]| {
+            (0..7)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    black_box(bytes_equal_ct(black_box(&a), black_box(b)));
+                    start.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        let (equal, differs) = (quickest(&same), quickest(&first));
+        assert!(
+            differs * 2 > equal,
+            "equal {equal:?}, first byte differs {differs:?}"
+        );
     }
 
     #[test]

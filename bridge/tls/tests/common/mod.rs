@@ -23,6 +23,15 @@ pub fn pki(years: (i32, i32)) -> Pki {
 
 /// The same, with a server that speaks only `versions`.
 pub fn pki_with(years: (i32, i32), versions: &[&'static rustls::SupportedProtocolVersion]) -> Pki {
+    pki_named(NAME, years, versions)
+}
+
+/// The same, with a certificate for `name`.
+pub fn pki_named(
+    name: &str,
+    years: (i32, i32),
+    versions: &[&'static rustls::SupportedProtocolVersion],
+) -> Pki {
     let ca_key = KeyPair::generate().unwrap();
     let mut ca = CertificateParams::new(Vec::new()).unwrap();
     ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -35,7 +44,7 @@ pub fn pki_with(years: (i32, i32), versions: &[&'static rustls::SupportedProtoco
     let issuer = Issuer::new(ca, ca_key);
 
     let key = KeyPair::generate().unwrap();
-    let mut leaf = CertificateParams::new(vec![NAME.to_string()]).unwrap();
+    let mut leaf = CertificateParams::new(vec![name.to_string()]).unwrap();
     leaf.not_before = date_time_ymd(years.0, 1, 1);
     leaf.not_after = date_time_ymd(years.1, 1, 1);
     let leaf = leaf.signed_by(&key, &issuer).unwrap().der().to_vec();

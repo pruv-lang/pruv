@@ -62,7 +62,7 @@ Pruv relies on the following parts without proving that they are correct. The st
     contents" (SPEC.md §6d "Opaque foreign resources").
 
   This repository declares trusted contracts for the Rust crates under `bridge/` and for adapters such as
-  `pkgs/engineimport/adapter`. A drop effect declares what Rust may do when it destroys a value of a given type, such as
+  `pkgs/json/adapter`. A drop effect declares what Rust may do when it destroys a value of a given type, such as
   access the file system. `--trust-report FILE` writes a report listing, for each package, the trusted Rust functions
   the compiler loaded and the trusted Rust types that declare drop effects (docs/G4B_SPEC.md:267-268,
   `pruvc-rs/crates/pruvc/src/trust_report.rs:137`, `:166`).
@@ -248,7 +248,7 @@ If `pruvc-rs` verifies a program (verification on, no `--no-verify`) and the tru
   The verifier runs before code generation and uses neither LLVM nor the C runtime. The options the compiler passes to
   the verifier do not say which backend will generate the code (`pruvc-rs/crates/pruvc/src/driver.rs:475-480`). The
   cache holds only proof results for solver queries, functions and modules (SPEC.md §7 "Proof cache").
-- **Host glue is unproved.** `bridge/node/src/lib.rs` and adapter crates such as `pkgs/engineimport/adapter` are
+- **Host glue is unproved.** `bridge/node/src/lib.rs` and adapter crates such as `pkgs/json/adapter` are
   hand-written Rust; the `raw_entries` adapter rules are not enforced by types (SPEC.md §7 "Raw entries").
 - **The fuzzer does not cover all syntax.** It generates small programs: arrays are short and recursion depth is bounded
   by small constants, so large inputs, deep recursion and the resource limits are never reached. It also puts no

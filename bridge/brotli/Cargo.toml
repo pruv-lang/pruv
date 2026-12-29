@@ -1,0 +1,13 @@
+[package]
+name = "pruv_brotli"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+alloc-stdlib = "=0.3.0"
+brotli-decompressor = "=6.4.2"
+
+[profile.fast-release]
+inherits = "release"
+incremental = true

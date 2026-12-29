@@ -3,28 +3,10 @@
 // owns the socket, the deadline and the loop that moves bytes between them.
 // Build with --rust-extern for pruv_tls, pruv_fs and pruv_host.
 
+mod handle;
+
 pub trusted rust type Stop = "::pruv_fs::Cancel";
 trusted rust fn monotonic_ns() -> i64 ! fs ensures 0 <= result = "::pruv_host::monotonic_ns";
-
-trusted rust type Tls = "::pruv_tls::Tls" drop;
-trusted rust fn tls_client(server_name: str, extra_ca: [u8], inout err: i64) -> Option<Tls> ! alloc, fs
-  ensures err == 0 || err == 1 || err == 2 || err == 7 = "::pruv_tls::tls_client";
-trusted rust fn tls_feed(inout t: Tls, input: [u8]) -> i64 ! alloc, fs
-  ensures 0 <= result && result <= len(input) = "::pruv_tls::tls_feed";
-trusted rust fn tls_feed_end(inout t: Tls) -> () ensures true = "::pruv_tls::tls_feed_end";
-trusted rust fn tls_take(inout t: Tls, inout out: [u8]) -> i64
-  ensures 0 <= result && result <= len(out) = "::pruv_tls::tls_take";
-trusted rust fn tls_read(inout t: Tls, inout out: [u8], at: i64) -> i64
-  requires 0 <= at && at <= len(out)
-  ensures -2 <= result && result <= len(out) - at = "::pruv_tls::tls_read";
-trusted rust fn tls_write(inout t: Tls, data: [u8]) -> i64 ! alloc
-  ensures 0 <= result && result <= len(data) = "::pruv_tls::tls_write";
-trusted rust fn tls_close(inout t: Tls) -> () ! alloc ensures true = "::pruv_tls::tls_close";
-trusted rust fn tls_handshaking(t: Tls) -> bool ensures true = "::pruv_tls::tls_handshaking";
-trusted rust fn tls_error(t: Tls) -> i64
-  ensures 0 <= result && result <= 9 = "::pruv_tls::tls_error";
-trusted rust fn tls_peer_sha256(t: Tls, inout out: [u8]) -> bool
-  requires len(out) >= 32 ensures true = "::pruv_tls::tls_peer_sha256";
 
 // `ended` is success: the request was sent, the peer ended the stream with
 // close_notify and reply[0..got] is everything it sent. Otherwise net, tls or
@@ -40,8 +22,15 @@ pub struct Outcome {
   ended: bool,
 }
 
+// The clock a deadline is measured on.
+pub fn now_ns() -> i64 ! fs
+  ensures 0 <= result
+{
+  return monotonic_ns();
+}
+
 // Milliseconds left of the whole exchange, 0 once the deadline has passed.
-fn left_ms(start_ns: i64, timeout_ms: i64) -> i64 ! fs
+pub fn left_ms(start_ns: i64, timeout_ms: i64) -> i64 ! fs
   requires 0 <= start_ns && 1 <= timeout_ms && timeout_ms <= 86400000
   ensures 0 <= result && result <= timeout_ms
 {
@@ -52,7 +41,7 @@ fn left_ms(start_ns: i64, timeout_ms: i64) -> i64 ! fs
 }
 
 // Sends what TLS has queued: handshake records, request records or an alert.
-fn flush(take input: Socket, inout t: Tls, inout out: [u8], start_ns: i64, timeout_ms: i64, inout late: bool) -> Socket
+fn flush(take input: Socket, inout t: crate::handle::Tls, inout out: [u8], start_ns: i64, timeout_ms: i64, inout late: bool) -> Socket
   ! net, alloc, fs
   requires net_ok(input) && net_write_open(input)
   requires 0 <= start_ns && 1 <= timeout_ms && timeout_ms <= 86400000
@@ -67,7 +56,7 @@ fn flush(take input: Socket, inout t: Tls, inout out: [u8], start_ns: i64, timeo
     invariant net_ok(s) ==> net_write_open(s)
     decreases 64 - rounds
   {
-    let n: i64 = tls_take(inout t, inout out);
+    let n: i64 = crate::handle::take_out(inout t, inout out);
     if n == 0 { break; }
     let mut at: i64 = 0;
     while at < n && net_ok(s)
@@ -109,7 +98,7 @@ pub fn exchange(stop: Stop, host: str, port: i64, server_name: str, extra_ca: [u
 {
   let start: i64 = monotonic_ns();
   let mut err: i64 = 0;
-  let Some(t) = tls_client(server_name, extra_ca, inout err) else {
+  let Some(t) = crate::handle::open(server_name, extra_ca, inout err) else {
     if err == 0 { err = 7; }
     return Outcome { net: 0, tls: err, full: false, sent: 0, got: 0, pinned: false, ended: false };
   };
@@ -139,38 +128,38 @@ pub fn exchange(stop: Stop, host: str, port: i64, server_name: str, extra_ca: [u
   {
     s = flush(move s, inout t, inout out, start, timeout_ms, inout late);
     // read first: a failed send of the alert must not hide why TLS failed
-    fault = tls_error(t);
+    fault = crate::handle::error(t);
     if fault != 0 || late || !net_ok(s) { break; }
 
     // plaintext that has arrived; a full reply still has to see the clean end
     let mut n: i64 = 0;
     if got < len(reply) {
-      n = tls_read(inout t, inout reply, got);
+      n = crate::handle::read(inout t, inout reply, got);
       if n > 0 { got = got + n; continue; }
     } else {
-      n = tls_read(inout t, inout probe, 0);
+      n = crate::handle::read(inout t, inout probe, 0);
       if n > 0 { full = true; break; }
     }
     if n == -1 {
       // an end before the request is out is not a reply
-      if tls_handshaking(t) || sent < len(request) { fault = 8; } else { done = true; }
+      if crate::handle::handshaking(t) || sent < len(request) { fault = 8; } else { done = true; }
       break;
     }
     if n == -2 {
-      fault = tls_error(t);
+      fault = crate::handle::error(t);
       if fault == 0 { fault = 7; }
       break;
     }
 
-    if !tls_handshaking(t) && sent < len(request) {
+    if !crate::handle::handshaking(t) && sent < len(request) {
       let rest: ref [u8] = subview(request, sent, len(request));
-      let taken: i64 = tls_write(inout t, rest);
+      let taken: i64 = crate::handle::write(inout t, rest);
       if taken > 0 { sent = sent + taken; continue; }
     }
 
     if pos < have {
       let unread: ref [u8] = subview(input, pos, have);
-      let used: i64 = tls_feed(inout t, unread);
+      let used: i64 = crate::handle::feed(inout t, unread);
       if used > 0 { pos = pos + used; continue; }
       // nothing was readable and nothing more is taken
       fault = 7;
@@ -187,7 +176,7 @@ pub fn exchange(stop: Stop, host: str, port: i64, server_name: str, extra_ca: [u
     s = net_read_into(move s, inout input, inout have);
     if !net_ok(s) { break; }
     if net_eof(s) {
-      tls_feed_end(inout t);
+      crate::handle::feed_end(inout t);
       open = 0;
       continue;
     }
@@ -196,9 +185,9 @@ pub fn exchange(stop: Stop, host: str, port: i64, server_name: str, extra_ca: [u
   }
   let mut net: i64 = 0;
   if late { net = 6; } else { net = net_error(s); }
-  let pinned: bool = tls_peer_sha256(t, inout pin);
+  let pinned: bool = crate::handle::peer_sha256(t, inout pin);
   if done && net_ok(s) {
-    tls_close(inout t);
+    crate::handle::close(inout t);
     s = flush(move s, inout t, inout out, start, timeout_ms, inout late);
   }
   let closed: Result<i64> = net_close(move s);

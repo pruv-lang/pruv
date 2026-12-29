@@ -1294,7 +1294,7 @@ pub fn push_status_line(inout out: [u8], status: i64, reason: str) -> bool ! all
 }
 
 // Appends n >= 0 written in `base` (10 or 16).
-fn push_number(inout out: [u8], n: i64, base: i64) -> () ! alloc
+pub fn push_number(inout out: [u8], n: i64, base: i64) -> () ! alloc
   requires 0 <= n && (base == 10 || base == 16)
   ensures len(out) > old(len(out)) && len(out) <= old(len(out)) + n + 1
   ensures keeps(old(out), out, old(len(out)))

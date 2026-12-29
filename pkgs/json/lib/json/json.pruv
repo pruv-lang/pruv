@@ -40,13 +40,14 @@ pub fn err_internal_invariant() -> i64 ensures result == 18 { return 18; }
 
 // ---- limits ----
 // Each record starts on a distinct source byte, including keys and container openers.
-pub const MAX_INPUT: i64 = 32 * 1024 * 1024;
+pub const MAX_INPUT: i64 = 300 * 1024 * 1024;
 pub const MAX_RECORDS: i64 = MAX_INPUT;
 pub const MAX_TAPE: i64 = 6 * MAX_RECORDS;
 pub const MAX_DECODED: i64 = 3 * MAX_INPUT;
 
 pub fn limit_input_bytes() -> i64 ensures result == MAX_INPUT { return MAX_INPUT; }
 pub fn limit_records() -> i64 ensures result == MAX_RECORDS { return MAX_RECORDS; }
+// Only `parse::parse_counted` and `parse::scan_into` limit the nesting depth (error 3).
 pub fn limit_depth() -> i64 ensures result == 128 { return 128; }
 
 // ---- types ----
