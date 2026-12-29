@@ -2126,6 +2126,10 @@ must_reject|tests/must_reject/p9b_false_ensures.pruv	1 case: obl=2 1	default=8af
 must_reject|tests/must_reject/p9b_take_use.pruv	1 case: obl=0 1	default=27172f1f4ca2
 must_reject|tests/must_reject/p9b_unknown_method.pruv	1 case: obl=0 1	default=0b5bc8a87de4
 must_reject|tests/must_reject/par_for_refinement.pruv	1 case: obl=10 1	default=d9ba278e6449
+must_reject|tests/must_reject/r6_2h_view_bytes_utf8.pruv	1 case: obl=10 1	default=8c64c3d7f590
+must_reject|tests/must_reject/r6_2h_view_changed.pruv	1 case: obl=14 1	default=69037ec47603
+must_reject|tests/must_reject/r6_2h_view_requires.pruv	1 case: obl=0 1	default=12e358138eff
+must_reject|tests/must_reject/r6_2h_view_unknown.pruv	1 case: obl=12 1	default=972dc7be3b1e
 must_reject|tests/must_reject/r6_2i_float_min.pruv	1 case: obl=0 1	default=b6bb3df336cc
 must_reject|tests/must_reject/r6_2i_float_pow.pruv	1 case: obl=0 1	default=1b7c40490f1f
 must_reject|tests/must_reject/r6_2i_in_cost.pruv	1 case: obl=0 1	default=435134c7392d
@@ -2901,6 +2905,7 @@ runtime|tests/runtime/g10n_r17_copy_contract.pruv	1 case: obl=18 1	default=fd931
 runtime|tests/runtime/g10n_r18_stop.pruv	1 case: obl=0 1	default=ab23372d354b
 runtime|tests/runtime/g10n_r19_write_some.pruv	1 case: obl=112 1	default=d2de66b92602
 runtime|tests/runtime/g10n_r20_write_some_stop.pruv	1 case: obl=0 1	default=b5bedb08cfa3
+runtime|tests/runtime/g10n_self_connect.pruv	1 case: obl=0 1	default=589474913be7
 runtime|tests/runtime/g10p_exec.pruv	1 case: obl=0 1	default=fe3a9541bd55
 runtime|tests/runtime/g10p_exec_tail.pruv	1 case: obl=0 1	default=3c3024e7c90f
 runtime|tests/runtime/g10p_live.pruv	1 case: obl=13 1	default=cf351b3b9f6d

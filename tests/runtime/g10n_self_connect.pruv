@@ -1,0 +1,22 @@
+// Connecting to a closed local port can reach the client's own socket. Both connects refuse it.
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+
+pub fn plain(port: i64) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+  ensures 0 <= result && result <= 7
+{
+  let s: Socket = net_connect("127.0.0.1", port);
+  let e: i64 = net_error(s);
+  let r: Result<i64> = net_close(move s);
+  return e;
+}
+
+pub fn bounded(stop: Stop, port: i64) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+  ensures 0 <= result && result <= 7
+{
+  let s: Socket = net_connect_for("127.0.0.1", port, 5000, stop);
+  let e: i64 = net_error(s);
+  let r: Result<i64> = net_close(move s);
+  return e;
+}

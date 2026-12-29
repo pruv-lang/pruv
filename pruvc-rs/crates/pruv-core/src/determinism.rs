@@ -30,9 +30,21 @@ pub(crate) fn alloc_only(effects: &[String]) -> bool {
     !effects.is_empty() && effects.iter().all(|e| e == "alloc")
 }
 
-/// R-6-2i: the result of an application: a scalar, or for an allocating function an owned text
+/// R-6-2h: a `ref str` or `ref [u8]` result of a function without effects. A contract applies such a function as
+/// its symbol, the view's length and bytes as a function of the argument values.
+pub(crate) fn x_view(f: &Function) -> bool {
+    crate::row_view::plain(f) && f.effects.is_empty()
+}
+
+/// R-6-2h, R-6-2i: a function every contract applies as its symbol, whatever its body
+pub(crate) fn x_always_sym(f: &Function) -> bool {
+    alloc_only(&f.effects) || x_view(f)
+}
+
+/// R-6-2i: the result of an application: a scalar, a view (R-6-2h), or for an allocating function an owned text
 pub(crate) fn x_result(f: &Function) -> bool {
     x_scalar(&f.ret)
+        || x_view(f)
         || alloc_only(&f.effects) && matches!(f.ret.as_str(), "string" | "option<string>")
 }
 
@@ -127,16 +139,16 @@ pub(crate) fn check_signature(f: &Function) -> Res<()> {
     ))
 }
 
-/// R-6d-14, R-6-2i: only proof-only clauses (ensures, invariant, assert) apply a deterministic trusted fn or an
-/// allocating function. A requires can run at run time, and a trusted contract must not rest on a trusted symbol.
-/// Expansions are already in place here.
+/// R-6d-14, R-6-2h, R-6-2i: only proof-only clauses (ensures, invariant, assert) apply a deterministic trusted fn,
+/// an allocating function or a function returning a view. A requires can run at run time, and a trusted contract
+/// must not rest on a trusted symbol. Expansions are already in place here.
 pub(crate) fn check_positions(prog: &Program) -> Res<()> {
-    // name -> a trusted fn
-    let names: HashMap<&str, bool> = prog
+    // name -> (a trusted fn, it returns a view)
+    let names: HashMap<&str, (bool, bool)> = prog
         .functions
         .iter()
-        .filter(|f| f.deterministic() || !f.trusted() && alloc_only(&f.effects))
-        .map(|f| (f.name.as_str(), f.trusted()))
+        .filter(|f| f.deterministic() || !f.trusted() && (alloc_only(&f.effects) || x_view(f)))
+        .map(|f| (f.name.as_str(), (f.trusted(), x_view(f))))
         .collect();
     if names.is_empty() {
         return Ok(());
@@ -151,7 +163,17 @@ pub(crate) fn check_positions(prog: &Program) -> Res<()> {
             }
         });
         match found {
-            Some((line, col, n)) if !names[n.as_str()] => Err(terr(
+            Some((line, col, n)) if names[n.as_str()].1 => Err(terr(
+                line,
+                col,
+                "call_in_contract",
+                format!(
+                    "function {} returns a view; it cannot be applied in {}",
+                    n, at
+                ),
+                "apply it in an ensures, invariant or assert",
+            )),
+            Some((line, col, n)) if !names[n.as_str()].0 => Err(terr(
                 line,
                 col,
                 "effect_in_contract",

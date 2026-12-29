@@ -55,7 +55,7 @@ class WindowsRule(unittest.TestCase):
             self.assertEqual(plan.windows_change(paths), "later", path)
             self.assertEqual(plan.plan("pr", paths)["windows"], "none")
             self.assertEqual(names(plan.plan("merge", paths)["windows"]),
-                             {"build", "unit", "proc", "napi", "engineimport", "host"})
+                             {"build", "unit", "proc", "napi", "engineimport", "host", "packages"})
 
     def test_a_new_z3_version_runs_windows(self):
         # No job compiles z3, so another version costs a pull request no build of it.
@@ -66,7 +66,7 @@ class Plans(unittest.TestCase):
     def test_pull_request(self):
         related = plan.plan("pr", ["pruvc/runtime.c"])
         self.assertEqual(names(related["linux"]), {"build", "unit", "runtime-rust", "runtime-llvm", "run-all-rest",
-                                                   "trace", "m3-rest", "engineimport", "host"})
+                                                   "trace", "m3-rest", "engineimport", "host", "packages"})
         self.assertEqual(names(related["windows"]), {"build", "unit", "proc", "napi"})
         self.assertEqual(related["macos"], "none")
         self.assertEqual(plan.plan("pr", ["examples/sum.pruv"])["windows"], "none")
@@ -76,7 +76,7 @@ class Plans(unittest.TestCase):
     def test_merge(self):
         result = plan.plan("merge", ["examples/sum.pruv"])
         self.assertEqual(names(result["macos"]), {"build", "runtime-rust", "runtime-llvm"})
-        self.assertEqual(names(result["windows"]), {"build", "engineimport", "host"})
+        self.assertEqual(names(result["windows"]), {"build", "engineimport", "host", "packages"})
 
     def test_nightly_covers_every_job(self):
         nightly = plan.plan("nightly")

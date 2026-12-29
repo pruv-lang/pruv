@@ -1,0 +1,72 @@
+// spec: R-6-2h accept
+// a loop function that returns a view is applied in ensures and assert; only its ensures is known
+fn field(t: str) -> ref str from(t)
+  ensures len(t) >= 2 && t[0] != 58 && t[1] == 58 ==> len(result) == len(t) - 2
+  ensures len(t) >= 2 && t[0] != 58 && t[1] == 58 ==> (forall i in 0..len(result): result[i] == t[i + 2])
+{
+  let b: ref [u8] = str_bytes(t);
+  for i in 0..len(b)
+    invariant i >= 2 && len(t) >= 2 ==> t[0] == 58 || t[1] != 58
+  {
+    if b[i] == 58 && is_char_boundary(t,i+1) { return subview(t,i+1,len(t)); }
+  }
+  return subview(t,0,0);
+}
+
+// reading back what was written gives the written value
+fn put(value: str) -> String ! alloc
+  requires len(value) <= 1000
+  ensures string_eq(field(result), value)
+{
+  let mut out: String = string_from("k:");
+  out = string_push_str(move out,value);
+  return move out;
+}
+
+// a code call equals the application on the same contents
+fn read(t: str) -> bool
+  ensures result
+{
+  let v: ref str = field(t);
+  assert string_eq(v, field(t));
+  return true;
+}
+
+fn tail(a: [u8]) -> ref [u8] from(a)
+  ensures len(result) <= len(a)
+{
+  for i in 0..len(a) {
+    if a[i] == 0 { return subview(a,i,len(a)); }
+  }
+  return subview(a,0,0);
+}
+
+fn short(a: [u8]) -> bool
+  ensures len(tail(a)) <= len(a)
+  ensures result
+{
+  return true;
+}
+
+pred fn fits(t: str) -> bool { return len(field(t)) <= 1000000000000; }
+
+// a loop-free function that calls a view function stays one application, in ensures and in requires
+fn blank(t: str) -> bool { return len(field(t)) == 0; }
+
+fn need_blank(t: str) -> i64
+  requires blank(t)
+{ return 0; }
+
+fn same_blank(s: str) -> bool
+  ensures result == blank(s)
+{
+  return blank(s);
+}
+
+pred fn empty_field(t: str) -> bool { return blank(t); }
+
+fn need_empty(t: str) -> i64
+  requires empty_field(t)
+{ return need_blank(t); }
+
+fn main() -> () ! alloc { let s: String = put("x"); }

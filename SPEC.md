@@ -446,7 +446,7 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     A function that cannot be expanded (a loop, a recursive call, a statement outside R-6-2) may still be
     called in a contract when it has no type parameters, no effects (R-6-2i admits `alloc`), no `cost` clause, no `inout`/`take` parameter,
     takes only integer, `bool`, fieldless non-generic enum, `str`, `[i64]`, `[u8]`, `[u16]`, `[bool]` or `Vec<String>` parameters and returns
-    `bool` or an integer of at most 64 bits. The call `F(args)` is then an uninterpreted symbol: the verifier knows only "each integer argument is in
+    `bool`, an integer of at most 64 bits, or a view `ref str` / `ref [u8]`. The call `F(args)` is then an uninterpreted symbol: the verifier knows only "each integer argument is in
     its type's range and F's `requires` holds, so the symbol is in the result type's range and F's `ensures` holds
     with `result` the symbol" (a fact over a quantifier binder stays under that quantifier). Each application proves
     the argument ranges and F's `requires` as `verify/contract_domain`. A code call of F also equals the symbol, so
@@ -462,6 +462,15 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     needs one total function behind the body. Tests: [arr_push](tests/must_reject/r6_2i_push_stop.pruv),
     [map loop](tests/must_reject/r6_2i_map_order.pruv), [par for](tests/must_reject/r6_2i_par_for.pruv),
     [NaN bits](tests/must_reject/r6_2i_nan_bits.pruv), [zero minimum](tests/must_reject/r6_2i_float_min.pruv), [power](tests/must_reject/r6_2i_float_pow.pruv).
+    A view result is read like a `str` or `[u8]` value (`len`, indexing, `string_eq`, a `str` argument): its length
+    and bytes are two symbols of the argument values (each array as its contents and length), never of which variable
+    or buffer was passed or where the view points. So the same argument values give equal views, and changed contents give a
+    new application. A `str` view is UTF-8; a `[u8]` view is bytes. It is applied in `ensures`, `invariant` and
+    `assert` and in `pred`s used there; in a `requires`, `decreases`, struct invariant or contract of a trusted
+    function it is `type/call_in_contract`. A function with effects that returns a view cannot be applied.
+    Tests: [accept](tests/spec/r6_2h_view_result.pruv), [changed contents](tests/must_reject/r6_2h_view_changed.pruv),
+    [ensures only](tests/must_reject/r6_2h_view_unknown.pruv), [bytes](tests/must_reject/r6_2h_view_bytes_utf8.pruv),
+    [requires](tests/must_reject/r6_2h_view_requires.pruv).
     Run-time requires call F's verified body behind the same argument-range and `requires` guard (undefined otherwise) on both back ends. Equal arrays with different contents past their length
     give different applications. Tests: [accept](tests/spec/g14b_5_loop_fn_contract.pruv),
     [unreached](tests/spec/g14b_5_loop_fn_requires_guarded_ok.pruv),

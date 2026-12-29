@@ -16,9 +16,11 @@ BRIDGES = ("pruv_fs", "pruv_host", "pruv_tls", "pruv_brotli")
 
 def compile_fetch(out, mode):
     externs = [arg for crate in BRIDGES for arg in ("--rust-extern", f"{crate}=adapter")]
+    # The second mode reuses the module proofs of the first one (same run, same directory).
     result = subprocess.run(
         [COMPILER, ROOT / "pkgs/fetch/fetch.pruv", "--manifest", ROOT / "pkgs/fetch/pruv.json",
-         "--emit", "rs", "--foreign-checks", mode, *externs, "-o", out],
+         "--emit", "rs", "--foreign-checks", mode, *externs, "-o", out,
+         "--module-cache", out.parent / "modules"],
         capture_output=True, text=True)
     assert result.returncode == 0, result
 

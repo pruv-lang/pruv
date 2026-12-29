@@ -1,0 +1,12 @@
+// a requires can run at run time, so it takes no view application, also through a pred
+fn whole(t: str) -> ref str from(t)
+{
+  for i in 0..len(t) { }
+  return subview(t,0,len(t));
+}
+pred fn empty(t: str) -> bool { return len(whole(t)) == 0; }
+fn g(s: str) -> i64
+  requires empty(s)
+{
+  return 0;
+}

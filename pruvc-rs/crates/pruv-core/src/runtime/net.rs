@@ -36,6 +36,12 @@ fn pruv_net_bad_host(host: &str) -> bool {
 fn pruv_net_timed_out(e: &::std::io::Error) -> bool {
     e.kind() == ::std::io::ErrorKind::WouldBlock || e.kind() == ::std::io::ErrorKind::TimedOut
 }
+// A connect to a closed local port can reach its own socket, when the kernel picks that port for the client side.
+// Nothing listens there, so it counts as refused.
+#[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
+fn pruv_net_self(st: &::std::net::TcpStream) -> bool {
+    matches!((st.local_addr(), st.peer_addr()), (Ok(a), Ok(b)) if a == b)
+}
 #[allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut, unused_assignments)]
 fn pruv_net_connect(host: &str, port: i64) -> pruv_Socket {
     if port < 1 || port > 65535 { pruv_g6_repr("port"); }
@@ -46,6 +52,7 @@ fn pruv_net_connect(host: &str, port: i64) -> pruv_Socket {
     };
     for a in addrs {
         if let Ok(st) = ::std::net::TcpStream::connect(a) {
+            if pruv_net_self(&st) { continue; }
             let _ = st.set_nodelay(true);
             return pruv_Socket { stream: Some(st), error: 0, write_open: true, eof: false, buf: ::std::vec::Vec::new() };
         }

@@ -5,7 +5,7 @@
 mod pruv_net_stop {
     use super::pruv_clock::Instant;
     use super::{pruv_Listener, pruv_Socket};
-    use super::{pruv_g6_repr, pruv_net_bad_host, pruv_net_failed, pruv_net_timed_out};
+    use super::{pruv_g6_repr, pruv_net_bad_host, pruv_net_failed, pruv_net_self, pruv_net_timed_out};
     use ::std::{
         io,
         net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs},
@@ -254,7 +254,7 @@ mod pruv_net_stop {
             return Ok(None);
         };
         ready(flag, ::std::os::fd::AsRawFd::as_raw_fd(&stream), 4, deadline).map_err(|e| code(&e, 2))?;
-        if !matches!(stream.take_error(), Ok(None)) {
+        if !matches!(stream.take_error(), Ok(None)) || pruv_net_self(&stream) {
             return Ok(None);
         }
         Ok(Some(open(stream, Stop { flag: ::pruv_fs::share_cancel(flag), limit: None })))
@@ -271,7 +271,7 @@ mod pruv_net_stop {
         loop {
             let seen = network(flag, stream.as_raw_socket(), &event, deadline).map_err(|e| code(&e, 2))?;
             if seen.events & events::CONNECT != 0 {
-                if seen.errors[4] != 0 {
+                if seen.errors[4] != 0 || pruv_net_self(&stream) {
                     return Ok(None);
                 }
                 break;

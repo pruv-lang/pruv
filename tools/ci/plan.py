@@ -7,7 +7,7 @@ $GITHUB_OUTPUT. The first three are `none` or {"build", "unit", "shards": [{"nam
 Locally: python3 tools/ci/plan.py [--kind pr|merge|nightly|manual|branch] PATH...    plan for those changed paths
 
 pr      Linux (nothing for a documentation-only change); Windows build, unit, proc and napi for a related change.
-merge   a push to main: Linux, the macOS runtime rows, Windows engineimport and host, and the Windows jobs of `pr` when
+merge   a push to main: Linux, the macOS runtime rows, Windows engineimport, host and packages, and the Windows jobs of `pr` when
         the change is related (their fallback when the pull request could not run them).
 nightly everything on every OS.
 manual  like nightly. branch (a ci/** push): everything but the nightly job.
@@ -27,16 +27,16 @@ def shards(*pairs):
 # `parts` name the steps of the shard job in ci-os.yml.
 LINUX = shards(("runtime-rust", "run-rust"), ("runtime-llvm", "run-llvm"), ("run-all-rest", "run-rest"),
                ("trace", "trace-default trace-infer"), ("m3-rest", "m3-rest"), ("engineimport", "engineimport"),
-               ("host", "host napi"))
+               ("host", "host napi"), ("packages", "packages"))
 NIGHTLY = shards(("nightly", "nightly"))
 # GitHub runs at most five macOS jobs at a time, so macOS has fewer, longer shards.
 MACOS = shards(("runtime-rust", "run-rust"), ("runtime-llvm", "run-llvm"),
-               ("m3", "trace-default trace-infer m3-rest"), ("rest", "run-rest engineimport host"))
+               ("m3", "trace-default trace-infer m3-rest"), ("rest", "run-rest engineimport host packages"))
 WINDOWS = shards(("trace", "trace-default"), ("trace-infer", "trace-infer"), ("engineimport", "engineimport"),
-                 ("rest", "m3-rest reject"), ("proc", "proc"), ("host", "host"), ("napi", "napi"))
+                 ("rest", "m3-rest reject"), ("proc", "proc"), ("host", "host"), ("napi", "napi"), ("packages", "packages"))
 MACOS_MERGE = {"runtime-rust", "runtime-llvm"}
 WINDOWS_PR = {"proc", "napi"}
-WINDOWS_MERGE = {"engineimport", "host"}
+WINDOWS_MERGE = {"engineimport", "host", "packages"}
 
 # Changed paths that cannot affect what the Windows jobs of a pull request are for: code generated for processes, async
 # and Node-API, foreign linking, the runtime, Windows setup and the build. Any path not listed here runs them.

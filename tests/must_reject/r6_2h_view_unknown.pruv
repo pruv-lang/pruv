@@ -1,0 +1,13 @@
+// only the ensures of a view function is known: the views of two different texts need not be equal
+fn head(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  for i in 0..len(t) { }
+  return subview(t,0,0);
+}
+fn g(a: str, b: str) -> bool
+  requires len(a) == len(b)
+  ensures string_eq(head(a), head(b))
+{
+  return true;
+}

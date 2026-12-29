@@ -111,6 +111,9 @@ jobs:
         include: ${{ fromJSON(inputs.plan).shards }}
     runs-on: ${{ inputs.os }}
     timeout-minutes: 90
+    env:
+      # These two compile whole packages one after the other, so their proofs use all cores.
+      PRUV_JOBS: ${{ (matrix.name == 'host' || matrix.name == 'packages') && '4' || '1' }}
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/toolchain
@@ -174,7 +177,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/cvc5.zip" -d "$RUNNER_TEMP"
           python tests/cvc5_check.py --cvc5 "$RUNNER_TEMP/cvc5-Linux-x86_64-static/bin/cvc5" --sat --jobs-compare 4
 
-      # ---------- Host adapters, Node-API addons and process groups ----------
+      # ---------- Host adapters, Node-API addons, process groups and packages ----------
       - name: Parallel proof and cache determinism
         if: contains(matrix.parts, 'host')
         run: python tests/g4b/check_jobs.py examples/bsearch.pruv tests/runtime/lg31_push_frame.pruv
@@ -296,28 +299,28 @@ jobs:
           python tests/tls/check.py "$compiler"
 
       - name: HTTP and HTTPS client of pkgs/fetch against loopback servers (all platforms)
-        if: contains(matrix.parts, 'host')
+        if: contains(matrix.parts, 'packages')
         run: |
           compiler=pruvc-rs/target/release/pruvc
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
           python tests/fetch/check.py "$compiler"
 
       - name: X.509 chain verification in pkgs/x509 against x509-limbo and webpki (all platforms)
-        if: contains(matrix.parts, 'host')
+        if: contains(matrix.parts, 'packages')
         run: |
           compiler=pruvc-rs/target/release/pruvc
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
           python tests/x509/check.py "$compiler"
 
       - name: DEFLATE, zlib and gzip in pkgs/flate against Python's zlib (all platforms)
-        if: contains(matrix.parts, 'host')
+        if: contains(matrix.parts, 'packages')
         run: |
           compiler=pruvc-rs/target/release/pruvc
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
           python tests/flate/check.py "$compiler"
 
       - name: ZIP and tar reading in pkgs/archive against Python's zipfile and tarfile (all platforms)
-        if: contains(matrix.parts, 'host')
+        if: contains(matrix.parts, 'packages')
         run: |
           compiler=pruvc-rs/target/release/pruvc
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
@@ -343,7 +346,7 @@ jobs:
         run: python tests/napi/check.py pruvc-rs/target/release/pruvc --live
 
       # Pin the path oracle, including its Win32 namespace rules.
-      - if: contains(matrix.parts, 'host')
+      - if: contains(matrix.parts, 'host') || contains(matrix.parts, 'packages')
         uses: actions/setup-node@v5
         with:
           node-version: 26.4.0
@@ -358,7 +361,7 @@ jobs:
           python tests/iod/fs.py "$compiler"
 
       - name: JPEG decode and encode in pkgs/jpeg against jpeg-js (all platforms)
-        if: contains(matrix.parts, 'host')
+        if: contains(matrix.parts, 'packages')
         run: |
           compiler=pruvc-rs/target/release/pruvc
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
@@ -369,7 +372,7 @@ jobs:
         run: cargo test --locked --features fault --manifest-path bridge/watch/Cargo.toml
 
       - name: JSON parser and writer in pkgs/json against Node's JSON (all platforms)
-        if: contains(matrix.parts, 'host')
+        if: contains(matrix.parts, 'packages')
         run: |
           compiler=pruvc-rs/target/release/pruvc
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
