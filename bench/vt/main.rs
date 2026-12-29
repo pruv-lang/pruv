@@ -29,5 +29,12 @@ fn main() {
         spent += start.elapsed();
         runs += 1;
     }
-    println!("{} {:x} {}", spent.as_nanos() as f64 / runs as f64, digest(&result), result.len());
+    println!("{} {:x} {} {}", spent.as_nanos() as f64 / runs as f64, digest(&result), result.len(), peak_bytes());
+}
+
+// Linux carries the parent's peak into ru_maxrss across exec, so the process reports its own; 0 elsewhere.
+fn peak_bytes() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let line = status.lines().find_map(|l| l.strip_prefix("VmHWM:"));
+    line.and_then(|l| l.trim().trim_end_matches(" kB").parse::<u64>().ok()).map_or(0, |kib| kib * 1024)
 }

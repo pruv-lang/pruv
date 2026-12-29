@@ -153,8 +153,8 @@ def run(exe, path, args, mode):
     text = child.stdout.read()
     _, status, usage = os.wait4(child.pid, 0)
     assert status == 0, (exe, path, args)
-    ns, digest, length = text.split()
-    return float(ns), usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024), (digest, int(length))
+    ns, digest, length, peak = text.split()
+    return float(ns), int(peak) or usage.ru_maxrss, (digest, int(length))
 
 
 def measure(exes, path, args, mode, rounds, name):
