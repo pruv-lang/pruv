@@ -1,0 +1,63 @@
+// JPEG (ITU-T T.81): a decoder for baseline, extended and progressive Huffman
+// files with one, three or four components, and a baseline encoder. Both give
+// the bytes jpeg-js 0.4.4 gives, so that code using it can change over; the
+// cases where they differ are listed in tests/jpeg/check.py.
+mod color;
+mod writer;
+mod reader;
+mod huffman;
+mod idct;
+
+pub enum JpegError {
+  Bad,          // not a JPEG, or a damaged one
+  Unsupported,  // arithmetic, lossless or 12-bit coding, other layouts
+  TooLarge,     // more pixels than the caller allows
+}
+
+pub struct Image {
+  w: i64,
+  h: i64,
+  rgb: [u8],  // three bytes a pixel, rows from the top, as stored (no EXIF turn)
+}
+
+// Decodes a whole file. A frame of more than `max_pixels` pixels is refused
+// before anything of its size is allocated; beyond the result the planes take
+// at most one byte (progressive: three) per sample, rounded up to whole MCUs.
+pub fn decode(data: [u8], max_pixels: i64) -> Result<Image, JpegError> ! alloc
+  requires 0 <= max_pixels && max_pixels <= 4294967296
+  ensures is_ok(result) ==> 1 <= ok_val(result).w && 1 <= ok_val(result).h
+  ensures is_ok(result) ==> ok_val(result).w * ok_val(result).h <= max_pixels
+  ensures is_ok(result) ==> len(ok_val(result).rgb) == 3 * ok_val(result).w * ok_val(result).h
+{
+  let mut s: crate::reader::Jpeg = crate::reader::jpeg_new();
+  let mut comps: Vec<crate::reader::Comp> = vec_new::<crate::reader::Comp>();
+  let failed: Option<JpegError> = crate::reader::parse(data, max_pixels, inout s, inout comps);
+  match failed {
+    Some(e) => { return Err(e); }
+    None => {}
+  }
+  let w: i64 = s.w;
+  let h: i64 = s.h;
+  if w < 1 || w > 65535 || h < 1 || h > 65535 { return Err(JpegError::Bad); }
+  assert w * h <= 65535 * 65535;
+  let pixels: i64 = w * h;
+  if pixels > max_pixels { return Err(JpegError::TooLarge); }
+  if len(comps) == 4 && s.adobe < 0 { return Err(JpegError::Unsupported); }
+  let mut rgb: [u8] = alloc(3 * pixels, 0);
+  if !crate::color::paint(s, comps, inout rgb, w, h) { return Err(JpegError::Bad); }
+  return Ok(Image { w: w, h: h, rgb: move rgb });
+}
+
+// Writes `pixels` (rows from the top, three bytes a pixel, or four with the last
+// one ignored) as a baseline 4:4:4 JPEG at `quality`. Proved: the file starts
+// with SOI, its frame header states `w` and `h`, and it ends with EOI. That the
+// pixels survive is tested.
+pub fn encode(pixels: [u8], channels: i64, w: i64, h: i64, quality: i64) -> [u8] ! alloc
+  requires 3 <= channels && channels <= 4 && 1 <= w && w <= 65535 && 1 <= h && h <= 65535
+  requires 1 <= quality && quality <= 100 && len(pixels) == channels * w * h
+  ensures len(result) >= 165 && result[0] == 255 && result[1] == 216
+  ensures result[len(result) - 2] == 255 && result[len(result) - 1] == 217
+  ensures result[159] == h / 256 && result[160] == h % 256 && result[161] == w / 256 && result[162] == w % 256
+{
+  return crate::writer::encode(pixels, channels, w, h, quality);
+}

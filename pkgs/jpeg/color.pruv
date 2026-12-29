@@ -1,0 +1,201 @@
+// Component planes to RGB. Upsampling repeats samples and the fixed-point
+// colour equations give what jpeg-js 0.4.4 gets from floating point.
+
+// One row of a plane, from `off`, stretched to the width of `out`.
+fn stretch(plane: [u8], off: i64, h: i64, max_h: i64, inout out: [u8]) -> bool
+  requires 1 <= h && h <= max_h && max_h <= 4 && 0 <= off && len(out) <= 65535
+  ensures len(out) == old(len(out))
+{
+  let w: i64 = len(out);
+  if off > len(plane) { return false; }
+  if h == max_h {
+    if off + w > len(plane) { return false; }
+    copy_range(inout out, 0, plane, off, w);
+  } else if 2 * h == max_h {
+    if off + (w + 1) / 2 > len(plane) { return false; }
+    for x in 0..w
+      invariant len(out) == w
+    {
+      out[x] = plane[off + x / 2];
+    }
+  } else {
+    for x in 0..w
+      invariant len(out) == w
+    {
+      let at: i64 = off + x * h / max_h;
+      if at < 0 || at >= len(plane) { return false; }
+      out[x] = plane[at];
+    }
+  }
+  return true;
+}
+
+// Row `y` of component `i`, stretched to the image width.
+fn line(comps: Vec<crate::reader::Comp>, i: i64, y: i64, max_h: i64, max_v: i64, inout out: [u8]) -> bool
+  requires 0 <= i && i < len(comps) && 0 <= y && y < 65536 && len(out) <= 65535
+  ensures len(out) == old(len(out))
+{
+  let h: i64 = vec_get::<crate::reader::Comp>(comps, i).h;
+  let v: i64 = vec_get::<crate::reader::Comp>(comps, i).v;
+  let across: i64 = vec_get::<crate::reader::Comp>(comps, i).across;
+  if h < 1 || h > max_h || max_h > 4 || v < 1 || v > max_v || max_v > 4 || across < 1 || across > 32768 {
+    return false;
+  }
+  let row: i64 = y * v / max_v;
+  if row < 0 || row > 262144 { return false; }
+  let off: i64 = crate::reader::product(row, across * 8);
+  return stretch(vec_get::<crate::reader::Comp>(comps, i).plane, off, h, max_h, inout out);
+}
+
+fn clamp(v: i32) -> i64
+  ensures 0 <= result && result <= 255
+{
+  if v < 0 { return 0; }
+  if v > 255 { return 255; }
+  return i64(v);
+}
+
+// 1.402, 0.3441363, 0.71413636 and 1.772 in units of 2^-22. In 32 bits these
+// give what jpeg-js gets for every chroma value.
+fn red(y: i64, cr: i64) -> i64
+  requires 0 <= y && y <= 255 && 0 <= cr && cr <= 255
+  ensures 0 <= result && result <= 255
+{
+  let v: i32 = i32(cr - 128);
+  return clamp(i32(y) + ((5880414 * v) >> 22));
+}
+
+fn green(y: i64, cb: i64, cr: i64) -> i64
+  requires 0 <= y && y <= 255 && 0 <= cb && cb <= 255 && 0 <= cr && cr <= 255
+  ensures 0 <= result && result <= 255
+{
+  let u: i32 = i32(cb - 128);
+  let v: i32 = i32(cr - 128);
+  return clamp(i32(y) + ((0 - 1443412 * u - 2995305 * v) >> 22));
+}
+
+fn blue(y: i64, cb: i64) -> i64
+  requires 0 <= y && y <= 255 && 0 <= cb && cb <= 255
+  ensures 0 <= result && result <= 255
+{
+  let u: i32 = i32(cb - 128);
+  return clamp(i32(y) + ((7432307 * u) >> 22));
+}
+
+// Ink under black: `ink * black / 255`, both stored inverted, as Adobe does.
+fn under(ink: i64, black: i64) -> i64
+  requires 0 <= ink && ink <= 255 && 0 <= black && black <= 255
+  ensures 0 <= result && result <= 255
+{
+  assert 0 <= ink * black && ink * black <= 255 * black;
+  return ink * black / 255;
+}
+
+fn gray_row(y: [u8], inout out: [u8], base: i64) -> ()
+  requires 0 <= base && len(y) <= 65535 && base + 3 * len(y) <= len(out)
+  ensures len(out) == old(len(out))
+{
+  for x in 0..len(y)
+    invariant len(out) == old(len(out))
+  {
+    let v: i64 = y[x];
+    out[base + 3 * x] = v;
+    out[base + 3 * x + 1] = v;
+    out[base + 3 * x + 2] = v;
+  }
+}
+
+fn ycc_row(y: [u8], cb: [u8], cr: [u8], inout out: [u8], base: i64) -> ()
+  requires len(cb) == len(y) && len(cr) == len(y)
+  requires 0 <= base && len(y) <= 65535 && base + 3 * len(y) <= len(out)
+  ensures len(out) == old(len(out))
+{
+  for x in 0..len(y)
+    invariant len(out) == old(len(out))
+  {
+    out[base + 3 * x] = red(y[x], cr[x]);
+    out[base + 3 * x + 1] = green(y[x], cb[x], cr[x]);
+    out[base + 3 * x + 2] = blue(y[x], cb[x]);
+  }
+}
+
+fn rgb_row(r: [u8], g: [u8], b: [u8], inout out: [u8], base: i64) -> ()
+  requires len(g) == len(r) && len(b) == len(r)
+  requires 0 <= base && len(r) <= 65535 && base + 3 * len(r) <= len(out)
+  ensures len(out) == old(len(out))
+{
+  for x in 0..len(r)
+    invariant len(out) == old(len(out))
+  {
+    out[base + 3 * x] = r[x];
+    out[base + 3 * x + 1] = g[x];
+    out[base + 3 * x + 2] = b[x];
+  }
+}
+
+fn cmyk_row(c: [u8], m: [u8], y: [u8], k: [u8], inout out: [u8], base: i64) -> ()
+  requires len(m) == len(c) && len(y) == len(c) && len(k) == len(c)
+  requires 0 <= base && len(c) <= 65535 && base + 3 * len(c) <= len(out)
+  ensures len(out) == old(len(out))
+{
+  for x in 0..len(c)
+    invariant len(out) == old(len(out))
+  {
+    out[base + 3 * x] = under(c[x], k[x]);
+    out[base + 3 * x + 1] = under(m[x], k[x]);
+    out[base + 3 * x + 2] = under(y[x], k[x]);
+  }
+}
+
+fn ycck_row(y: [u8], cb: [u8], cr: [u8], k: [u8], inout out: [u8], base: i64) -> ()
+  requires len(cb) == len(y) && len(cr) == len(y) && len(k) == len(y)
+  requires 0 <= base && len(y) <= 65535 && base + 3 * len(y) <= len(out)
+  ensures len(out) == old(len(out))
+{
+  for x in 0..len(y)
+    invariant len(out) == old(len(out))
+  {
+    out[base + 3 * x] = under(255 - red(y[x], cr[x]), k[x]);
+    out[base + 3 * x + 1] = under(255 - green(y[x], cb[x], cr[x]), k[x]);
+    out[base + 3 * x + 2] = under(255 - blue(y[x], cb[x]), k[x]);
+  }
+}
+
+// Fills `out`, three bytes a pixel. One component is grey; three are YCbCr
+// unless an Adobe marker says RGB; four need that marker and are CMYK or YCCK.
+pub fn paint(s: crate::reader::Jpeg, comps: Vec<crate::reader::Comp>, inout out: [u8], w: i64, h: i64) -> bool ! alloc
+  requires 1 <= w && w <= 65535 && 1 <= h && h <= 65535
+  ensures len(out) == old(len(out))
+{
+  let n: i64 = len(comps);
+  if n != 1 && n != 3 && n != 4 { return false; }
+  let max_h: i64 = s.max_h;
+  let max_v: i64 = s.max_v;
+  let mut a: [u8] = alloc(w, 0);
+  let mut b: [u8] = alloc(w, 0);
+  let mut c: [u8] = alloc(w, 0);
+  let mut d: [u8] = alloc(w, 0);
+  let step: i64 = 3 * w;
+  let mut base: i64 = 0;
+  for y in 0..h
+    invariant len(out) == old(len(out)) && len(a) == w && len(b) == w && len(c) == w && len(d) == w
+    invariant 0 <= base && base <= len(out)
+  {
+    if step > len(out) - base { return false; }
+    if !line(comps, 0, y, max_h, max_v, inout a) { return false; }
+    if n == 1 {
+      gray_row(a, inout out, base);
+    } else {
+      if !line(comps, 1, y, max_h, max_v, inout b) { return false; }
+      if !line(comps, 2, y, max_h, max_v, inout c) { return false; }
+      if n == 3 {
+        if s.adobe == 0 { rgb_row(a, b, c, inout out, base); } else { ycc_row(a, b, c, inout out, base); }
+      } else {
+        if !line(comps, 3, y, max_h, max_v, inout d) { return false; }
+        if s.adobe == 0 || s.adobe == 256 { cmyk_row(a, b, c, d, inout out, base); } else { ycck_row(a, b, c, d, inout out, base); }
+      }
+    }
+    base = base + step;
+  }
+  return true;
+}
