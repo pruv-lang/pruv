@@ -1,0 +1,355 @@
+// Names: a dNSName or iPAddress against the name asked for, and every name of a
+// certificate against an issuer's NameConstraints. The rules are webpki's.
+
+// How a dNSName is compared with another one.
+pub const ASKED: i64 = 0;      // against the name the caller asked for
+pub const PERMITTED: i64 = 1;  // against a permittedSubtrees base
+pub const EXCLUDED: i64 = 2;   // against an excludedSubtrees base
+
+// The same ASCII byte, ignoring the case of letters.
+pub pred fn same_letter(a: i64, b: i64) -> bool {
+  return a == b || (65 <= a && a <= 90 && b == a + 32) || (65 <= b && b <= 90 && a == b + 32);
+}
+
+fn letters_equal(a: i64, b: i64) -> bool
+  ensures result == same_letter(a, b)
+{
+  let mut x: i64 = a;
+  let mut y: i64 = b;
+  if 65 <= x && x <= 90 { x = x + 32; }
+  if 65 <= y && y <= 90 { y = y + 32; }
+  return x == y;
+}
+
+// Whether `id` is a DNS name webpki accepts: at most 253 bytes, labels of 1..63
+// letters, digits, '-' or '_' that do not start or end with '-', a last label
+// that is not all digits. Only the asked name may end with a dot; only a
+// constraint may be empty or start with one; a presented name may start with
+// "*." when at least two labels follow.
+pub fn dns_id_ok(id: [u8], asked: bool, constraint: bool, wildcard: bool) -> bool
+  ensures result && !constraint ==> len(id) > 0 && id[0] != 46
+{
+  let n: i64 = len(id);
+  if n > 253 { return false; }
+  if constraint && n == 0 { return true; }
+  let star: bool = wildcard && n > 0 && id[0] == 42;  // '*'
+  let mut i: i64 = 0;
+  let mut dots: i64 = 0;
+  if star {
+    if n < 2 || id[1] != 46 { return false; }
+    dots = 1;
+    i = 2;
+  }
+  if i >= n { return false; }
+  let start: i64 = i;
+  let mut label: i64 = 0;
+  let mut numeric: bool = false;
+  let mut hyphen: bool = false;
+  while i < n
+    invariant start <= i && i <= n && n == len(id)
+    invariant 0 <= label && label <= 63 && label <= i - start && 0 <= dots && dots <= i
+    invariant !constraint && !star && i > 0 ==> id[0] != 46
+    invariant star ==> id[0] != 46
+    decreases n - i
+  {
+    let b: u8 = id[i];
+    if b == b'.' {
+      dots = dots + 1;
+      if label == 0 && (!constraint || i != 0 || star) { return false; }
+      if hyphen { return false; }
+      label = 0;
+    } else {
+      if b == b'-' {
+        if label == 0 { return false; }
+        numeric = false;
+        hyphen = true;
+      } else if b >= b'0' && b <= b'9' {
+        if label == 0 { numeric = true; }
+        hyphen = false;
+      } else if (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || b == b'_' {
+        numeric = false;
+        hyphen = false;
+      } else {
+        return false;
+      }
+      if label == 63 { return false; }
+      label = label + 1;
+    }
+    i = i + 1;
+  }
+  if label == 0 && !asked { return false; }
+  if hyphen || numeric { return false; }
+  if star {
+    let mut labels: i64 = dots;
+    if label != 0 { labels = dots + 1; }
+    if labels < 3 { return false; }
+  }
+  return true;
+}
+
+// reference[from..] is presented[skip..], letter for letter, except that the
+// asked name may carry one more dot at its end.
+pub pred fn tail_matches(presented: [u8], skip: i64, reference: [u8], from: i64) -> bool {
+  return 0 <= skip && skip <= len(presented) && 0 <= from && from <= len(reference)
+    && (len(reference) - from == len(presented) - skip
+        || (len(reference) - from == len(presented) - skip + 1 && reference[len(reference) - 1] == 46))
+    && forall k in skip..len(presented): same_letter(presented[k], reference[k - skip + from]);
+}
+
+// What an accepted name means: the presented name is the asked one, or its "*"
+// stands for exactly the first label of the asked name.
+pub pred fn dns_rel(presented: [u8], reference: [u8]) -> bool {
+  return (len(presented) > 0 && presented[0] != 42 && tail_matches(presented, 0, reference, 0))
+    || (len(presented) > 0 && presented[0] == 42
+        && exists dot in 1..len(reference): (reference[dot] == 46 && (forall j in 0..dot: reference[j] != 46)
+            && tail_matches(presented, 1, reference, dot)));
+}
+
+// 1 when `presented` matches, 0 when it does not, -1 when `presented` is not a
+// DNS name, -2 when `reference` is not.
+pub fn dns_matches(presented: [u8], role: i64, reference: [u8]) -> i64
+  requires 0 <= role && role <= 2
+  ensures -2 <= result && result <= 1
+  ensures result == 1 && role == ASKED ==> dns_rel(presented, reference)
+{
+  if !dns_id_ok(presented, false, false, true) { return -1; }
+  let asked: bool = role == ASKED;
+  if !dns_id_ok(reference, asked, !asked, false) { return -2; }
+  let p: i64 = len(presented);
+  let r: i64 = len(reference);
+  let mut i: i64 = 0;
+  let mut j: i64 = 0;
+  if !asked && p > r {
+    // A constraint also covers the names under it, on a label boundary.
+    if r == 0 { return 1; }
+    if reference[0] == 46 {
+      i = p - r;
+    } else {
+      i = p - r - 1;
+      if presented[i] != 46 { return 0; }
+      i = i + 1;
+    }
+  }
+  // A "*" takes one label of the other side; a permitted base gets no such help.
+  if i < p && presented[i] == 42 && role != PERMITTED {
+    i = i + 1;
+    let mut more: bool = true;
+    while more
+      invariant 0 <= j && j <= r && r == len(reference)
+      invariant asked ==> forall k in 0..j: reference[k] != 46
+      invariant asked && j == 0 ==> more
+      invariant asked && more && j > 0 ==> j == r || reference[j] != 46
+      invariant asked && !more ==> 1 <= j && j < r && reference[j] == 46
+      invariant asked ==> r > 0 && reference[0] != 46
+      decreases r - j
+    {
+      if j >= r { return 0; }
+      j = j + 1;
+      if j < r && reference[j] == 46 { more = false; }
+    }
+  }
+  let skip: i64 = i;
+  let from: i64 = j;
+  let mut done: bool = false;
+  while !done
+    invariant p == len(presented) && r == len(reference)
+    invariant 0 <= skip && skip <= i && i <= p && 0 <= from && from <= j && j <= r && i - skip == j - from
+    invariant forall k in skip..i: same_letter(presented[k], reference[k - skip + from])
+    invariant done ==> i == p
+    decreases p - i
+  {
+    if i >= p || j >= r || !letters_equal(presented[i], reference[j]) { return 0; }
+    i = i + 1;
+    j = j + 1;
+    if i == p {
+      if presented[p - 1] == 46 { return -1; }
+      done = true;
+    }
+  }
+  if j < r {
+    if asked {
+      if reference[j] != 46 { return 0; }
+      j = j + 1;
+    }
+    if j < r { return 0; }
+  }
+  return 1;
+}
+
+pub pred fn same_at(buf: [u8], at: i64, want: [u8]) -> bool {
+  return 0 <= at && at + len(want) <= len(buf) && forall k in 0..len(want): buf[at + k] == want[k];
+}
+
+// Whether a dNSName of the subjectAltName `san` matches `name`: the position
+// of the first that does.
+pub fn find_dns(san: [u8], name: [u8]) -> Option<crate::der::Span>
+  ensures is_some(result) ==> crate::der::span_in(some_val(result), len(san))
+{
+  let n: i64 = len(san);
+  let mut at: i64 = 0;
+  while at < n
+    invariant 0 <= at && at <= n && n == len(san)
+    decreases n - at
+  {
+    match crate::der::read_tlv(san, at, n) {
+      Ok(entry) => {
+        if entry.tag == 130 {
+          let found: i64 = dns_matches(subview(san, entry.lo, entry.hi), ASKED, name);
+          if found == 1 { return Some(crate::der::Span { lo: entry.lo, hi: entry.hi }); }
+        }
+        at = entry.hi;
+      }
+      Err(_) => { return None; }
+    }
+  }
+  return None;
+}
+
+// Whether an iPAddress of `san` is exactly the 4 or 16 bytes of `ip`: where.
+pub fn find_ip(san: [u8], ip: [u8]) -> Option<i64>
+  ensures is_some(result) ==> same_at(san, some_val(result), ip)
+{
+  let n: i64 = len(san);
+  let mut at: i64 = 0;
+  while at < n
+    invariant 0 <= at && at <= n && n == len(san)
+    decreases n - at
+  {
+    match crate::der::read_tlv(san, at, n) {
+      Ok(entry) => {
+        if entry.tag == 135 && crate::der::same(san, entry.lo, entry.hi, ip) { return Some(entry.lo); }
+        at = entry.hi;
+      }
+      Err(_) => { return None; }
+    }
+  }
+  return None;
+}
+
+// A mask byte is ones followed by zeros.
+fn mask_byte_ok(m: i64) -> bool {
+  return m == 0 || m == 128 || m == 192 || m == 224 || m == 240 || m == 248 || m == 252 || m == 254 || m == 255;
+}
+
+// An address against an iPAddress constraint (address then mask): 1 inside,
+// 0 outside, -1 when either is malformed.
+pub fn ip_in_subtree(address: [u8], base: [u8]) -> i64
+  ensures -1 <= result && result <= 1
+{
+  let n: i64 = len(address);
+  if n != 4 && n != 16 { return -1; }
+  if (n == 4 && len(base) == 32) || (n == 16 && len(base) == 8) { return 0; }
+  if (n == 4 && len(base) != 8) || (n == 16 && len(base) != 32) { return -1; }
+  let mut zero_seen: bool = false;
+  for i in 0..n
+    invariant n == len(address) && len(base) == 2 * n
+  {
+    let mask: i64 = base[n + i];
+    if !mask_byte_ok(mask) || (zero_seen && mask != 0) { return -1; }
+    if mask != 255 { zero_seen = true; }
+    if band(bxor(address[i], base[i]), mask) != 0 { return 0; }
+  }
+  return 1;
+}
+
+// One name (its identifier byte and contents) against both subtree lists of
+// `constraints`: permitted is constraints[plo..phi], excluded
+// constraints[xlo..xhi]. `left` is what remains of the comparison budget.
+fn name_allowed(constraints: [u8], lo: i64, hi: i64, excluded: bool, tag: i64, value: [u8], inout left: i64) -> Result<(), crate::Verdict>
+  requires 0 <= lo && lo <= hi && hi <= len(constraints) && 0 <= left
+  ensures 0 <= left && left <= old(left)
+{
+  let mut at: i64 = lo;
+  let mut matched: bool = false;
+  let mut missed: bool = false;
+  while at < hi
+    invariant lo <= at && at <= hi && 0 <= left && left <= old(left)
+    decreases hi - at
+  {
+    if left == 0 { return Err(crate::Verdict::BudgetExceeded); }
+    left = left - 1;
+    let subtree: crate::der::Tlv = crate::der::expect(constraints, at, hi, 48)?;
+    let base: crate::der::Tlv = crate::der::read_tlv(constraints, subtree.lo, subtree.hi)?;
+    if base.hi != subtree.hi || !crate::cert::general_name_tag(base.tag) { return Err(crate::Verdict::BadEncoding); }
+    // 1 the name is in this subtree, 0 it is not, -1 the base says nothing about it.
+    let mut inside: i64 = -1;
+    if tag == 130 && base.tag == 130 {
+      let mut role: i64 = PERMITTED;
+      if excluded { role = EXCLUDED; }
+      inside = dns_matches(value, role, subview(constraints, base.lo, base.hi));
+      if inside < 0 { return Err(crate::Verdict::BadEncoding); }
+    } else if tag == 135 && base.tag == 135 {
+      inside = ip_in_subtree(value, subview(constraints, base.lo, base.hi));
+      if inside < 0 { return Err(crate::Verdict::BadEncoding); }
+    } else if (tag == 164 && base.tag == 164) || (tag == 134 && base.tag == 134) {
+      // Directory names and URIs are not compared: any such constraint refuses.
+      inside = 0;
+      if excluded { inside = 1; }
+    } else if tag == base.tag && tag != 130 && tag != 135 && tag != 164 && tag != 134 {
+      return Err(crate::Verdict::NameConstraintViolation);
+    }
+    if inside == 1 {
+      if excluded { return Err(crate::Verdict::NameConstraintViolation); }
+      matched = true;
+    } else if inside == 0 {
+      missed = true;
+    }
+    at = subtree.hi;
+  }
+  if !excluded && missed && !matched { return Err(crate::Verdict::NameConstraintViolation); }
+  return Ok(());
+}
+
+// Every name of a certificate (its subjectAltName contents buf[san.lo..san.hi],
+// and a directory name for the subject) against an issuer's NameConstraints
+// contents issuer[nc.lo..nc.hi].
+pub fn constraints_allow(issuer: [u8], nc: crate::der::Span, buf: [u8], san: crate::der::Span, inout left: i64) -> Result<(), crate::Verdict>
+  requires crate::der::span_in(nc, len(issuer)) && crate::der::span_in(san, len(buf)) && 0 <= left
+  ensures 0 <= left && left <= old(left)
+{
+  return subtrees_allow(subview(issuer, nc.lo, nc.hi), subview(buf, san.lo, san.hi), inout left);
+}
+
+fn subtrees_allow(constraints: [u8], san: [u8], inout left: i64) -> Result<(), crate::Verdict>
+  requires 0 <= left
+  ensures 0 <= left && left <= old(left)
+{
+  let total: i64 = len(constraints);
+  if total == 0 { return Ok(()); }
+  let mut at: i64 = 0;
+  let mut plo: i64 = 0;
+  let mut phi: i64 = 0;
+  let mut xlo: i64 = 0;
+  let mut xhi: i64 = 0;
+  if crate::der::next_is(constraints, at, total, 160) {
+    let permitted: crate::der::Tlv = crate::der::expect(constraints, at, total, 160)?;
+    plo = permitted.lo;
+    phi = permitted.hi;
+    at = permitted.hi;
+  }
+  if crate::der::next_is(constraints, at, total, 161) {
+    let excluded: crate::der::Tlv = crate::der::expect(constraints, at, total, 161)?;
+    xlo = excluded.lo;
+    xhi = excluded.hi;
+    at = excluded.hi;
+  }
+  if at != total { return Err(crate::Verdict::BadEncoding); }
+  let n: i64 = len(san);
+  let mut entry_at: i64 = 0;
+  while entry_at < n
+    invariant 0 <= entry_at && entry_at <= n && n == len(san)
+    invariant 0 <= plo && plo <= phi && phi <= total && 0 <= xlo && xlo <= xhi && xhi <= total && total == len(constraints)
+    invariant 0 <= left && left <= old(left)
+    decreases n - entry_at
+  {
+    let entry: crate::der::Tlv = crate::der::read_tlv(san, entry_at, n)?;
+    if !crate::cert::general_name_tag(entry.tag) { return Err(crate::Verdict::BadEncoding); }
+    name_allowed(constraints, plo, phi, false, entry.tag, subview(san, entry.lo, entry.hi), inout left)?;
+    name_allowed(constraints, xlo, xhi, true, entry.tag, subview(san, entry.lo, entry.hi), inout left)?;
+    entry_at = entry.hi;
+  }
+  let none: [u8; 0] = [0; 0];
+  name_allowed(constraints, plo, phi, false, 164, none, inout left)?;
+  name_allowed(constraints, xlo, xhi, true, 164, none, inout left)?;
+  return Ok(());
+}

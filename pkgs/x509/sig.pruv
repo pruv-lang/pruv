@@ -1,0 +1,115 @@
+// The one place signatures are checked. `verify_signature` chooses the algorithm
+// from the two AlgorithmIdentifiers; only the arithmetic is a library's (ring,
+// through adapter/). A Pruv implementation can replace `library_verify`
+// without changing this signature.
+
+pub enum Signature { Valid, Invalid, Unsupported }
+
+trusted rust fn library_verify(algorithm: i64, key: [u8], message: [u8], signature: [u8]) -> bool
+  ensures true
+  = "::pruv_x509::verify";
+
+fn is(at: [u8], want: [u8]) -> bool
+  ensures result == (len(at) == len(want) && forall k in 0..len(want): at[k] == want[k])
+{
+  return crate::der::same(at, 0, len(at), want);
+}
+
+// 1 SHA-256, 2 SHA-384, 3 SHA-512 for sha{256,384,512}WithRSAEncryption with
+// NULL or absent parameters, else 0.
+fn rsa_pkcs1_hash(sig_alg: [u8]) -> i64
+  ensures 0 <= result && result <= 3
+{
+  // 1.2.840.113549.1.1.{11,12,13}
+  if len(sig_alg) != 13 && len(sig_alg) != 11 { return 0; }
+  let prefix: [u8; 10] = [6, 9, 42, 134, 72, 134, 247, 13, 1, 1];
+  if !crate::der::same(sig_alg, 0, 10, prefix) { return 0; }
+  if len(sig_alg) == 13 && !(sig_alg[11] == 5 && sig_alg[12] == 0) { return 0; }
+  let last: i64 = i64(sig_alg[10]);
+  if last < 11 || last > 13 { return 0; }
+  return last - 10;
+}
+
+// The same for rsassaPss with MGF1 over the same hash and a salt as long as the
+// hash: the only parameters accepted, byte for byte.
+fn rsa_pss_hash(sig_alg: [u8]) -> i64
+  ensures 0 <= result && result <= 3
+{
+  if len(sig_alg) != 65 { return 0; }
+  let hash: i64 = i64(sig_alg[27]);
+  if hash < 1 || hash > 3 { return 0; }
+  let salt: [i64; 3] = [32, 48, 64];
+  // 1.2.840.113549.1.1.10, then [0] hash, [1] MGF1 with the hash, [2] salt length
+  let head: [u8; 27] = [6, 9, 42, 134, 72, 134, 247, 13, 1, 1, 10, 48, 52, 160, 15, 48, 13, 6, 9, 96, 134, 72, 1, 101, 3, 4, 2];
+  let middle: [u8; 29] = [5, 0, 161, 28, 48, 26, 6, 9, 42, 134, 72, 134, 247, 13, 1, 1, 8, 48, 13, 6, 9, 96, 134, 72, 1, 101, 3, 4, 2];
+  let tail: [u8; 6] = [5, 0, 162, 3, 2, 1];
+  if !crate::der::same(sig_alg, 0, 27, head) { return 0; }
+  if !crate::der::same(sig_alg, 28, 57, middle) { return 0; }
+  if i64(sig_alg[57]) != hash { return 0; }
+  if !crate::der::same(sig_alg, 58, 64, tail) { return 0; }
+  if i64(sig_alg[64]) != salt[hash - 1] { return 0; }
+  return hash;
+}
+
+// The library's number for a pair of AlgorithmIdentifier contents, 0 when the
+// pair is not one webpki verifies with ring:
+// 1..4 ECDSA (P-256, P-256/SHA-384, P-384/SHA-256, P-384), 5..7 RSA PKCS#1 v1.5,
+// 8..10 RSA-PSS with an rsaEncryption key, 11 Ed25519.
+pub fn algorithm(sig_alg: [u8], key_alg: [u8]) -> i64
+  ensures 0 <= result && result <= 11
+{
+  let ed25519: [u8; 5] = [6, 3, 43, 101, 112];  // 1.3.101.112
+  if is(key_alg, ed25519) {
+    if is(sig_alg, ed25519) { return 11; }
+    return 0;
+  }
+  // rsaEncryption with NULL
+  let rsa: [u8; 13] = [6, 9, 42, 134, 72, 134, 247, 13, 1, 1, 1, 5, 0];
+  if is(key_alg, rsa) {
+    let v15: i64 = rsa_pkcs1_hash(sig_alg);
+    if v15 != 0 { return 4 + v15; }
+    let pss: i64 = rsa_pss_hash(sig_alg);
+    if pss != 0 { return 7 + pss; }
+    return 0;
+  }
+  // id-ecPublicKey with prime256v1 or secp384r1
+  let p256: [u8; 19] = [6, 7, 42, 134, 72, 206, 61, 2, 1, 6, 8, 42, 134, 72, 206, 61, 3, 1, 7];
+  let p384: [u8; 15] = [6, 7, 42, 134, 72, 206, 61, 2, 1, 6, 5, 43, 129, 4, 0];  // then 34
+  let mut curve: i64 = 0;
+  if is(key_alg, p256) { curve = 1; }
+  if len(key_alg) == 16 && crate::der::same(key_alg, 0, 15, p384) && key_alg[15] == 34 { curve = 3; }
+  if curve == 0 || len(sig_alg) != 10 { return 0; }
+  // ecdsa-with-SHA256 and -SHA384: 1.2.840.10045.4.3.{2,3}
+  let ecdsa: [u8; 9] = [6, 8, 42, 134, 72, 206, 61, 4, 3];
+  if !crate::der::same(sig_alg, 0, 9, ecdsa) { return 0; }
+  if sig_alg[9] == 2 { return curve; }
+  if sig_alg[9] == 3 { return curve + 1; }
+  return 0;
+}
+
+fn run(algorithm: i64, key: [u8], message: [u8], signature: [u8]) -> bool {
+  return library_verify(algorithm, key, message, signature);
+}
+
+// Whether `signature` over `message` verifies under the key in `spki`, the
+// contents of a SubjectPublicKeyInfo, with the algorithm `sig_alg`, the contents
+// of an AlgorithmIdentifier. Valid is never answered for an algorithm
+// `algorithm` does not list, nor without calling the verifier.
+pub fn verify_signature(sig_alg: [u8], spki: [u8], message: [u8], signature: [u8]) -> Signature {
+  let n: i64 = len(spki);
+  match crate::der::expect(spki, 0, n, 48) {
+    Ok(alg) => {
+      match crate::der::only(spki, alg.hi, n, 3) {
+        Ok(key) => {
+          if key.lo == key.hi || spki[key.lo] != 0 { return Signature::Unsupported; }
+          let code: i64 = algorithm(sig_alg, subview(spki, alg.lo, alg.hi));
+          if code == 0 { return Signature::Unsupported; }
+          if run(code, subview(spki, key.lo + 1, key.hi), message, signature) { return Signature::Valid; }
+          return Signature::Invalid;
+        }
+        Err(_) => { return Signature::Unsupported; }
+      }
+    }
+    Err(_) => { return Signature::Unsupported; }
+  }
+}
