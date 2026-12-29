@@ -103,17 +103,29 @@ def main(work):
 def read_back(blob):
     """Everything pkgs/flate compressed, through zlib."""
     running, count = None, 0
+    blocks = set()
     for kind, plain, comp in unpack(blob):
         if kind <= GZIP:
+            assert running is None
+            if kind == RAW:
+                blocks.add((comp[0] >> 1) & 3)
             d = zlib.decompressobj(WBITS[kind])
             assert d.decompress(comp) == plain and d.eof and not d.unused_data, (kind, len(plain), len(comp))
         else:
-            running = running or zlib.decompressobj(-15)
+            fmt = (kind - 3) // 2
+            if running is None:
+                running = zlib.decompressobj(WBITS[fmt])
+                active = fmt
+            assert active == fmt
             assert running.decompress(comp) == plain, (kind, len(plain), len(comp))
-            if kind == 4:
+            if kind == 3 + 2 * fmt:
+                assert comp.endswith(b"\0\0\xff\xff") and not running.eof
+            else:
                 assert running.eof and not running.unused_data
                 running = None
         count += 1
+    assert running is None
+    assert blocks == {0, 1, 2}, blocks
     print(f"zlib read back {count} streams")
 
 

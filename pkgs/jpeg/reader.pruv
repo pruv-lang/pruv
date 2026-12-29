@@ -1,0 +1,828 @@
+// Markers, tables, the frame and the scans (T.81), sequential and progressive.
+// Where real files are not to the letter, this follows jpeg-js 0.4.4.
+
+const BAD_PRED: i64 = 65536;
+
+// How a scan codes its coefficients.
+const SEQUENTIAL: i64 = 0;
+const DC_FIRST: i64 = 1;
+const DC_REFINE: i64 = 2;
+const AC_FIRST: i64 = 3;
+const AC_REFINE: i64 = 4;
+
+pub struct Comp {
+  id: i64,
+  h: i64,        // sampling factors
+  v: i64,
+  tq: i64,       // quantization table
+  across: i64,   // blocks in a row of `plane`: whole MCUs
+  down: i64,
+  own_x: i64,    // blocks that hold image samples
+  own_y: i64,
+  pred: i64,     // DC predictor
+  dc: i64,       // tables of the current scan
+  ac: i64,
+  scanned: bool,
+  plane: [u8],   // across * 8 wide
+  coef: [u16],   // progressive only: 64 per block, two's complement, natural order
+}
+
+pub struct Jpeg {
+  w: i64,
+  h: i64,
+  progressive: bool,
+  max_h: i64,
+  max_v: i64,
+  mcus_x: i64,
+  mcus_y: i64,
+  adobe: i64,    // transform of an Adobe APP14 marker, 256 if it has none, -1 without a marker
+  restart: i64,  // MCUs between restart markers, 0 for none
+  scans: i64,
+  eobrun: i64,
+  mode: i64,
+  count: i64,    // components of the current scan
+  first: i64,    // spectral range and bit position of the current scan
+  last: i64,
+  low: i64,
+  order: [i64],  // their indexes
+  quant: [u16],  // 4 * 64, natural order
+  quant_set: [bool],
+  huff: crate::huffman::Huffman,
+  huff_set: [bool],
+  zigzag: [u8],
+  block: [i64],
+  tmp: [i64],
+}
+
+pub pred fn jpeg_ok(s: Jpeg) -> bool {
+  return len(s.order) == 4 && len(s.quant) == 256 && len(s.quant_set) == 4
+    && crate::huffman::huffman_ok(s.huff) && len(s.huff_set) == 8 && len(s.zigzag) == 64
+    && len(s.tmp) == 64 && len(s.block) == 64
+    && 0 <= s.eobrun && s.eobrun <= 65535 && 0 <= s.mode && s.mode <= 4
+    && 0 <= s.count && s.count <= 4 && 0 <= s.first && s.first <= 63 && 0 <= s.last && s.last <= 63
+    && 0 <= s.low && s.low <= 13 && 0 <= s.restart && s.restart <= 65535;
+}
+
+pub fn zigzag_table() -> [u8] ! alloc
+  ensures len(result) == 64
+{
+  let t: [u8; 64] = [
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
+    12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+    58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+  ];
+  let mut out: [u8] = alloc(64, 0);
+  for i in 0..64
+    invariant len(out) == 64
+  {
+    out[i] = i64(t[i]);
+  }
+  return out;
+}
+
+pub fn jpeg_new() -> Jpeg ! alloc
+  ensures jpeg_ok(result)
+{
+  let order: [i64] = alloc(4, 0);
+  let quant: [u16] = alloc(256, 0);
+  let quant_set: [bool] = alloc(4, false);
+  let huff: crate::huffman::Huffman = crate::huffman::huffman_new();
+  let huff_set: [bool] = alloc(8, false);
+  let zigzag: [u8] = zigzag_table();
+  let block: [i64] = alloc(64, 0);
+  let tmp: [i64] = alloc(64, 0);
+  return Jpeg {
+    w: 0, h: 0, progressive: false, max_h: 1, max_v: 1, mcus_x: 0, mcus_y: 0, adobe: -1, restart: 0,
+    scans: 0, eobrun: 0, mode: 0, count: 0, first: 0, last: 0, low: 0,
+    order: move order, quant: move quant, quant_set: move quant_set, huff: move huff,
+    huff_set: move huff_set, zigzag: move zigzag, block: move block, tmp: move tmp,
+  };
+}
+
+// ---------------------------------------------------------------- one block
+
+fn wrap16(x: i64) -> i64
+  ensures -32768 <= result && result <= 32767
+{
+  let low: i64 = band(x, 65535);
+  if low < 0 || low > 65535 { return 0; }
+  if low >= 32768 { return low - 65536; }
+  return low;
+}
+
+fn low16(x: i64) -> i64
+  ensures 0 <= result && result <= 65535
+{
+  let low: i64 = band(x, 65535);
+  if low < 0 || low > 65535 { return 0; }
+  return low;
+}
+
+fn scale(v: i64, q: i64) -> i64
+  requires -32768 <= v && v <= 32767 && 0 <= q && q <= 65535
+  ensures -2147483648 <= result && result <= 2147483648
+{
+  assert -32768 * q <= v * q && v * q <= 32767 * q;
+  return v * q;
+}
+
+// A sequential block, dequantized into `block`. The answer is the new DC
+// predictor, or BAD_PRED.
+fn sequential_block(
+  inout b: crate::huffman::Bits, data: [u8], huff: crate::huffman::Huffman, dc: i64, ac: i64, pred: i64,
+  inout block: [i64], quant: [u16], qbase: i64, zigzag: [u8],
+) -> i64
+  requires crate::huffman::bits_ok(b, len(data)) && crate::huffman::huffman_ok(huff)
+  requires 0 <= dc && dc < 4 && 0 <= ac && ac < 4
+  requires len(block) == 64 && len(quant) == 256 && 0 <= qbase && qbase <= 192 && len(zigzag) == 64
+  requires -32768 <= pred && pred <= 32767
+  ensures crate::huffman::bits_ok(b, len(data)) && crate::idct::block_ok(block)
+  ensures result == BAD_PRED || (-32768 <= result && result <= 32767)
+{
+  block.fill(0);
+  let t: i64 = crate::huffman::symbol(inout b, data, huff, dc);
+  if t < 0 || t > 15 { return BAD_PRED; }
+  let diff: i64 = crate::huffman::extend(inout b, data, t);
+  let next: i64 = wrap16(pred + diff);
+  block[0] = scale(next, quant[qbase]);
+  let mut k: i64 = 1;
+  while k < 64
+    invariant crate::huffman::bits_ok(b, len(data)) && crate::idct::block_ok(block) && 1 <= k && k <= 80
+    decreases 80 - k
+  {
+    let rs: i64 = crate::huffman::symbol(inout b, data, huff, 4 + ac);
+    if rs < 0 { return BAD_PRED; }
+    let size: i64 = rs % 16;
+    let run: i64 = rs / 16;
+    if size == 0 {
+      if run < 15 { break; }
+      k = k + 16;
+      continue;
+    }
+    k = k + run;
+    let v: i64 = crate::huffman::extend(inout b, data, size);
+    if k < 64 {
+      let z: i64 = band(zigzag[k], 63);
+      block[z] = scale(v, quant[qbase + z]);
+    }
+    k = k + 1;
+  }
+  return next;
+}
+
+fn dc_first(
+  inout b: crate::huffman::Bits, data: [u8], huff: crate::huffman::Huffman, dc: i64, pred: i64, low: i64,
+  inout coef: [u16], at: i64,
+) -> i64
+  requires crate::huffman::bits_ok(b, len(data)) && crate::huffman::huffman_ok(huff)
+  requires 0 <= dc && dc < 4 && -32768 <= pred && pred <= 32767 && 0 <= low && low <= 13
+  requires 0 <= at && at < len(coef)
+  ensures crate::huffman::bits_ok(b, len(data)) && len(coef) == old(len(coef))
+  ensures result == BAD_PRED || (-32768 <= result && result <= 32767)
+{
+  let t: i64 = crate::huffman::symbol(inout b, data, huff, dc);
+  if t < 0 || t > 15 { return BAD_PRED; }
+  let diff: i64 = crate::huffman::extend(inout b, data, t);
+  let next: i64 = wrap16(wrapping_add(pred, wrapping_shl(diff, low)));
+  coef[at] = low16(next);
+  return next;
+}
+
+// The first pass over a band of AC coefficients. The answer is the run of
+// blocks still empty, or -1.
+fn ac_first(
+  inout b: crate::huffman::Bits, data: [u8], huff: crate::huffman::Huffman, ac: i64, eobrun: i64,
+  first: i64, last: i64, low: i64, inout coef: [u16], at: i64, zigzag: [u8],
+) -> i64
+  requires crate::huffman::bits_ok(b, len(data)) && crate::huffman::huffman_ok(huff)
+  requires 0 <= ac && ac < 4 && 0 <= eobrun && eobrun <= 65535
+  requires 0 <= first && first <= 63 && 0 <= last && last <= 63 && 0 <= low && low <= 13
+  requires 0 <= at && at + 64 <= len(coef) && len(zigzag) == 64
+  ensures crate::huffman::bits_ok(b, len(data)) && len(coef) == old(len(coef))
+  ensures -1 <= result && result <= 65535
+{
+  if eobrun > 0 { return eobrun - 1; }
+  let mut k: i64 = first;
+  while k <= last
+    invariant crate::huffman::bits_ok(b, len(data)) && len(coef) == old(len(coef)) && 0 <= k && k <= 80
+    decreases 80 - k
+  {
+    let rs: i64 = crate::huffman::symbol(inout b, data, huff, 4 + ac);
+    if rs < 0 { return -1; }
+    let size: i64 = rs % 16;
+    let run: i64 = rs / 16;
+    if size == 0 {
+      if run < 15 {
+        let extra: i64 = crate::huffman::take(inout b, data, run);
+        let span: i64 = wrapping_shl(1, run);
+        if span < 1 || span > 16384 || extra > 16383 { return -1; }
+        return extra + span - 1;
+      }
+      k = k + 16;
+      continue;
+    }
+    k = k + run;
+    let v: i64 = crate::huffman::extend(inout b, data, size);
+    if k < 64 {
+      let z: i64 = band(zigzag[k], 63);
+      coef[at + z] = low16(wrapping_shl(v, low));
+    }
+    k = k + 1;
+  }
+  return 0;
+}
+
+// One correction bit for a coefficient that is already non-zero.
+fn correct(inout b: crate::huffman::Bits, data: [u8], value: i64, step: i64) -> i64
+  requires crate::huffman::bits_ok(b, len(data)) && 0 <= value && value <= 65535 && 1 <= step && step <= 8192
+  ensures crate::huffman::bits_ok(b, len(data)) && 0 <= result && result <= 65535
+{
+  if crate::huffman::bit(inout b, data) == 0 { return value; }
+  if value >= 32768 { return low16(value - step); }
+  return low16(value + step);
+}
+
+// A later pass over a band of AC coefficients (T.81 G.1.2.3). The answer is the
+// run of blocks still empty, or -1.
+fn ac_refine(
+  inout b: crate::huffman::Bits, data: [u8], huff: crate::huffman::Huffman, ac: i64, eobrun: i64,
+  first: i64, last: i64, low: i64, inout coef: [u16], at: i64, zigzag: [u8],
+) -> i64
+  requires crate::huffman::bits_ok(b, len(data)) && crate::huffman::huffman_ok(huff)
+  requires 0 <= ac && ac < 4 && 0 <= eobrun && eobrun <= 65535
+  requires 0 <= first && first <= 63 && 0 <= last && last <= 63 && 0 <= low && low <= 13
+  requires 0 <= at && at + 64 <= len(coef) && len(zigzag) == 64
+  ensures crate::huffman::bits_ok(b, len(data)) && len(coef) == old(len(coef))
+  ensures -1 <= result && result <= 65535
+{
+  let step: i64 = wrapping_shl(1, low);
+  if step < 1 || step > 8192 { return -1; }
+  let mut run_left: i64 = eobrun;
+  let mut k: i64 = first;
+  if run_left == 0 {
+    while k <= last
+      invariant crate::huffman::bits_ok(b, len(data)) && len(coef) == old(len(coef))
+      invariant 0 <= k && k <= 65 && run_left == 0
+      decreases 65 - k
+    {
+      let rs: i64 = crate::huffman::symbol(inout b, data, huff, 4 + ac);
+      if rs < 0 { return -1; }
+      let size: i64 = rs % 16;
+      let mut run: i64 = rs / 16;
+      let mut fresh: i64 = 0;
+      if size != 0 {
+        if size != 1 { return -1; }
+        if crate::huffman::bit(inout b, data) == 1 { fresh = step; } else { fresh = 65536 - step; }
+      } else if run < 15 {
+        let extra: i64 = crate::huffman::take(inout b, data, run);
+        let span: i64 = wrapping_shl(1, run);
+        if span < 1 || span > 16384 || extra > 16383 { return -1; }
+        run_left = extra + span;
+        break;
+      }
+      let entry: i64 = k;
+      while k <= last
+        invariant crate::huffman::bits_ok(b, len(data)) && len(coef) == old(len(coef))
+        invariant entry <= k && k <= 64 && 0 <= run && run <= 15
+        decreases 64 - k
+      {
+        let z: i64 = band(zigzag[k], 63);
+        let value: i64 = coef[at + z];
+        if value != 0 {
+          let fixed: i64 = correct(inout b, data, value, step);
+          coef[at + z] = fixed;
+        } else {
+          if run == 0 { break; }
+          run = run - 1;
+        }
+        k = k + 1;
+      }
+      if fresh != 0 && k <= last {
+        let z: i64 = band(zigzag[k], 63);
+        coef[at + z] = fresh;
+      }
+      k = k + 1;
+    }
+  }
+  if run_left > 0 {
+    while k <= last
+      invariant crate::huffman::bits_ok(b, len(data)) && len(coef) == old(len(coef)) && 0 <= k && k <= 65
+      decreases 65 - k
+    {
+      let z: i64 = band(zigzag[k], 63);
+      let value: i64 = coef[at + z];
+      if value != 0 {
+        let fixed: i64 = correct(inout b, data, value, step);
+        coef[at + z] = fixed;
+      }
+      k = k + 1;
+    }
+    run_left = run_left - 1;
+  }
+  return run_left;
+}
+
+// Block (`x`, `y`) of one component in the current scan. False: the data is bad.
+fn block(inout c: Comp, inout b: crate::huffman::Bits, inout s: Jpeg, data: [u8], x: i64, y: i64) -> bool
+  requires jpeg_ok(s) && crate::huffman::bits_ok(b, len(data)) && 0 <= x && x < 131072 && 0 <= y && y < 131072
+  ensures jpeg_ok(s) && crate::huffman::bits_ok(b, len(data))
+  ensures s.count == old(s.count) && s.progressive == old(s.progressive)
+{
+  if c.across < 1 || c.across > 65536 || x >= c.across { return false; }
+  if c.pred < -32768 || c.pred > 32767 { return false; }
+  if s.mode == SEQUENTIAL {
+    if c.tq < 0 || c.tq > 3 || c.dc < 0 || c.dc > 3 || c.ac < 0 || c.ac > 3 { return false; }
+    let next: i64 = sequential_block(
+      inout b, data, s.huff, c.dc, c.ac, c.pred, inout s.block, s.quant, c.tq * 64, s.zigzag,
+    );
+    if next == BAD_PRED { return false; }
+    c.pred = next;
+    if x < c.own_x && y < c.own_y {
+      let stride: i64 = c.across * 8;
+      let off: i64 = product(y * 8, stride) + x * 8;
+      if off < 0 || off + 7 * stride + 8 > len(c.plane) { return false; }
+      crate::idct::idct(s.block, inout s.tmp, inout c.plane, off, stride);
+    }
+    return true;
+  }
+  let at: i64 = (product(y, c.across) + x) * 64;
+  if at < 0 || at + 64 > len(c.coef) { return false; }
+  if s.mode == DC_FIRST {
+    if c.dc < 0 || c.dc > 3 { return false; }
+    let next: i64 = dc_first(inout b, data, s.huff, c.dc, c.pred, s.low, inout c.coef, at);
+    if next == BAD_PRED { return false; }
+    c.pred = next;
+  } else if s.mode == DC_REFINE {
+    let one: i64 = crate::huffman::bit(inout b, data);
+    if one == 1 { c.coef[at] = low16(bor(c.coef[at], wrapping_shl(1, s.low))); }
+  } else {
+    if c.ac < 0 || c.ac > 3 { return false; }
+    let mut run: i64 = 0;
+    if s.mode == AC_FIRST {
+      run = ac_first(inout b, data, s.huff, c.ac, s.eobrun, s.first, s.last, s.low, inout c.coef, at, s.zigzag);
+    } else {
+      run = ac_refine(inout b, data, s.huff, c.ac, s.eobrun, s.first, s.last, s.low, inout c.coef, at, s.zigzag);
+    }
+    if run < 0 { return false; }
+    s.eobrun = run;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- one scan
+
+fn reset_predictors(inout comps: Vec<Comp>) -> ()
+  ensures len(comps) == old(len(comps))
+{
+  for i in 0..len(comps)
+    invariant len(comps) == old(len(comps))
+  {
+    if let Some(c) = vec_at_mut::<Comp>(inout comps, i) { c.pred = 0; }
+  }
+}
+
+// What one component contributes to MCU (`x`, `y`): one block in a scan of its
+// own, else `h` by `v` of them.
+fn unit(inout c: Comp, inout b: crate::huffman::Bits, inout s: Jpeg, data: [u8], x: i64, y: i64) -> bool
+  requires jpeg_ok(s) && crate::huffman::bits_ok(b, len(data)) && 0 <= x && x < 32768 && 0 <= y && y < 32768
+  ensures jpeg_ok(s) && crate::huffman::bits_ok(b, len(data))
+  ensures s.count == old(s.count) && s.progressive == old(s.progressive)
+{
+  if s.count == 1 { return block(inout c, inout b, inout s, data, x, y); }
+  let ch: i64 = c.h;
+  let cv: i64 = c.v;
+  if ch < 1 || ch > 4 || cv < 1 || cv > 4 { return false; }
+  for by in 0..cv
+    invariant jpeg_ok(s) && crate::huffman::bits_ok(b, len(data))
+    invariant s.count == old(s.count) && s.progressive == old(s.progressive)
+  {
+    for bx in 0..ch
+      invariant jpeg_ok(s) && crate::huffman::bits_ok(b, len(data))
+      invariant s.count == old(s.count) && s.progressive == old(s.progressive)
+    {
+      if !block(inout c, inout b, inout s, data, x * ch + bx, y * cv + by) { return false; }
+    }
+  }
+  return true;
+}
+
+fn mcu(inout s: Jpeg, inout comps: Vec<Comp>, inout b: crate::huffman::Bits, data: [u8], x: i64, y: i64) -> bool
+  requires jpeg_ok(s) && crate::huffman::bits_ok(b, len(data)) && 0 <= x && x < 32768 && 0 <= y && y < 32768
+  ensures jpeg_ok(s) && crate::huffman::bits_ok(b, len(data)) && len(comps) == old(len(comps))
+  ensures s.count == old(s.count) && s.progressive == old(s.progressive)
+{
+  let count: i64 = s.count;
+  for n in 0..count
+    invariant jpeg_ok(s) && crate::huffman::bits_ok(b, len(data)) && len(comps) == old(len(comps))
+    invariant s.count == count && s.progressive == old(s.progressive)
+  {
+    let i: i64 = s.order[n];
+    if i < 0 || i >= len(comps) { return false; }
+    if let Some(c) = vec_at_mut::<Comp>(inout comps, i) {
+      if !unit(inout c, inout b, inout s, data, x, y) { return false; }
+    }
+  }
+  return !crate::huffman::short_of_data(b);
+}
+
+// The entropy data of one scan from `start`. The answer is where the next
+// marker is looked for, or -1.
+fn scan(inout s: Jpeg, inout comps: Vec<Comp>, data: [u8], start: i64) -> i64
+  requires jpeg_ok(s) && 0 <= start && start <= len(data) && 1 <= s.count
+  ensures jpeg_ok(s) && (result == -1 || (start <= result && result <= len(data)))
+  ensures s.progressive == old(s.progressive)
+{
+  let mut across: i64 = s.mcus_x;
+  let mut down: i64 = s.mcus_y;
+  if s.count == 1 {
+    let i: i64 = s.order[0];
+    if i < 0 || i >= len(comps) { return -1; }
+    across = vec_get::<Comp>(comps, i).own_x;
+    down = vec_get::<Comp>(comps, i).own_y;
+  }
+  if across < 1 || across > 32768 || down < 1 || down > 32768 { return -1; }
+  let restart: i64 = s.restart;
+  if restart < 0 { return -1; }
+  reset_predictors(inout comps);
+  s.eobrun = 0;
+  let mut b: crate::huffman::Bits = crate::huffman::Bits { pos: start, hold: 0, n: 0, fake: 0 };
+  let mut left: i64 = restart;
+  for y in 0..down
+    invariant jpeg_ok(s) && s.count == old(s.count) && s.progressive == old(s.progressive)
+    invariant crate::huffman::bits_ok(b, len(data)) && 0 <= left
+  {
+    for x in 0..across
+      invariant jpeg_ok(s) && s.count == old(s.count) && s.progressive == old(s.progressive)
+      invariant crate::huffman::bits_ok(b, len(data)) && 0 <= left
+    {
+      if restart > 0 {
+        if left == 0 {
+          if !crate::huffman::restart(inout b, data) { return -1; }
+          reset_predictors(inout comps);
+          s.eobrun = 0;
+          left = restart;
+        }
+        left = left - 1;
+      }
+      if !mcu(inout s, inout comps, inout b, data, x, y) { return -1; }
+    }
+  }
+  if b.pos < start { return -1; }
+  return crate::huffman::next_marker(data, b.pos, start);
+}
+
+// ---------------------------------------------------------------- segments
+
+// Quantization tables in data[at..end].
+fn quant_tables(inout s: Jpeg, data: [u8], at: i64, end: i64) -> bool
+  requires jpeg_ok(s) && 0 <= at && at <= end && end <= len(data)
+  ensures jpeg_ok(s) && s.count == old(s.count) && s.progressive == old(s.progressive)
+{
+  let mut p: i64 = at;
+  while p < end
+    invariant jpeg_ok(s) && s.count == old(s.count) && s.progressive == old(s.progressive)
+    invariant at <= p && p <= end
+    decreases end - p
+  {
+    let spec: i64 = data[p];
+    let wide: i64 = spec / 16;
+    let id: i64 = spec % 16;
+    if wide > 1 || id > 3 || p + 1 + 64 * (wide + 1) > end { return false; }
+    for k in 0..64
+      invariant jpeg_ok(s) && s.count == old(s.count) && s.progressive == old(s.progressive)
+    {
+      let mut q: i64 = 0;
+      if wide == 1 { q = load_be(data, p + 1 + 2 * k, 2); } else { q = data[p + 1 + k]; }
+      s.quant[id * 64 + band(s.zigzag[k], 63)] = q;
+    }
+    s.quant_set[id] = true;
+    p = p + 1 + 64 * (wide + 1);
+  }
+  return true;
+}
+
+// Huffman tables in data[at..end].
+fn huffman_tables(inout s: Jpeg, data: [u8], at: i64, end: i64) -> bool
+  requires jpeg_ok(s) && 0 <= at && at <= end && end <= len(data)
+  ensures jpeg_ok(s) && s.count == old(s.count) && s.progressive == old(s.progressive)
+{
+  let mut p: i64 = at;
+  while p < end
+    invariant jpeg_ok(s) && s.count == old(s.count) && s.progressive == old(s.progressive)
+    invariant at <= p && p <= end
+    decreases end - p
+  {
+    let spec: i64 = data[p];
+    let class: i64 = spec / 16;
+    let id: i64 = spec % 16;
+    if class > 1 || id > 3 { return false; }
+    let which: i64 = class * 4 + id;
+    let used: i64 = crate::huffman::build(inout s.huff, which, data, p + 1, end);
+    if used < 0 { return false; }
+    s.huff_set[which] = true;
+    p = p + 1 + used;
+  }
+  return true;
+}
+
+// The frame header in data[at..end]: checks the size against `max_pixels`,
+// then allocates the planes.
+fn frame(
+  inout s: Jpeg, inout comps: Vec<Comp>, data: [u8], at: i64, end: i64, max_pixels: i64, progressive: bool,
+) -> Option<crate::JpegError> ! alloc
+  requires jpeg_ok(s) && 0 <= at && at <= end && end <= len(data) && len(comps) == 0
+  ensures jpeg_ok(s) && s.count == old(s.count)
+{
+  if end - at < 6 { return Some(crate::JpegError::Bad); }
+  if data[at] != 8 { return Some(crate::JpegError::Unsupported); }
+  let h: i64 = load_be(data, at + 1, 2);
+  let w: i64 = load_be(data, at + 3, 2);
+  let n: i64 = data[at + 5];
+  if w == 0 { return Some(crate::JpegError::Bad); }
+  if h == 0 { return Some(crate::JpegError::Unsupported); }
+  if w * h > max_pixels { return Some(crate::JpegError::TooLarge); }
+  if n != 1 && n != 3 && n != 4 { return Some(crate::JpegError::Unsupported); }
+  if end - at < 6 + 3 * n { return Some(crate::JpegError::Bad); }
+  let mut max_h: i64 = 1;
+  let mut max_v: i64 = 1;
+  for i in 0..n
+    invariant 1 <= max_h && max_h <= 4 && 1 <= max_v && max_v <= 4
+  {
+    let sampling: i64 = data[at + 7 + 3 * i];
+    let ch: i64 = sampling / 16;
+    let cv: i64 = sampling % 16;
+    if ch < 1 || ch > 4 || cv < 1 || cv > 4 || data[at + 8 + 3 * i] > 3 { return Some(crate::JpegError::Bad); }
+    for j in 0..i {
+      if data[at + 6 + 3 * j] == data[at + 6 + 3 * i] { return Some(crate::JpegError::Bad); }
+    }
+    if ch > max_h { max_h = ch; }
+    if cv > max_v { max_v = cv; }
+  }
+  let mcus_x: i64 = (w + 8 * max_h - 1) / (8 * max_h);
+  let mcus_y: i64 = (h + 8 * max_v - 1) / (8 * max_v);
+  if mcus_x > 8192 || mcus_y > 8192 { return Some(crate::JpegError::TooLarge); }
+  for i in 0..n
+    invariant len(comps) == i
+  {
+    let sampling: i64 = data[at + 7 + 3 * i];
+    let ch: i64 = sampling / 16;
+    let cv: i64 = sampling % 16;
+    if ch < 1 || ch > 4 || cv < 1 || cv > 4 { return Some(crate::JpegError::Bad); }
+    let across: i64 = mcus_x * ch;
+    let down: i64 = mcus_y * cv;
+    assert 0 <= across && across <= 32768 && 0 <= down && down <= 32768;
+    let wide: i64 = across * 8;
+    let high: i64 = down * 8;
+    let size: i64 = product(wide, high);
+    let plane: [u8] = alloc(size, 0);
+    let mut cells: i64 = 0;
+    if progressive { cells = size; }
+    let coef: [u16] = alloc(cells, 0);
+    comps = vec_push::<Comp>(move comps, Comp {
+      id: data[at + 6 + 3 * i], h: ch, v: cv, tq: data[at + 8 + 3 * i], across: across, down: down,
+      own_x: ((w * ch + max_h - 1) / max_h + 7) / 8, own_y: ((h * cv + max_v - 1) / max_v + 7) / 8,
+      pred: 0, dc: 0, ac: 0, scanned: false, plane: move plane, coef: move coef,
+    });
+  }
+  s.w = w;
+  s.h = h;
+  s.progressive = progressive;
+  s.max_h = max_h;
+  s.max_v = max_v;
+  s.mcus_x = mcus_x;
+  s.mcus_y = mcus_y;
+  return None;
+}
+
+// The scan header in data[at..end]: which components, which coefficients.
+fn scan_header(inout s: Jpeg, inout comps: Vec<Comp>, data: [u8], at: i64, end: i64) -> bool
+  requires jpeg_ok(s) && 0 <= at && at <= end && end <= len(data)
+  ensures jpeg_ok(s) && s.progressive == old(s.progressive) && len(comps) == old(len(comps))
+  ensures result ==> 1 <= s.count
+{
+  if end - at < 1 { return false; }
+  let n: i64 = data[at];
+  if n < 1 || n > 4 || n > len(comps) || end - at != 4 + 2 * n { return false; }
+  let first: i64 = data[at + 1 + 2 * n];
+  let last: i64 = data[at + 2 + 2 * n];
+  let high: i64 = data[at + 3 + 2 * n] / 16;
+  let low: i64 = data[at + 3 + 2 * n] % 16;
+  let mut mode: i64 = SEQUENTIAL;
+  if s.progressive {
+    if first > last || last > 63 || (first == 0 && last != 0) || (first != 0 && n != 1) { return false; }
+    if low > 13 || (high != 0 && high != low + 1) { return false; }
+    s.first = first;
+    s.last = last;
+    s.low = low;
+    if first == 0 {
+      mode = DC_FIRST;
+      if high != 0 { mode = DC_REFINE; }
+    } else {
+      mode = AC_FIRST;
+      if high != 0 { mode = AC_REFINE; }
+    }
+  }
+  s.mode = mode;
+  let mut units: i64 = 0;
+  for k in 0..n
+    invariant jpeg_ok(s) && s.progressive == old(s.progressive) && len(comps) == old(len(comps))
+    invariant s.mode == mode && 0 <= units && units <= 16 * k
+  {
+    let id: i64 = data[at + 1 + 2 * k];
+    let dc: i64 = data[at + 2 + 2 * k] / 16;
+    let ac: i64 = data[at + 2 + 2 * k] % 16;
+    if dc > 3 || ac > 3 { return false; }
+    if (mode == SEQUENTIAL || mode == DC_FIRST) && !s.huff_set[dc] { return false; }
+    if (mode == SEQUENTIAL || mode == AC_FIRST || mode == AC_REFINE) && !s.huff_set[4 + ac] { return false; }
+    let mut found: i64 = -1;
+    for i in 0..len(comps)
+      invariant -1 <= found && found < len(comps)
+    {
+      if vec_get::<Comp>(comps, i).id == id { found = i; }
+    }
+    if found < 0 { return false; }
+    for j in 0..k {
+      if s.order[j] == found { return false; }
+    }
+    s.order[k] = found;
+    if let Some(c) = vec_at_mut::<Comp>(inout comps, found) {
+      c.dc = dc;
+      c.ac = ac;
+      if mode == SEQUENTIAL {
+        if c.scanned || c.tq < 0 || c.tq > 3 { return false; }
+        if !s.quant_set[c.tq] { return false; }
+      }
+      c.scanned = true;
+      if c.h < 1 || c.h > 4 || c.v < 1 || c.v > 4 { return false; }
+      units = units + c.h * c.v;
+    }
+  }
+  if n > 1 && units > 10 { return false; }
+  s.count = n;
+  return true;
+}
+
+// One block of stored coefficients, dequantized and transformed.
+fn render_block(
+  coef: [u16], at: i64, quant: [u16], qbase: i64, inout block: [i64], inout tmp: [i64], inout plane: [u8],
+  off: i64, stride: i64,
+) -> ()
+  requires 0 <= at && at + 64 <= len(coef) && len(quant) == 256 && 0 <= qbase && qbase <= 192
+  requires len(block) == 64 && len(tmp) == 64
+  requires 8 <= stride && stride <= 1048576 && 0 <= off && off + 7 * stride + 8 <= len(plane)
+  ensures len(block) == 64 && len(tmp) == 64 && len(plane) == old(len(plane))
+{
+  for k in 0..64
+    invariant len(block) == 64
+    invariant forall j in 0..k: -2147483648 <= block[j] && block[j] <= 2147483648
+  {
+    let value: i64 = coef[at + k];
+    let mut signed: i64 = value;
+    if value >= 32768 { signed = value - 65536; }
+    block[k] = scale(signed, quant[qbase + k]);
+  }
+  crate::idct::idct(block, inout tmp, inout plane, off, stride);
+}
+
+pub fn product(a: i64, b: i64) -> i64
+  requires 0 <= a && a <= 1048576 && 0 <= b && b <= 1048576
+  ensures 0 <= result && result <= 1099511627776
+{
+  assert 0 <= a * b && a * b <= a * 1048576;
+  return a * b;
+}
+
+// Progressive coefficients to samples, once every scan is in.
+fn render(inout c: Comp, inout s: Jpeg) -> bool
+  requires jpeg_ok(s)
+  ensures jpeg_ok(s) && s.progressive == old(s.progressive)
+{
+  if c.tq < 0 || c.tq > 3 { return false; }
+  if !s.quant_set[c.tq] { return false; }
+  let qbase: i64 = c.tq * 64;
+  let across: i64 = c.across;
+  let own_x: i64 = c.own_x;
+  let own_y: i64 = c.own_y;
+  if across < 1 || across > 32768 || own_x > across || own_y > 32768 { return false; }
+  let stride: i64 = across * 8;
+  for y in 0..own_y
+    invariant jpeg_ok(s) && s.progressive == old(s.progressive)
+  {
+    let row: i64 = product(y, across);
+    let line: i64 = product(y * 8, stride);
+    for x in 0..own_x
+      invariant jpeg_ok(s) && s.progressive == old(s.progressive)
+    {
+      let at: i64 = (row + x) * 64;
+      let off: i64 = line + x * 8;
+      if at < 0 || at + 64 > len(c.coef) || off < 0 || off + 7 * stride + 8 > len(c.plane) { return false; }
+      render_block(c.coef, at, s.quant, qbase, inout s.block, inout s.tmp, inout c.plane, off, stride);
+    }
+  }
+  return true;
+}
+
+fn finish(inout s: Jpeg, inout comps: Vec<Comp>) -> bool
+  requires jpeg_ok(s)
+  ensures jpeg_ok(s) && len(comps) == old(len(comps))
+{
+  if len(comps) == 0 { return false; }
+  for i in 0..len(comps)
+    invariant jpeg_ok(s) && len(comps) == old(len(comps))
+  {
+    if let Some(c) = vec_at_mut::<Comp>(inout comps, i) {
+      if !c.scanned { return false; }
+      if s.progressive {
+        if !render(inout c, inout s) { return false; }
+      }
+    }
+  }
+  return true;
+}
+
+// The whole file, from SOI to EOI, into the component planes. Nothing is
+// allocated for a frame of more than `max_pixels` pixels.
+pub fn parse(
+  data: [u8], max_pixels: i64, inout s: Jpeg, inout comps: Vec<Comp>,
+) -> Option<crate::JpegError> ! alloc
+  requires jpeg_ok(s) && len(comps) == 0
+  ensures jpeg_ok(s)
+{
+  let size: i64 = len(data);
+  if size < 4 || data[0] != 255 || data[1] != 216 { return Some(crate::JpegError::Bad); }
+  let mut pos: i64 = 2;
+  let mut framed: bool = false;
+  let mut recovered: bool = false;
+  while pos + 1 < size
+    invariant jpeg_ok(s) && 2 <= pos && pos <= size && (!framed ==> len(comps) == 0)
+    decreases size - pos
+  {
+    let mut code: i64 = data[pos];
+    if code == 255 {
+      code = data[pos + 1];
+      if code == 255 {  // a fill byte
+        pos = pos + 1;
+        continue;
+      }
+      pos = pos + 2;
+    } else if data[pos - 1] == 255 && code >= 192 && code <= 254 {
+      pos = pos + 1;  // the FF was taken as the end of the previous segment
+    } else if code == 0 && !recovered && pos + 4 <= size && (data[pos + 1] == 224 || data[pos + 1] == 225) {
+      // Some phones write APP0 or APP1 with a zero for the FF (jpeg-js issue
+      // 82). As jpeg-js does, skip one such segment if a marker follows it.
+      let after: i64 = pos + 2 + load_be(data, pos + 2, 2);
+      if after < pos + 4 || after >= size { return Some(crate::JpegError::Bad); }
+      if data[after] != 255 { return Some(crate::JpegError::Bad); }
+      pos = after;
+      recovered = true;
+      continue;
+    } else {
+      return Some(crate::JpegError::Bad);
+    }
+    if code == 0 { continue; }
+    if code == 217 {  // EOI
+      if !finish(inout s, inout comps) { return Some(crate::JpegError::Bad); }
+      return None;
+    }
+    let sof: bool = code == 192 || code == 193 || code == 194;
+    if code >= 195 && code <= 207 && code != 196 { return Some(crate::JpegError::Unsupported); }
+    let known: bool = sof || code == 196 || code == 218 || code == 219 || code == 220 || code == 221
+      || (code >= 224 && code <= 239) || code == 254;
+    if !known || pos + 2 > size { return Some(crate::JpegError::Bad); }
+    let length: i64 = load_be(data, pos, 2);
+    if length < 2 || pos + length > size { return Some(crate::JpegError::Bad); }
+    let at: i64 = pos + 2;
+    let end: i64 = pos + length;
+    pos = end;
+    if sof {
+      if framed { return Some(crate::JpegError::Unsupported); }
+      let failed: Option<crate::JpegError> = frame(inout s, inout comps, data, at, end, max_pixels, code == 194);
+      match failed {
+        Some(e) => { return Some(e); }
+        None => {}
+      }
+      framed = true;
+    } else if code == 196 {
+      if !huffman_tables(inout s, data, at, end) { return Some(crate::JpegError::Bad); }
+    } else if code == 219 {
+      if !quant_tables(inout s, data, at, end) { return Some(crate::JpegError::Bad); }
+    } else if code == 221 {
+      if end - at < 2 { return Some(crate::JpegError::Bad); }
+      s.restart = load_be(data, at, 2);
+    } else if code == 238 {  // APP14: "Adobe", then the colour transform
+      if end - at >= 6 && load_be(data, at, 4) == 1097101154 && data[at + 4] == 101 && data[at + 5] == 0 {
+        s.adobe = 256;  // too short to name a transform
+        if end - at >= 12 { s.adobe = data[at + 11]; }
+      }
+    } else if code == 218 {
+      if s.scans >= 100 || s.scans < 0 { return Some(crate::JpegError::Unsupported); }
+      s.scans = s.scans + 1;
+      if !scan_header(inout s, inout comps, data, at, end) { return Some(crate::JpegError::Bad); }
+      let next: i64 = scan(inout s, inout comps, data, end);
+      if next < end { return Some(crate::JpegError::Bad); }
+      pos = next;
+    }
+  }
+  return Some(crate::JpegError::Bad);
+}

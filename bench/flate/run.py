@@ -103,10 +103,11 @@ def main():
     data = datasets()
     write_inputs(work, data)
     cases = [("inflate", name, fmt, level) for name, fmt, level in INFLATE]
-    cases += [("deflate", name, fmt, None) for name, fmt in DEFLATE]
+    cases += [(op, name, fmt, level) for op, level in (("deflate", 1), ("deflate6", 6)) for name, fmt in DEFLATE]
     print(f"{'case':30} {'pruv MB/s':>10} {'hand MB/s':>10} {'time pruv/hand':>15} {'(min..max)':>15} {'peak RSS':>9}",
           end="")
-    print("  zlib-rs time/pruv  ratio ours / zlib-1" if "zlib-rs" in exes else "  ratio ours / zlib-1")
+    print("  zlib-rs time/pruv  bytes ours / zlib (relative)" if "zlib-rs" in exes else "  bytes ours / zlib (relative)")
+    missed = []
     for op, name, fmt, level in cases:
         if op == "inflate":
             compressed(work, name, data[name], fmt, level)
@@ -126,16 +127,21 @@ def main():
                 f"{min(ratios):6.3f}..{max(ratios):6.3f} {rss:9.3f}")
         if "zlib-rs" in exes:
             line += f"  {statistics.median(times['zlib-rs']) / statistics.median(times['pruv']):17.3f}"
-        if op == "deflate":
-            c = zlib.compressobj(1, zlib.DEFLATED, WBITS[fmt])
+        if op in ("deflate", "deflate6"):
+            c = zlib.compressobj(level, zlib.DEFLATED, WBITS[fmt])
             if name.startswith("msg"):
                 ref = sum(len(c.compress(data[name][at:at + 1024]) + c.flush(zlib.Z_SYNC_FLUSH))
                           for at in range(0, size, 1024))
             else:
                 ref = len(c.compress(data[name]) + c.flush())
             assert got["pruv"][0][2] == got["hand"][0][2], "pruv and hand emit different sizes"
-            line += f"  {got['pruv'][0][2] / size:.3f} / {ref / size:.3f}"
+            ours = got["pruv"][0][2]
+            line += f"  {ours} / {ref} ({ours / ref:.5f}x)"
+            if op == "deflate6" and abs(ours - ref) * 100 > ref:
+                line += "  outside 1%"
+                missed.append(title)
         print(line, flush=True)
+    assert not missed, f"level 6 sizes outside 1%: {missed}"
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1 @@
+{"name":"archive_probe","version":"0.1.0","root":"probe.pruv","dependencies":{"archive":{"path":"../../pkgs/archive","version":"0.1"}}}
