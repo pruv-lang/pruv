@@ -1,0 +1,764 @@
+// What xterm.js 6.0.0 (InputHandler, BufferService) does to one buffer: cursor movement, printing, scrolling,
+// inserting and erasing. The pen is passed as the two attribute words; erasing uses only the background colour.
+//
+// Proved: every operation keeps the buffer within its bounds and leaves its size alone.
+
+pub const BLANK_WIDE: u32 = 0;      // the content of the second half of a wide character: nothing, width 0
+
+pub pred fn same_size(a: crate::buffer::Buf, b: crate::buffer::Buf) -> bool {
+  return a.cols == b.cols && a.rows == b.rows && a.cap == b.cap;
+}
+
+// The background word erased cells take: the colour and its mode, no flags.
+pub fn erase_bg(g: u32) -> u32
+  ensures result <= 67108863
+{
+  return g % 67108864;
+}
+
+// The line of screen row y.
+pub fn row_line(b: crate::buffer::Buf, y: i64) -> i64
+  requires crate::buffer::ok(b) && 0 <= y && y <= 1000
+  ensures result == b.ybase + y
+{
+  return b.ybase + y;
+}
+
+// ---------------------------------------------------------------- cursor
+
+// xterm _restrictCursor.
+pub fn restrict(inout b: crate::buffer::Buf, max_x: i64, origin: bool) -> ()
+  requires crate::buffer::ok(b) && 0 <= max_x && max_x <= b.cols
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+  ensures b.x <= max_x
+{
+  b.x = crate::buffer::clamp(b.x, 0, max_x);
+  if origin {
+    b.y = crate::buffer::clamp(b.y, b.top, b.bot);
+  } else {
+    b.y = crate::buffer::clamp(b.y, 0, b.rows - 1);
+  }
+}
+
+// xterm _setCursor.
+pub fn set_cursor(inout b: crate::buffer::Buf, x: i64, y: i64, origin: bool) -> ()
+  requires crate::buffer::ok(b) && -8589934592 <= y && y <= 8589934592
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let ny: i64 = if origin { b.top + y } else { y };
+  b.x = crate::buffer::clamp(x, 0, b.cols - 1);
+  if origin {
+    b.y = crate::buffer::clamp(ny, b.top, b.bot);
+  } else {
+    b.y = crate::buffer::clamp(ny, 0, b.rows - 1);
+  }
+}
+
+// xterm _moveCursor.
+pub fn move_cursor(inout b: crate::buffer::Buf, dx: i64, dy: i64, origin: bool) -> ()
+  requires crate::buffer::ok(b) && -4294967296 <= dx && dx <= 4294967296
+  requires -4294967296 <= dy && dy <= 4294967296
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let max_x: i64 = b.cols - 1;
+  restrict(inout b, max_x, origin);
+  let x: i64 = b.x + dx;
+  let y: i64 = b.y + dy;
+  set_cursor(inout b, x, y, origin);
+}
+
+pub fn cursor_up(inout b: crate::buffer::Buf, n: i64, origin: bool) -> ()
+  requires crate::buffer::ok(b) && 0 <= n && n <= 2147483647
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let diff: i64 = b.y - b.top;
+  let k: i64 = if diff >= 0 { crate::buffer::imin(diff, n) } else { n };
+  move_cursor(inout b, 0, -k, origin);
+}
+
+pub fn cursor_down(inout b: crate::buffer::Buf, n: i64, origin: bool) -> ()
+  requires crate::buffer::ok(b) && 0 <= n && n <= 2147483647
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let diff: i64 = b.bot - b.y;
+  let k: i64 = if diff >= 0 { crate::buffer::imin(diff, n) } else { n };
+  move_cursor(inout b, 0, k, origin);
+}
+
+pub fn tab_forward(inout b: crate::buffer::Buf, n: i64) -> ()
+  requires crate::buffer::ok(b) && 0 <= n
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  if b.x >= b.cols { return; }
+  let mut k: i64 = crate::buffer::imin(n, 1000);
+  while k > 0
+    invariant 0 <= k && crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+    decreases k
+  {
+    let x: i64 = b.x;
+    b.x = crate::buffer::next_stop(b, x);
+    k = k - 1;
+  }
+}
+
+pub fn tab_back(inout b: crate::buffer::Buf, n: i64) -> ()
+  requires crate::buffer::ok(b) && 0 <= n
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  if b.x >= b.cols { return; }
+  let mut k: i64 = crate::buffer::imin(n, 1000);
+  while k > 0
+    invariant 0 <= k && crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+    decreases k
+  {
+    let x: i64 = b.x;
+    b.x = crate::buffer::prev_stop(b, x);
+    k = k - 1;
+  }
+}
+
+pub fn set_tab(inout b: crate::buffer::Buf) -> ()
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let x: i64 = b.x;
+  b.tabs[x] = 1;
+}
+
+// TBC: 0 the stop at the cursor, 3 all of them.
+pub fn clear_tabs(inout b: crate::buffer::Buf, mode: i64) -> () ! alloc
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  if mode == 0 {
+    let x: i64 = b.x;
+    b.tabs[x] = 0;
+  } else if mode == 3 {
+    let zeros: [u8] = alloc(1001, 0);
+    b.tabs = move zeros;
+  }
+}
+
+// ---------------------------------------------------------------- scrolling
+
+// Moves the line at `from` to `to` and blanks it: a line leaves the region at one end and a blank one comes in at
+// the other.
+pub fn cycle_line(inout b: crate::buffer::Buf, from: i64, to: i64, g: u32, wrap: bool) -> () ! alloc
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::buffer::same_shape(b, old(b)) && len(b.lines) == len(old(b).lines)
+{
+  crate::buffer::move_line(inout b, from, to);
+  crate::buffer::clear_line(inout b, to, 0, g, wrap);
+}
+
+// BufferService.scroll: the region moves up one line; from the top of the screen the line goes to the scrollback.
+pub fn scroll(inout b: crate::buffer::Buf, g: u32, wrap: bool) -> () ! alloc
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+  ensures b.x == old(b).x && b.y == old(b).y && b.top == old(b).top && b.bot == old(b).bot
+{
+  let top_line: i64 = b.ybase + b.top;
+  let bottom_line: i64 = b.ybase + b.bot;
+  if b.top != 0 {
+    cycle_line(inout b, top_line, bottom_line, g, wrap);
+    return;
+  }
+  let full: bool = len(b.lines) >= b.cap;
+  let inside: bool = bottom_line != len(b.lines) - 1;
+  crate::buffer::push_line(inout b, 0, g, wrap);
+  if inside {
+    let last: i64 = len(b.lines) - 1;
+    let to: i64 = if full { bottom_line } else { bottom_line + 1 };
+    crate::buffer::move_line(inout b, last, to);
+  }
+  if !full && b.ybase < 1500 { b.ybase = b.ybase + 1; }
+}
+
+// IND: down one row, scrolling at the bottom of the region.
+pub fn index(inout b: crate::buffer::Buf, g: u32, origin: bool) -> () ! alloc
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let max_x: i64 = b.cols - 1;
+  restrict(inout b, max_x, origin);
+  if b.y == b.bot {
+    let e: u32 = erase_bg(g);
+    scroll(inout b, e, false);
+  } else if b.y < b.rows - 1 {
+    b.y = b.y + 1;
+  }
+  restrict(inout b, max_x, origin);
+}
+
+// RI: up one row, scrolling down at the top of the region.
+pub fn reverse_index(inout b: crate::buffer::Buf, g: u32, origin: bool) -> () ! alloc
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let max_x: i64 = b.cols - 1;
+  restrict(inout b, max_x, origin);
+  if b.y == b.top {
+    let from: i64 = b.ybase + b.bot;
+    let to: i64 = b.ybase + b.y;
+    let e: u32 = erase_bg(g);
+    cycle_line(inout b, from, to, e, false);
+  } else {
+    b.y = b.y - 1;
+    if b.y < 0 { b.y = 0; }
+    restrict(inout b, max_x, origin);
+  }
+}
+
+pub fn line_feed(inout b: crate::buffer::Buf, g: u32) -> () ! alloc
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  if b.y == b.bot {
+    let e: u32 = erase_bg(g);
+    scroll(inout b, e, false);
+  } else if b.y < b.rows - 1 {
+    b.y = b.y + 1;
+    let i: i64 = b.ybase + b.y;
+    crate::buffer::set_wrapped(inout b, i, false);
+  }
+  if b.x >= b.cols { b.x = b.x - 1; }
+}
+
+pub fn backspace(inout b: crate::buffer::Buf, reverse_wrap: bool, origin: bool) -> ()
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let max_x: i64 = b.cols - 1;
+  if !reverse_wrap {
+    restrict(inout b, max_x, origin);
+    if b.x > 0 { b.x = b.x - 1; }
+    return;
+  }
+  let cols: i64 = b.cols;
+  restrict(inout b, cols, origin);
+  if b.x > 0 {
+    b.x = b.x - 1;
+  } else if b.y > b.top && b.y <= b.bot && crate::buffer::wrapped(b, b.ybase + b.y) {
+    let i: i64 = b.ybase + b.y;
+    crate::buffer::set_wrapped(inout b, i, false);
+    b.y = b.y - 1;
+    b.x = b.cols - 1;
+    let at: i64 = b.ybase + b.y;
+    let c: crate::buffer::Cell = crate::buffer::cell(b, at, b.x);
+    if c.content / crate::buffer::WIDTH_UNIT != 0 && c.content % crate::buffer::WIDTH_UNIT == 0 { b.x = b.x - 1; }
+  }
+  restrict(inout b, max_x, origin);
+}
+
+// ---------------------------------------------------------------- printing
+
+// The join state of the last printed character: its width times 2, plus 1 when it was appended to the cell before,
+// plus 8 when it was a wide character that did not fit with wrap off.
+pub pred fn join_ok(join: u32) -> bool {
+  return join <= 13 && join % 8 <= 5;
+}
+
+pub fn join_state(cp: i64, join: u32) -> u32
+  requires 0 <= cp && cp <= 1114111 && crate::screen::join_ok(join)
+  ensures result <= 5
+{
+  let mut w: u32 = u32(crate::width::width(cp));
+  if w == 0 && join != 0 {
+    let old_w: u32 = join % 8 / 2;
+    if old_w == 0 { return 0; }
+    if old_w > w { w = old_w; }
+    return 2 * w + 1;
+  }
+  return 2 * w;
+}
+
+// Moves the cursor to the next line for a character that does not fit, taking the `old_w` cells it has already
+// filled with it.
+fn wrap_line(inout b: crate::buffer::Buf, old_w: i64, f: u32, g: u32) -> () ! alloc
+  requires crate::buffer::ok(b) && 0 <= old_w && old_w <= 2
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let old_col: i64 = crate::buffer::imax(b.x - old_w, 0);
+  b.x = old_w;
+  let mut scrolled: bool = true;
+  if b.y == b.bot {
+    let e: u32 = erase_bg(g);
+    scroll(inout b, e, true);
+  } else {
+    scrolled = b.y < b.rows - 1;
+    if scrolled { b.y = b.y + 1; }
+    let i: i64 = b.ybase + b.y;
+    crate::buffer::set_wrapped(inout b, i, true);
+  }
+  let from: i64 = if scrolled { b.ybase + b.y - 1 } else { b.ybase + b.y };
+  let dof: i64 = b.ybase + b.y;
+  if old_w > 0 { crate::buffer::move_cells(inout b, from, old_col, dof, 0, old_w); }
+  let cols: i64 = b.cols;
+  match vec_at_mut::<crate::buffer::Line>(inout b.lines, from) {
+    Some(l) => {
+      let blank: crate::buffer::Cell = crate::buffer::blank_cell(f, g);
+      crate::buffer::fill_cells(inout l, old_col, cols, blank);
+    }
+    None => {}
+  }
+}
+
+// Writes one cell of the line the cursor is on.
+fn put_at(inout b: crate::buffer::Buf, x: i64, content: u32, f: u32, g: u32) -> ()
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::buffer::same_lines(b, old(b))
+{
+  let i: i64 = b.ybase + b.y;
+  match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
+    Some(l) => {
+      let c: crate::buffer::Cell = crate::buffer::Cell { content: content, fg: f, bg: g };
+      crate::buffer::put(inout l, x, c);
+    }
+    None => {}
+  }
+}
+
+// The cell at column x of the line the cursor is on.
+fn at_cursor(b: crate::buffer::Buf, x: i64) -> crate::buffer::Cell
+  requires crate::buffer::ok(b)
+{
+  return crate::buffer::cell(b, b.ybase + b.y, x);
+}
+
+// Prints one code point and returns the new join state (InputHandler.print). Combined characters go to
+// the buffer's pool.
+pub fn print_char(inout b: crate::buffer::Buf, cp: i64, join: u32, f: u32, g: u32, wrap: bool, insert: bool) -> u32 ! alloc
+  requires crate::buffer::ok(b) && 0 <= cp && cp <= 1114111 && crate::screen::join_ok(join)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b)) && crate::screen::join_ok(result)
+{
+  let state: u32 = join_state(cp, join);
+  let w: i64 = i64(state / 2);
+  let joined: bool = state % 2 == 1;
+  let old_w: i64 = if joined { w } else { 0 };
+  // xterm does this once per run of characters: within a run the cursor is only left inside a wide character by the
+  // skip below, which must not erase it.
+  let blank: crate::buffer::Cell = crate::buffer::blank_cell(f, g);
+  if join < 8 && b.x > 0 {
+    let x: i64 = b.x;
+    let i: i64 = b.ybase + b.y;
+    match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
+      Some(l) => {
+        if crate::buffer::width_at(l, x - 1) == 2 { crate::buffer::put(inout l, x - 1, blank); }
+      }
+      None => {}
+    }
+  }
+  if b.x + w - old_w > b.cols {
+    if wrap {
+      wrap_line(inout b, old_w, f, g);
+    } else {
+      b.x = b.cols - 1;
+      if w == 2 {
+        let x: i64 = b.x;
+        let c: crate::buffer::Cell = at_cursor(b, x);
+        if crate::buffer::width_of(c) == 0 && !crate::buffer::has_text(c) { put_at(inout b, x, crate::buffer::NULL_CONTENT, f, g); }
+        return state + 8;
+      }
+    }
+  }
+  if joined && b.x > 0 {
+    if len(b.pool) > 1048576 - 128 { crate::pool::compact(inout b); }
+    let back: i64 = if crate::buffer::width_of(at_cursor(b, b.x - 1)) != 0 { 1 } else { 2 };
+    let at: i64 = b.x - back;
+    let i: i64 = b.ybase + b.y;
+    match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
+      Some(l) => {
+        match vec_at_mut::<crate::buffer::Cell>(inout l.cells, at) {
+          Some(c) => { crate::pool::combine(inout b.pool, inout c, u32(w), cp); }
+          None => {}
+        }
+      }
+      None => {}
+    }
+    let mut more: i64 = w - old_w;
+    while more > 0
+      invariant crate::buffer::ok(b) && crate::screen::same_size(b, old(b)) && more <= 2
+      decreases more
+    {
+      let x: i64 = b.x;
+      put_at(inout b, x, BLANK_WIDE, f, g);
+      if b.x < b.cols { b.x = b.x + 1; }
+      more = more - 1;
+    }
+    // a combining mark does not end the run, so a skip before it still stands
+    return if join >= 8 { state + 8 } else { state };
+  }
+  let cols: i64 = b.cols;
+  let line: i64 = b.ybase + b.y;
+  let value: u32 = u32(w) * crate::buffer::WIDTH_UNIT + u32(cp);
+  let mut x: i64 = b.x;
+  match vec_at_mut::<crate::buffer::Line>(inout b.lines, line) {
+    Some(l) => {
+      if insert {
+        crate::buffer::insert_cells(inout l, x, w - old_w, f, g);
+        if crate::buffer::width_at(l, cols - 1) == 2 { crate::buffer::put(inout l, cols - 1, blank); }
+      }
+      let first: crate::buffer::Cell = crate::buffer::Cell { content: value, fg: f, bg: g };
+      crate::buffer::put(inout l, x, first);
+      if x < cols { x = x + 1; }
+      if w == 2 && x < cols {
+        let second: crate::buffer::Cell = crate::buffer::Cell { content: BLANK_WIDE, fg: f, bg: g };
+        crate::buffer::put(inout l, x, second);
+        x = x + 1;
+      }
+      if x < cols {
+        let c: crate::buffer::Cell = crate::buffer::cell_at(l, x);
+        if crate::buffer::width_of(c) == 0 && !crate::buffer::has_text(c) { crate::buffer::put(inout l, x, blank); }
+      }
+    }
+    None => {}
+  }
+  b.x = x;
+  return state;
+}
+
+// REP: the character before the cursor, `n` times more. A count past a full buffer is reduced.
+pub fn repeat(inout b: crate::buffer::Buf, n: i64, join: u32, f: u32, g: u32, wrap: bool, insert: bool) -> () ! alloc
+  requires crate::buffer::ok(b) && crate::screen::join_ok(join) && 0 <= n
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  if join == 0 { return; }
+  let x: i64 = b.x - i64(join % 8 / 2);
+  if x < 0 || x >= b.cols { return; }
+  let low: u32 = at_cursor(b, x).content % crate::buffer::WIDTH_UNIT;
+  if low == 0 { return; }
+  // the text is taken now: printing may move the pool and the line
+  let mut text: [i64; 32] = [0; 32];
+  let mut m: i64 = 1;
+  if low >= crate::buffer::COMBINED {
+    let at: i64 = i64(low - crate::buffer::COMBINED);
+    m = crate::pool::cluster_len(b.pool, at);
+    let mut k: i64 = 0;
+    while k < m
+      invariant 0 <= k && k <= m && m <= 32 && len(text) == 32
+      invariant forall j in 0..len(text): 0 <= text[j] && text[j] <= 1114111
+      decreases m - k
+    {
+      text[k] = crate::pool::cluster_cp(b.pool, at, k);
+      k = k + 1;
+    }
+  } else if low <= 1114111 {
+    text[0] = i64(low);
+  } else {
+    return;
+  }
+  let full: i64 = b.cols * (b.rows + 1000);
+  let mut count: i64 = n;
+  if count > full { count = full + (n - full) % b.cols; }
+  let mut state: u32 = join;
+  let mut i: i64 = 0;
+  while i < count
+    invariant 0 <= i && crate::buffer::ok(b) && crate::screen::same_size(b, old(b)) && crate::screen::join_ok(state)
+    invariant 0 <= m && m <= 32 && len(text) == 32
+    invariant forall j in 0..len(text): 0 <= text[j] && text[j] <= 1114111
+    decreases count - i
+  {
+    let mut k: i64 = 0;
+    while k < m
+      invariant 0 <= k && k <= m && crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+      invariant crate::screen::join_ok(state) && m <= 32 && len(text) == 32
+      invariant forall j in 0..len(text): 0 <= text[j] && text[j] <= 1114111
+      decreases m - k
+    {
+      let cp: i64 = text[k];
+      state = print_char(inout b, cp, state, f, g, wrap, insert);
+      k = k + 1;
+    }
+    i = i + 1;
+  }
+}
+
+// ---------------------------------------------------------------- erasing
+
+// Blanks [start, end) of screen row y; `protect` leaves protected cells.
+fn erase_in_line(inout b: crate::buffer::Buf, y: i64, start: i64, end: i64, clear_wrap: bool, protect: bool, g: u32) -> ()
+  requires crate::buffer::ok(b) && 0 <= y && y < b.rows
+  ensures crate::buffer::ok(b) && crate::buffer::same_shape(b, old(b)) && len(b.lines) == len(old(b).lines)
+{
+  let i: i64 = b.ybase + y;
+  let e: u32 = erase_bg(g);
+  match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
+    Some(l) => {
+      if protect {
+        crate::buffer::replace_unprotected(inout l, start, end, 0, e);
+      } else {
+        crate::buffer::replace_cells(inout l, start, end, 0, e);
+      }
+      if clear_wrap { l.wrapped = false; }
+    }
+    None => {}
+  }
+}
+
+// Blanks the whole of screen row y and ends a wrapped line there.
+fn reset_line(inout b: crate::buffer::Buf, y: i64, protect: bool, g: u32) -> ()
+  requires crate::buffer::ok(b) && 0 <= y && y < b.rows
+  ensures crate::buffer::ok(b) && crate::buffer::same_shape(b, old(b)) && len(b.lines) == len(old(b).lines)
+{
+  let i: i64 = b.ybase + y;
+  let e: u32 = erase_bg(g);
+  if !protect {
+    crate::buffer::clear_line(inout b, i, 0, e, false);
+    return;
+  }
+  let cols: i64 = b.cols;
+  match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
+    Some(l) => {
+      let blank: crate::buffer::Cell = crate::buffer::blank_cell(0, e);
+      let mut x: i64 = 0;
+      while x < cols
+        invariant 0 <= x && len(l.cells) == cols
+        decreases cols - x
+      {
+        if !crate::buffer::protected_bg(crate::buffer::cell_at(l, x).bg) { crate::buffer::put(inout l, x, blank); }
+        x = x + 1;
+      }
+      l.wrapped = false;
+    }
+    None => {}
+  }
+}
+
+// ED (and DECSED with `protect`).
+pub fn erase_display(inout b: crate::buffer::Buf, mode: i64, protect: bool, g: u32, origin: bool) -> ()
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let cols: i64 = b.cols;
+  restrict(inout b, cols, origin);
+  let rows: i64 = b.rows;
+  let x: i64 = b.x;
+  let y: i64 = b.y;
+  if mode == 0 {
+    erase_in_line(inout b, y, x, cols, x == 0, protect, g);
+    let mut j: i64 = y + 1;
+    while j < rows
+      invariant y < j && j <= rows && rows == b.rows && crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+      decreases rows - j
+    {
+      reset_line(inout b, j, protect, g);
+      j = j + 1;
+    }
+  } else if mode == 1 {
+    erase_in_line(inout b, y, 0, x + 1, true, protect, g);
+    if x + 1 >= cols {
+      // as xterm: the line number is not offset by the screen position
+      let next: i64 = y + 1;
+      crate::buffer::set_wrapped(inout b, next, false);
+    }
+    let mut j: i64 = y - 1;
+    while j >= 0
+      invariant -1 <= j && j < y && y < b.rows && crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+      decreases j + 1
+    {
+      reset_line(inout b, j, protect, g);
+      j = j - 1;
+    }
+  } else if mode == 2 {
+    let mut j: i64 = rows - 1;
+    while j >= 0
+      invariant -1 <= j && j < rows && rows == b.rows && crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+      decreases j + 1
+    {
+      reset_line(inout b, j, protect, g);
+      j = j - 1;
+    }
+  } else if mode == 3 {
+    let extra: i64 = len(b.lines) - rows;
+    if extra > 0 {
+      crate::buffer::drop_front(inout b, extra);
+      b.ybase = crate::buffer::imax(b.ybase - extra, 0);
+    }
+  }
+}
+
+// EL (and DECSEL with `protect`).
+pub fn erase_line(inout b: crate::buffer::Buf, mode: i64, protect: bool, g: u32, origin: bool) -> ()
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let cols: i64 = b.cols;
+  restrict(inout b, cols, origin);
+  let x: i64 = b.x;
+  let y: i64 = b.y;
+  if mode == 0 {
+    erase_in_line(inout b, y, x, cols, x == 0, protect, g);
+  } else if mode == 1 {
+    erase_in_line(inout b, y, 0, x + 1, false, protect, g);
+  } else if mode == 2 {
+    erase_in_line(inout b, y, 0, cols, true, protect, g);
+  }
+}
+
+// ECH.
+pub fn erase_chars(inout b: crate::buffer::Buf, n: i64, g: u32, origin: bool) -> ()
+  requires crate::buffer::ok(b) && 0 <= n && n <= 2147483647
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let max_x: i64 = b.cols - 1;
+  restrict(inout b, max_x, origin);
+  let x: i64 = b.x;
+  let e: u32 = erase_bg(g);
+  let line: i64 = b.ybase + b.y;
+  match vec_at_mut::<crate::buffer::Line>(inout b.lines, line) {
+    Some(l) => { crate::buffer::replace_cells(inout l, x, x + n, 0, e); }
+    None => {}
+  }
+}
+
+// ICH (`insert`) and DCH.
+pub fn edit_chars(inout b: crate::buffer::Buf, n: i64, insert: bool, g: u32, origin: bool) -> ()
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let max_x: i64 = b.cols - 1;
+  restrict(inout b, max_x, origin);
+  let x: i64 = b.x;
+  let e: u32 = erase_bg(g);
+  let line: i64 = b.ybase + b.y;
+  match vec_at_mut::<crate::buffer::Line>(inout b.lines, line) {
+    Some(l) => {
+      if insert {
+        crate::buffer::insert_cells(inout l, x, n, 0, e);
+      } else {
+        crate::buffer::delete_cells(inout l, x, n, 0, e);
+      }
+    }
+    None => {}
+  }
+}
+
+// IL (`insert`) and DL: only inside the scroll region.
+pub fn edit_lines(inout b: crate::buffer::Buf, n: i64, insert: bool, g: u32, origin: bool) -> () ! alloc
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let max_x: i64 = b.cols - 1;
+  restrict(inout b, max_x, origin);
+  if b.y > b.bot || b.y < b.top { return; }
+  let row: i64 = b.ybase + b.y;
+  let bottom: i64 = b.ybase + b.bot;
+  let e: u32 = erase_bg(g);
+  let from: i64 = if insert { bottom } else { row };
+  let to: i64 = if insert { row } else { bottom };
+  let mut k: i64 = crate::buffer::imin(n, 500);
+  while k > 0
+    invariant crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+    decreases k
+  {
+    cycle_line(inout b, from, to, e, false);
+    k = k - 1;
+  }
+  b.x = 0;
+}
+
+// SU (`up`) and SD. SD brings in lines with the default background.
+pub fn scroll_region(inout b: crate::buffer::Buf, n: i64, up: bool, g: u32) -> () ! alloc
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  let top_line: i64 = b.ybase + b.top;
+  let bottom: i64 = b.ybase + b.bot;
+  let e: u32 = if up { erase_bg(g) } else { 0 };
+  let from: i64 = if up { top_line } else { bottom };
+  let to: i64 = if up { bottom } else { top_line };
+  let mut k: i64 = crate::buffer::imin(n, 500);
+  while k > 0
+    invariant crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+    decreases k
+  {
+    cycle_line(inout b, from, to, e, false);
+    k = k - 1;
+  }
+}
+
+// SL, SR, DECIC and DECDC: cells move in every row of the region, when the cursor is inside it. `at_cursor` starts
+// at the cursor column (DECIC, DECDC), else at column 0.
+pub fn shift_columns(inout b: crate::buffer::Buf, n: i64, insert: bool, at_cursor: bool, g: u32) -> ()
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  if b.y > b.bot || b.y < b.top { return; }
+  let col: i64 = if at_cursor { b.x } else { 0 };
+  let e: u32 = erase_bg(g);
+  let bot: i64 = b.bot;
+  let mut y: i64 = b.top;
+  while y <= bot
+    invariant 0 <= y && y <= bot + 1 && bot == b.bot && crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+    invariant 0 <= col
+    decreases bot + 1 - y
+  {
+    let i: i64 = b.ybase + y;
+    match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
+      Some(l) => {
+        if insert {
+          crate::buffer::insert_cells(inout l, col, n, 0, e);
+        } else {
+          crate::buffer::delete_cells(inout l, col, n, 0, e);
+        }
+        l.wrapped = false;
+      }
+      None => {}
+    }
+    y = y + 1;
+  }
+}
+
+// DECALN: the screen filled with E in the pen's colours.
+pub fn align(inout b: crate::buffer::Buf, f: u32, g: u32, origin: bool) -> ()
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  set_cursor(inout b, 0, 0, origin);
+  let rows: i64 = b.rows;
+  let cols: i64 = b.cols;
+  let start: i64 = b.ybase + b.y;
+  let mut k: i64 = 0;
+  while k < rows
+    invariant 0 <= k && k <= rows && crate::buffer::ok(b) && crate::screen::same_size(b, old(b)) && cols == b.cols
+    invariant 0 <= start && start <= 2000
+    decreases rows - k
+  {
+    let i: i64 = start + k;
+    match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
+      Some(l) => {
+        let c: crate::buffer::Cell = crate::buffer::Cell { content: 4194373, fg: f, bg: g };
+        crate::buffer::fill_cells(inout l, 0, cols, c);
+        l.wrapped = false;
+      }
+      None => {}
+    }
+    k = k + 1;
+  }
+  set_cursor(inout b, 0, 0, origin);
+}
+
+// ---------------------------------------------------------------- saved cursor
+
+pub fn save_cursor(inout b: crate::buffer::Buf, f: u32, g: u32, charset: u32) -> ()
+  requires crate::buffer::ok(b) && charset <= 20
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  b.saved_x = b.x;
+  b.saved_y = b.ybase + b.y;
+  b.saved_fg = f;
+  b.saved_bg = g;
+  b.saved_cs = charset;
+}
+
+// Puts the cursor back; the pen and the character set are read from the saved fields by the caller.
+pub fn restore_cursor(inout b: crate::buffer::Buf, origin: bool) -> ()
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
+{
+  // an empty buffer keeps a column it was resized below
+  b.x = crate::buffer::clamp(b.saved_x, 0, b.cols - 1);
+  b.y = crate::buffer::clamp(b.saved_y - b.ybase, 0, b.rows - 1);
+  let max_x: i64 = b.cols - 1;
+  restrict(inout b, max_x, origin);
+}

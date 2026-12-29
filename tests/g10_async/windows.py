@@ -6,7 +6,8 @@ generated Rust and the unchanged runtime drivers are copied over SSH to a fresh 
 there with rustc (MSVC target) and run there, one fresh working directory per case. Every case uses the 127.0.0.1
 loopback only. The remote directory is removed at the end.
 
-Cases: two-client echo, timer, child/socket relay, blocked reader/accept cancellation, backpressure, byte copy.
+Cases: two-client echo, timer, child/socket relay, silent socket and idle listener removal, backpressure, byte copy, 0 ms
+waits after a socket removal.
 
 usage: tests/g10_async/windows.py [--host USER@HOST] [--compiler rs|py] [--rustc PATH]
 exit 0 when every case passes; the output lists each case.
@@ -32,6 +33,7 @@ PORTABLE = [
     ("g10a_r16_relay", ["--no-verify"]),
     ("g10a_r21_backpressure", ["--no-verify"]),
     ("g10a_r22_copy_contract", ["--no-verify"]),
+    ("g10a_a3l1_stale_wait", ["--no-verify"]),
 ]
 
 

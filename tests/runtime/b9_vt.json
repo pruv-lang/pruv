@@ -1,0 +1,9 @@
+{
+  "backends": [
+    "rust"
+  ],
+  "manifest": "tests/runtime/b9_vt.manifest",
+  "timeout": 900,
+  "exit": 0,
+  "stdout_contains": "vt ok"
+}

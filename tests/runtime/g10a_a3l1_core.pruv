@@ -1,0 +1,174 @@
+// The non-blocking loop core: sockets are read on the caller thread from one poll set.
+// partial: a socket's bytes (byte i is i % 251) read 7 at a time with every third event left unread, so ready data is
+// reported again, then taken into the queue, and the queue is read before the socket. -2 on a byte out of order.
+fn partial(port: i64) -> i64 ! async, net, proc, alloc {
+  let s: Socket = net_connect("127.0.0.1", port);
+  let mut l: Loop = ev_new(1);
+  l = ev_add_socket(move l, move s);
+  let mut buf: [u8] = alloc(7, 0);
+  let mut n: i64 = 0;
+  let mut total: i64 = 0;
+  let mut events: i64 = 0;
+  let mut order: bool = true;
+  let mut done: bool = false;
+  let mut rounds: i64 = 1000000;
+  while !done && ev_ok(l) && rounds > 0 decreases rounds {
+    l = ev_wait(move l, 5000);
+    if ev_event_kind(l) == 1 {
+      events = events + 1;
+      if events % 4 != 1 && events % 4 != 2 {
+        l = ev_read_into(move l, 0, inout buf, inout n);
+        let mut j: i64 = 0;
+        while j < n decreases n - j {
+          if i64(buf[j]) != (total + j) % 251 { order = false; }
+          j = j + 1;
+        }
+        total = total + n;
+      }
+    } else { done = true; }
+    rounds = rounds - 1;
+  }
+  let end: bool = ev_event_kind(l) == 3;
+  let r: Result<i64> = ev_close(move l);
+  if !order { return -2; }
+  if !end { return -3; }
+  return total;
+}
+// paused: nothing is read until the timer, with more than the queue cap on the way and the peer closing behind it;
+// then every byte comes in order and only after them the end. -2 order, -3 the end came early or not at all.
+fn paused(port: i64) -> i64 ! async, net, proc, alloc {
+  let s: Socket = net_connect("127.0.0.1", port);
+  let mut l: Loop = ev_new(2);
+  l = ev_add_socket(move l, move s);
+  l = ev_add_timer(move l, 500);
+  let mut ready: bool = false;
+  let mut limit: i64 = 100000000;
+  while !ready && ev_ok(l) && limit > 0 decreases limit {
+    l = ev_wait(move l, -1);
+    ready = ev_event_kind(l) == 4;
+    limit = limit - 1;
+  }
+  let mut total: i64 = 0;
+  let mut order: bool = true;
+  let mut done: bool = false;
+  let mut rounds: i64 = 100000;
+  while !done && ev_ok(l) && rounds > 0 decreases rounds {
+    l = ev_wait(move l, 5000);
+    if ev_event_kind(l) == 1 {
+      l = ev_read(move l, 0, 4096);
+      let data: [u8] = ev_bytes(l);
+      let n: i64 = ev_size(l);
+      let mut j: i64 = 0;
+      while j < n decreases n - j {
+        if i64(data[j]) != (total + j) % 251 { order = false; }
+        j = j + 1;
+      }
+      total = total + n;
+    } else { done = true; }
+    rounds = rounds - 1;
+  }
+  let end: bool = ev_event_kind(l) == 3;
+  let r: Result<i64> = ev_close(move l);
+  if !order { return -2; }
+  if !end { return -3; }
+  return total;
+}
+// many: 40 ready sockets (each was sent 10 bytes) are served one each in 40 events, one byte read per event.
+// -2 a slot came twice before the others were served.
+fn many(port: i64) -> i64 ! async, net, proc, alloc {
+  let mut l: Loop = ev_new(41);
+  let mut i: i64 = 0;
+  while i < 40 decreases 40 - i {
+    let s: Socket = net_connect("127.0.0.1", port);
+    l = ev_add_socket(move l, move s);
+    i = i + 1;
+  }
+  l = ev_add_timer(move l, 500);
+  let mut ready: bool = false;
+  let mut limit: i64 = 100000000;
+  while !ready && ev_ok(l) && limit > 0 decreases limit {
+    l = ev_wait(move l, -1);
+    ready = ev_event_kind(l) == 4;
+    limit = limit - 1;
+  }
+  let mut seen: [u8] = alloc(41, 0);
+  let mut served: i64 = 0;
+  let mut twice: bool = false;
+  let mut k: i64 = 0;
+  while k < 40 && ev_ok(l) decreases 40 - k {
+    l = ev_wait(move l, 2000);
+    let slot: i64 = ev_event_slot(l);
+    if ev_event_kind(l) == 1 && slot >= 0 && slot < 41 {
+      if i64(seen[slot]) != 0 { twice = true; } else { served = served + 1; }
+      seen[slot] = 1;
+      l = ev_read(move l, slot, 1);
+    }
+    k = k + 1;
+  }
+  let r: Result<i64> = ev_close(move l);
+  if twice { return -2; }
+  return served;
+}
+// reuse: a socket is removed with readiness not yet read and a new one takes its slot (and, in practice, its
+// descriptor): the new one gives only its own bytes, "bb". -2 the old socket's readiness or bytes showed up.
+fn reuse(port: i64) -> i64 ! async, net, proc, alloc {
+  let a: Socket = net_connect("127.0.0.1", port);
+  let b: Socket = net_connect("127.0.0.1", port);
+  let mut l: Loop = ev_new(3);
+  l = ev_add_socket(move l, move a);
+  l = ev_add_socket(move l, move b);
+  l = ev_add_timer(move l, 200);
+  let mut ready: bool = false;
+  let mut limit: i64 = 100000000;
+  while !ready && ev_ok(l) && limit > 0 decreases limit {
+    l = ev_wait(move l, -1);
+    ready = ev_event_kind(l) == 4;
+    limit = limit - 1;
+  }
+  // one of the two is reported; the other stays ready or queued
+  l = ev_wait(move l, 2000);
+  let first: i64 = ev_event_slot(l);
+  if ev_event_kind(l) != 1 || first < 0 || first > 1 {
+    let r0: Result<i64> = ev_close(move l);
+    return -3;
+  }
+  let other: i64 = 1 - first;
+  l = ev_remove(move l, other);
+  let c: Socket = net_connect("127.0.0.1", port);
+  l = ev_add_socket(move l, move c);
+  let stale: bool = ev_last(l) != other;
+  l = ev_read(move l, first, 64);
+  l = ev_wait(move l, 0);
+  let early: bool = ev_event_kind(l) != 0;
+  l = ev_wait(move l, 2000);
+  let mine: bool = ev_event_kind(l) == 1 && ev_event_slot(l) == other;
+  if !mine {
+    let r1: Result<i64> = ev_close(move l);
+    return -4;
+  }
+  l = ev_read(move l, other, 64);
+  let data: [u8] = ev_bytes(l);
+  let good: bool = ev_size(l) == 2 && i64(data[0]) == 98 && i64(data[1]) == 98;
+  let r: Result<i64> = ev_close(move l);
+  if stale || early || !good { return -2; }
+  return 0;
+}
+// pending: the loop closes while connections wait unaccepted on its listener (and after the listener reported them)
+fn pending(port: i64) -> i64 ! async, net, proc, alloc {
+  let x: Listener = net_listen("127.0.0.1", port);
+  let mut l: Loop = ev_new(2);
+  l = ev_add_listener(move l, move x);
+  l = ev_wait(move l, 5000);
+  let got: i64 = ev_event_kind(l);
+  // the listener goes on reporting them until the timer, so every peer has connected by the close
+  l = ev_add_timer(move l, 500);
+  let mut ready: bool = false;
+  let mut limit: i64 = 100000000;
+  while !ready && ev_ok(l) && limit > 0 decreases limit {
+    l = ev_wait(move l, -1);
+    ready = ev_event_kind(l) == 4;
+    limit = limit - 1;
+  }
+  let r: Result<i64> = ev_close(move l);
+  match r { Ok(n) => { return got; } Err(e) => { return -e; } }
+}

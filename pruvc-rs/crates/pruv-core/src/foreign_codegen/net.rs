@@ -91,8 +91,8 @@ fn net_stop_prelude(mut text: String) -> String {
         ),
         // the event loop takes over a plain blocking socket
         (
-            "    let reader=match stream.try_clone()",
-            "    if let ::std::option::Option::Some(w)=s.stop.take() { if !pruv_net_stop::release(*w,&stream) { pruv_ev_fail(&mut l,2); return l; } }\n    let reader=match stream.try_clone()",
+            "    let limit=match (",
+            "    if let ::std::option::Option::Some(w)=s.stop.take() { if !pruv_net_stop::release(*w,&stream) { pruv_ev_fail(&mut l,2); return l; } }\n    let limit=match (",
         ),
     ];
     for (from, to) in edits {

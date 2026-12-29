@@ -1,0 +1,68 @@
+// The work of bench/vt over pkgs/vt, as a host that keeps terminals does it. hand.rs does the same work.
+mod vt;
+
+fn feed(inout t: crate::vt::term::Terminal, data: [u8]) -> () ! alloc
+  requires crate::vt::term::ok(t)
+  ensures crate::vt::term::ok(t)
+{
+  let n: i64 = len(data);
+  let mut at: i64 = 0;
+  while at < n
+    invariant crate::vt::term::ok(t) && n == len(data) && 0 <= at && at <= n
+    decreases n - at
+  {
+    let s: crate::vt::input::Step = crate::vt::input::step(inout t, data, at);
+    if s.at <= at { return; }
+    at = s.at;
+  }
+}
+
+// `sessions` terminals held at once, each fed `data`, resized `resizes` times between `other_cols` and `cols`, and
+// serialized `snapshots` times into `out`. A number made of the snapshot lengths and cursor positions.
+fn hold(data: [u8], cols: i64, rows: i64, other_cols: i64, resizes: i64, snapshots: i64, sessions: i64,
+  inout out: [u8]) -> i64 ! alloc
+  requires 2 <= cols && cols <= 1000 && 1 <= rows && rows <= 500 && 2 <= other_cols && other_cols <= 1000
+  requires 0 <= resizes && resizes <= 100000 && 0 <= snapshots && snapshots <= 100000 && 1 <= sessions && sessions <= 64
+  decreases sessions
+{
+  let mut t: crate::vt::term::Terminal = crate::vt::term::new_terminal(cols, rows, false);
+  feed(inout t, data);
+  let mut i: i64 = 0;
+  while i < resizes
+    invariant crate::vt::term::ok(t) && 0 <= i && i <= resizes
+    decreases resizes - i
+  {
+    let c: i64 = if i % 2 == 0 { other_cols } else { cols };
+    crate::vt::term::set_size(inout t, c, rows);
+    i = i + 1;
+  }
+  let mut sum: i64 = 0;
+  let mut k: i64 = 0;
+  while k < snapshots
+    invariant crate::vt::term::ok(t) && 0 <= k && k <= snapshots
+    decreases snapshots - k
+  {
+    arr_truncate(inout out, 0);
+    let used: i64 = crate::vt::serialize::serialize(t, 16777216, false, inout out);
+    sum = wrapping_add(sum, wrapping_add(used, len(out)));
+    k = k + 1;
+  }
+  if sessions > 1 {
+    let rest: i64 = hold(data, cols, rows, other_cols, resizes, snapshots, sessions - 1, inout out);
+    sum = wrapping_add(sum, rest);
+  }
+  return wrapping_add(sum, crate::vt::term::cursor_x(t) * 1000 + crate::vt::term::cursor_y(t));
+}
+
+// The last snapshot, followed by the low four bytes of the number `hold` returns.
+pub fn work(data: [u8], cols: i64, rows: i64, other_cols: i64, resizes: i64, snapshots: i64, sessions: i64) -> [u8] ! alloc
+  requires 2 <= cols && cols <= 1000 && 1 <= rows && rows <= 500 && 2 <= other_cols && other_cols <= 1000
+  requires 0 <= resizes && resizes <= 100000 && 0 <= snapshots && snapshots <= 100000 && 1 <= sessions && sessions <= 64
+{
+  let mut out: [u8] = alloc(0, 0);
+  let sum: i64 = hold(data, cols, rows, other_cols, resizes, snapshots, sessions, inout out);
+  if len(out) <= 1073741824 {
+    arr_push(inout out, sum & 255, (sum >> 8) & 255, (sum >> 16) & 255, (sum >> 24) & 255);
+  }
+  return out;
+}

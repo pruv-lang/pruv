@@ -11,7 +11,8 @@ This is readiness multiplexing with timers and cancellation. It is **not** `asyn
 it adds no futures and no scheduler to the language.
 
 Python `pruvc` gets each feature first and `pruvc-rs` ports it in the same batch. The Rust source backend
-uses `std` threads, `std::net`, `std::process` and one `Mutex` + `Condvar`; no crates. The LLVM backend reaches
+uses `std::net`, `std::process`, the OS readiness wait (epoll, kqueue, AFD poll on a completion port, `poll`, `WSAPoll`), one `Mutex` + `Condvar` and `std` threads
+where a pipe cannot be read without blocking; no crates. The LLVM backend reaches
 the same Rust runtime through the G6 Rust shim, exactly as `File`, `Process`, `Socket` and `Listener` do. There
 is no C event runtime in this slice.
 
@@ -37,8 +38,7 @@ and `proc §x` point there.
 - Local tests use only 127.0.0.1 and local fixture children and never depend on an outside network.
 
 Non-goals of this slice: `async fn` / `await`, taking a handle back out of a loop, non-blocking writes with
-output queues, UDP, TLS, sharing a loop across `par`, an OS poller (epoll, kqueue, IOCP), connect timeouts. See
-§9. The must-consume rule becomes a rule over {`Process`, `Socket`, `Listener`, `Loop`} in the same analyzer.
+output queues, UDP, TLS, sharing a loop across `par`, connect timeouts. See §9. The must-consume rule becomes a rule over {`Process`, `Socket`, `Listener`, `Loop`} in the same analyzer.
 The `File` auto-close policy does not change.
 
 Why this slice exists. Handles cannot be stored in arrays, structs or collections (`type/foreign_owned_type`),
@@ -90,7 +90,7 @@ a value.
 ### 2.2 Types
 
 **`Loop`** — owned catalog type, internal key `loop`, generated Rust name `pruv_Loop`. A fixed-capacity table
-of slots `0 .. cap-1`, the worker threads that serve them, and the public state described below.
+of slots `0 .. cap-1`, the poll set and queues that serve them, and the public state described below.
 
 It follows the placement limits of `Socket`:
 
@@ -117,8 +117,8 @@ error) is not carried over; the slot starts with an empty published state.
 
 **Public state.** A `Loop` has one public read buffer (`ev_size`, `ev_byte`, `ev_bytes`), the last wait's event
 (`ev_event_slot`, `ev_event_kind`), the id produced by the last add or accept (`ev_last`), and the exit
-status of the last waited process (`ev_exit`). Like net and proc, **observers never query the OS or the worker
-threads**: the same Pruv value always gives the same observer results, whatever peers and children do in the
+status of the last waited process (`ev_exit`). Like net and proc, **observers never query the OS or the slot
+queues**: the same Pruv value always gives the same observer results, whatever peers and children do in the
 meantime. State changes only at the next explicit effect operation.
 
 ### 2.3 Catalog operations
@@ -139,7 +139,7 @@ Shorthand used in the table:
   `eof(result,i) == eof(l,i)` and `open(result,i) == open(l,i)`. Each operation below names exactly which slots
   it may change.
 - **N** = `last(result) == -1`.
-- **O** = `ok(result)`. Only the add operations that start a thread (`ev_add_socket`, `ev_add_listener`,
+- **O** = `ok(result)`. Only the add operations that take a handle (`ev_add_socket`, `ev_add_listener`,
   `ev_add_process`), `ev_accept` and `ev_remove` of a listener slot (§5.6) can produce `!ok(result)`; every other
   operation preserves `ok`.
 - **new slot s** (for an add or an accept that produced a slot) = `0 <= s && s < cap(result)`, `kind(l,s) == 0`
@@ -154,7 +154,7 @@ A failed add or accept (`!ok(result)`) is the internal failure of §2.4: `1 <= e
 | Operation | Effect | Contract / meaning |
 |---|---|---|
 | `ev_new(cap: i64) -> Loop` | `async, alloc` | requires `1 <= cap && cap <= 4096`. Ensures `ok(result)`, `cap(result) == cap`, `cnt(result) == 0`, every slot free (kind 0, EOF false, write-open false), N, no event (`ev_event_slot == -1`, `ev_event_kind == 0`), empty buffer, `ev_exit == 0`. No thread is started yet |
-| `ev_close(take l: Loop) -> Result<i64>` | `async, net, proc, alloc` | no requires. Ends every remaining slot in ascending slot order (socket close, listener close, process kill and wait, timer drop), joins all worker threads, releases the loop. Result below |
+| `ev_close(take l: Loop) -> Result<i64>` | `async, net, proc, alloc` | no requires. Ends every remaining slot in ascending slot order (socket close, listener close, process kill and wait, timer drop), joins all work threads, releases the loop. Result below |
 
 `ev_close` result. With `e = ev_error(l)` at entry:
 
@@ -174,15 +174,15 @@ not reported (as in net).
 
 | Operation | Effect | Contract / meaning |
 |---|---|---|
-| `ev_add_socket(take l: Loop, take s: Socket) -> Loop` | `async, net, alloc` | requires P, `net_ok(s)`, `cnt(l) < cap(l)`. Consumes `s` and starts its reader thread. Success: O, new slot `last(result)` (the lowest free slot) with `kind(result,last) == 1`, `open(result,last) == net_write_open(s)`, `!eof(result,last)`, B |
-| `ev_add_listener(take l: Loop, take x: Listener) -> Loop` | `async, net, alloc` | requires P, `net_listener_ok(x)`, `cnt(l) < cap(l)`. Consumes `x` and starts its accept thread. Success: new slot with `kind(result,last) == 2`, `!open(result,last)`, `!eof(result,last)`, B |
+| `ev_add_socket(take l: Loop, take s: Socket) -> Loop` | `async, net, alloc` | requires P, `net_ok(s)`, `cnt(l) < cap(l)`. Consumes `s` and switches it to non-blocking. Success: O, new slot `last(result)` (the lowest free slot) with `kind(result,last) == 1`, `open(result,last) == net_write_open(s)`, `!eof(result,last)`, B |
+| `ev_add_listener(take l: Loop, take x: Listener) -> Loop` | `async, net, alloc` | requires P, `net_listener_ok(x)`, `cnt(l) < cap(l)`. Consumes `x` and switches it to non-blocking. Success: new slot with `kind(result,last) == 2`, `!open(result,last)`, `!eof(result,last)`, B |
 | `ev_add_process(take l: Loop, take p: Process) -> Loop` | `async, proc, alloc` | requires P, `proc_ok(p)`, `cnt(l) < cap(l)`. Consumes `p`; its output collectors now signal the loop. Success: new slot with `kind(result,last) == 3`, `open(result,last) == proc_stdin_open(p)`, `!eof(result,last)`, B |
 | `ev_add_timer(take l: Loop, ms: i64) -> Loop` | `async, alloc` | requires P, `cnt(l) < cap(l)`, `0 <= ms && ms <= 86400000`. A one-shot timer that fires `ms` milliseconds after the call (monotonic clock). Cannot fail: O. New slot with `kind(result,last) == 4`, `!open`, `!eof`, B |
 
-An add that fails (thread spawn failure, §2.4) still consumes the handle: the runtime ends the resource (socket
+An add that fails (setup failure, §2.4) still consumes the handle: the runtime ends the resource (socket
 closed, listener closed, process killed and reaped, best effort) so nothing leaks, and the loop becomes failed.
-For a `Socket` the read timeout the program set with `net_set_timeout` is cleared (a timeout on the shared
-descriptor would break the reader thread); the **write timeout is kept** and bounds `ev_write`, see §2.5.
+For a `Socket` the read timeout the program set with `net_set_timeout` has no effect in a loop (the loop never
+blocks in a read); the **write timeout is kept** and bounds `ev_write`, see §2.5.
 
 The new slot is the lowest free slot. That is runtime meaning, checked by runtime gates; the contract only
 promises "a slot that was free".
@@ -204,7 +204,7 @@ promises "a slot that was free".
    `k == 4 ==> kind(l,s) == 4`; `k == 5 ==> kind(l,s) >= 1 && kind(l,s) <= 3`.
 4. **A fired timer slot becomes free.** `k == 4 ==> kind(result,s) == 0 && cnt(result) == cnt(l) - 1` and
    F({s}). **A reported slot error marks the slot:** `k == 5 ==> !open(result,s) && !eof(result,s)` and F({s})
-   (the observer values are snapshots taken at operations, so an error a worker thread found becomes visible
+   (the observer values are snapshots taken at operations, so an error an earlier read found becomes visible
    here and not earlier). For every other outcome the slot keeps its entry kind (`k != 0 && k != 4 ==>
    kind(result,s) == kind(l,s) && kind(result,s) != 0`) and `cnt(result) == cnt(l)`; for `k` in 0..3 also
    F(empty).
@@ -236,8 +236,9 @@ Rules:
 
 #### Socket slots
 
-A socket slot's reader thread keeps receiving into the slot's queue, so data arrives while the program does
-other work. The slot operations never block on the network, except `ev_write`.
+A socket slot is non-blocking and is read on the caller thread: `ev_read` takes what the kernel or the slot queue
+holds. Bytes that arrive while the program does other work wait in the kernel buffer (SPEC R-6l-5e says when the
+loop moves them into the queue). The slot operations never block on the network, except `ev_write`.
 
 | Operation | Effect | Contract / meaning |
 |---|---|---|
@@ -339,7 +340,7 @@ Loop-level (`ev_error`, these fail the whole loop):
 |---|---|
 | `0` | no failure |
 | `1` | bad input: an argument outside its requires reached the runtime (only possible with `--foreign-checks off`; the runtime's representation defense, not a normal path) |
-| `2` | internal failure: a worker thread could not be spawned, a descriptor could not be duplicated, the read timeout of an added socket could not be cleared, or the wake-up connect of a removed listener failed (§5.6) |
+| `2` | internal failure: a socket or listener could not be switched to non-blocking, a reader thread could not be spawned, or a socket with a `Cancel` could not be released to the loop |
 
 Slot-level (never change `ev_ok`; they mark the slot, are published as event kind 5 once, and are remembered for
 the `Err` of `ev_close`):
@@ -370,7 +371,7 @@ Rules (as in net §2.4 and proc §2.4):
 5. If a read fails midway, that call's partial data is not published. Data that arrived before the failing
    read is delivered first; the error is reported after it (event rule 2).
 6. A reset peer or broken pipe never aborts the process (no `SIGPIPE`): reads fail with 3, writes with 4. A
-   panic in a worker thread is a failure of its slot (3 or 7), never success.
+   panic in a reader thread is a failure of its slot (3 or 7), never success.
 7. `Ok(n)` from `ev_close` means `n` slots were ended with no recorded failure. A process killed by
    `ev_remove` or `ev_close` is not a failure; its exit status is dropped.
 8. OOM and contract-violation aborts are distinct from I/O errors and keep the existing policy.
@@ -382,12 +383,14 @@ are the known limits of this slice:
 
 - **`ev_write` and `ev_proc_write` may block.** They write everything. A socket write blocks until the peer
   has drained enough, up to the socket's write timeout set with `net_set_timeout` **before** `ev_add_socket`
-  (then it fails with code 5); with no timeout it blocks without bound. Writing to an accepted socket has no
+  (then it fails with code 5); with no timeout it blocks without bound. While the write waits for room the loop goes
+  on reading its other descriptors, up to their queue bounds. Writing to an accepted socket has no
   timeout (`ev_accept` cannot set one). A program that wants bounded writes keeps messages small, uses
   `net_set_timeout` before adding, or waits for the peer's reply before sending more. Non-blocking writes with
   output queues are later work.
 - **`ev_proc_wait`, `ev_remove` of a process, and `ev_close` may block** while the child exits or is reaped,
-  and while collector threads are joined. A grandchild that holds an output pipe delays the end by at most 50 ms:
+  and while reader threads are joined; a blocking
+  wait goes on reading the loop's other descriptors and ends on the child's exit (SPEC R-6l-5e). A grandchild that holds an output pipe delays the end by at most 50 ms:
   after the reap the streams get a 50 ms grace, then a stream still open is left to its reader thread, which discards
   what it reads, and counts as ended (SPEC R-6l-5, `PRUV_PROC_GRACE_MS`; the hand `kill()` + `wait()` returns at the
   reap the same way). The stdin writer of `ev_proc_write_for` gets the same 50 ms grace, except a writer that already
@@ -397,16 +400,20 @@ are the known limits of this slice:
   empty loop or a loop whose only slots already reported their one-time events. Programs pass a timeout or keep
   a timer slot. This is documented, not solved by a requires.
 - **Backpressure.** Each socket slot, and each output stream of a process slot, has a queue of at most 1 MiB. A
-  full queue stops that slot's reader until the program has read some of it. A peer or child that outpaces the
+  full queue stops reading that stream until the program has read some of it. A peer or child that outpaces the
   program therefore stalls on its own side instead of growing memory. The pending queue of a listener holds at
-  most 64 connections; further ones wait in the OS backlog.
+  most 64 connections; further ones wait in the OS backlog. A socket slot that ends first reads and discards the
+  input that has already arrived (up to 1 MiB), so the close does not reset the connection (SPEC R-6l-5e).
   Output a child wrote **before** `ev_add_process` is kept in full (the proc runtime's queues are unbounded,
   G10_PROC_SPEC §2.5) and moves into the slot as is, so that one queue may start above 1 MiB. Nothing is
   dropped; the collector stays stopped until the program has read the queue below the bound. Programs that
   spawn a noisy child should add it to the loop at once.
-- **Threads.** The runtime uses one reader thread per socket slot, one accept thread per listener slot, and two
-  collector threads per process slot. A loop with the maximum capacity can therefore run up to 8192 threads.
-  An OS poller (§9) is the long-term fix; this slice keeps `std` only.
+- **Threads.** Sockets and listeners, and on unix the output pipes of a process slot, use no thread: `ev_wait`
+  polls them all on the caller thread. Off unix each output stream of a process slot has one reader thread
+  (SPEC R-6l-5e lists the other cases). On windows a blocking process wait that also reads other descriptors has one
+  thread that waits for the child. A wake-up costs user-space time proportional to the slots up to the highest one
+  in use; in the kernel epoll (Linux), kqueue (Apple) and the completion port (windows) cost only the ready
+  descriptors, `poll` and `WSAPoll` all.
 - **Timers** use the monotonic clock. A timer never fires before its deadline; it may be reported later,
   because the program only sees it at its next `ev_wait`. There is no ordering promise between timers and
   other events beyond the round-robin scan.
@@ -414,7 +421,7 @@ are the known limits of this slice:
   (TCP and pipes are byte streams). Framing belongs to user code, as in net §2.5.
 - Protocol deadlocks, a child that never exits, and peers that never write are not solved.
 
-The reader, accept and collector threads are an implementation means. They do not add user-facing threads or
+The reader threads are an implementation means. They do not add user-facing threads or
 `par` sharing.
 
 ### 2.6 Examples
@@ -792,8 +799,10 @@ the shared obligations in `P/obligation.rs`.
 
 ```rust
 struct pruv_Loop {
-    shared: std::sync::Arc<pruv_LoopShared>,   // Mutex<LoopState> + one Condvar
-    slots: Vec<pruv_Slot>,                     // cap entries, owner-thread only
+    shared: std::sync::Arc<PruvEvShared>,      // Mutex<slot queues> + Condvar + the wake-up socket
+    slots: Vec<PruvEvResource>,                // cap entries, owner-thread only
+    fds: Vec<PollFd>, who: Vec<(usize, usize)>,// the poll set, kept between waits
+    rbuf: Vec<u8>,                             // read buffer
     // public state, changed only by explicit operations
     error: i64,
     first_err: i64,                            // first published failure, for ev_close
@@ -805,32 +814,30 @@ struct pruv_Loop {
     exit: i64,
 }
 
-enum pruv_Slot {
+enum PruvEvResource {
     Free,
-    Socket { stream: TcpStream, reader: JoinHandle<()>, write_open: bool, eof: bool, failed: bool },
-    Listener { local: SocketAddr, acceptor: JoinHandle<()>, failed: bool },
-    Process { child: Child, stdin: Option<ChildStdin>, collectors: [JoinHandle<()>; 2],
-              write_open: bool, eof: [bool; 2], failed: bool },
-    Timer { deadline: Instant },
+    Socket(TcpStream, Option<Duration>),       // non-blocking; the write timeout
+    Listener(TcpListener),                     // non-blocking
+    Process(pruv_Process),
+    Timer(Instant),
 }
 ```
 
-The shared state holds, per slot, the data the worker threads fill: `queue: Vec<u8>` (for a process, one per
-stream), `ended`, `err`, `closing`, `reported_end`, `reported_err`, and for a listener the `pending` queue of
-accepted streams (`Ok(stream)` or an error marker). Public state and worker state are separate: observers read
-only the public fields and the owner-side slot fields, never the shared queues.
+The shared state holds, per slot, the data read and not yet taken: a byte queue per stream, `ended`, `ready` (the
+last poll saw plain data that no event has reported), `err`, `closing`, `reported`, and for a listener the `pending`
+queue of accepted streams. Public state and queue state are separate: observers read only the public fields, never
+the queues.
 
-There is one `Mutex` and one `Condvar` for the whole loop. Every worker signals the condvar after pushing data,
-an end or an error, and after a queue is drained (to wake a reader stopped by backpressure).
+There is one `Mutex` and one `Condvar` for the whole loop. They are used by the reader threads of a process slot
+where one exists (§2.5); such a thread also sends one datagram to the loop's loopback wake-up socket, so that a
+running `poll` returns.
 
 ### 5.2 Adding
 
 1. `ev_new` allocates the slot table and the shared state; it starts no thread.
-2. `ev_add_socket` clears the read timeout (`set_read_timeout(None)`; the timeout is a property of the shared
-   descriptor and would make the reader fail), keeps the write timeout, duplicates the stream with
-   `try_clone`, and spawns the reader. Failure of any of these is loop error 2 and the stream is dropped.
-3. `ev_add_listener` duplicates the listener, records its `local_addr`, and spawns the accept thread. Failure is
-   loop error 2.
+2. `ev_add_socket` reads the write timeout and switches the stream to non-blocking. Failure is loop error 2 and the
+   stream is dropped.
+3. `ev_add_listener` switches the listener to non-blocking. Failure is loop error 2.
 4. `ev_add_process` attaches the loop's notifier and the 1 MiB bound to the process's two output queues (the
    collectors already exist, from the proc runtime) and signals the condvar once. Bytes already queued move
    over unchanged; the bound only stops further collection (§2.5 backpressure). Failure is loop error 2, and
@@ -839,22 +846,16 @@ an end or an error, and after a queue is drained (to wake a reader stopped by ba
 
 The slot index is the lowest `Free` entry.
 
-The proc collectors are reused, not rewritten (proc §5.3): the same two threads per process feed a queue. In a
-loop slot that queue is bounded and signals the loop's condvar. A program that does not use `Loop` must keep
-the generated proc runtime byte-for-byte; A2 either emits an extended collector only when `Loop` is used or
-makes the bound and notifier inert for standalone processes, and gate A2.12 checks that identical text.
+On unix the two output pipes of a process are read by the loop itself; where reader threads exist, the proc runtime's
+two threads per child feed the slot queue (proc §5.3). A program that does not use `Loop` keeps the generated proc
+runtime unchanged.
 
-### 5.3 Worker threads
+### 5.3 Reading
 
-- **Socket reader.** Loop: lock; while the queue holds 1 MiB (or more) and the slot is not `closing`, wait on
-  the condvar; unlock; read into a buffer of `min(64 KiB, 1 MiB - queued)` bytes with a blocking `read`
-  (retrying `Interrupted`); lock; push the bytes, or set `ended` on 0 bytes, or set `err` (3) on any other error;
-  signal. It exits on `ended`, `err` or `closing`. A panic is recorded as `err` 3 by a guard.
-- **Accept thread.** Loop: wait while the pending queue holds 64 streams or the slot is `closing`; blocking
-  `accept` (retrying `Interrupted`); on success set `TCP_NODELAY` and push the stream; on error push an error
-  marker and exit; signal. It exits on `closing`, and a stream accepted while closing is dropped.
-- **Process collectors.** The proc runtime's two threads per child (proc §5.3), with the bounded queue and the
-  loop's condvar. A read error is slot error 7.
+Every descriptor is read without blocking, on the caller thread (SPEC R-6l-5e): socket reads of at most 64 KiB, under
+the 1 MiB cap of the stream (a socket at the cap is left out of the poll set, so TCP holds the peer); one `accept` per
+pending connection while fewer than 64 are waiting, with `TCP_NODELAY`; process pipes the same way. A read error is
+slot error 3 (socket) or 7 (process), an accept error 6.
 
 ### 5.4 `ev_wait`
 
@@ -862,10 +863,10 @@ makes the bound and notifier inert for standalone processes, and gate A2.12 chec
    event table of §2.3: queue non-empty (1), pending connection (2), drained end not yet reported (3),
    unreported error (5), timer deadline passed (4). A failed or already-reported slot is skipped.
 2. The first ready slot is the event. Set `cursor` to it. A fired timer's slot is set to `Free` here.
-3. If nothing is ready and the timeout is not `0`: wait on the condvar with
-   `min(remaining timeout, nearest timer deadline - now)` (no timeout when both are absent) and rescan after
-   every wakeup. Spurious wakeups only cause a rescan. A timeout of `-1` with no timers waits until a worker
-   signals.
+3. Unless some readiness of the last wait is still unreported, wait on every descriptor of the loop, without
+   waiting when an event is already at hand and else for `min(remaining timeout, nearest timer deadline - now)` (no
+   limit when both are absent), then rescan. A loop with no descriptor (timers, thread-fed slots) waits on the condvar.
+   Spurious wakeups only cause a rescan.
 4. On timeout, `event_slot = -1`, `event_kind = 0`, `cursor` unchanged.
 
 ### 5.5 Slot operations
@@ -873,13 +874,15 @@ makes the bound and notifier inert for standalone processes, and gate A2.12 chec
 - `ev_read` takes up to `min(max, 1 MiB)` bytes from the front of the socket's queue; if the queue is empty and
   the slot has `ended`, EOF becomes true (and counts as the end event having been published); if it has an
   `err`, the slot is marked failed (code 3), the buffer is empty and EOF false. It signals the condvar so a
-  reader stopped by backpressure resumes.
-- `ev_write` uses `write_all` on the owner's stream handle without holding the loop lock; a write error is code 4,
-  a write timeout code 5; a broken pipe never aborts the process (`std` suppresses `SIGPIPE`; no handlers are
+  reader thread stopped by backpressure resumes.
+  When the read that answers a data event finds only the end or an error, it gives nothing and publishes neither:
+  the next `ev_wait` reports the end (kind 3) or slot error (kind 5) event.
+- `ev_write` writes the non-blocking stream until all is taken, polling for room (and reading the other descriptors)
+  without holding the loop lock; a write error is code 4, no room within the socket's write timeout code 5; a broken pipe never aborts the process (`std` suppresses `SIGPIPE`; no handlers are
   installed). `ev_shutdown_write` calls `shutdown(Shutdown::Write)`; failure is code 4.
-- `ev_accept` pops the front of the pending queue. `Ok(stream)`: take the lowest free slot, clear timeouts, set
-  `TCP_NODELAY` (already set), `try_clone`, spawn a reader, set `last`. `Err`: mark the listener slot failed
-  (code 6). Empty queue: no-op, `last = -1`.
+- `ev_accept` pops the front of the pending queue, first trying one non-blocking `accept` when it is empty. A
+  stream takes the lowest free slot as in `ev_add_socket` and sets `last`. A recorded accept error marks the listener
+  slot failed (code 6). Nothing pending: no-op, `last = -1`.
 - `ev_proc_read` takes up to `min(max, 1 MiB)` bytes from the chosen stream's queue, marks that stream ended
   when its queue is empty and its collector has finished (EOF true when both are), or marks the slot failed
   (code 7) on a collector error. `ev_proc_write` and `ev_proc_close_stdin` follow proc §5.4 (`write_all`,
@@ -891,15 +894,10 @@ makes the bound and notifier inert for standalone processes, and gate A2.12 chec
 
 ### 5.6 Removal and close
 
-`ev_remove` ends the slot, then joins its threads, then frees the slot. Per kind:
+`ev_remove` ends the slot, joins its threads where it has any, then frees the slot. Per kind:
 
-- **Socket.** Mark `closing`, `shutdown(Both)` (wakes a reader blocked in `read` on every supported OS), join the
-  reader, drop the streams.
-- **Listener.** Mark `closing`, wake the accept thread with **one loopback connect to its own port**
-  (`local_addr`; an unspecified address is replaced by `127.0.0.1` or `::1`), join the thread, drop the
-  listener. If the wake-up connect fails the thread is detached instead of joined and the port stays bound
-  until the process ends; this is recorded as loop error 2. Connections still in the pending queue are
-  dropped.
+- **Socket.** `shutdown(Both)`, drop the stream.
+- **Listener.** Drop the listener; connections still in the pending queue are dropped.
 - **Process.** Kill the child, reap it, join the collectors. A kill or reap failure is code 8 and the slot is
   freed anyway.
 - **Timer.** Drop the deadline.
@@ -927,19 +925,20 @@ the user API.
 
 | Hook | Forced failure | Error |
 |---|---|---|
-| `spawn` | the next worker thread spawn fails | loop error 2 |
-| `read` | a socket reader reports a read error | slot code 3 |
+| `spawn` | the next add of a handle or thread spawn fails | loop error 2 |
+| `read` | an added socket reports a read error | slot code 3 |
 | `write` | a socket write or shutdown fails | slot code 4 |
 | `write_timeout` | a socket write times out | slot code 5 |
-| `accept` | an accept thread reports an accept error | slot code 6 |
+| `accept` | an added listener reports an accept error | slot code 6 |
 | `proc_io` | a process collector or stdin write fails | slot code 7 |
 | `reap` | reaping or killing a child fails | code 8 |
 | `write_for` | the stdin writer thread of `ev_proc_write_for` (unix: the direct write) reports a write error | half-close, no code (§8b) |
 | `writer_panic` | the stdin writer thread of `ev_proc_write_for` panics (writer thread only, not on unix) | half-close, then code 8 when the slot ends (§8b) |
-| `queue_len` | not a failure: `ev_proc_wait`, `ev_proc_wait_for` (ending the slot) and `ev_proc_write_for` record the longest stream queue under the loop lock where they return (`PRUV_HOOK_QUEUED`; an empty `ev_proc_write_for`, or one that fails its argument check (bad or closed slot, `ms` outside 0..=86400000), returns before that and records nothing); process reader threads send fixed 3000-byte batches and the first cap split records its remainder length (`PRUV_HOOK_SPLIT`); both re-exported for the LLVM host driver (SPEC R-6l-5f) | none |
+| `queue_len` | not a failure: `ev_proc_wait`, `ev_proc_wait_for` (ending the slot) and `ev_proc_write_for` record the longest stream queue under the loop lock where they return (`PRUV_HOOK_QUEUED`; an empty `ev_proc_write_for`, or one that fails its argument check (bad or closed slot, `ms` outside 0..=86400000), returns before that and records nothing); re-exported for the LLVM host driver (SPEC R-6l-5f) | none |
+| `end_unseen` | not a failure: the poll's hang-up bit is dropped, so a peer's close looks like plain data (SPEC R-6l-5e) | none |
 | `end_defer` | not a failure: the first empty `ev_proc_read` / `ev_proc_read_into` of each process stream after that slot's end event (kind 3) returns zero bytes without publishing the stream's end, once per slot index and stream per program run; the next read publishes it (SPEC R-6n-2a) | none |
 
-The test build also keeps a counter of live loop threads that the Rust host driver can read, so thread leaks are
+The test build also keeps a counter of live loop work threads that the Rust host driver can read, so thread leaks are
 testable. Neither is a user API.
 
 ## 6. LLVM backend
@@ -982,7 +981,7 @@ buffer never calls the shim once per byte.
 ### 6.3 `runtime.c`
 
 **No new functions in `runtime.c`.** Only the existing v2 byte copy, allocation, free and representation checks
-are used. No C threads, `poll`, `select`, `epoll` or timer code. Platform I/O for both backends lives in the
+are used. No C threads, `poll`, `select`, `epoll` or timer code in C. Platform I/O for both backends lives in the
 shared Rust runtime. The C runtime ABI and allocator markers do not change. A standalone event runtime without
 the Rust shim is later work and needs its own C runtime design.
 
@@ -1138,8 +1137,8 @@ Gates:
 3. A timer timeout: `ev_wait` with timeout 0 and nothing ready returns kind 0 and slot `-1`; a 50 ms timer
    fires exactly once with kind 4, not before 50 ms, and its slot is free afterwards; the relay's deadline
    timer kills a child that never exits.
-4. Cancellation of a blocked peer: removing a socket slot whose reader is blocked (a silent peer) returns
-   promptly and the peer sees EOF or a reset; removing a listener slot wakes its accept thread, returns, and
+4. Cancellation of a blocked peer: removing a socket slot with a silent peer returns
+   promptly and the peer sees EOF or a reset; removing a listener slot returns, and
    the port can be bound again; removing a running child kills it; `ev_close` ends all of them and returns
    `Ok` with the number of slots.
 5. Fairness: with two slots that stay ready, successive waits report them strictly alternately; a flooding
@@ -1182,8 +1181,8 @@ Gates:
 7. The native output limit is `foreign_target` and does not conflict with the existing File, Process and net
    limits.
 8. On Windows, `tests/g10_async/windows.py` runs the cases for real: a two-client echo loop on 127.0.0.1, a
-   timer, a child streaming while a socket is served, removal of a blocked reader and of a blocked accept
-   thread (`shutdown` and the loopback wake-up connect work), and a backpressured peer. Binding 127.0.0.1
+   timer, a child streaming while a socket is served, removal of a silent socket slot and of an idle listener,
+   and a backpressured peer. Binding 127.0.0.1
    does not raise the Windows Defender firewall prompt.
 
 ### Q. Quality
@@ -1249,7 +1248,8 @@ Rules:
    that is blocked writing into a full queue does not exit, so `ev_proc_wait_for` returns with the slot kept; the
    program reads the queue and calls again. `ev_proc_wait` remains the operation that discards.
 4. **Polling.** The child's exit is polled with `try_wait` (no signals, no OS poller): every 1 ms at first, the
-   interval doubling up to 10 ms, waiting on the loop condvar between polls (so a collector ending wakes it). The
+   interval doubling up to 10 ms; between polls it polls the loop's descriptors (or waits on the loop condvar when
+   there are none). The
    call never returns before the child has exited and the collectors have ended, unless the deadline has passed.
    `timeout_ms == 0` checks once.
 5. **Half-close is not an error.** `ev_proc_write_for` does not record its deadline or write error anywhere: it
@@ -1321,8 +1321,7 @@ Tests:
 - A per-slot cause observer that tells a deadline from a closed pipe after `ev_proc_write_for` (§8b rule 5).
 - UDP and TLS in loops.
 - Sharing a loop across `par` branches.
-- An OS poller (epoll, kqueue, IOCP) instead of one thread per slot, which removes the per-slot threads and the
-  thread count limit.
+- A ready list kept between waits, so a wait does no user-space work per idle slot.
 - Connect timeouts and a non-blocking connect that becomes a slot.
 - A per-slot error observer (the cause of a failed slot, today only visible in the `Err` of `ev_close`).
 - Per-slot socket options (a write timeout for accepted sockets, `TCP_NODELAY` control).
