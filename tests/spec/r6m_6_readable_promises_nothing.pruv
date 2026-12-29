@@ -1,0 +1,6 @@
+// spec: R-6m-6 reject
+fn twice(s: Socket) -> () ! net {
+  let first: bool = net_readable(s);
+  let second: bool = net_readable(s);
+  assert first == second;
+}

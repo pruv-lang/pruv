@@ -62,7 +62,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 185] = [
+pub const CATALOG_NAMES: [&str; 186] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -223,6 +223,7 @@ pub const CATALOG_NAMES: [&str; 185] = [
     "net_write_some",
     "net_shutdown_write",
     "net_set_timeout",
+    "net_readable",
     "net_read",
     "net_read_all",
     "net_read_into",

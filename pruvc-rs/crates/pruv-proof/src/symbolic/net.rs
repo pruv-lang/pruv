@@ -160,6 +160,9 @@ impl FnVerifier<'_> {
         if let Some(w) = self.wf_of_val(&rt, &res)? {
             self.assume(st, g, w);
         }
+        if n == "net_readable" {
+            return Ok(res); // asked the OS: nothing is known, now or about later bytes
+        }
         if n == "net_close" || n == "net_listener_close" {
             // 4.7: the existing Result<i64> encoding; Ok(0) exactly when there is no entry error
             let perr = if n == "net_close" {

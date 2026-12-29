@@ -3271,6 +3271,7 @@ impl<'a> Gen<'a> {
         }
         crate::foreign_codegen::add_net_stop(&mut self.out, self.prog, self.ev, self.proc);
         crate::foreign_codegen::add_net_write(&mut self.out, self.prog, &self.net_hook);
+        crate::foreign_codegen::add_net_readable(&mut self.out, self.prog);
         crate::foreign_codegen::push_loop_runtime(&mut self.out, self.prog, &self.async_hook);
         if self.proc {
             self.out

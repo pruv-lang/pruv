@@ -1108,7 +1108,13 @@ fn net_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
     };
     if matches!(
         op,
-        "net_ok" | "net_error" | "net_write_open" | "net_eof" | "net_size" | "net_byte"
+        "net_ok"
+            | "net_error"
+            | "net_write_open"
+            | "net_eof"
+            | "net_size"
+            | "net_byte"
+            | "net_readable"
     ) {
         return Ok(fn_text(
             sym,
@@ -1394,6 +1400,7 @@ pub fn build_shim(
         prog,
         &std::env::var("PRUV_NET_TEST_HOOK").unwrap_or_default(),
     );
+    crate::foreign_codegen::add_net_readable(&mut out, prog);
     if crate::foreign::first_async_use(prog).is_some() {
         out.push(crate::codegen::async_prelude(
             &std::env::var("PRUV_ASYNC_TEST_HOOK").unwrap_or_default(),

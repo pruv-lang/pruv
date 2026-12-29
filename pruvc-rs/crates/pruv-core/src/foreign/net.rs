@@ -160,6 +160,15 @@ pub(super) fn catalog(name: &str) -> Option<CatFn> {
             effects: vec![],
             tparams: vec![],
         },
+        // it asks the OS, so unlike the observers above it is an effect and no contract may call it
+        "net_readable" => CatFn {
+            requires: vec![],
+            ensures: vec![],
+            params: vec![p("s", socket_t(), false)],
+            ret: GType::bool(),
+            effects: vec!["net".to_string()],
+            tparams: vec![],
+        },
         "net_error" | "net_size" => CatFn {
             requires: vec![],
             ensures: vec![],

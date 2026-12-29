@@ -14,10 +14,10 @@
 // stream_read(move s, inout conn.st, ..). Pass each call the socket the one before it returned for this `conn`;
 // no other socket (its bytes would be taken for the replies, and the requests would go to its peer).
 //
-// Nothing can look at an idle socket. Bytes that the server sends on its own between two requests (a 408 before it
-// closes, or anything after a reply that came in a later segment) are therefore read as the reply to the next
-// request: keep idle_ms below the server's idle limit. After a failure or `connection: close` the old connection
-// stays open until the next request or net_close.
+// A socket on which bytes or a close from the server arrived while it was idle (net_readable) is not used again:
+// a 408 before closing, or a second reply, is never read as the reply to the next request. What the server sends on
+// its own while that request is already on its way cannot be told from the reply. After a failure or
+// `connection: close` the old connection stays open until the next request or net_close.
 
 // Where the socket leads and what else its connection was made with.
 pub struct Conn {
@@ -108,8 +108,9 @@ fn remember(inout conn: Conn, stop: crate::tls::Stop, request: crate::Request) -
 }
 
 // Whether `socket` may carry `request` as far as can be told without the TLS connection: the last exchange left it
-// clean, it leads to the same place, its waits watch `stop`, and it has not been idle too long.
-fn may_carry(conn: Conn, socket: Socket, stop: crate::tls::Stop, request: crate::Request) -> bool ! fs
+// clean, it leads to the same place, its waits watch `stop`, it has not been idle too long and nothing has arrived
+// on it since (over TLS this drops a connection for any record that waits, whatever it holds).
+fn may_carry(conn: Conn, socket: Socket, stop: crate::tls::Stop, request: crate::Request) -> bool ! net, fs
   requires conn_ok(conn)
   ensures result ==> net_ok(socket) && net_write_open(socket) && !net_eof(socket) && leads_to(conn, request)
   ensures result ==> conn.st.call.phase == 2 && conn.st.call.kept && conn.st.call.res.keep_alive
@@ -119,7 +120,8 @@ fn may_carry(conn: Conn, socket: Socket, stop: crate::tls::Stop, request: crate:
   if !net_ok(socket) || !net_write_open(socket) || net_eof(socket) { return false; }
   if !crate::call::call_clean(conn.st.call) || conn.st.link.pos != conn.st.link.have { return false; }
   if !on_target(conn, request) || conn.flag != crate::link::flag_of(stop) { return false; }
-  return conn.st.ended_ns >= 0 && crate::tls::left_ms(conn.st.ended_ns, conn.idle_ms) > 0;
+  if conn.st.ended_ns < 0 || crate::tls::left_ms(conn.st.ended_ns, conn.idle_ms) <= 0 { return false; }
+  return !net_readable(socket);
 }
 
 // Nothing waits in the TLS connection of an https one: no more plaintext and no close from the server.

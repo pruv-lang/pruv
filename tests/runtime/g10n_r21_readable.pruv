@@ -1,0 +1,46 @@
+// G10 net: net_readable says without waiting whether a read would return at once: nothing before the peer sends,
+// bytes or a close once they are there, and always for a socket without a connection.
+
+// polls until something is there; false after the last round
+fn arrives(s: Socket) -> bool ! net {
+  let mut rounds: i64 = 0;
+  while rounds < 100000000
+    invariant 0 <= rounds && rounds <= 100000000
+    decreases 100000000 - rounds
+  {
+    if net_readable(s) { return true; }
+    rounds = rounds + 1;
+  }
+  return false;
+}
+
+// 0, or the number of the first wrong step
+pub fn steps(host: str, port: i64) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+{
+  let mut s: Socket = net_connect(host, port);
+  let mut wrong: i64 = 0;
+  if !net_ok(s) { wrong = 1; }
+  if wrong == 0 && net_readable(s) { wrong = 2; }
+  // the peer answers "1" with two bytes in one write
+  if wrong == 0 && net_ok(s) && net_write_open(s) { s = net_write_str(move s, "1"); }
+  if wrong == 0 && net_ok(s) && !arrives(s) { wrong = 3; }
+  if wrong == 0 && net_ok(s) { s = net_read(move s, 1); }
+  if wrong == 0 && !net_readable(s) { wrong = 4; }
+  if wrong == 0 && net_ok(s) { s = net_read(move s, 1); }
+  if wrong == 0 && net_readable(s) { wrong = 5; }
+  // and "2" by closing
+  if wrong == 0 && net_ok(s) && net_write_open(s) { s = net_write_str(move s, "2"); }
+  if wrong == 0 && net_ok(s) && !arrives(s) { wrong = 6; }
+  if wrong == 0 && net_ok(s) { s = net_read(move s, 1); }
+  if wrong == 0 && (!net_ok(s) || !net_eof(s) || !net_readable(s)) { wrong = 7; }
+  let closed: Result<i64> = net_close(move s);
+  return wrong;
+}
+
+pub fn no_connection() -> bool ! net, alloc {
+  let s: Socket = net_connect("", 1);
+  let readable: bool = net_readable(s);
+  let closed: Result<i64> = net_close(move s);
+  return readable;
+}

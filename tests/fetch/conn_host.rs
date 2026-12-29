@@ -105,6 +105,19 @@ fn respond(wire: &mut dyn Wire, request: &[u8], nth: usize) -> bool {
         "/eof" => (close_delimited(b"ok"), false),
         // closes without saying so
         "/drop" => (ok, false),
+        // bytes of its own after the reply, in a later segment: a second whole reply, or a 408 before closing
+        "/late" | "/408" => {
+            if wire.write_all(&ok).and_then(|()| wire.flush()).is_err() {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(50));
+            if path == "/late" {
+                (sized("200 OK", "", b"late"), true)
+            } else {
+                let timeout = b"HTTP/1.1 408 Request Timeout\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
+                (timeout.to_vec(), false)
+            }
+        }
         // answers only the first request of a connection
         "/once" if nth == 1 => (ok, true),
         "/once" | "/never" => (Vec::new(), false),
@@ -300,7 +313,7 @@ fn endings(tls: Option<&Pki>) {
 
 /// A server that closed a kept connection, or falls silent on it.
 fn gone(tls: Option<&Pki>) {
-    // closed while the connection was idle: a repeatable request is sent again, once, on a new one
+    // closed while the connection was idle: seen before the next request is sent, which gets a new one
     let pause = Duration::from_millis(100);
     let server = serve(tls, false);
     let drop = to(&server, tls, "GET", "/drop");
@@ -313,19 +326,27 @@ fn gone(tls: Option<&Pki>) {
     ));
     assert_eq!(server.connections(), [1, 2, 3]);
 
-    // any other request is not sent again, and the next one gets a new connection
+    // any other request is never sent twice: the close is seen before it is sent, and it gets a new connection
     for method in ["POST", "PATCH"] {
         let server = serve(tls, false);
         let drop = to(&server, tls, method, "/drop");
-        let got = session_after(&drop, &drop, &[0, 0, 0], 20_000, pause);
-        assert_eq!([got[0].0, got[2].0], [Failure::No; 2]);
-        // over TLS the close may have come with the reply, and is then seen before anything is sent
-        match got[1].0 {
-            Failure::Net | Failure::Truncated => {
-                assert_eq!(server.connections(), [1, 2], "{method}")
+        all_ok(&session_after(&drop, &drop, &[0, 0, 0], 20_000, pause));
+        assert_eq!(server.connections(), [1, 2, 3], "{method}");
+    }
+
+    // what the server sends on its own while the connection is idle is not the reply to the next request
+    let pause = Duration::from_millis(300);
+    for path in ["/late", "/408"] {
+        for method in ["GET", "POST"] {
+            let server = serve(tls, false);
+            let first = to(&server, tls, "GET", path);
+            let second = to(&server, tls, method, "/ok");
+            let got = session_after(&first, &second, &[0, SECOND, SECOND], 20_000, pause);
+            all_ok(&got);
+            for (_, status, body) in &got {
+                assert_eq!((*status, &body[..]), (200, &b"ok"[..]), "{path} {method}");
             }
-            Failure::No if tls.is_some() => assert_eq!(server.connections(), [1, 2, 3], "{method}"),
-            why => panic!("{method} {why:?}"),
+            assert_eq!(server.connections(), [1, 2, 2], "{path} {method}");
         }
     }
 

@@ -6852,6 +6852,7 @@ like `Process`: every handle, including a failed one, must end in `net_close` or
 | `net_read(take s, max: i64) -> Socket` | net, alloc | requires ok, `1 <= max <= 2^40` (R-6m-1); next chunk of at most `max` bytes; EOF iff the chunk is empty |
 | `net_read_all(take s) -> Socket` | net, alloc | requires ok; the bytes up to EOF not delivered by earlier reads |
 | `net_read_into(take s: Socket, inout dst: [u8], inout n: i64) -> Socket` | net, alloc | requires ok, `len(dst) >= 1`; reads the next chunk into `dst[0..n)` (R-6m-4) |
+| `net_readable(s: Socket) -> bool` | net | borrows `s`: whether a read would return at once, without waiting (R-6m-6) |
 | `net_bytes(s) -> [u8]` | alloc | independent copy of the public buffer |
 | `net_close(take s)`, `net_listener_close(take l) -> Result<i64>` | net, alloc | no requires; release; `Ok(0)` or `Err(first error)` |
 | `net_ok(s)`, `net_error(s)`, `net_write_open(s)`, `net_eof(s)`, `net_size(s)`, `net_byte(s, i)`, `net_listener_ok(l)`, `net_listener_error(l)`, `net_listener_port(l)` | none | observers, usable in code and contracts; `net_byte` requires `0 <= i < net_size(s)` and returns 0..255 |
@@ -6880,6 +6881,15 @@ multiplexing are not part of this slice.
   changes, and nothing is promised about its contents beyond `n`. On failure `n` is 0 (error 3, 6 or 7).
   Waiting and limits are those of `net_read`. Tests: [accept](tests/spec/r6m_4_read_into_ok.pruv),
   [reject](tests/spec/r6m_4_read_into_empty.pruv), [run](tests/runtime/g10n_r19_write_some.pruv).
+- R-6m-6 **What is waiting now.** `net_readable` asks the OS, without waiting, whether a read of `s` would return
+  at once: bytes have arrived, the peer closed or reset the connection, or there is no connection to read
+  (`!net_ok(s)`). It reads and changes nothing and does not look at the public buffer. It has no `ensures`: nothing
+  follows about what a later read returns, and `false` holds only for the moment of the call. It looks at the OS
+  socket only: it does not see a set stop flag (R-6m-2), nor bytes that are still in the named pipe of a Windows
+  `net_connect_unix` socket on their way to it (R-6m-5). As it asks the OS it
+  is a `net` operation and not an observer, so a contract cannot call it. Tests:
+  [accept](tests/spec/r6m_6_readable_ok.pruv), [reject promise](tests/spec/r6m_6_readable_promises_nothing.pruv),
+  [reject contract](tests/spec/r6m_6_readable_contract.pruv), [run](tests/runtime/g10n_r21_readable.pruv).
 - R-6m-2 **Time limit and stop.** `net_connect_for` and `net_accept_for` take a `::pruv_fs::Cancel`
   (`pub trusted rust type Stop = "::pruv_fs::Cancel";`, with `--rust-extern pruv_fs=PATH`), the same stop flag
   that files and processes use. `timeout_ms` is -1 (no limit) or `0..=86400000` and covers the whole
@@ -6947,17 +6957,17 @@ items marked *proved* are postconditions of `may_carry` and `call_clean`; the re
 | the stop flag is not the one the socket was connected with | checked |
 | the connection has been idle for `idle_ms` | checked |
 | the TLS connection holds more data or a close from the server | checked |
+| bytes or a close arrived on the socket while it was idle (`net_readable`, R-6m-6); over TLS any waiting record counts | checked |
 
 A server can close a kept connection just before a request reaches it. If the request is GET, HEAD, OPTIONS, TRACE,
 PUT or DELETE, ran on a kept connection, ended with `Net` or `Truncated`, and no byte of a reply arrived, it is sent
 once more on a new connection within the same deadline. Any other request (POST, PATCH) is never sent twice; its
 failure is returned.
 
-**Limit:** nothing can look at an idle socket. A close that arrives between two requests is seen only by the next
-one, which fails if it may not be sent again. Bytes that arrive between two requests (a `408` sent before closing,
-or anything after a reply that came in a later segment) **are returned as the reply to the next request**. Set
-`idle_ms` below the server's own idle limit, and do not keep a connection to a server that is not trusted to send
-one reply per request. For `conn_open`, idle time counts from when the caller reads the end of the body.
+So a `408` that a server sends before closing, or a second reply to one request, is not returned for the next
+request. The check looks at one moment: a close or bytes that arrive after it, while the request is on its way,
+reach that request, and HTTP/1.1 cannot tell them from its reply. For `conn_open`, idle time counts from when the
+caller reads the end of the body.
 
 ## 6n. Readiness loops: async (G10)
 

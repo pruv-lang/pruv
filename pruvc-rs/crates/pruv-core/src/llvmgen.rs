@@ -15998,6 +15998,7 @@ impl<'a> FnGen<'a> {
                     | "net_error"
                     | "net_write_open"
                     | "net_eof"
+                    | "net_readable"
                     | "net_size"
                     | "net_byte"
                     | "net_listener_ok"

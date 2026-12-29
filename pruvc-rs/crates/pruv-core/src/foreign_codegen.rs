@@ -133,7 +133,7 @@ pub(crate) use live::{capture_runtime, loop_live};
 pub(crate) use loop_ops::{
     llvm_handle, llvm_observer, loop_adapter, push_loop_runtime, rewrite_loop_runtime, unix_adapter,
 };
-pub(crate) use net::{add_net_stop, add_net_write, net_hooked};
+pub(crate) use net::{add_net_readable, add_net_stop, add_net_write, net_hooked};
 use windows_pipe::WINDOWS_PIPE;
 
 pub struct ForeignGen {
@@ -1826,6 +1826,12 @@ impl ForeignGen {
                 &format!("s: &{}", S),
                 Some("bool"),
                 &["s.write_open".to_string()],
+            )),
+            "net_readable" => Ok(self.fn_text(
+                name,
+                &format!("s: &{}", S),
+                Some("bool"),
+                &["pruv_net_readable(s)".to_string()],
             )),
             "net_eof" => Ok(self.fn_text(
                 name,

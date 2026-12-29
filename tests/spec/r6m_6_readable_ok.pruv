@@ -1,0 +1,7 @@
+// spec: R-6m-6 accept
+fn waiting(s: Socket) -> bool ! net
+  requires net_ok(s)
+  ensures net_ok(s)
+{
+  return net_readable(s);
+}
