@@ -709,6 +709,7 @@ struct Checker {
     x_sym_apps: Vec<(String, String, i64, i64, HashSet<String>, bool)>,
     /// R-6-2h: off while x_auto builds code-call facts, so an ensures symbol never makes an unrelated caller's fact
     x_sym_off: bool,
+    x_scan_pred: bool,
     /// R-6-2h: one graph over code calls (trusted ones too), contract expansions and ensures-symbol applications
     x_edges: Vec<(String, String)>,
     contract_vec_slice: Option<(i64, i64)>,
@@ -2651,6 +2652,7 @@ impl Checker {
             sort_keys: Vec::new(),
             x_sym_apps: Vec::new(),
             x_sym_off: false,
+            x_scan_pred: false,
             x_edges: Vec::new(),
             contract_vec_slice: None,
         })
@@ -17168,6 +17170,8 @@ impl Checker {
             }
         }
         for f in &prog.functions {
+            // Only a pred expands around an application of a view; any other caller of one stays a symbol
+            self.x_scan_pred = f.pred;
             let r = x_sig_reason(f, &self.decls)
                 .or_else(|| x_scan_block(f, &f.body, self))
                 .or_else(|| f.requires.iter().find_map(|q| x_scan_expr(q, self)));
@@ -20954,15 +20958,16 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
             {
                 return Some(format!("it calls the generic function {}", c.name));
             }
-            // R-6-2h, R-6-2i: a function in x_sym that allocates or returns a view is applied, not expanded, so
-            // its result type is free
+            // R-6-2h, R-6-2i: a function in x_sym that allocates, or (inside a pred) returns a view, is applied,
+            // not expanded, so its result type is free
             if checker.funcs.get(&c.name).is_some_and(|f| {
                 f.ret.int_width().is_none()
                     && f.ret != boolt()
                     && !f.foreign
                     && !(checker.x_sym.contains(&c.name)
                         && (determinism::alloc_only(&f.effects)
-                            || matches!(f.ret.to_key().as_str(), "str" | "array_u8")))
+                            || checker.x_scan_pred
+                                && matches!(f.ret.to_key().as_str(), "str" | "array_u8")))
             }) {
                 return Some(format!(
                     "it calls {} returning an aggregate or other non-expandable type",

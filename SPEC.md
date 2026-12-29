@@ -464,7 +464,7 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     [NaN bits](tests/must_reject/r6_2i_nan_bits.pruv), [zero minimum](tests/must_reject/r6_2i_float_min.pruv), [power](tests/must_reject/r6_2i_float_pow.pruv).
     A view result is read like a `str` or `[u8]` value (`len`, indexing, `string_eq`, a `str` argument): its length
     and bytes are two symbols of the argument values (each array as its contents and length), never of which variable
-    or buffer was passed or where the view points. So equal contents give equal views, and changed contents give a
+    or buffer was passed or where the view points. So the same argument values give equal views, and changed contents give a
     new application. A `str` view is UTF-8; a `[u8]` view is bytes. It is applied in `ensures`, `invariant` and
     `assert` and in `pred`s used there; in a `requires`, `decreases`, struct invariant or contract of a trusted
     function it is `type/call_in_contract`. A function with effects that returns a view cannot be applied.

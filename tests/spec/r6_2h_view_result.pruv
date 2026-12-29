@@ -50,4 +50,17 @@ fn short(a: [u8]) -> bool
 
 pred fn fits(t: str) -> bool { return len(field(t)) <= 1000000000000; }
 
+// a loop-free function that calls a view function stays one application, in ensures and in requires
+fn blank(t: str) -> bool { return len(field(t)) == 0; }
+
+fn need_blank(t: str) -> i64
+  requires blank(t)
+{ return 0; }
+
+fn same_blank(s: str) -> bool
+  ensures result == blank(s)
+{
+  return blank(s);
+}
+
 fn main() -> () ! alloc { let s: String = put("x"); }

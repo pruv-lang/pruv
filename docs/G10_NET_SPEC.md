@@ -461,7 +461,8 @@ There are no worker threads and no queues.
 1. Check an empty host and NUL in host before any OS call; failure is error 1 (socket and listener).
 2. `net_connect` resolves `(host, port)` with `ToSocketAddrs` and tries each address in order with
    `TcpStream::connect`. If every address fails, or resolution fails, the error is 2. Literal IPv4 and IPv6
-   addresses are accepted by the same path.
+   addresses are accepted by the same path. A socket whose local and peer addresses are equal (a TCP
+   self-connect) counts as a failed address, in `net_connect` and `net_connect_for`.
 3. `net_listen` resolves `(host, port)` and binds the first address that succeeds, using
    `TcpListener::bind`. The port is read back with `local_addr()`, so port 0 reports the real bound port. A
    failed bind is listener error 2.
