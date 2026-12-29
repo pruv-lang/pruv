@@ -1,5 +1,5 @@
 //! The Loop operations of SPEC 6n that extend the first slice (R-6n-3 and later) and the Unix socket
-//! operations of 6m. They are checked and proved; no backend has their runtime yet.
+//! operations of 6m. All are checked and proved; those without a runtime yet give runtime_missing.
 
 use super::*;
 

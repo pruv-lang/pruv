@@ -127,10 +127,11 @@ mod pruv_unix {
     // before the program's end of a pipe connection is closed: what it wrote reaches the pipe (at most 5 s), then
     // the pipe is released. Other sockets are untouched
     pub fn closing(s: &TcpStream) {
-        let (Ok(a), Ok(b)) = (s.local_addr(), s.peer_addr()) else { return };
+        let Ok(a) = s.local_addr() else { return };
+        let b = s.peer_addr().ok(); // a reset socket may no longer name its peer
         let link = {
             let mut links = LINKS.lock().unwrap();
-            let Some(at) = links.iter().position(|x| x.0 == a && x.1 == b) else { return };
+            let Some(at) = links.iter().position(|x| x.0 == a && b.map_or(true, |b| x.1 == b)) else { return };
             links.swap_remove(at).2
         };
         let _ = s.shutdown(Shutdown::Write);
