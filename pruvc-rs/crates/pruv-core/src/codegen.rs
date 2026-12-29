@@ -6,6 +6,7 @@
 
 mod catalog;
 mod parallel;
+use parallel::uses_budget;
 
 use crate::ast::*;
 use crate::check::field_place;
@@ -679,15 +680,6 @@ pub const NET_PRELUDE: &str = include_str!("runtime/net.rs");
 /// NET_PRELUDE with the test-only fault line of `hook` switched on (Python net_prelude).
 pub fn net_prelude(hook: &str) -> String {
     crate::foreign_codegen::net_hooked(NET_PRELUDE, hook)
-}
-
-/// generated text reads the `pruv_budget` variable (a whole identifier, so a function name such
-/// as `has_pruv_budget` in a message does not count)
-fn uses_budget(s: &str) -> bool {
-    let b = s.as_bytes();
-    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-    s.match_indices("pruv_budget")
-        .any(|(i, m)| (i == 0 || !word(b[i - 1])) && b.get(i + m.len()).map_or(true, |&c| !word(c)))
 }
 
 pub const G6_PRELUDE: &str = r##"#[allow(dead_code)]
@@ -10771,10 +10763,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 checks += 1;
             }
         }
+        let ensures = crate::check::ghost_fields::checkable(&f.ensures, &self.prog.types);
         if ens {
             // Count direct len(old(v)) uses separately. Mixed uses still need the full value.
             let mut uses = std::collections::BTreeMap::<usize, (usize, usize)>::new();
-            for e in &f.ensures {
+            for e in &ensures {
                 crate::foreign_shim::walk_expr(e, &mut |node| {
                     if let crate::foreign_shim::Node::Expr(Expr::Call(call)) = node {
                         if let Some((_, index)) = &call.old {
@@ -10902,7 +10895,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             ));
         }
         if ens {
-            for x in &f.ensures {
+            for x in &ensures {
                 let code = self.c(x)?;
                 body.push(format!(
                     "if !({}) {{ pruv_g6_ens({}, {}); }}",
@@ -16015,6 +16008,7 @@ mod tests {
                 invariants: vec![],
                 invariant_lines: vec![],
                 host: None,
+                ghost_fields: Vec::new(),
                 fields: [("byte", "u8"), ("word", "u16")]
                     .into_iter()
                     .map(|(name, ty)| FieldDecl {

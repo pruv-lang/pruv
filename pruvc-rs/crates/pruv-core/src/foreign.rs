@@ -7,7 +7,9 @@
 mod capture;
 pub use capture::*;
 mod net;
+mod paths;
 pub use net::{calls_any, uses_net_stop};
+use paths::{is_ident, path_ok};
 mod resources;
 
 use crate::ast::*;
@@ -1813,24 +1815,6 @@ pub(crate) fn allowed_param(t: &GType) -> bool {
         || scalar_opt(t)
 }
 
-fn is_ident(s: &str) -> bool {
-    let mut cs = s.chars();
-    match cs.next() {
-        Some(c) if c.is_ascii_alphabetic() || c == '_' => {
-            cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
-        }
-        _ => false,
-    }
-}
-
-/// fullmatch of `::[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*`
-fn path_ok(path: &str) -> bool {
-    match path.strip_prefix("::") {
-        Some(rest) => rest.split("::").all(is_ident),
-        None => false,
-    }
-}
-
 /// signature (foreign_signature), then path (foreign_path) of a trusted rust fn
 /// hosts: the names of the program's `trusted rust struct` records (R-6d-4); a parameter of such a type is passed
 /// as `&T` (or by value with `take`).
@@ -1856,6 +1840,7 @@ pub fn check_foreign_decl(
     if f.deterministic() {
         crate::determinism::check_signature(f)?;
     }
+    crate::check::ghost_fields::check_params(f, types)?;
     let ret = GType::from_key(&f.ret);
     let record = |key: &str| match types.decl(key) {
         Some(crate::ast::TypeDecl::Struct(s)) => Some(s),
@@ -1972,7 +1957,10 @@ pub fn check_foreign_decl(
         }
         if host || take_record {
             // R-6d-4: a host record, `&T` or (take) `T`; a taken record is gone after the call, so no ensures reads it
-            if prm.take && f.ensures.iter().any(|e| mentions(e, &prm.name)) {
+            if prm.take
+                && (f.ensures.iter())
+                    .any(|e| crate::check::ghost_fields::reads_taken(e, prm, types))
+            {
                 return Err(err(
                     fl,
                     fc,

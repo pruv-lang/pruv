@@ -1,0 +1,4 @@
+// spec: R-6d-15 reject. A `take` parameter is read by `ensures` through ghost fields only.
+
+trusted rust type H = "::pruv_crypto::H" ghost { fed: [u8] };
+trusted rust fn done(take h: H) -> bool ensures result || h == h = "::pruv_crypto::done";

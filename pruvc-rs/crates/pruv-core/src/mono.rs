@@ -1277,6 +1277,7 @@ impl<'a> Mono<'a> {
                 invariants: Vec::new(), // proof-only; the verifier runs on the checked program, not the concrete one
                 invariant_lines: Vec::new(),
                 host: s.host.clone(),
+                ghost_fields: s.ghost_fields.clone(),
             }),
             TypeDecl::Enum(e) => {
                 let mut variants = Vec::with_capacity(e.variants.len());

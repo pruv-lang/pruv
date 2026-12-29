@@ -1406,6 +1406,7 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
             invariant_lines: vec![],
             tparams: vec![],
             host: None,
+            ghost_fields: Vec::new(),
         }));
     }
     // one visited set for the whole program: the first leak aborts the check, so every public declaration visited by an

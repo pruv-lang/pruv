@@ -5741,7 +5741,6 @@ pub fn c_module(entries: &[CEntry], pkg: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn mixed_string_slice_checks_both_descriptor_paths() {
         let mut pre = Vec::new();
@@ -6455,6 +6454,7 @@ mod tests {
             invariants: vec![],
             invariant_lines: vec![],
             host: None,
+            ghost_fields: Vec::new(),
         })]);
         let mut c = 0;
         assert_eq!(

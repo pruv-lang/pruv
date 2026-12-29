@@ -214,6 +214,22 @@ pub fn ed25519_finish(state: Ed25519) -> bool {
     state.finalize_and_verify().is_ok()
 }
 
+/// What a contract means by "`signature` by `spki` over `data`": the streaming verifier above, fed once.
+pub fn ed25519_valid(spki: &[u8], signature: &[u8], data: &[u8]) -> bool {
+    let mut err = 0;
+    ed25519_begin(spki, signature, &mut err).is_some_and(|mut state| {
+        ed25519_update(&mut state, data);
+        ed25519_finish(state)
+    })
+}
+
+/// What a contract means by "`digest` is the SHA-256 of `data`".
+pub fn sha256_is(data: &[u8], digest: &[u8]) -> bool {
+    let mut state = sha256_begin();
+    sha256_update(&mut state, data);
+    sha256_finish(state) == digest
+}
+
 /// True when `a` and `b` have the same length and the same bytes. Bytes of equal
 /// length are all compared, with no early exit at the first difference, so the
 /// time does not depend on where they differ. Different lengths give false at
@@ -281,6 +297,39 @@ mod tests {
             differs * 2 > equal,
             "equal {equal:?}, first byte differs {differs:?}"
         );
+    }
+
+    // Contracts relate a streaming verifier to the one-shot functions: every split must agree.
+    #[test]
+    fn one_shot_matches_streaming() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let signer = SigningKey::from_bytes(&[7; 32]);
+        let mut spki = vec![0x30, 42, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 33, 0];
+        spki.extend_from_slice(signer.verifying_key().as_bytes());
+        for len in [0, 1, 64, 129, 4097] {
+            let data = vec![17; len];
+            let sig = signer.sign(&data).to_bytes();
+            let digest = sha2::Sha256::digest(&data);
+            let mut other = data.clone();
+            other.push(0);
+            for split in [1, 17, 8192] {
+                let mut err = -1;
+                let mut verifier = ed25519_begin(&spki, &sig, &mut err).unwrap();
+                let mut hash = sha256_begin();
+                for chunk in data.chunks(split) {
+                    ed25519_update(&mut verifier, chunk);
+                    sha256_update(&mut hash, chunk);
+                }
+                assert!(ed25519_finish(verifier));
+                assert_eq!(sha256_finish(hash), digest[..]);
+            }
+            assert!(ed25519_valid(&spki, &sig, &data));
+            assert!(!ed25519_valid(&spki, &sig, &other));
+            assert!(!ed25519_valid(&spki, &sig[..63], &data));
+            assert!(sha256_is(&data, &digest));
+            assert!(!sha256_is(&other, &digest));
+            assert!(!sha256_is(&data, &digest[..31]));
+        }
     }
 
     #[test]

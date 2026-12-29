@@ -810,6 +810,8 @@ pub struct StructDecl {
     /// R-6d-4: `trusted rust struct Name { .. } = "::path";` names the host Rust type; the Rust backend
     /// emits `pub use <path> as Name;` instead of a struct item. None for every ordinary struct. Not emitted in the dump.
     pub host: Option<String>,
+    /// Contract-only `[u8]` state of a trusted handle (`ghost { fed: [u8] }`). Empty for every other struct.
+    pub ghost_fields: Vec<FieldDecl>,
 }
 impl StructDecl {
     pub fn is_droppable(&self) -> bool {

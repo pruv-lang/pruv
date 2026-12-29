@@ -296,6 +296,16 @@ fn h() -> i64 { return 0; }";
         );
     }
     #[test]
+    fn ghost_fields_are_part_of_the_interface() {
+        let src = "trusted rust type H = \"::std::ext::H\" ghost { fed: [u8] };
+fn f(inout h: H) -> () {}
+fn g() -> i64 { return 0; }";
+        let a = parse(src, false);
+        let b = parse(&src.replace("fed: [u8]", "seen: [u8]"), false);
+        assert_ne!(a[0], b[0]);
+        assert_eq!(a[1], b[1]);
+    }
+    #[test]
     fn types_and_names() {
         let src = "struct S { x: i64 } fn f(s: S) -> i64 { return s.x; }";
         assert_ne!(

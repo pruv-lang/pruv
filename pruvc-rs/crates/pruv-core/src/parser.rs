@@ -1,6 +1,7 @@
 //! Recursive-descent parser (a line-by-line port of Parser in vparser.py).
 
 mod parallel;
+mod trusted;
 
 use crate::ast::*;
 use crate::diagnostic::PruvError;
@@ -217,6 +218,7 @@ pub(crate) fn parse_with_shapes(
             invariants: Vec::new(),
             invariant_lines: Vec::new(),
             host: None,
+            ghost_fields: Vec::new(),
         }));
         p.ty_pub.push(false);
         p.items.push(Item::Ty(prog.types.len() - 1));
@@ -2859,55 +2861,7 @@ impl Parser<'_> {
                     // R-6d-4: `trusted rust struct Name { .. } = "::path";` declares a host Rust record
                     self.bump();
                     self.bump();
-                    let mut sd = if self.at("type", 0) {
-                        self.bump();
-                        let n = self.ident()?;
-                        StructDecl {
-                            sealed: true,
-                            drop_effects: None,
-                            line: n.line,
-                            col: n.col,
-                            name: n.val,
-                            fields: vec![],
-                            tparams: vec![],
-                            invariants: vec![],
-                            invariant_lines: vec![],
-                            host: None,
-                        }
-                    } else {
-                        self.struct_decl()?
-                    };
-                    if !self.at("=", 0) {
-                        let t = self.peek(0).clone();
-                        return Err(self.foreign_syntax(
-                            &t,
-                            "missing Rust path",
-                            "write `= \"::crate::Name\";` after the fields",
-                        ));
-                    }
-                    self.bump();
-                    let pt = self.peek(0).clone();
-                    if pt.kind != Kind::Str {
-                        return Err(self.foreign_syntax(
-                            &pt,
-                            "missing Rust path",
-                            "write the path as a string, e.g. \"::host::Seed\"",
-                        ));
-                    }
-                    self.bump();
-                    if self.at_ident("drop", 0) {
-                        let marker = self.next();
-                        if !sd.sealed {
-                            return Err(self.foreign_syntax(
-                                &marker,
-                                "drop requires an opaque Rust type",
-                                "use the marker only on a trusted rust type",
-                            ));
-                        }
-                        sd.drop_effects = Some(self.effect_list().map_err(|e| *e)?);
-                    }
-                    self.expect(";")?;
-                    sd.host = Some(String::from_utf8_lossy(&decode_str_lit(&pt.val)).into_owned());
+                    let sd = self.host_type()?;
                     self.ty_pub.push(is_pub);
                     p.types.push(TypeDecl::Struct(sd));
                     self.items.push(Item::Ty(p.types.len() - 1));
@@ -3802,6 +3756,7 @@ impl Parser<'_> {
             invariants,
             invariant_lines,
             host: None,
+            ghost_fields: Vec::new(),
         })
     }
 

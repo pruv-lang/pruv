@@ -1,0 +1,4 @@
+// spec: R-6d-15 reject. A deterministic fn is applied only in clauses about ghost fields.
+
+trusted deterministic rust fn ok(a: [u8]) -> bool ensures true = "::pruv_crypto::ok";
+trusted rust fn g(a: [u8]) -> bool ensures result == ok(a) = "::pruv_crypto::g";

@@ -9,9 +9,11 @@
 //! the semantics are the same. The counterexample (`cex`) reads `st.env`.
 
 mod exec;
+mod ghost;
 mod live;
 mod net;
 mod parallel;
+mod wf;
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1634,6 +1636,7 @@ pub struct FnVerifier<'a> {
     ens_fns: HashMap<String, FuncDecl>,
     /// R-6-2j: functions whose ensures are being instantiated (one level per application)
     ens_busy: HashSet<String>,
+    ghost_apps: ghost::Apps,
     sort_key_fns: HashMap<String, FuncDecl>,
     /// R-6o-5: the opaque functions whose revealed body (an equation pushed by `opq_occ`) reads an
     /// aggregate; a goal applying one of them while it is revealed starts at the lemma stage, as an aggregate goal
@@ -2380,6 +2383,7 @@ impl<'a> FnVerifier<'a> {
             opq_fns: HashMap::new(),
             ens_fns: HashMap::new(),
             ens_busy: HashSet::new(),
+            ghost_apps: Default::default(),
             sort_key_fns: HashMap::new(),
             opq_agg: HashSet::new(),
             view_sums: HashMap::new(),
@@ -2984,92 +2988,6 @@ impl<'a> FnVerifier<'a> {
             Ty::User(n) if m.in_scc(n) => Some(m.wf_fn(n)?.apply1(v)),
             Ty::User(_) | Ty::Inst(_) => self.wf_step(ty, v)?,
             Ty::Bool | Ty::F64 | Ty::Unit | Ty::Array(_) | Ty::GArray(_) | Ty::Str => None,
-        })
-    }
-
-    /// verify.py `_wf_step`: one structural step of well_formed for a struct/enum type (the fields are checked with `wf_field`).
-    pub(crate) fn wf_step(&self, ty: &Ty, v: &Ast) -> R<Option<Ast>> {
-        let z = &self.z;
-        let m = self.model;
-        Ok(match m.nominal_kind(ty) {
-            Some(NomKind::Struct) => {
-                let accs = m.struct_info(ty)?.accs;
-                let mut parts: Vec<Option<Ast>> = Vec::new();
-                for ((_, ft), acc) in m.fields_of(ty, None)?.iter().zip(accs.iter()) {
-                    parts.push(self.wf_field(ft, &acc.apply1(v))?);
-                }
-                conj(z, parts)
-            }
-            Some(NomKind::Enum) => {
-                let mut parts: Vec<Option<Ast>> = Vec::new();
-                for vn in m.variant_names(ty) {
-                    let vf = m.variant_fns(ty, &vn)?;
-                    let mut ws: Vec<Option<Ast>> = Vec::new();
-                    for ((_, ft), acc) in m.fields_of(ty, Some(&vn))?.iter().zip(vf.accs.iter()) {
-                        ws.push(self.wf_field(ft, &acc.apply1(v))?);
-                    }
-                    if let Some(w) = conj(z, ws) {
-                        parts.push(Some(vf.rec.apply1(v).implies(&w)));
-                    }
-                }
-                conj(z, parts)
-            }
-            None => None,
-        })
-    }
-
-    /// `_wf_of(m, ft, m.field_get(ft, acc(v), name))`: a stored buffer field is viewed as an Arr (`Model::buf_parts`),
-    /// every other field is checked as is.
-    fn wf_field(&self, ft: &Ty, term: &Ast) -> R<Option<Ast>> {
-        if Model::is_buf(ft) {
-            let (a, n) = self.model.buf_parts(ft, term)?;
-            return Ok(Some(self.wf_buf(ft, &n, &a)?));
-        }
-        if matches!(ft.coll(), Some(Coll::Map(..))) {
-            let value = self.field_val(ft, term.clone(), "")?;
-            return self.wf_map(value.try_map()?).map(Some);
-        }
-        self.try_wf(ft, term)
-    }
-
-    /// The active view payload keeps the same length, byte and UTF-8 facts as a view result.
-    fn wf_payload(&self, wrapper: &GType, term: &Ast) -> R<Option<Ast>> {
-        let payload = Ty::from_gtype(&wrapper.args[0]);
-        if wrapper.view_payload().is_some() && self.utf8_aware && payload == Ty::Str {
-            let (a, n) = self.model.buf_parts(&payload, term)?;
-            return Ok(Some(self.z.and(&[
-                self.wf_buf(&payload, &n, &a)?,
-                self.model.utf8_valid(&n, &a),
-            ])));
-        }
-        self.wf_field(&payload, term)
-    }
-
-    /// The Arr branch of verify.py `_wf_of` for a buffer field: `0 <= len <= 2^40` and, for narrow integers, the element domain.
-    fn wf_buf(&self, ty: &Ty, n: &Ast, a: &Ast) -> R<Ast> {
-        if let Ty::Inst(g) = ty {
-            if let Some((e, len)) = g.fixed_shape() {
-                // A stored fixed array has the declared length and element range.
-                let ln = n.eq(&self.length_term(&len));
-                return Ok(match self.fixed_cell_domain(e, a, n)? {
-                    Some(domain) => self.z.and(&[ln, domain]),
-                    None => ln,
-                });
-            }
-        }
-        let ln = self.z.and(&[n.ge_i(0), n.le_i(MAX_LEN)]);
-        // R-6p-23: a `Vec<u64|usize|u32|i32>` keeps its elements in the width range (inputs, fields, results)
-        if let Some(Coll::Vec(e)) = ty.coll() {
-            if e.owner.is_none() && e.args.is_empty() && intwidth::is_wide_arg(&e.name) {
-                if let Some(width) = intwidth::of(&e.name) {
-                    return Ok(self.z.and(&[ln, self.narrow_elem_domain(a, n, width)]));
-                }
-            }
-        }
-        Ok(if let Some(width) = Model::buf_elem(ty).narrow_width() {
-            self.z.and(&[ln, self.narrow_elem_domain(a, n, width)])
-        } else {
-            ln
         })
     }
 
@@ -7930,6 +7848,9 @@ impl<'a> FnVerifier<'a> {
             Val::Arr(a) => a.a.id(),
             other => other.try_ast()?.id(),
         };
+        if let (true, Val::Bool(t) | Val::Int(t)) = (f.deterministic(), &res) {
+            self.content_lemma(&f.name, args, t, st)?;
+        }
         let key = (id, vec![u32::MAX]);
         // R-6-2j: one level per application: inside F's own ensures, F gets no further facts
         if !fact || st.app_ids.contains(&key) || self.ens_busy.contains(&f.name) {
@@ -13288,7 +13209,8 @@ impl<'a> FnVerifier<'a> {
         b.pc = kept;
         // R-6-2h: a dropped ensures fact is pushed again by the next application in the loop
         if !dropped.is_empty() {
-            std::rc::Rc::make_mut(&mut b.app_ids).retain(|(_, g)| g.as_slice() != [u32::MAX]);
+            std::rc::Rc::make_mut(&mut b.app_ids)
+                .retain(|(_, g)| !matches!(g.as_slice(), [u32::MAX] | [ghost::TAG]));
         }
         dropped
     }

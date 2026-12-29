@@ -270,5 +270,6 @@ pub(crate) fn exec_status_decl() -> TypeDecl {
         invariants: vec![],
         invariant_lines: vec![],
         host: None,
+        ghost_fields: Vec::new(),
     })
 }

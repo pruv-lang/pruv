@@ -58,6 +58,7 @@ pub(super) fn register(prog: &mut Program) {
             line: 0,
             col: 0,
             host: Some("self::pruv_exec_capture::LiveProcess".into()),
+            ghost_fields: Vec::new(),
             drop_effects: Some(vec!["proc".into()]),
             fields: vec![],
             tparams: vec![],

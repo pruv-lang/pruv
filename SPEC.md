@@ -1229,7 +1229,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
     used there, and a verified function that calls such a function may be applied as in R-6-2h. A `pub fn` may apply
     it in its contract although a trusted function cannot be `pub`. Applying it directly, or through an expanded body,
     in a `requires`, a function or loop `decreases`, a struct invariant, an `opaque fn` body or a contract of a trusted
-    function is `type/foreign_contract` (a `cost` clause takes no call: `type/call_in_contract`). A `requires` that
+    function (except an `ensures` clause that reads a ghost field, R-6d-15) is `type/foreign_contract` (a `cost` clause takes no call: `type/call_in_contract`). A `requires` that
     applies a loop or recursive function which calls it runs that function at run time, as any code call does.
   - Tests: [accept](tests/spec/r6d_14_deterministic.pruv), [other argument](tests/spec/r6d_14_deterministic_wrong.pruv),
     [no marker](tests/must_reject/r6d_14_unmarked.pruv), [effect](tests/must_reject/r6d_14_effect.pruv),
@@ -1238,6 +1238,40 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
     [loop measure](tests/must_reject/r6d_14_loop_decreases.pruv),
     [public promise](tests/spec/r6d_14_public/root.pruv),
     [runtime](tests/runtime/b10det_rt_deterministic.pruv).
+- R-6d-15 **Ghost fields of trusted handles.**
+  `trusted rust type H = "::path" [drop [! effects]] ghost { fed: [u8], .. };` gives a handle contract-only byte
+  strings. They have no runtime form: the generated code is the same as without them. A trusted `ensures` says what a
+  call does to them (`len(h.fed) == old(len(h.fed)) + len(chunk)`, `result.fed`, `some_val(result).fed`), and a
+  deterministic function (R-6d-14) gives them a meaning (`result == ed25519_valid(h.key, h.sig, h.fed)`).
+  - **Fields.** Each is a `[u8]` with a distinct name (`type/foreign_signature` otherwise). Only an opaque
+    `trusted rust type` has them (`type/foreign_syntax`).
+  - **Reads.** Allowed in the `ensures`, `invariant` and `assert` of Pruv functions, in the arguments of `pred`s used
+    there and in trusted `ensures`, through a handle name, a record field path, `result` or `some_val(..)` of an
+    `Option`; not through a `Vec` or `HashMap` element. A read in code is `ghost/runtime_use`; in a `requires`,
+    `decreases`, struct invariant or `opaque fn` it is `type/foreign_contract`. `old(h.fed)` and `old(len(h.fed))`
+    need `inout h` of the enclosing function (`type/old_argument` otherwise).
+  - **Passing.** A trusted function takes such a handle as `inout` or `take` only, and not as the source of a
+    `from(..)` (`type/foreign_signature`), so every change to it is visible. For a `take` parameter, `ensures` reads
+    only its ghost fields, with their values before the call.
+  - **Proof.** The handle is a record of byte strings. Each has `0 <= len` and bytes in range but no 2^40 bound: no
+    run stores it. An `inout` call, a loop or a branch forgets or keeps the contents as for any record; nothing is
+    known about them beyond the `ensures` and invariants. In a program with ghost handles, two applications of one
+    deterministic function with a `bool` or integer result are equal when their arguments are equal in length and
+    contents (arrays may differ past their length).
+  - **Writing the clauses.** State an append with a quantifier over the new indices
+    (`forall i in old(len(h.fed))..len(h.fed): h.fed[i] == chunk[i - old(len(h.fed))]`). The equivalent
+    `eq_range(h.fed, old(len(h.fed)), chunk, 0, len(chunk))` is correct but the solver does not find its instances.
+  - **Trust.** See docs/TRUST_MODEL.md: the clauses are satisfiable by some byte string, only `inout`/`take` calls
+    change it, and the one-shot function means what the streaming code does. `--foreign-checks all` runs no clause
+    that reads a ghost field and lists each as `unchecked` in `<out>.foreign.json`.
+  - Tests: [accept](tests/spec/b16_ghost_handle.pruv), [partial contents](tests/spec/b16_ghost_handle_partial.pruv), [runtime](tests/runtime/b16_ghost_handle.pruv),
+    [deterministic fn over a handle](tests/must_reject/b16_ghost_s1_det_handle.pruv),
+    [huge updates](tests/must_reject/b16_ghost_s2_huge.pruv), [loop](tests/must_reject/b16_ghost_s3_loop.pruv),
+    [one branch](tests/must_reject/b16_ghost_s4_branch.pruv),
+    [weak helper](tests/must_reject/b16_ghost_s5_weak_helper.pruv),
+    [from](tests/must_reject/b16_ghost_s6_from.pruv), [read-only parameter](tests/must_reject/b16_ghost_s7_readonly.pruv),
+    [swapped arguments](tests/must_reject/b16_ghost_s8_swapped.pruv),
+    [runtime read](tests/must_reject/b16_ghost_s9_runtime_read.pruv).
 - R-6d-3 **String places as `str` arguments.** A `String` local, parameter or field path (`s`,
   `item.title`, `st.a.b`) may be passed directly to a `str` parameter of a user `trusted rust fn`. The argument is
   lent for the call with no copy (Rust `s.as_str()`, LLVM the String's pointer and length); the prover sees the
