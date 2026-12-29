@@ -419,7 +419,7 @@ mod pruv_ev_sys {
         }
         fn ctl(&mut self, op: i32, fd: Raw, events: u32, key: usize) -> bool { let mut e = EpollEvent { events, data: key as u64 }; unsafe { epoll_ctl(raw(&self.fd), op, fd, &mut e) == 0 } }
         pub fn add(&mut self, fd: Raw, events: i16, key: usize) -> bool { self.ctl(1, fd, events as u16 as u32, key) }
-        pub fn del(&mut self, fd: Raw) { let _ = self.ctl(2, fd, 0, 0); }
+        pub fn del(&mut self, fd: Raw, _key: usize) { let _ = self.ctl(2, fd, 0, 0); }
         // false: the wait failed (errno)
         pub fn wait(&mut self, ms: i32, n: usize, mut found: impl FnMut(usize, i16)) -> bool {
             self.got.resize(n.max(1), EpollEvent { events: 0, data: 0 });
@@ -467,7 +467,7 @@ mod pruv_ev_sys {
         // EVFILT_READ with EV_ADD (1) or EV_DELETE (2)
         fn ctl(&mut self, flags: u16, fd: Raw, key: usize) -> bool { let c = Kevent { ident: fd as usize, filter: -1, flags, fflags: 0, data: 0, udata: key }; unsafe { kevent(raw(&self.fd), &c, 1, ::std::ptr::null_mut(), 0, ::std::ptr::null()) == 0 } }
         pub fn add(&mut self, fd: Raw, _events: i16, key: usize) -> bool { self.ctl(1, fd, key) }
-        pub fn del(&mut self, fd: Raw) { let _ = self.ctl(2, fd, 0); }
+        pub fn del(&mut self, fd: Raw, _key: usize) { let _ = self.ctl(2, fd, 0); }
         pub fn wait(&mut self, ms: i32, n: usize, mut found: impl FnMut(usize, i16)) -> bool {
             self.got.resize(n.max(1), Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 });
             let t = Timespec { sec: (ms / 1000) as i64, nsec: (ms % 1000) as i64 * 1_000_000 };
@@ -488,7 +488,7 @@ mod pruv_ev_sys {
     impl Set {
         pub fn new() -> Option<Set> { None }
         pub fn add(&mut self, _fd: Raw, _events: i16, _key: usize) -> bool { false }
-        pub fn del(&mut self, _fd: Raw) {}
+        pub fn del(&mut self, _fd: Raw, _key: usize) {}
         pub fn wait(&mut self, _ms: i32, _n: usize, _found: impl FnMut(usize, i16)) -> bool { false }
     }
 }
@@ -509,7 +509,7 @@ mod pruv_ev_os {
     impl Set {
         pub fn new() -> Option<Set> { None }
         pub fn add(&mut self, _fd: Raw, _events: i16, _key: usize) -> bool { false }
-        pub fn del(&mut self, _fd: Raw) {}
+        pub fn del(&mut self, _fd: Raw, _key: usize) {}
         pub fn wait(&mut self, _ms: i32, _n: usize, _found: impl FnMut(usize, i16)) -> bool { false }
     }
 }
@@ -618,13 +618,15 @@ fn pruv_ev_arm(l: &mut pruv_Loop, ms: i32) -> i32 {
     let w=::std::net::UdpSocket::bind("127.0.0.1:0").ok().filter(|w| w.local_addr().and_then(|a| w.connect(a)).is_ok() && w.set_nonblocking(true).is_ok());
     match w { Some(w)=>{ let _=l.shared.wake.set(w); 0 }, None=>if ms<0 || ms>10 {10} else {ms} }
 }
+const PRUV_EV_OUT: usize = usize::MAX - 1;
 // the ready set of `ev_wait` and what it holds (key and descriptor), in the order the collect produces: each wait
-// registers only what changed. A blocked write, `ev_wait_for` and targets without a ready set poll the array
+// registers only what changed. A blocked write, `ev_wait_for` and targets without a ready set poll the array. Windows
+// waits through the set every time: a `WSAPoll` over sockets with a request of the set pending may not wake
 struct PruvEvSet { os: Option<pruv_ev_os::Set>, armed: Vec<(usize,pruv_ev_os::Raw)>, off: bool }
 fn pruv_ev_key(who: (usize,usize)) -> usize { if who.1==4 { usize::MAX } else { who.0*4+who.1 } }
 // the descriptors of slot i leave the set before they are closed (their numbers are used again)
 fn pruv_ev_forget(set: &mut PruvEvSet, i: usize) {
-    if let Some(os)=set.os.as_mut() { set.armed.retain(|&(key,fd)| { let keep=key/4!=i; if !keep { os.del(fd); } keep }); }
+    if let Some(os)=set.os.as_mut() { set.armed.retain(|&(key,fd)| { let keep=key/4!=i; if !keep { os.del(fd,key); } keep }); }
 }
 // the wait of the collected descriptors through the ready set; None: there is none, the caller polls
 fn pruv_ev_set_wait(l: &mut pruv_Loop, ms: i32) -> Option<bool> {
@@ -633,18 +635,25 @@ fn pruv_ev_set_wait(l: &mut pruv_Loop, ms: i32) -> Option<bool> {
     let set=&mut l.set;
     let Some(os)=set.os.as_mut() else { set.off=true; return None; };
     // most waits ask for what the set already holds; removals first: a number closed since the last wait may be in use again under another key
-    let same=set.armed.len()==l.who.len() && set.armed.iter().zip(l.who.iter().zip(&l.fds)).all(|(a,(w,f))| a.0==pruv_ev_key(*w) && a.1==f.fd);
+    // (the descriptor a blocked call waits for, the last entry, is not held: it may be one of the others too)
+    let held=l.who.len()-(l.who.last()==Some(&(0,3))) as usize;
+    let same=set.armed.len()==held && set.armed.iter().zip(l.who.iter().zip(&l.fds)).all(|(a,(w,f))| a.0==pruv_ev_key(*w) && a.1==f.fd);
+    let mut ok=true;
     if !same {
     let mut n=0;
-    for &(key,fd) in &set.armed { while n<l.who.len() && pruv_ev_key(l.who[n])<key { n+=1; } if n==l.who.len() || pruv_ev_key(l.who[n])!=key || l.fds[n].fd!=fd { os.del(fd); } }
-    let mut a=0; let mut ok=true;
-    for n in 0..l.who.len() { let key=pruv_ev_key(l.who[n]); let f=&l.fds[n]; while a<set.armed.len() && set.armed[a].0<key { a+=1; } if set.armed.get(a)!=Some(&(key,f.fd)) { ok&=os.add(f.fd,f.events,key); } }
+    for &(key,fd) in &set.armed { while n<held && pruv_ev_key(l.who[n])<key { n+=1; } if n==held || pruv_ev_key(l.who[n])!=key || l.fds[n].fd!=fd { os.del(fd,key); } }
+    let mut a=0;
+    for n in 0..held { let key=pruv_ev_key(l.who[n]); let f=&l.fds[n]; while a<set.armed.len() && set.armed[a].0<key { a+=1; } if set.armed.get(a)!=Some(&(key,f.fd)) { ok&=os.add(f.fd,f.events,key); } }
+    set.armed.clear(); set.armed.extend(l.who[..held].iter().zip(&l.fds).map(|(w,f)|(pruv_ev_key(*w),f.fd)));
+    }
+    let out=l.fds.get(held).map(|f|(f.fd,f.events));
+    if let Some((fd,events))=out { ok&=os.add(fd,events,PRUV_EV_OUT); }
     // a descriptor the set refuses: poll from now on
     if !ok { *set=PruvEvSet { os:None, armed:Vec::new(), off:true }; return None; }
-    set.armed.clear(); set.armed.extend(l.who.iter().zip(&l.fds).map(|(w,f)|(pruv_ev_key(*w),f.fd)));
-    }
-    let (who,fds)=(&l.who,&mut l.fds);
-    Some(os.wait(ms,who.len(),|key,revents| if let Ok(n)=who.binary_search_by_key(&key,|w|pruv_ev_key(*w)) { fds[n].revents=revents; }))
+    let (who,fds)=(&l.who[..held],&mut l.fds);
+    let got=os.wait(ms,fds.len(),|key,revents| if key==PRUV_EV_OUT { fds[held].revents=revents; } else if let Ok(n)=who.binary_search_by_key(&key,|w|pruv_ev_key(*w)) { fds[n].revents=revents; });
+    if let Some((fd,_))=out { os.del(fd,PRUV_EV_OUT); }
+    Some(got)
 }
 // one poll of the collected descriptors and what it found. A stream with plain data is only marked ready when `lazy`
 // (the caller's read takes it straight from the kernel), else it is read into its slot queue; a listener accepts
@@ -653,7 +662,7 @@ fn pruv_ev_turn(l: &mut pruv_Loop, ms: i32, lazy: bool) {
     if l.fds.is_empty() { if ms>0 { ::std::thread::sleep(::std::time::Duration::from_millis(ms as u64)); } return; }
     let mut bad=false;
     //@hook poll_fail bad=true;
-    if !bad { let ok=match if lazy { pruv_ev_set_wait(l,ms) } else { None } { Some(ok)=>ok, None=>pruv_ev_os::wait(&mut l.fds,ms) }; bad=!ok && ::std::io::Error::last_os_error().kind()!=::std::io::ErrorKind::Interrupted; }
+    if !bad { let ok=match if lazy || cfg!(windows) { pruv_ev_set_wait(l,ms) } else { None } { Some(ok)=>ok, None=>pruv_ev_os::wait(&mut l.fds,ms) }; bad=!ok && ::std::io::Error::last_os_error().kind()!=::std::io::ErrorKind::Interrupted; }
     // a poll that fails is not trusted: every descriptor is tried (none of them blocks), at most once a millisecond
     if bad { if ms!=0 { ::std::thread::sleep(::std::time::Duration::from_millis(1)); } for f in l.fds.iter_mut() { f.revents=POLLIN|POLLBAD; } }
     //@hook end_unseen for f in l.fds.iter_mut() { f.revents&=!POLLFIN; }
@@ -768,16 +777,148 @@ mod pruv_ev_win {
         if ::std::thread::Builder::new().spawn(waiter).is_err() { unsafe { CloseHandle(h as H); } return None; }
         Some(sock)
     }
-    // no ready set here: every wait is a WSAPoll
-    pub struct Set {}
+    // the ready set of the wait, as on epoll: WSAPoll walks every socket on every call, so an idle one costs each wait.
+    // Here each socket has one pending AFD poll request (what WSAPoll is built on) that completes on a completion port,
+    // and a wait costs only the completions it takes. A completion ends its request and the next wait issues it again, so
+    // readiness is level triggered. A request's memory is the kernel's until its completion is taken: a removed socket's
+    // request is cancelled and freed then. A socket has never two polls pending, not even one of these and a `WSAPoll`:
+    // one of the two may then not wake. A blocked write on a socket the set already reads widens that socket's request
+    #[repr(C)] struct IoStatusBlock { status: usize, information: usize }
+    #[repr(C)] struct AfdPoll { timeout: i64, count: u32, exclusive: u32, handle: usize, events: u32, status: i32 }
+    // `main`: the key and events the set holds the socket for; `out`: the events of a blocked call (0: none)
+    struct Op { io: IoStatusBlock, poll: AfdPoll, fd: Raw, base: usize, main: Option<(usize, u32)>, out: u32, issued: u32, pending: bool, cancelled: bool, dead: bool }
+    impl Op { fn want(&self) -> u32 { self.main.map_or(0, |m| m.1) | self.out } }
+    #[repr(C)] #[derive(Clone, Copy)] struct Completion { key: usize, op: usize, internal: usize, bytes: u32 }
+    #[repr(C)] struct UnicodeString { length: u16, capacity: u16, buffer: *const u16 }
+    #[repr(C)] struct ObjectAttributes { length: u32, root: H, name: *const UnicodeString, attributes: u32, security: H, quality: H }
+    // AFD_POLL_RECEIVE | DISCONNECT | ACCEPT, AFD_POLL_SEND, and ABORT | LOCAL_CLOSE | CONNECT_FAIL (bad, in both)
+    const AFD_BAD: u32 = 0x10 | 0x20 | 0x100; const AFD_READ: u32 = 0x1 | 0x8 | 0x80 | AFD_BAD; const AFD_WRITE: u32 = 0x4 | AFD_BAD;
+    pub struct Set { afd: H, port: H, ops: Vec<*mut Op>, idle: Vec<*mut Op>, dying: usize, got: Vec<Completion> }
+    // the set alone owns its requests, and the two handles may be used from any thread
+    unsafe impl Send for Set {}
+    unsafe impl Sync for Set {}
     impl Set {
-        pub fn new() -> Option<Set> { None }
-        pub fn add(&mut self, _fd: Raw, _events: i16, _key: usize) -> bool { false }
-        pub fn del(&mut self, _fd: Raw) {}
-        pub fn wait(&mut self, _ms: i32, _n: usize, _found: impl FnMut(usize, i16)) -> bool { false }
+        // None: no AFD device or port (the loop then polls)
+        pub fn new() -> Option<Set> {
+            let path: Vec<u16> = "\\Device\\Afd\\Pruv".encode_utf16().collect();
+            let name = UnicodeString { length: (path.len() * 2) as u16, capacity: (path.len() * 2) as u16, buffer: path.as_ptr() };
+            let null = ::std::ptr::null_mut();
+            let attrs = ObjectAttributes { length: ::std::mem::size_of::<ObjectAttributes>() as u32, root: null, name: &name, attributes: 0, security: null, quality: null };
+            let mut afd: H = null; let mut io = IoStatusBlock { status: 0, information: 0 };
+            // SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN
+            if unsafe { NtCreateFile(&mut afd, 0x0010_0000, &attrs, &mut io, ::std::ptr::null(), 0, 3, 1, 0, null, 0) } < 0 { return None; }
+            let port = unsafe { CreateIoCompletionPort(afd, null, 0, 0) };
+            if port.is_null() { unsafe { CloseHandle(afd); } return None; }
+            Some(Set { afd, port, ops: Vec::new(), idle: Vec::new(), dying: 0, got: Vec::new() })
+        }
+        // issue the request of `op`; false: refused, no completion will follow
+        fn issue(&self, op: *mut Op) -> bool {
+            let size = ::std::mem::size_of::<AfdPoll>() as u32;
+            unsafe {
+                (*op).io.status = 0x103;
+                (*op).issued = (*op).want();
+                (*op).poll = AfdPoll { timeout: i64::MAX, count: 1, exclusive: 0, handle: (*op).base, events: (*op).issued, status: 0 };
+                let poll = ::std::ptr::addr_of_mut!((*op).poll) as H;
+                // IOCTL_AFD_POLL; STATUS_SUCCESS or STATUS_PENDING
+                let st = NtDeviceIoControlFile(self.afd, ::std::ptr::null_mut(), ::std::ptr::null_mut(), op as H, ::std::ptr::addr_of_mut!((*op).io), 0x0001_2024, poll, size, poll, size);
+                (*op).pending = st == 0 || st == 0x103;
+                (*op).pending
+            }
+        }
+        // the completion follows in either case
+        fn cancel(&self, op: *mut Op) {
+            let mut io = IoStatusBlock { status: 0, information: 0 };
+            unsafe { NtCancelIoFileEx(self.afd, ::std::ptr::addr_of_mut!((*op).io), &mut io); }
+        }
+        fn find(&self, fd: Raw) -> Option<usize> { self.ops.iter().position(|&op| unsafe { (*op).fd } == fd) }
+        pub fn add(&mut self, fd: Raw, events: i16, key: usize) -> bool {
+            let mask = if events & POLLOUT != 0 { AFD_WRITE } else { AFD_READ };
+            let old = self.find(fd).map(|at| self.ops[at]);
+            let op = match old {
+                Some(op) => op,
+                None => {
+                    let mut base = 0usize; let mut n = 0u32;
+                    // SIO_BASE_HANDLE: the socket under any layered provider, which is the one AFD knows
+                    if unsafe { WSAIoctl(fd, 0x4800_0022, ::std::ptr::null(), 0, &mut base as *mut usize as H, ::std::mem::size_of::<usize>() as u32, &mut n, ::std::ptr::null_mut(), ::std::ptr::null_mut()) } != 0 { return false; }
+                    Box::into_raw(Box::new(Op { io: IoStatusBlock { status: 0, information: 0 }, poll: AfdPoll { timeout: 0, count: 0, exclusive: 0, handle: 0, events: 0, status: 0 }, fd, base, main: None, out: 0, issued: 0, pending: false, cancelled: false, dead: false }))
+                }
+            };
+            let o = unsafe { &mut *op };
+            if key == super::PRUV_EV_OUT { o.out = mask; } else { o.main = Some((key, mask)); }
+            if old.is_none() {
+                if !self.issue(op) { drop(unsafe { Box::from_raw(op) }); return false; }
+                self.ops.push(op);
+            } else if o.pending && !o.cancelled && o.want() & !o.issued != 0 {
+                // the pending request does not ask for these events: it is issued again once its completion is taken
+                o.cancelled = true; self.cancel(op);
+            }
+            true
+        }
+        pub fn del(&mut self, fd: Raw, key: usize) {
+            let Some(at) = self.find(fd) else { return; };
+            let op = self.ops[at];
+            let o = unsafe { &mut *op };
+            if key == super::PRUV_EV_OUT { o.out = 0; } else if o.main.map_or(false, |m| m.0 == key) { o.main = None; }
+            if o.want() != 0 { return; }
+            self.ops.swap_remove(at);
+            self.idle.retain(|&x| x != op);
+            if o.pending { o.dead = true; self.cancel(op); self.dying += 1; } else { drop(unsafe { Box::from_raw(op) }); }
+        }
+        // false: a request or the wait failed. Only an event ends the wait before its time
+        pub fn wait(&mut self, ms: i32, n: usize, mut found: impl FnMut(usize, i16)) -> bool {
+            self.got.resize(n.max(1), Completion { key: 0, op: 0, internal: 0, bytes: 0 });
+            let until = if ms > 0 { Some(super::pruv_clock::Instant::now() + ::std::time::Duration::from_millis(ms as u64)) } else { None };
+            loop {
+                while let Some(op) = self.idle.pop() { if !self.issue(op) { self.idle.push(op); return false; } }
+                let limit = match until { Some(d) => super::pruv_ev_ms(Some(d)) as u32, None => if ms < 0 { INFINITE } else { 0 } };
+                let mut got = 0u32;
+                if unsafe { GetQueuedCompletionStatusEx(self.port, self.got.as_mut_ptr(), self.got.len() as u32, &mut got, limit, 0) } == 0 { return unsafe { GetLastError() } == WAIT_TIMEOUT; }
+                let mut live = false;
+                for c in &self.got[..got as usize] {
+                    let op = c.op as *mut Op;
+                    let o = unsafe { &mut *op };
+                    o.pending = false;
+                    if o.dead { self.dying -= 1; drop(unsafe { Box::from_raw(op) }); continue; }
+                    self.idle.push(op);
+                    if o.cancelled { o.cancelled = false; continue; }
+                    // a failed request says nothing about the socket: it is tried
+                    let failed = (o.io.status as i32) < 0;
+                    let events = if failed { o.want() } else if o.poll.count > 0 { o.poll.events } else { 0 };
+                    for (key, mask) in [o.main, if o.out != 0 { Some((super::PRUV_EV_OUT, o.out)) } else { None }].into_iter().flatten() {
+                        if events & mask == 0 { continue; }
+                        live = true;
+                        found(key, if mask == AFD_WRITE { POLLOUT } else { POLLIN } | if failed || events & AFD_BAD != 0 { POLLBAD } else { 0 });
+                    }
+                }
+                if live || ms == 0 || self.ops.is_empty() { return true; }
+            }
+        }
+    }
+    impl Drop for Set {
+        fn drop(&mut self) {
+            while let Some(&op) = self.ops.last() {
+                let (fd, key) = unsafe { (*op).out = 0; ((*op).fd, (*op).main.map_or(super::PRUV_EV_OUT, |m| m.0)) };
+                self.del(fd, key);
+            }
+            // each cancelled request completes once and is freed then; one that does not arrive is left allocated
+            for _ in 0..100 { if self.dying == 0 { break; } let _ = self.wait(10, self.dying, |_, _| {}); }
+            unsafe { CloseHandle(self.afd); CloseHandle(self.port); }
+        }
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateIoCompletionPort(file: H, port: H, key: usize, threads: u32) -> H;
+        fn GetQueuedCompletionStatusEx(port: H, got: *mut Completion, n: u32, removed: *mut u32, ms: u32, alertable: i32) -> i32;
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtCreateFile(h: *mut H, access: u32, attrs: *const ObjectAttributes, io: *mut IoStatusBlock, size: *const i64, file_attrs: u32, share: u32, disposition: u32, options: u32, ea: H, ea_len: u32) -> i32;
+        fn NtDeviceIoControlFile(h: H, event: H, apc: H, context: H, io: *mut IoStatusBlock, code: u32, input: H, input_len: u32, output: H, output_len: u32) -> i32;
+        fn NtCancelIoFileEx(h: H, request: *mut IoStatusBlock, io: *mut IoStatusBlock) -> i32;
     }
     #[link(name = "ws2_32")]
     unsafe extern "system" {
+        fn WSAIoctl(s: Raw, code: u32, input: *const u8, input_len: u32, output: H, output_len: u32, returned: *mut u32, overlapped: H, done: H) -> i32;
         fn WSAPoll(fds: *mut PollFd, n: u32, timeout: i32) -> i32;
     }
 }

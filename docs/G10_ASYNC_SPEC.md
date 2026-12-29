@@ -11,7 +11,7 @@ This is readiness multiplexing with timers and cancellation. It is **not** `asyn
 it adds no futures and no scheduler to the language.
 
 Python `pruvc` gets each feature first and `pruvc-rs` ports it in the same batch. The Rust source backend
-uses `std::net`, `std::process`, the OS readiness wait (epoll, kqueue, `poll`, `WSAPoll`), one `Mutex` + `Condvar` and `std` threads
+uses `std::net`, `std::process`, the OS readiness wait (epoll, kqueue, AFD poll on a completion port, `poll`, `WSAPoll`), one `Mutex` + `Condvar` and `std` threads
 where a pipe cannot be read without blocking; no crates. The LLVM backend reaches
 the same Rust runtime through the G6 Rust shim, exactly as `File`, `Process`, `Socket` and `Listener` do. There
 is no C event runtime in this slice.
@@ -413,7 +413,8 @@ are the known limits of this slice:
   polls them all on the caller thread. Off unix each output stream of a process slot has one reader thread
   (SPEC R-6l-5e lists the other cases). On windows a blocking process wait that also reads other descriptors has one
   thread that waits for the child. A wake-up costs user-space time proportional to the slots up to the highest one
-  in use; in the kernel epoll (Linux) and kqueue (Apple) cost only the ready descriptors, `poll` and `WSAPoll` all.
+  in use; in the kernel epoll (Linux), kqueue (Apple) and the completion port (windows) cost only the ready
+  descriptors, `poll` and `WSAPoll` all.
 - **Timers** use the monotonic clock. A timer never fires before its deadline; it may be reported later,
   because the program only sees it at its next `ev_wait`. There is no ordering promise between timers and
   other events beyond the round-robin scan.
@@ -1321,7 +1322,6 @@ Tests:
 - A per-slot cause observer that tells a deadline from a closed pipe after `ev_proc_write_for` (§8b rule 5).
 - UDP and TLS in loops.
 - Sharing a loop across `par` branches.
-- A Windows poller whose cost does not grow with the number of idle sockets (IOCP) instead of `WSAPoll`.
 - A ready list kept between waits, so a wait does no user-space work per idle slot.
 - Connect timeouts and a non-blocking connect that becomes a slot.
 - A per-slot error observer (the cause of a failed slot, today only visible in the `Err` of `ev_close`).

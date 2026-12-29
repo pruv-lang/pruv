@@ -6595,8 +6595,10 @@ whatever a descendant holds (R-6l-5).
   start no thread (unix and windows); on unix `ev_add_process` does the same with the child's output pipes (`fcntl`
   `O_NONBLOCK`). `ev_wait` collects every descriptor of the loop into one array that the loop keeps and waits until
   one is ready or the next timer or deadline: through epoll on Linux and Android and kqueue on the 64-bit Apple
-  targets, which keep the descriptors registered between waits, so idle ones cost the kernel nothing, and through
-  `poll(2)` on other unix targets (`WSAPoll` on windows); a blocked write and `ev_proc_wait_for` use `poll`. A
+  targets, which keep the descriptors registered between waits, so idle ones cost the kernel nothing, through one AFD
+  poll request per socket on a completion port on windows (the same property), and through `poll(2)` on other unix
+  targets (`WSAPoll` on windows if the port cannot be used); a blocked write and `ev_proc_wait_for` use `poll` on unix
+  and the same port on windows. A
   slot's descriptors leave the ready set before the slot's source is closed (a pipe closed at its end leaves with the
   close); if the set refuses one, the loop polls from then on. The
   user-space part of a wait is proportional to the slots up to the highest one in use. The readiness one poll found is
