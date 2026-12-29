@@ -232,6 +232,14 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
           python tests/ws/check.py "$compiler"
 
+      # Test-only dependencies: the npm packages of the terminal it is compared with.
+      - name: Terminal model against xterm.js (all platforms)
+        if: contains(matrix.parts, 'host')
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/vt/check.py "$compiler"
+
       - name: Multi-module Node-API addon
         if: contains(matrix.parts, 'host')
         run: |

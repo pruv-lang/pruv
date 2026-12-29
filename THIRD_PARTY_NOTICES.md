@@ -21,6 +21,7 @@ Three bridges carry their own notices:
 | serde_json | pkgs/engineimport/lib/lex/lex.pruv, pkgs/engineimport/lib/parse/parse.pruv, bench/l3/lib/parse.pruv, bench/l3/pkgs/ (string scan) | MIT OR Apache-2.0 |
 | Node.js 26.4.0 | bench/l3/lib/ent_path.pruv, bench/l3/lib/hand/ent_path.rs | MIT |
 | WHATWG Encoding Standard | bench/l0/data/index-euc-kr.txt | CC-BY-4.0 |
+| xterm.js 6.0.0 and addons | pkgs/vt/ (behaviour and serializer adapted; width.pruv, charset.pruv generated) | MIT |
 | Unicode Character Database | see below | Unicode-3.0 |
 
 ## base64
@@ -211,6 +212,36 @@ characters agree with the WHATWG index; the two user-defined rows map to the pri
 It is 94 x 94 little-endian 16-bit values (rows and columns 0xA1-0xFE), produced by decoding each byte pair with
 Python's `cp949` codec (part of CPython, PSF License, https://docs.python.org/3/license.html; no CPython code is included), setting pairs it cannot decode to U+FFFD, then filling rows 0xC9 and 0xFE from U+E000 and marking the two later additions (0xA2E6,
 0xA2E7) as unassigned (U+FFFD).
+
+## xterm.js
+
+Source: https://github.com/xtermjs/xterm.js (@xterm/headless 6.0.0, addon-serialize 0.14.0, addon-unicode11 0.9.0).
+pkgs/vt is written in Pruv after its behaviour; serialize.pruv is adapted from the serialize addon, and the width and
+character set tables are generated from it. Used under the MIT licence:
+
+~~~text
+Copyright (c) 2014-2024 The xterm.js authors. All rights reserved.
+Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)
+Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+~~~
 
 ## Unicode Character Database
 
