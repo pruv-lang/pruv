@@ -809,7 +809,7 @@ fn rules(fixtures: &[Case], keys: &[Vec<u8>]) -> usize {
     let mut table = table;
     table.extend(more);
     for fixture in fixtures {
-        let expected = if fixture.id == "rsa-pss-salt-20" { UnsupportedSignatureAlgorithm } else { Ok };
+        let expected = if fixture.id.starts_with("rsa-pss-salt-") { UnsupportedSignatureAlgorithm } else { Ok };
         table.push((fixture.id.as_str(), expected, fixture.clone()));
     }
     assert_eq!(keys.len(), 8);

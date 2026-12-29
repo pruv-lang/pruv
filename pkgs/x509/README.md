@@ -58,7 +58,7 @@ mutation runs add to these cases but do not reach every rule.
 |---|---|---|
 | Issuer equals the subject above, byte for byte, up to a given anchor (`UnknownIssuer`) | code: `build`, `issued_by` | `no-intermediate` |
 | Each signature verifies, from the anchor down (`BadSignature`) | code: `check_path`, `check_link` | `signature-changed` |
-| Only listed algorithms (`UnsupportedSignatureAlgorithm`): ECDSA P-256 and P-384, RSA PKCS#1 and PSS with SHA-256/384/512, Ed25519 | code: `algorithm` | `algorithm-unknown`, `rsa-sha256`, `rsa-sha384`, `rsa-sha512`, `rsa-sha256-no-null`, `rsa-pss-sha256`, `rsa-pss-sha384`, `rsa-pss-sha512`, `rsa-pss-salt-20`, `p256-sha384`, `p384-sha256`, `p384-sha384`, `ed25519` |
+| Only listed algorithms (`UnsupportedSignatureAlgorithm`): ECDSA P-256 and P-384, RSA PKCS#1 and PSS with SHA-256/384/512, Ed25519 | code: `algorithm` | `algorithm-unknown`, `rsa-sha256`, `rsa-sha384`, `rsa-sha512`, `rsa-sha256-no-null`, `rsa-pss-sha256`, `rsa-pss-sha384`, `rsa-pss-sha512`, `rsa-pss-salt-20`, `rsa-pss-salt-field`, `p256-sha384`, `p384-sha256`, `p384-sha384`, `ed25519` |
 | No certificate or anchor holds a key that webpki distrusts (`Distrusted`) | code: `distrusted`, in `check_path`, `check_issuer`, `check_end_entity` | `distrusted-server`, `distrusted-issuer`, `distrusted-anchor` |
 | Valid at `now`: server and every intermediate | contract: `usable`, in `may_serve` and `may_issue` | `expired`, `not-yet-valid`, `issuer-expired`, `issuer-not-yet-valid`, `last-second`, `one-second-late`, `first-second`, `one-second-early` |
 | Of an anchor only the subject, the key and the name constraints are applied; the root still has to be read | code: `anchor_from_der` | `root-expired`, `anchor-key-usage-not-der` |
@@ -95,10 +95,10 @@ mutation runs add to these cases but do not reach every rule.
 
 ## Where the answer differs from webpki (rustls-webpki 0.103)
 
-On the tested inputs nothing is accepted here that webpki refuses, with one known exception in how the signature
-budget is spent: an intermediate that may not issue (for example one without `keyCertSign`) is set aside before its
-signature is checked, so a valid chain offered beside many such certificates is accepted here where webpki can stop
-with `MaximumSignatureChecksExceeded`.
+On the tested inputs nothing is accepted here that webpki refuses, with one known exception in how the three search
+budgets are spent: an intermediate that may not issue (for example one without `keyCertSign`) is set aside at once, so
+a valid chain offered beside such certificates can be accepted here where webpki stops with
+`MaximumSignatureChecksExceeded`, `MaximumPathBuildCallsExceeded` or `MaximumNameConstraintComparisonsExceeded`.
 
 This package refuses some inputs webpki accepts:
 
