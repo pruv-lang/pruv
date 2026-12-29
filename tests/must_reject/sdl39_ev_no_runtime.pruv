@@ -1,6 +1,0 @@
-// R-6n-5: verified, but no backend can build the operation yet
-fn f(take l: Loop, s: i64) -> Loop ! async, proc
-  requires ev_ok(l) && 0 <= s && s < ev_cap(l) && ev_kind(l, s) == 3
-{
-  return ev_watch_exit(move l, s);
-}

@@ -15857,7 +15857,7 @@ impl<'a> FnGen<'a> {
         for (p, x) in cat.params.iter().zip(e.args.iter()) {
             let x = match x {
                 Expr::InoutArg(place) => {
-                    if p.inout && p.ty == crate::gtype::GType::i64() {
+                    if p.inout && (p.ty == crate::gtype::GType::i64() || n == "ev_proc_resize") {
                         args.push(("ptr".to_string(), self.inout_place_ptr(&place.expr)?));
                         continue;
                     }

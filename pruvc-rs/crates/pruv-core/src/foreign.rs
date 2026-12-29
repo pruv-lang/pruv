@@ -11,7 +11,7 @@ mod net;
 mod paths;
 pub use loop_ops::{
     calls_added, is_loop_op, loop_events_used, proof_key_lines, reserved_in_modules,
-    runtime_missing_error, unix_listen_used,
+    unix_listen_used,
 };
 pub use net::{calls_any, uses_net_stop};
 use paths::path_ok;

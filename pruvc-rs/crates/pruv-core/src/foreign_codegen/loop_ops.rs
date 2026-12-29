@@ -8,6 +8,8 @@ const PIPE: &str = include_str!("../runtime/pipe_win.rs");
 const LOOP: &str = include_str!("../runtime/loop_ops.rs");
 const WAKE: &str = include_str!("../runtime/loop_wake.rs");
 const STOP: &str = include_str!("../runtime/loop_stop.rs");
+const EXIT: &str = include_str!("../runtime/loop_exit.rs");
+const PTY: &str = include_str!("../runtime/loop_pty.rs");
 
 /// The operations of the group that has a runtime: partial writes, interest, peer id, Unix sockets.
 const GROUP_IO: [&str; 6] = [
@@ -36,6 +38,44 @@ const WAKES: &[(&str, &str)] = &[
     ("pruv_ev_reported(&mut q[i],k);", "pruv_ev_reported(&mut q[i],k); pruv_ev_wake_reported(&mut l,&mut q[i],i,k);"),
     ("if r.event_kind==4 || r.event_kind==5{r.event_slot}", "if r.event_kind>=4 && r.event_kind<=6{r.event_slot}"),
     ("op.starts_with(\"ev_add_\")", "pruv_ev_adds(op)"),
+];
+
+/// The last group: child exit and terminal size.
+const GROUP_EXIT: [&str; 2] = ["ev_watch_exit", "ev_proc_resize"];
+
+/// Their rewrites come after WAKES. They also serve a terminal in the loop.
+const EXITS: &[(&str, &str)] = &[
+    // a fifth key of a slot: its exit watch
+    ("who.0*4+who.1", "who.0*8+who.1"),
+    ("let keep=key/4!=i;", "let keep=key/8!=i;"),
+    ("writable: bool, turn: bool, wake: u8 }", "writable: bool, turn: bool, wake: u8, child: PruvEvChild }"),
+    ("let (mut event,next)=pruv_ev_scan(&l,&q,now,deadline);", "let step=pruv_ev_children(&mut l,&mut q,now);\n        let (mut event,next)=pruv_ev_scan(&l,&q,now,pruv_ev_sooner(deadline,step));"),
+    ("event=pruv_ev_scan(&l,&q,now,deadline).0;", "let _=pruv_ev_children(&mut l,&mut q,now); event=pruv_ev_scan(&l,&q,now,deadline).0;"),
+    ("| pruv_ev_collect_wake(&mut l,&q);", "| pruv_ev_collect_wake(&mut l,&q) | pruv_ev_collect_children(&mut l,&q);"),
+    ("if k==0 && pruv_ev_woke(", "if k==5 { q[i].child.fired=if r&pruv_ev_os::POLLBAD==0 {1} else {2}; continue; }\n        if k==0 && pruv_ev_woke("),
+    // event 8, once
+    ("_=>pruv_ev_wake_kind(l,i,s),", "_=>pruv_ev_exit_kind(l,i,s),"),
+    ("pruv_ev_wake_reported(&mut l,&mut q[i],i,k);", "pruv_ev_wake_reported(&mut l,&mut q[i],i,k); if k==8 { q[i].child.told=true; }"),
+];
+
+/// A terminal of proc_spawn_pty in a process slot.
+const PTYS: &[(&str, &str)] = &[
+    (
+        "pub(super) fn resize(&self, cols: u16, rows: u16) -> bool {",
+        concat!(include_str!("../runtime/loop_pty_session.rs"), "        pub(super) fn resize(&self, cols: u16, rows: u16) -> bool {"),
+    ),
+    // the pipe a terminal's input is written through, in the Windows module of pipe_win.rs
+    (
+        "// Windows has no user id to report",
+        concat!(include_str!("../runtime/loop_pty_feed.rs"), "    // Windows has no user id to report"),
+    ),
+    ("p.error==0 && p.session.is_none()=>i,", "p.error==0 && pruv_ev_holds(&p)=>i,"),
+    ("if forced {let _=pruv_proc_finish(p,true);pruv_ev_fail(&mut l,2);return l;}", "if forced {let _=pruv_proc_finish(p,true);pruv_ev_fail(&mut l,2);return l;}\n    if !pruv_ev_adopt(&mut p) {let _=pruv_proc_finish(p,true);pruv_ev_fail(&mut l,2);return l;}"),
+    ("l.slots[i]=PruvEvResource::Process(p);l.top=l.top.max(i+1);l.last=i as i64;l", "l.slots[i]=PruvEvResource::Process(p);l.top=l.top.max(i+1);l.last=i as i64;pruv_ev_console(&mut l,i);l"),
+    ("if !kill && !pruv_proc_poll(&mut p).unwrap_or(true) && pruv_ev_sources(l) {", "if p.session.is_some() { pruv_ev_pty_end(l,&mut p,kill); }\n            else if !kill && !pruv_proc_poll(&mut p).unwrap_or(true) && pruv_ev_sources(l) {"),
+    // a blocking write to a terminal waits for room on its non-blocking handle
+    ("else if cfg!(any(unix,windows)) && pruv_ev_sources(&l) {", "else if cfg!(any(unix,windows)) && (pruv_ev_sources(&l) || pruv_ev_terminal(&l.slots[i])) {"),
+    ("Some(f)=>::std::io::Read::read(&mut &*f,dst), None=>return Ok(None) },", "Some(f)=>pruv_ev_hangup(::std::io::Read::read(&mut &*f,dst), p.session.is_some()), None=>return Ok(None) },"),
 ];
 
 /// Rewrites of the socket texts: accept, close and the port 0 of a Unix listener.
@@ -101,8 +141,18 @@ const ASYNC: &[(&str, &str)] = &[
     ("(0..=4).contains(&p.kind)", "(0..=5).contains(&p.kind)"),
 ];
 
+/// A program that can put a terminal into a loop.
+fn uses_pty(prog: &Program) -> bool {
+    crate::foreign::calls_added(prog, &["proc_spawn_pty"])
+        && crate::foreign::calls_added(prog, &["ev_add_process"])
+}
+
+fn uses_exit(prog: &Program) -> bool {
+    crate::foreign::calls_added(prog, &GROUP_EXIT) || uses_pty(prog)
+}
+
 fn uses_wake(prog: &Program) -> bool {
-    crate::foreign::calls_added(prog, &GROUP_WAKE)
+    crate::foreign::calls_added(prog, &GROUP_WAKE) || uses_exit(prog)
 }
 
 fn uses_io(prog: &Program) -> bool {
@@ -123,6 +173,12 @@ pub(crate) fn push_loop_runtime(out: &mut Vec<String>, prog: &Program, hook: &st
         }
         if crate::foreign::calls_added(prog, &["ev_add_stop"]) {
             out.push(STOP.to_string());
+        }
+        if uses_exit(prog) {
+            out.push(EXIT.to_string());
+        }
+        if uses_pty(prog) {
+            out.push(PTY.to_string());
         }
     }
 }
@@ -149,6 +205,16 @@ pub(crate) fn rewrite_loop_runtime(mut s: String, prog: &Program) -> String {
         }
         if uses_wake(prog) {
             for &(from, to) in WAKES {
+                replace(&mut s, from, to);
+            }
+        }
+        if uses_exit(prog) {
+            for &(from, to) in EXITS {
+                replace(&mut s, from, to);
+            }
+        }
+        if uses_pty(prog) {
+            for &(from, to) in PTYS {
                 replace(&mut s, from, to);
             }
         }
@@ -202,6 +268,8 @@ pub(super) fn wrapper(op: &str) -> Option<Wrapper> {
         "ev_resolve" => ("l: pruv_Loop, host: &str", "pruv_Loop", "l.error == 0 && pruv_ev_count(&l) < l.slots.len() as i64", "pruv_ev_resolve(l, host)", ""),
         "ev_connect" => ("l: pruv_Loop, ip: &str, port: i64", "pruv_Loop", "l.error == 0 && pruv_ev_count(&l) < l.slots.len() as i64 && port >= 1 && port <= 65535", "pruv_ev_connect(l, ip, port)", ""),
         "ev_add_stop" => ("l: pruv_Loop, flag: &::pruv_fs::Cancel", "pruv_Loop", "l.error == 0 && pruv_ev_count(&l) < l.slots.len() as i64", "pruv_ev_add_stop(l, flag)", ""),
+        "ev_watch_exit" => ("l: pruv_Loop, slot: i64", "pruv_Loop", "pruv_ev_valid(&l, slot, 3)", "pruv_ev_watch_exit(l, slot)", ""),
+        "ev_proc_resize" => ("l: pruv_Loop, slot: i64, cols: i64, rows: i64, ok: &mut bool", "pruv_Loop", "pruv_ev_valid(&l, slot, 3)", "pruv_ev_proc_resize(l, slot, cols, rows, ok)", ""),
         "ev_add_signals" => ("l: pruv_Loop, set: i64", "pruv_Loop", "l.error == 0 && pruv_ev_count(&l) < l.slots.len() as i64 && set >= 1 && set <= 3", "pruv_ev_add_signals(l, set)", ""),
         _ => return None,
     })
@@ -257,7 +325,12 @@ pub(crate) fn loop_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
             "PruvH",
             format!("pruv_g6_guard(|| {{ {take} pruv_g6_new({helper}(pruv_o0, pruv_g6_str(a1, n1), a2)) }})"),
         ),
-        "ev_add_signals" => (
+        "ev_proc_resize" => (
+            "a0: PruvH, a1: i64, a2: i64, a3: i64, a4: *mut bool",
+            "PruvH",
+            format!("pruv_g6_guard(|| {{ {take} pruv_g6_new({helper}(pruv_o0, a1, a2, a3, unsafe {{ &mut *a4 }})) }})"),
+        ),
+        "ev_add_signals" | "ev_watch_exit" => (
             "a0: PruvH, a1: i64",
             "PruvH",
             format!("pruv_g6_guard(|| {{ {take} pruv_g6_new({helper}(pruv_o0, a1)) }})"),
@@ -307,5 +380,18 @@ mod tests {
             assert!(net.contains(from), "net.rs: {from}");
         }
         assert!(include_str!("../runtime/net_stop.rs").contains(super::NET_SOME[0].0));
+        for &(from, to) in super::EXITS {
+            assert!(hooked.contains(from), "exit: {from}");
+            hooked = hooked.replace(from, to);
+        }
+        let terminals = include_str!("../proc_interactive.rs");
+        for &(from, to) in super::PTYS {
+            let pipes = include_str!("../runtime/pipe_win.rs");
+            assert!(
+                [&hooked, terminals, pipes].iter().any(|s| s.contains(from)),
+                "pty: {from}"
+            );
+            hooked = hooked.replace(from, to);
+        }
     }
 }

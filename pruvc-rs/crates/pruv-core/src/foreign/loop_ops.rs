@@ -1,5 +1,5 @@
 //! The Loop operations of SPEC 6n that extend the first slice (R-6n-3 and later) and the Unix socket
-//! operations of 6m. All are checked and proved; those without a runtime yet give runtime_missing.
+//! operations of 6m. All are checked and proved.
 
 use super::*;
 
@@ -71,20 +71,6 @@ pub fn proof_key_lines(prog: &Program) -> String {
         lines.push_str("unix listeners\n");
     }
     lines
-}
-
-/// Code generation refuses an operation that has no runtime (both backends; the proof has already run).
-pub fn runtime_missing_error(prog: &Program) -> Option<PruvError> {
-    let names = ["ev_watch_exit", "ev_proc_resize"];
-    let (line, col, name) = first_call(prog, &names)?;
-    Some(PruvError::new(
-        "codegen",
-        line,
-        col,
-        "runtime_missing",
-        format!("this compiler has no runtime for {name} yet"),
-        "do not use this operation in a program that has to be built",
-    ))
 }
 
 /// The catalog rows kept in files of their own.

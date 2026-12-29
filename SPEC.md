@@ -6474,10 +6474,13 @@ whatever a descendant holds (R-6l-5).
   to terminate the leader directly and wait at most one second for that attempt. The
   operation consumes the handle and reports error 6 even if the fallback succeeds.
   Releasing the Job still requests cleanup. Error 6 does not establish that all
-  members have exited. A Loop cannot own these handles. Registration consumes and cancels
-  them with loop error 1. Use ordinary pipes for Loop registration.
+  members have exited. A Loop takes a `proc_spawn_pty` handle as a process slot: stream 1
+  reads the terminal output (stream 2 is at end of file), writes go to its input,
+  `ev_proc_close_stdin` stops writes without injecting EOF, and ending the slot waits or
+  kills as above. A Loop cannot own a `proc_spawn_stream` handle: registration consumes
+  and cancels it with loop error 1. Use ordinary pipes for those.
   Tests [accept](tests/spec/r6l_10_session.pruv), [reject](tests/spec/r6l_10_drop.pruv),
-  [runtime](tests/runtime/g10p_tree.pruv), [closed input](tests/must_reject/g10p_direct_env_write.pruv),
+  [runtime](tests/runtime/g10p_tree.pruv), [in a Loop](tests/runtime/g10a_l4_pty.pruv), [closed input](tests/must_reject/g10p_direct_env_write.pruv),
   [ownership](tests/must_reject/g10p_stream_drop.pruv), [resize after close](tests/must_reject/g10p_pty_closed.pruv).
 - R-6l-11 [proc_exec](docs/G10_PROC_SPEC.md#bounded-byte-capture) borrows byte argument and
   input lists, an optional inherited environment and a trusted `::pruv_fs::Cancel`.
@@ -11404,7 +11407,6 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `verify/verify_timeout` | verify | the wall-clock safety timeout fired |
 | `verify/verify_unknown` | verify | the solver could not decide for another reason |
 | `codegen/foreign_target` | codegen | a program with foreign or file operations sent to native emission without the Rust host build |
-| `codegen/runtime_missing` | codegen | a program that calls an operation which this compiler checks and proves but cannot build yet (R-6n-5 `ev_watch_exit`, R-6n-8 `ev_proc_resize`) |
 | `codegen/tuple_host_unsupported` | codegen | a tuple with a component outside the value set (`char`, enum, `Option`, `Result`) in a host-facing signature sent to the LLVM backend (R-6p-7, R-6p-10) |
 | `codegen/small_int_unsupported` | codegen | an integer type other than `i64`, or `[u16]`, in a type-checked signature outside the host positions supported by LLVM or its Rust bindings under R-6p-9 and R-6p-14 through R-6p-17 (R-6p-6) |
 | `codegen/tuple_llvm_owned` | codegen | a tuple with a `String` or owned-collection component outside the supported LLVM positions (R-6s-3, R-6p-17) |
