@@ -36,19 +36,26 @@ pub fn follow(stop: crate::tls::Stop, request: crate::fetch::Request, open_ms: i
 {
   let mut st: crate::fetch::stream::Stream = crate::fetch::stream::stream_new();
   let mut s: Socket = crate::fetch::stream::stream_open(stop, inout st, request, open_ms);
-  if st.call.have_head { on_head(st.reply.status, st.reply.encoding); }
+  if crate::fetch::stream::stream_has_head(st) { on_head(st.reply.status, st.reply.encoding); }
   let mut piece: [u8] = alloc(0, 0);
+  // the bytes of all the pieces
+  let mut total: i64 = 0;
   let mut fuel: i64 = 1000000000;
   while fuel > 0
     invariant net_ok(s) ==> net_write_open(s)
+    invariant crate::fetch::stream::stream_ok(st)
+    invariant total == crate::fetch::stream::stream_taken(st)
+    invariant 0 <= request.max_body ==> total + crate::fetch::stream::stream_left(st) <= request.max_body
     invariant 0 <= fuel
     decreases fuel
   {
     fuel = fuel - 1;
     s = crate::fetch::stream::stream_read(move s, inout st, stop, inout piece, read_ms);
     if len(piece) == 0 { break; }
+    total = total + len(piece);
     on_piece(piece);
   }
+  assert 0 <= request.max_body ==> total <= request.max_body;
   let closed: Result<i64> = net_close(move s);
   return code(st.reply.error);
 }

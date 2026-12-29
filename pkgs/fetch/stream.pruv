@@ -9,13 +9,21 @@
 //   let mut st: Stream = stream_new();
 //   let mut s: Socket = stream_open(stop, inout st, request, 20000);
 //   let mut piece: [u8] = alloc(0, 0);
-//   while fuel > 0 decreases fuel {           // st.reply.status and .fields are already there
+//   while fuel > 0                            // st.reply.status and .fields are already there
+//     invariant net_ok(s) ==> net_write_open(s)
+//     invariant stream_ok(st)
+//     decreases fuel
+//   {
 //     fuel = fuel - 1;
 //     s = stream_read(move s, inout st, stop, inout piece, 60000);
 //     if len(piece) == 0 { break; }           // the end: only now does st.reply.error say whether it is whole
 //     ...use piece...
 //   }
 //   let closed: Result<i64> = net_close(move s);
+//
+// The verifier forgets what holds of a value that a loop changes, its struct invariants too, so the loop carries
+// them as the one pred stream_ok. A caller that proves something about the bytes uses stream_taken and
+// stream_left: tests/fetch/probe.pruv `follow` proves that all pieces together are at most request.max_body.
 //
 // request.max_body bounds the bytes of all the pieces together. A compressed body (gzip, deflate, br) is decoded
 // as it arrives.
@@ -33,6 +41,47 @@ pub fn stream_new() -> Stream ! alloc
   return Stream { reply: move reply, call: move c, link: crate::link::link_new(0) };
 }
 
+// ---- what a caller's contracts and code ask a Stream ----
+
+// Body bytes handed out so far, all pieces together.
+pub fn stream_taken(st: Stream) -> i64 {
+  return st.call.taken;
+}
+
+// How many may still follow them.
+pub fn stream_left(st: Stream) -> i64 {
+  return st.call.sink.max;
+}
+
+// Whether the reply head arrived. It may have even when st.reply.error is already set.
+pub fn stream_has_head(st: Stream) -> bool {
+  return st.call.have_head;
+}
+
+// A pred cannot test a variant itself; a function with a match can do it for one.
+fn is_no(why: crate::Failure) -> bool {
+  match why {
+    crate::Failure::No => { return true; }
+    crate::Failure::BadRequest => { return false; }
+    crate::Failure::Net => { return false; }
+    crate::Failure::Timeout => { return false; }
+    crate::Failure::Cancelled => { return false; }
+    crate::Failure::Tls => { return false; }
+    crate::Failure::Proxy => { return false; }
+    crate::Failure::BadResponse => { return false; }
+    crate::Failure::Truncated => { return false; }
+    crate::Failure::TooLarge => { return false; }
+    crate::Failure::Encoding => { return false; }
+    crate::Failure::BadRange => { return false; }
+  }
+}
+
+// What a Stream keeps true between calls.
+pub pred fn stream_ok(st: Stream) -> bool {
+  return crate::link::link_ok(st.link) && crate::call::call_ok(st.call)
+    && (st.call.phase == 3) == !is_no(st.call.failure);
+}
+
 // Sends `request` and reads up to the end of the reply head, within timeout_ms. st.reply holds the head, or
 // st.reply.error says why there is none. Body bytes that came with the head are kept in the call, which may even
 // have ended by then: call stream_read until it hands out an empty piece in every case. The socket returned
@@ -43,6 +92,7 @@ pub fn stream_open(stop: crate::tls::Stop, inout st: Stream, request: crate::Req
   ensures st.call.taken == 0 && st.call.range_from == request.range_from
   ensures 0 <= request.max_body ==> st.call.sink.max <= request.max_body
   ensures st.call.phase >= 2 || st.call.have_head
+  ensures stream_ok(st)
 {
   let start: i64 = crate::tls::now_ns();
   st.call = crate::call::call_start(request);
@@ -77,6 +127,7 @@ pub fn stream_read(take input_socket: Socket, inout st: Stream, stop: crate::tls
   ensures st.call.taken + st.call.sink.max == old(st.call.taken) + old(st.call.sink.max)
   ensures st.call.range_from == old(st.call.range_from)
   ensures len(piece) == 0 ==> st.call.phase >= 2
+  ensures stream_ok(st)
 {
   let mut s: Socket = move input_socket;
   // the socket of a call that has ended says nothing about it
