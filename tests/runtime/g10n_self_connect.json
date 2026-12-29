@@ -1,0 +1,9 @@
+{
+  "backends": ["rust"],
+  "pruv_fs": true,
+  "flags_matrix": [
+    []
+  ],
+  "exit": 0,
+  "stdout_contains": "refused"
+}
