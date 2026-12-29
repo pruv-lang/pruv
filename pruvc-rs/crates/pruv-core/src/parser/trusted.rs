@@ -1,5 +1,7 @@
 //! `trusted rust struct` and `trusted rust type` items (R-6d-4, R-6d-7).
 
+#![allow(clippy::result_large_err)] // Res, as the rest of the parser
+
 use super::*;
 
 impl Parser<'_> {

@@ -9,7 +9,7 @@ pub use capture::*;
 mod net;
 mod paths;
 pub use net::{calls_any, uses_net_stop};
-use paths::{is_ident, path_ok};
+use paths::path_ok;
 mod resources;
 
 use crate::ast::*;

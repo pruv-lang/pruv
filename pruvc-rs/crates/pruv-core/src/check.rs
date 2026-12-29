@@ -13226,6 +13226,58 @@ impl Checker {
     }
 
     // Type-directed operand order and scoped quantifier triggers differ from checker path order.
+    /// `base.field`: a ghost field in a proof expression, else a field of a struct value
+    #[allow(clippy::result_large_err)]
+    fn field_read(
+        &mut self,
+        x: &mut FieldAccess,
+        scope: &Scope,
+        c: bool,
+        path: &[String],
+    ) -> Res<GType> {
+        if let Some(t) = self.ghost_read(x, scope, c, path)? {
+            return Ok(t);
+        }
+        let bt = if !path.is_empty() {
+            self.expr_with_path(&mut x.base, scope, c, path)?
+        } else {
+            let (root, mut fields) = field_place(&x.base);
+            if matches!(root, Expr::Var(_)) {
+                fields.push(x.field.clone());
+                self.expr_with_path(&mut x.base, scope, c, &fields)?
+            } else {
+                self.read_expr(&mut x.base, scope, c, &["vec_get"])?
+            }
+        };
+        if bt.owner.is_some() {
+            return Err(terr(
+                x.line,
+                x.col,
+                "generic_operation",
+                format!(
+                    "cannot read field {}: {} is an abstract type parameter",
+                    x.field,
+                    tn(&bt)
+                ),
+                "a type parameter has no fields",
+            ));
+        }
+        if !self.is_struct(&bt) {
+            return Err(terr(
+                x.line,
+                x.col,
+                "not_struct",
+                format!("cannot read field {}: {} is not a struct", x.field, tn(&bt)),
+                if self.is_enum(&bt) {
+                    "enum payloads are read with match"
+                } else {
+                    ""
+                },
+            ));
+        }
+        self.field_type(x.line, x.col, &bt, &x.field)
+    }
+
     fn expr_inner(&mut self, e: &mut Expr, scope: &Scope, c: bool, path: &[String]) -> Res<GType> {
         if self.ckind == "cost"
             && (matches!(e, Expr::Spent(_))
@@ -14014,49 +14066,7 @@ impl Checker {
                 self.ctor_allocs(&name, Some(x.variant.as_str()), c); // G9
                 Ok(ety)
             }
-            Expr::FieldAccess(x) => {
-                if let Some(t) = self.ghost_read(x, scope, c, path)? {
-                    return Ok(t);
-                }
-                let bt = if !path.is_empty() {
-                    self.expr_with_path(&mut x.base, scope, c, path)?
-                } else {
-                    let (root, mut fields) = field_place(&x.base);
-                    if matches!(root, Expr::Var(_)) {
-                        fields.push(x.field.clone());
-                        self.expr_with_path(&mut x.base, scope, c, &fields)?
-                    } else {
-                        self.read_expr(&mut x.base, scope, c, &["vec_get"])?
-                    }
-                };
-                if bt.owner.is_some() {
-                    return Err(terr(
-                        x.line,
-                        x.col,
-                        "generic_operation",
-                        format!(
-                            "cannot read field {}: {} is an abstract type parameter",
-                            x.field,
-                            tn(&bt)
-                        ),
-                        "a type parameter has no fields",
-                    ));
-                }
-                if !self.is_struct(&bt) {
-                    return Err(terr(
-                        x.line,
-                        x.col,
-                        "not_struct",
-                        format!("cannot read field {}: {} is not a struct", x.field, tn(&bt)),
-                        if self.is_enum(&bt) {
-                            "enum payloads are read with match"
-                        } else {
-                            ""
-                        },
-                    ));
-                }
-                self.field_type(x.line, x.col, &bt, &x.field)
-            }
+            Expr::FieldAccess(x) => self.field_read(x, scope, c, path),
             Expr::IsVariant(x) => {
                 if !c {
                     return Err(terr(
@@ -17859,8 +17869,7 @@ impl Checker {
         }
         let n = e.name.clone();
         if let Some(names) = self.nominal_slices.get(&self.cur_name) {
-            // A slice lends elements, never the right to replace the vector
-            // header. This also covers method calls after desugaring.
+            // A slice lends elements, never the right to replace the vector header (also desugared method calls).
             for (i, arg) in e.args.iter().enumerate() {
                 if let Expr::InoutArg(a) = arg {
                     if matches!(&*a.expr, Expr::Var(v) if names.contains(&v.name))

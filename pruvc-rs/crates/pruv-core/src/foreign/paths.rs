@@ -1,6 +1,6 @@
 //! Rust paths named by trusted declarations.
 
-pub(super) fn is_ident(s: &str) -> bool {
+fn is_ident(s: &str) -> bool {
     let mut cs = s.chars();
     match cs.next() {
         Some(c) if c.is_ascii_alphabetic() || c == '_' => {

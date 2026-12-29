@@ -1,6 +1,8 @@
 //! Ghost `[u8]` fields of trusted handles (`trusted rust type H = "::p" ghost { fed: [u8] };`):
 //! contract-only state that the trusted `ensures` describe. Nothing here exists at run time.
 
+#![allow(clippy::result_large_err)] // Res, as the rest of the checker
+
 use super::*;
 use std::collections::HashSet;
 
