@@ -683,6 +683,10 @@ must_reject|must_reject/g10p_env_quiet_unconsumed.pruv	2 cases: exit 2	llvm=ff0c
 must_reject|must_reject/g10p_env_unconsumed.pruv	2 cases: exit 2	llvm=ff0cc86766e5	rust=ff0cc86766e5
 must_reject|must_reject/g10p_exec_alias.pruv	2 cases: exit 2	llvm=954643a90fa4	rust=954643a90fa4
 must_reject|must_reject/g10p_exec_tail_alias.pruv	2 cases: exit 2	llvm=8c51c7960b0b	rust=8c51c7960b0b
+must_reject|must_reject/g10p_for_proc_net.pruv	2 cases: exit 2	llvm=7aa12dfd1190	rust=7aa12dfd1190
+must_reject|must_reject/g10p_for_proc_scratch.pruv	2 cases: exit 2	llvm=2ae65a58eef2	rust=2ae65a58eef2
+must_reject|must_reject/g10p_for_proc_shared.pruv	2 cases: exit 2	llvm=d7f7afe14a8d	rust=d7f7afe14a8d
+must_reject|must_reject/g10p_for_try_live.pruv	2 cases: exit 2	llvm=45e01010052b	rust=45e01010052b
 must_reject|must_reject/g10p_forgotten_take.pruv	2 cases: exit 2	llvm=ba339bf11389	rust=ba339bf11389
 must_reject|must_reject/g10p_host_entry.pruv	2 cases: exit 2	llvm=b988df306271	rust=b988df306271
 must_reject|must_reject/g10p_in_collection.pruv	2 cases: exit 2	llvm=bac3c7aa540e	rust=bac3c7aa540e
@@ -3250,6 +3254,10 @@ runtime|runtime/g10p_r24_env_quiet [--foreign-checks all]	2 cases: exit 2	llvm=e
 runtime|runtime/g10p_r24_env_quiet [--no-verify]	2 cases: exit 2	llvm=f7fc38814b2d	rust=6dd5f7a2b22d
 runtime|runtime/g10p_r24_env_quiet [default]	2 cases: exit 2	llvm=3792c787d504	rust=d6c1229879f3
 runtime|runtime/g10p_r25_isolation	2 cases: exit 2	llvm=b74a8f4e870c	rust=c84ad8a1df42
+runtime|runtime/g10p_r26_par [--no-verify]	2 cases: exit 2	llvm=e0f6ec4802bf	rust=e0f6ec4802bf
+runtime|runtime/g10p_r26_par [default]	2 cases: exit 2	llvm=e0f6ec4802bf	rust=e0f6ec4802bf
+runtime|runtime/g10p_r27_par [--no-verify]	2 cases: exit 2	llvm=e596dbd2bd07	rust=a666839edefe
+runtime|runtime/g10p_r27_par [default]	2 cases: exit 2	llvm=d2e0b3459662	rust=d6ab4d1fe69c
 runtime|runtime/g10p_reuse	2 cases: exit 2	llvm=b5006313575a	rust=7712fff261e1
 runtime|runtime/g10p_run [--foreign-checks all]	2 cases: exit 2	llvm=4a7e4c15a717	rust=e2144c29de89
 runtime|runtime/g10p_run [--no-verify]	2 cases: exit 2	llvm=922efb370f5f	rust=a7b51b8dceab
