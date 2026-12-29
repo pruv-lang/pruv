@@ -75,13 +75,17 @@ fn to_hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn read_cases(path: &str) -> Vec<Case> {
+// The cases of a file, and the keys of its `k` lines.
+fn read_cases(path: &str) -> (Vec<Case>, Vec<Vec<u8>>) {
     let text = std::fs::read_to_string(path).unwrap();
     let mut cases = Vec::new();
     let mut current: Option<Case> = None;
+    let mut keys = Vec::new();
     for line in text.lines() {
         let mut words = line.split(' ');
         match words.next().unwrap() {
+            word if word.starts_with('#') => {}
+            "k" => keys.push(hex(words.next().unwrap())),
             "case" => {
                 let id = words.next().unwrap().to_string();
                 let time = words.next().unwrap().parse().unwrap();
@@ -96,7 +100,7 @@ fn read_cases(path: &str) -> Vec<Case> {
             other => panic!("unknown line {other}"),
         }
     }
-    cases
+    (cases, keys)
 }
 
 struct Rng(u64);
@@ -489,8 +493,46 @@ fn without_version_and_extensions(tbs: &mut Node) {
     tbs.children.retain(|n| n.tag != 0xa0 && n.tag != 0xa3);
 }
 
+// `case` with its intermediate edited and signed again.
+fn with_mid(mut c: Chain, edit: impl FnOnce(&mut Node)) -> Case {
+    let outer = tree(&c.case.intermediates[0]);
+    let mut tbs = outer.children[0].clone();
+    edit(&mut tbs);
+    c.case.intermediates[0] = signed(&tbs, &outer.children[1], &c.root);
+    c.case
+}
+
+fn leaf_node(tag: u8, data: Vec<u8>) -> Node {
+    Node { tag, data, children: Vec::new(), nested: false }
+}
+
+// `count` intermediates with the right name and another key before the real one.
+fn decoys(count: usize) -> Case {
+    let root_key = KeyPair::generate().unwrap();
+    let root_params = authority("test root", BasicConstraints::Unconstrained);
+    let root = root_params.self_signed(&root_key).unwrap().der().to_vec();
+    let root_issuer = Issuer::new(root_params, root_key);
+    let middle = || authority("test intermediate", BasicConstraints::Constrained(0));
+    let mut intermediates = Vec::new();
+    let mut key = KeyPair::generate().unwrap();
+    for n in 0..=count {
+        if n > 0 {
+            key = KeyPair::generate().unwrap();
+        }
+        intermediates.push(middle().signed_by(&key, &root_issuer).unwrap().der().to_vec());
+    }
+    let leaf = server(&NAMES).signed_by(&KeyPair::generate().unwrap(), &Issuer::new(middle(), key))
+        .unwrap().der().to_vec();
+    request("decoys", leaf, intermediates, vec![root])
+}
+
+// `cert` (a TBSCertificate or a whole certificate) with another public key.
+fn put_key(tbs: &mut Node, key: &[u8]) {
+    tbs.children[6] = node(0x30, key).unwrap();
+}
+
 // One case on each side of every rule of pkgs/x509/README.md, which cites these names.
-fn rules() -> usize {
+fn rules(fixtures: &[Case], keys: &[Vec<u8>]) -> usize {
     use Verdict::*;
     let plain = || chain(|_, _, _| {});
     let asking = |ip: bool, name: &[u8]| {
@@ -630,10 +672,161 @@ fn rules() -> usize {
         ("too-many-signatures", BudgetExceeded, tangle(8, "loop")),
         ("too-many-comparisons", BudgetExceeded, many),
     ];
+    let timed = |c: Case, time: i64| {
+        let mut c = c;
+        c.time = time;
+        c
+    };
+    let ends = || leaf(&|p| p.not_after = year(2030));
+    let starts = || leaf(&|p| p.not_before = year(2020));
+    // notBefore (0) or notAfter (1) of the server certificate, written by hand
+    let validity = |index: usize, tag: u8, text: &str| {
+        with_leaf(plain(), |tbs, _| {
+            let time = &mut tbs.children[4].children[index];
+            time.tag = tag;
+            time.data = text.into();
+        })
+    };
+    let long = |last: usize| {
+        let label = "x".repeat(63);
+        format!("{label}.{label}.{label}.{}", "x".repeat(last)).into_bytes()
+    };
+    let limited = |permitted: Vec<GeneralSubtree>, names: &[&str]| {
+        chain(|_, m, l| {
+            m.name_constraints = constraints(permitted, Vec::new());
+            l.subject_alt_names = server(names).subject_alt_names;
+        })
+    };
+    let subject = |first: bool| {
+        with_leaf(plain(), |tbs, _| {
+            let set = &mut tbs.children[5].children[0];
+            let mut organization = set.children[0].clone();
+            *organization.children[0].data.last_mut().unwrap() = 10;
+            set.children.insert(if first { 0 } else { 1 }, organization);
+        })
+    };
+    let usage_bits = |bits: [u8; 2]| {
+        with_leaf(plain(), |tbs, _| {
+            let extension = find(tbs, |n| extension_is(n, 15));
+            find(extension, |n| n.tag == 3).data = bits.to_vec();
+        })
+    };
+    let more: Vec<(&str, Verdict, Case)> = vec![
+        // times
+        ("last-second", Ok, timed(ends(), 1_893_456_000)),
+        ("one-second-late", Expired, timed(ends(), 1_893_456_001)),
+        ("first-second", Ok, timed(starts(), 1_577_836_800)),
+        ("one-second-early", NotYetValid, timed(starts(), 1_577_836_799)),
+        ("issuer-not-yet-valid", NotYetValid, mid(&|p| p.not_before = year(3000))),
+        ("february-30", BadEncoding, validity(1, 0x18, "20990230000000Z")),
+        ("leap-day", Ok, validity(1, 0x18, "20960229000000Z")),
+        ("leap-day-2100", BadEncoding, validity(1, 0x18, "21000229000000Z")),
+        ("hour-24", BadEncoding, validity(1, 0x18, "20990101240000Z")),
+        ("second-60", BadEncoding, validity(1, 0x18, "20990101000060Z")),
+        // 50 is 1950, a time before 1970, which is refused
+        ("utc-year-50", BadEncoding, validity(1, 0x17, "500101000000Z")),
+        ("utc-year-49", Ok, validity(1, 0x17, "490101000000Z")),
+        // encodings
+        ("long-form-length", BadEncoding, changed(&|c| {
+            let outer = tree(&c.ee);
+            let signature = &outer.children[2].data;
+            let mut body = [bytes_of(&outer.children[0]), bytes_of(&outer.children[1])].concat();
+            // a length below 128 written in two bytes
+            body.extend([3, 0x81, signature.len() as u8]);
+            body.extend(signature);
+            c.ee = bytes_of(&leaf_node(0x30, body));
+        })),
+        ("set-in-order", Ok, subject(false)),
+        ("set-out-of-order", BadEncoding, subject(true)),
+        ("padded-oid", BadEncoding, with_leaf(chain(|_, _, l| unknown(false)(l)), |tbs, _| {
+            find(tbs, |n| n.tag == 6 && n.data.starts_with(&[43, 6, 1, 4, 1])).data.insert(1, 0x80);
+        })),
+        ("unused-bits-set", BadEncoding, usage_bits([7, 0x81])),
+        ("unused-bits-too-few", BadEncoding, usage_bits([6, 0x80])),
+        ("constructed-string", BadEncoding, with_leaf(plain(), |tbs, _| {
+            tbs.children[5].children[0].children[0].children[1].tag = 0x2c;
+        })),
+        ("empty-extension-list", BadEncoding, with_leaf(plain(), |tbs, _| {
+            find(tbs, |n| n.tag == 0xa3).children[0].children.clear();
+        })),
+        ("empty-alternative-names", BadEncoding, with_leaf(plain(), |tbs, _| {
+            let extension = find(tbs, |n| extension_is(n, 17));
+            find(extension, |n| n.tag == 4).children[0].children.clear();
+        })),
+        ("timestamps-not-a-string", BadEncoding, leaf(&|p| {
+            let oid = [1, 3, 6, 1, 4, 1, 11129, 2, 4, 2];
+            p.custom_extensions = vec![rcgen::CustomExtension::from_oid_content(&oid, vec![5, 0])];
+        })),
+        // names asked for
+        ("label-63", NameMismatch, asking(false, format!("{}.com", "a".repeat(63)).as_bytes())),
+        ("label-64", BadName, asking(false, format!("{}.com", "a".repeat(64)).as_bytes())),
+        ("name-253", NameMismatch, asking(false, &long(61))),
+        ("name-254", BadName, asking(false, &long(62))),
+        ("label-ends-in-hyphen", BadName, asking(false, b"a-.com")),
+        ("name-ends-in-hyphen", BadName, asking(false, b"a.com-")),
+        ("name-ends-in-number", BadName, asking(false, b"a.123")),
+        ("name-ends-in-hex", BadName, asking(false, b"a.0x1f")),
+        ("name-ends-in-upper-hex", BadName, asking(false, b"a.0X1F")),
+        ("name-ends-in-0x", BadName, asking(false, b"a.0x")),
+        ("name-ends-in-hex-dot", BadName, asking(false, b"a.0x1f.")),
+        ("name-like-hex", NameMismatch, asking(false, b"a.0x1g")),
+        ("name-wildcard", BadName, asking(false, b"*.w.example.com")),
+        // name constraints
+        ("constraints-other-ip-family", NameConstraintViolation, chain(|_, m, _| {
+            let subtree = CidrSubnet::V6([0x20; 16], [0xff; 16]);
+            m.name_constraints = constraints(vec![GeneralSubtree::IpAddress(subtree)], Vec::new());
+        }).case),
+        ("constraints-gap-mask", BadEncoding, chain(|_, m, _| {
+            let subtree = CidrSubnet::V4([10, 0, 0, 0], [255, 0, 255, 0]);
+            m.name_constraints = constraints(vec![GeneralSubtree::IpAddress(subtree)], Vec::new());
+        }).case),
+        ("constraints-directory", NameConstraintViolation, chain(|_, m, _| {
+            let mut name = rcgen::DistinguishedName::new();
+            name.push(DnType::OrganizationName, "elsewhere");
+            m.name_constraints = constraints(vec![GeneralSubtree::DirectoryName(name)], Vec::new());
+        }).case),
+        ("constraints-uri", NameConstraintViolation, with_mid(chain(|_, m, l| {
+            m.name_constraints = constraints(Vec::new(), vec![dns("x.test")]);
+            l.subject_alt_names.push(rcgen::SanType::URI("http://x.test/".try_into().unwrap()));
+        }), |tbs| {
+            find(find(tbs, |n| extension_is(n, 30)), |n| n.tag == 0x82).tag = 0x86;
+        })),
+        ("constraints-below-only", NameConstraintViolation,
+         limited(vec![dns(".a.example.com")], &["a.example.com"]).case),
+        // an intermediate that cannot be read is no issuer
+        ("constraints-minimum", UnknownIssuer, with_mid(limited(vec![dns("example.com")], &["a.example.com"]), |tbs| {
+            let extension = find(tbs, |n| extension_is(n, 30));
+            find(extension, |n| n.children.first().is_some_and(|c| c.tag == 0x82))
+                .children.push(leaf_node(0x80, vec![1]));
+        })),
+        // limits
+        ("forty-decoys", Ok, decoys(40)),
+        ("sixty-decoys", BudgetExceeded, decoys(60)),
+        ("loop-of-one", UnknownIssuer, tangle(1, "elsewhere")),
+        ("eight-loops", PathLenExceeded, tangle(8, "elsewhere")),
+        ("nine-loops", BudgetExceeded, tangle(9, "elsewhere")),
+    ];
+    let mut table = table;
+    table.extend(more);
+    for fixture in fixtures {
+        let expected = if fixture.id == "rsa-pss-salt-20" { UnsupportedSignatureAlgorithm } else { Ok };
+        table.push((fixture.id.as_str(), expected, fixture.clone()));
+    }
+    assert_eq!(keys.len(), 8);
+    for key in keys {
+        table.push(("distrusted-server", Distrusted, with_leaf(plain(), |tbs, _| put_key(tbs, key))));
+        table.push(("distrusted-issuer", Distrusted, with_mid(plain(), |tbs| put_key(tbs, key))));
+        table.push(("distrusted-anchor", Distrusted, changed(&|c| {
+            let mut root = tree(&c.anchors[0]);
+            put_key(&mut root.children[0], key);
+            c.anchors[0] = bytes_of(&root);
+        })));
+    }
     let mut wrong = Vec::new();
     for (name, expected, c) in &table {
         let (a, b) = (ours(c), theirs(c));
-        if a != *expected || (a == Ok && b != "Ok") {
+        let distrust = *expected == Distrusted && b != "CertDistrusted";
+        if a != *expected || (a == Ok && b != "Ok") || distrust {
             wrong.push(format!("{name}: {a:?}, expected {expected:?}, webpki {b}"));
         }
     }
@@ -679,14 +872,15 @@ fn signed_mutations(count: usize, failures: &mut Vec<String>) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let cases = read_cases(&args[1]);
+    let (cases, _) = read_cases(&args[1]);
+    let (fixtures, keys) = read_cases(&args[4]);
     let mutations: usize = args[3].parse().unwrap();
     let mut out = std::io::BufWriter::new(std::fs::File::create(&args[2]).unwrap());
     for c in &cases {
         writeln!(out, "{}\t{:?}\t{}", c.id, ours(c), theirs(c)).unwrap();
     }
     out.flush().unwrap();
-    println!("rules: {} cases as the README says", rules());
+    println!("rules: {} cases as the README says", rules(&fixtures, &keys));
     let mut failures = Vec::new();
     byte_mutations(&cases, mutations, &mut failures);
     signed_mutations(mutations, &mut failures);

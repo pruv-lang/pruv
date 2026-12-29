@@ -87,6 +87,32 @@ pub fn dns_id_ok(id: [u8], asked: bool, constraint: bool, wildcard: bool) -> boo
   return true;
 }
 
+// Whether the last label of `id` (before a final dot) is "0x" or "0X" followed
+// by hex digits only. It reads like a number, so it may not be asked for. A
+// certificate may still list such a name beside the one asked for.
+pub fn hex_last_label(id: [u8]) -> bool {
+  let mut end: i64 = len(id);
+  if end > 0 && id[end - 1] == 46 { end = end - 1; }
+  let mut start: i64 = end;
+  while start > 0 && id[start - 1] != 46
+    invariant 0 <= start && start <= end && end <= len(id)
+    decreases start
+  {
+    start = start - 1;
+  }
+  if end - start < 2 || id[start] != 48 || (id[start + 1] != 120 && id[start + 1] != 88) { return false; }
+  let mut i: i64 = start + 2;
+  while i < end
+    invariant start + 2 <= i && i <= end && end <= len(id)
+    decreases end - i
+  {
+    let b: u8 = id[i];
+    if !((b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f') || (b >= b'A' && b <= b'F')) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
 // reference[from..] is presented[skip..], letter for letter, except that the
 // asked name may carry one more dot at its end.
 pub pred fn tail_matches(presented: [u8], skip: i64, reference: [u8], from: i64) -> bool {

@@ -9,6 +9,7 @@ import base64
 import datetime
 import fnmatch
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -17,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
@@ -52,8 +54,16 @@ def limbo():
     if local:
         data = Path(local).read_bytes()
     else:
-        with urllib.request.urlopen(URL, timeout=120) as reply:
-            data = reply.read()
+        for attempt in range(1, 5):
+            try:
+                with urllib.request.urlopen(URL, timeout=120) as reply:
+                    data = reply.read()
+                break
+            except (OSError, http.client.HTTPException):
+                if attempt == 4:
+                    raise
+                print(f"limbo.json: download failed, attempt {attempt} of 4", flush=True)
+                time.sleep(5 * attempt)
     assert hashlib.sha256(data).hexdigest() == SHA256, "not the pinned limbo.json"
     return json.loads(data)["testcases"]
 
@@ -165,7 +175,7 @@ def run(work, backend, cases, expected):
     exe = target / "release" / ("x509_probe.exe" if os.name == "nt" else "x509_probe")
     print(f"{backend}:", flush=True)
     results = project / "results.tsv"
-    subprocess.run([exe, cases, results, MUTATIONS], cwd=project, check=True, timeout=1800)
+    subprocess.run([exe, cases, results, MUTATIONS, HERE / "fixtures.txt"], cwd=project, check=True, timeout=1800)
     compare(expected, results)
     return results.read_text(encoding="utf-8")
 

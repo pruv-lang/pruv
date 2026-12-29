@@ -37,7 +37,7 @@ def build(work, compiler, side):
     project = work / side
     project.mkdir(parents=True, exist_ok=True)
     shutil.copy(HERE / "main.rs", project / "main.rs")
-    shutil.copy(ROOT / "tests/x509/Cargo.lock", project / "Cargo.lock")
+    shutil.copy(HERE / "Cargo.lock", project / "Cargo.lock")
     adapter = (ROOT / "pkgs/x509/adapter").as_posix()
     (project / "Cargo.toml").write_text(MANIFEST.format(adapter=adapter), encoding="utf-8")
     pruvc = [compiler, ROOT / "pkgs/x509/x509.pruv", "--rust-extern", "pruv_x509=adapter"]
@@ -55,7 +55,7 @@ def build(work, compiler, side):
         links = "".join(f'    println!("cargo:rustc-link-arg={o.as_posix()}");\n' for o in objects)
         (project / "build.rs").write_text(f"fn main() {{\n{links}}}\n", encoding="utf-8")
     target = work / "target"
-    subprocess.run(["cargo", "build", "--release", "--target-dir", target], cwd=project, check=True)
+    subprocess.run(["cargo", "build", "--locked", "--release", "--target-dir", target], cwd=project, check=True)
     exe = work / f"bench_{side}"
     shutil.copy(target / "release/bench_x509", exe)
     return exe

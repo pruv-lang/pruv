@@ -1,6 +1,7 @@
 // X.509 v3 certificates and TLS server chain verification over borrowed bytes.
 // See README.md for the rules and what enforces each one.
 mod der;
+mod distrust;
 mod cert;
 mod names;
 mod sig;
@@ -45,10 +46,13 @@ pub enum Verdict {
   BudgetExceeded,
   BadName,
   NameMismatch,
+  Distrusted,
 }
 
 // A trust anchor from a root certificate. Only its subject, key and name
-// constraints are kept: a root may be version 1, expired or carry anything else.
+// constraints are kept: a root may be version 1, expired or hold extensions that
+// no other certificate may. It still has to be read, so a root that is not DER
+// (other than its keyUsage bits) is refused.
 pub fn anchor_from_der(der: [u8]) -> Result<Anchor, Verdict> ! alloc
 {
   match crate::cert::parse(der, true) {
@@ -80,7 +84,7 @@ fn parse_offered(ders: Vec<Der>) -> Vec<crate::path::Node> ! alloc
 
 fn name_usable(kind: NameKind, name: [u8]) -> bool {
   match kind {
-    NameKind::Dns => { return crate::names::dns_id_ok(name, true, false, false); }
+    NameKind::Dns => { return crate::names::dns_id_ok(name, true, false, false) && !crate::names::hex_last_label(name); }
     NameKind::Ip => { return len(name) == 4 || len(name) == 16; }
   }
 }

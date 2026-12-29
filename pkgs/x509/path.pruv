@@ -72,6 +72,7 @@ fn check_issuer(buf: [u8], c: crate::cert::Cert, now: i64, below: i64) -> Result
   requires crate::cert::cert_in(c, len(buf)) && 0 <= below
   ensures is_ok(result) ==> may_issue(c, now, below)
 {
+  if crate::distrust::distrusted(buf, c.spki) { return Err(crate::Verdict::Distrusted); }
   if now < c.not_before { return Err(crate::Verdict::NotYetValid); }
   if now > c.not_after { return Err(crate::Verdict::Expired); }
   if c.unknown_critical { return Err(crate::Verdict::UnsupportedCriticalExtension); }
@@ -86,6 +87,7 @@ pub fn check_end_entity(buf: [u8], c: crate::cert::Cert, now: i64) -> Result<(),
   requires crate::cert::cert_in(c, len(buf))
   ensures is_ok(result) ==> may_serve(c, now)
 {
+  if crate::distrust::distrusted(buf, c.spki) { return Err(crate::Verdict::Distrusted); }
   if now < c.not_before { return Err(crate::Verdict::NotYetValid); }
   if now > c.not_after { return Err(crate::Verdict::Expired); }
   if c.unknown_critical { return Err(crate::Verdict::UnsupportedCriticalExtension); }
@@ -165,6 +167,7 @@ fn check_path(ee: [u8], leaf: crate::cert::Cert, ders: Vec<crate::Der>, nodes: V
   requires 0 <= budget.signatures && 0 <= budget.comparisons
   ensures 0 <= budget.signatures && 0 <= budget.comparisons && budget.builds == old(budget).builds
 {
+  if crate::distrust::distrusted(anchor_spki, crate::der::whole(anchor_spki)) { return Err(crate::Verdict::Distrusted); }
   for k in 0..depth + 1
     invariant 0 <= budget.signatures && budget.builds == old(budget).builds && budget.comparisons == old(budget).comparisons
   {
