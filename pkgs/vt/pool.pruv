@@ -1,5 +1,5 @@
 // Cells that hold more than one code point (a base and combining marks). Such a cell has the COMBINED flag and an
-// offset into the terminal's `pool`; an entry is a count byte and that many code points of 3 bytes.
+// offset into its buffer's `pool`; an entry is a count byte and that many code points of 3 bytes.
 //
 // Proved: a cell holds at most MAX_MARKS code points and the pool at most POOL_MAX bytes. A mark that does not fit
 // is dropped.
@@ -40,25 +40,6 @@ fn push_cp(inout pool: [u8], cp: i64) -> () ! alloc
 
 // Moves the entries the cells of b point at into `kept`. An entry that would pass KEEP leaves its cell with the first
 // code point alone.
-fn keep_entries(pool: [u8], inout kept: [u8], inout b: crate::buffer::Buf) -> () ! alloc
-  requires crate::buffer::ok(b) && len(kept) <= 524288
-  ensures crate::buffer::ok(b) && crate::buffer::same_lines(b, old(b)) && len(kept) <= 524288
-{
-  let count: i64 = len(b.lines);
-  let mut i: i64 = 0;
-  while i < count
-    invariant 0 <= i && i <= count && count == len(b.lines) && len(kept) <= 524288
-    invariant crate::buffer::ok(b) && crate::buffer::same_lines(b, old(b))
-    decreases count - i
-  {
-    match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
-      Some(l) => { keep_line(pool, inout kept, inout l); }
-      None => {}
-    }
-    i = i + 1;
-  }
-}
-
 fn keep_line(pool: [u8], inout kept: [u8], inout l: crate::buffer::Line) -> () ! alloc
   requires len(kept) <= 524288
   ensures len(l.cells) == len(old(l).cells) && l.wrapped == old(l).wrapped && len(kept) <= 524288
@@ -87,16 +68,28 @@ fn keep_line(pool: [u8], inout kept: [u8], inout l: crate::buffer::Line) -> () !
   }
 }
 
-// Rewrites the pool with only the entries the cells of the two buffers still point at.
-pub fn compact(inout pool: [u8], inout act: crate::buffer::Buf, inout other: crate::buffer::Buf) -> () ! alloc
-  requires crate::buffer::ok(act) && crate::buffer::ok(other)
-  ensures crate::buffer::ok(act) && crate::buffer::same_lines(act, old(act))
-  ensures crate::buffer::ok(other) && crate::buffer::same_lines(other, old(other)) && len(pool) <= 524288
+// Rewrites the buffer's pool with only the entries its cells still point at.
+pub fn compact(inout b: crate::buffer::Buf) -> () ! alloc
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::buffer::same_lines(b, old(b)) && len(b.pool) <= 524288
 {
+  let mut full: [u8] = alloc(0, 0);
+  swap(inout b.pool, inout full);
   let mut kept: [u8] = alloc(0, 0);
-  keep_entries(pool, inout kept, inout act);
-  keep_entries(pool, inout kept, inout other);
-  swap(inout pool, inout kept);
+  let count: i64 = len(b.lines);
+  let mut i: i64 = 0;
+  while i < count
+    invariant 0 <= i && i <= count && count == len(b.lines) && len(kept) <= 524288
+    invariant crate::buffer::ok(b) && crate::buffer::same_lines(b, old(b))
+    decreases count - i
+  {
+    match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
+      Some(l) => { keep_line(full, inout kept, inout l); }
+      None => {}
+    }
+    i = i + 1;
+  }
+  b.pool = move kept;
 }
 
 // xterm addCodepointToCell: appends a code point to the text of the cell and gives it the width `w` when it is not 0.

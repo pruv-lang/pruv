@@ -148,9 +148,10 @@ fn floods() {
         let r = run(1000, 500, false, &[Op::Data(input), Op::Snapshot(true, 1 << 26)], WHOLE);
         assert!(of(&r, 2).iter().all(|t| t.len() <= 800));
     }
-    // Both screens share one pool of combined characters: filling it on one screen keeps the text of the other.
+    // Each screen has its own budget of combined characters: filling it on one keeps the text of the other.
     let kept = "a\u{301}\u{302}b\u{303}";
-    let input = [kept, "\x1b[?47h", cells.as_str(), "\x1b[?47l"].concat();
+    let full = format!("e{}", "\u{301}".repeat(15)).repeat(1 << 15);
+    let input = [kept, "\x1b[?47h", full.as_str(), "\x1b[?47l"].concat();
     let snap = snapshot(input.as_bytes(), false);
     assert!(snap.contains(kept), "{snap:?}");
 }

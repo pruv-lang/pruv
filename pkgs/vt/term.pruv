@@ -44,7 +44,6 @@ pub struct Terminal {
   parser: crate::parser::Parser,
   act: crate::buffer::Buf,          // the buffer shown
   other: crate::buffer::Buf,
-  pool: [u8],                       // the text of the cells with more than one code point, of both buffers
   alt: bool,                        // `act` is the alternate screen
   cols: i64,
   rows: i64,
@@ -86,7 +85,7 @@ pub pred fn ok(t: crate::term::Terminal) -> bool {
     && len(t.charsets) == 4 && (forall k in 0..len(t.charsets): 0 <= t.charsets[k] && t.charsets[k] <= 20)
     && 0 <= t.gl && t.gl <= 3 && t.cs <= 20 && crate::screen::join_ok(t.join)
     && t.need <= 3 && t.acc <= 1114111 && 0 <= t.lo && t.lo <= 255 && 0 <= t.hi && t.hi <= 255
-    && len(t.pool) <= 1048576 && len(t.reply) <= 1048576 && len(t.title) <= 600 && len(t.palette) == 19
+    && len(t.reply) <= 1048576 && len(t.title) <= 600 && len(t.palette) == 19
     && 0 <= t.event && t.event <= 4;
 }
 
@@ -126,14 +125,13 @@ pub fn new_terminal(cols: i64, rows: i64, codex: bool) -> Terminal ! alloc
   let mut act: crate::buffer::Buf = crate::buffer::new_buf(c, r, cap);
   crate::buffer::fill_viewport(inout act, 0, 0);
   let other: crate::buffer::Buf = crate::buffer::new_buf(c, r, r);
-  let pool: [u8] = alloc(0, 0);
   let charsets: [i64] = alloc(4, 0);
   let reply: [u8] = alloc(0, 0);
   let title: [u8] = alloc(0, 0);
   let palette: [i64] = alloc(19, 0);
   let bytes: [u8] = alloc(0, 0);
   return Terminal {
-    parser: crate::parser::new_parser(), act: move act, other: move other, pool: move pool, alt: false, cols: c, rows: r,
+    parser: crate::parser::new_parser(), act: move act, other: move other, alt: false, cols: c, rows: r,
     pen: crate::sgr::new_pen(), modes: new_modes(), charsets: move charsets, gl: 0, cs: 0, join: 0,
     need: 0, acc: 0, lo: 0, hi: 0, reply: move reply, title: move title, event: 0, codex: codex,
     palette: move palette,
@@ -162,7 +160,6 @@ pub fn reset_buffers(inout t: Terminal) -> () ! alloc
   crate::buffer::fill_viewport(inout normal, 0, 0);
   t.act = move normal;
   t.other = crate::buffer::new_buf(c, r, r);
-  arr_truncate(inout t.pool, 0);
   t.alt = false;
 }
 
@@ -314,7 +311,7 @@ pub fn line_text(t: Terminal, line: i64, inout out: [u8]) -> () ! alloc
     decreases end - x
   {
     let c: u32 = crate::buffer::cell(t.act, line, x).content;
-    put_cell_text(t.pool, c, inout out);
+    put_cell_text(t.act.pool, c, inout out);
     x = x + (if c / crate::buffer::WIDTH_UNIT == 2 { 2 } else { 1 });
   }
 }

@@ -198,7 +198,7 @@ fn csi_lower(inout t: crate::term::Terminal, c: i64) -> () ! alloc
     let g: u32 = t.pen.bg;
     let wrap: bool = t.modes.wrap;
     let insert: bool = t.modes.insert;
-    crate::screen::repeat(inout t.act, inout t.pool, inout t.other, n, join, f, g, wrap, insert);
+    crate::screen::repeat(inout t.act, n, join, f, g, wrap, insert);
   } else if c == 99 {
     if p0 <= 0 { crate::reply::attributes(inout t); }
   } else if c == 100 {

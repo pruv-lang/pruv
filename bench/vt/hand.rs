@@ -85,11 +85,12 @@ struct Buf {
     top: usize,
     bot: usize,
     saved_y: usize,
+    pool: Vec<u8>, // the text of the cells with more than one code point
 }
 
 impl Buf {
     fn new(cols: usize, rows: usize, cap: usize) -> Buf {
-        Buf { cols, rows, cap, lines: VecDeque::new(), ybase: 0, x: 0, y: 0, top: 0, bot: rows - 1, saved_y: 0 }
+        Buf { cols, rows, cap, lines: VecDeque::new(), ybase: 0, x: 0, y: 0, top: 0, bot: rows - 1, saved_y: 0, pool: Vec::new() }
     }
     fn push_line(&mut self, fg: u32, bg: u32, wrapped: bool) {
         if self.lines.len() < self.cap {
@@ -265,7 +266,6 @@ struct Terminal {
     join: u32,
     insert: bool,
     charset: u32,
-    pool: Vec<u8>,
     need: u32,
     acc: u32,
     lo: u8,
@@ -294,7 +294,6 @@ impl Terminal {
             join: 0,
             insert: std::hint::black_box(false),
             charset: std::hint::black_box(0),
-            pool: Vec::new(),
             need: 0,
             acc: 0,
             lo: 0,
@@ -363,13 +362,14 @@ impl Terminal {
         }
         let cols = b.cols;
         if joined && b.x > 0 {
-            if self.pool.len() > (1 << 20) - 128 {
-                compact(&mut self.pool, b, &mut self.other);
+            if b.pool.len() > (1 << 20) - 128 {
+                compact(b);
             }
             let x = b.x;
-            let line = b.cur();
+            let i = b.ybase + b.y;
+            let line = &mut b.lines[i];
             let at = if line.cells[x - 1].width() != 0 { x - 1 } else { x - 2 };
-            combine(&mut self.pool, &mut line.cells[at], w as u32, cp);
+            combine(&mut b.pool, &mut line.cells[at], w as u32, cp);
             self.join = state + 1;
             return;
         }
@@ -1224,7 +1224,7 @@ fn relative(out: &mut Vec<u8>, delta: i64, forward: u8, back: u8) {
     }
 }
 
-fn lines(out: &mut Vec<u8>, pool: &[u8], b: &Buf, start: usize, limit: usize) -> bool {
+fn lines(out: &mut Vec<u8>, b: &Buf, start: usize, limit: usize) -> bool {
     let end = b.lines.len();
     if out.len() > limit {
         return false;
@@ -1232,7 +1232,7 @@ fn lines(out: &mut Vec<u8>, pool: &[u8], b: &Buf, start: usize, limit: usize) ->
     let mut w = Walk { row: start, content_row: start, mark: out.len(), ..Walk::default() };
     for line in start..end {
         for (x, &c) in b.lines[line].cells.iter().enumerate() {
-            w.cell(out, pool, c, line, x);
+            w.cell(out, &b.pool, c, line, x);
             if out.len() > limit {
                 return false;
             }
@@ -1276,12 +1276,12 @@ impl Terminal {
         out.clear();
         if self.alt {
             let start = self.other.lines.len() - (history + self.rows).min(self.other.lines.len());
-            assert!(lines(out, &self.pool, &self.other, start, limit));
+            assert!(lines(out, &self.other, start, limit));
             out.extend_from_slice(b"\x1b[?1049h\x1b[H");
-            assert!(lines(out, &self.pool, &self.act, 0, limit));
+            assert!(lines(out, &self.act, 0, limit));
         } else {
             let start = self.act.lines.len() - (history + self.rows).min(self.act.lines.len());
-            assert!(lines(out, &self.pool, &self.act, start, limit));
+            assert!(lines(out, &self.act, start, limit));
         }
         if self.act.top != 0 || self.act.bot != self.rows - 1 {
             out.extend_from_slice(b"\x1b[");
@@ -1364,11 +1364,12 @@ fn combine(pool: &mut Vec<u8>, cell: &mut Cell, width: u32, cp: u32) {
     cell.content = width * UNIT + text;
 }
 
-// Keeps only the entries cells of either buffer still point at.
+// Keeps only the entries cells of the buffer still point at.
 #[cold]
-fn compact(pool: &mut Vec<u8>, act: &mut Buf, other: &mut Buf) {
+fn compact(b: &mut Buf) {
+    let pool = std::mem::take(&mut b.pool);
     let mut kept = Vec::new();
-    for line in act.lines.iter_mut().chain(&mut other.lines) {
+    for line in &mut b.lines {
         for cell in &mut line.cells {
             let low = cell.content % UNIT;
             if low < COMBINED {
@@ -1384,5 +1385,5 @@ fn compact(pool: &mut Vec<u8>, act: &mut Buf, other: &mut Buf) {
             }
         }
     }
-    *pool = kept;
+    b.pool = kept;
 }

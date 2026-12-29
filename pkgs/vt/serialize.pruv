@@ -318,7 +318,7 @@ fn row(inout w: Walk, inout out: [u8], pool: [u8], l: crate::buffer::Line, line:
 
 // The lines of `b` from `start` to the end, then the cursor. Stops early, returning false, once `out` is longer
 // than `limit`.
-fn lines(inout out: [u8], pool: [u8], b: crate::buffer::Buf, start: i64, limit: i64) -> bool ! alloc
+fn lines(inout out: [u8], b: crate::buffer::Buf, start: i64, limit: i64) -> bool ! alloc
   requires crate::buffer::ok(b) && 0 <= start && start <= len(b.lines) && 0 <= limit && limit <= 67108864
   requires len(out) <= 67108864
   ensures len(out) <= 67174400
@@ -338,7 +338,7 @@ fn lines(inout out: [u8], pool: [u8], b: crate::buffer::Buf, start: i64, limit: 
     invariant crate::serialize::walk_ok(w) && len(out) <= limit && limit <= 67108864 && 0 <= limit
     decreases end - line
   {
-    if !row(inout w, inout out, pool, vec_get::<crate::buffer::Line>(b.lines, line), line, limit) { return false; }
+    if !row(inout w, inout out, b.pool, vec_get::<crate::buffer::Line>(b.lines, line), line, limit) { return false; }
     if w.nulls > 0 && color_key(w.bg) != color_key(w.back_bg) { csi_n(inout out, w.nulls, 88); }
     if w.content_row >= line { w.mark = len(out); }
     if line + 1 < end {
@@ -452,18 +452,18 @@ fn body(inout out: [u8], t: crate::term::Terminal, history: i64, limit: i64) -> 
   if t.alt {
     let count: i64 = len(t.other.lines);
     let start: i64 = count - crate::buffer::imin(history + t.rows, count);
-    fits = lines(inout out, t.pool, t.other, start, limit);
+    fits = lines(inout out, t.other, start, limit);
     if !fits { return false; }
     crate::out::csi(inout out);
     crate::out::text(inout out, "?1049h");
     crate::out::csi(inout out);
     crate::out::byte(inout out, 72);
     if len(out) > limit { return false; }
-    fits = lines(inout out, t.pool, t.act, 0, limit);
+    fits = lines(inout out, t.act, 0, limit);
   } else {
     let count: i64 = len(t.act.lines);
     let start: i64 = count - crate::buffer::imin(history + t.rows, count);
-    fits = lines(inout out, t.pool, t.act, start, limit);
+    fits = lines(inout out, t.act, start, limit);
   }
   if !fits { return false; }
   modes(inout out, t);

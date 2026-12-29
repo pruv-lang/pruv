@@ -105,6 +105,16 @@ def tui(size, cols, rows, seed=4):
     return "".join(out).encode()
 
 
+def region(size, cols, rows, seed=6):
+    """A pager or an editor: one scroll region with a new line at its bottom again and again."""
+    rng, out, used = random.Random(seed), [f"\x1b[?1049h\x1b[2;{rows - 1}r\x1b[{rows - 1};1H"], 0
+    while used < size:
+        line = "\r\n" + words(rng, WORDS, rng.randrange(cols // 4))
+        out.append(line)
+        used += len(line)
+    return "".join(out).encode()
+
+
 MB = 1 << 20
 M, L = (80, 24), (200, 50)
 # name: (data, size, other cols, resizes, snapshots)
@@ -118,6 +128,8 @@ TIME = [
     ("marks M", lambda: decomposed(4 * MB, 80), M, 80, 0, 1),
     ("redraw M", lambda: tui(4 * MB, 80, 24), M, 80, 0, 1),
     ("redraw L", lambda: tui(4 * MB, 200, 50), L, 200, 0, 1),
+    ("region M", lambda: region(MB, 80, 24), M, 80, 0, 1),
+    ("region L", lambda: region(MB, 200, 50), L, 200, 0, 1),
     ("snapshot M", lambda: colored(MB // 4, 80), M, 80, 0, 200),
     ("snapshot L", lambda: colored(MB // 2, 200), L, 200, 0, 80),
     ("resize M", lambda: colored(MB // 4, 130), M, 50, 200, 1),

@@ -14,7 +14,7 @@ pub const TABS: i64 = 1001;             // MAX_COLS + 1
 pub const POOL_MAX: i64 = 1048576;      // bytes of combined characters
 pub const MAX_MARKS: i64 = 32;          // code points in one cell
 
-pub const COMBINED: u32 = 2097152;      // content flag: the low bits are an offset into the terminal's `pool`
+pub const COMBINED: u32 = 2097152;      // content flag: the low bits are an offset into the buffer's `pool`
 pub const WIDTH_UNIT: u32 = 4194304;    // content / WIDTH_UNIT is the width
 pub const NULL_CONTENT: u32 = 4194304;  // nothing, one cell wide
 
@@ -45,11 +45,12 @@ pub struct Buf {
   saved_bg: u32,
   saved_cs: u32,
   tabs: [u8],         // tab stops
+  pool: [u8],         // the text of the cells with more than one code point
 }
 
 pub pred fn ok(b: crate::buffer::Buf) -> bool {
   return 2 <= b.cols && b.cols <= 1000 && 1 <= b.rows && b.rows <= 500 && b.rows <= b.cap && b.cap <= 1500
-    && len(b.lines) <= b.cap && len(b.tabs) == 1001
+    && len(b.lines) <= b.cap && len(b.tabs) == 1001 && len(b.pool) <= 1048576
     && 0 <= b.ybase && b.ybase <= 1500 && 0 <= b.x && b.x <= b.cols && 0 <= b.y && b.y < b.rows
     && 0 <= b.top && b.top <= b.bot && b.bot < b.rows
     && 0 <= b.saved_x && b.saved_x <= 1000 && 0 <= b.saved_y && b.saved_y <= 4000
@@ -113,7 +114,6 @@ pub fn blank_line(cols: i64, f: u32, g: u32, wrapped: bool) -> Line ! alloc
     invariant len(cells) <= cols
     decreases cols - len(cells)
   {
-    let c: Cell = blank_cell(f, g);
     cells = vec_push::<Cell>(move cells, blank_cell(f, g));
   }
   return Line { cells: move cells, wrapped: wrapped };
@@ -125,15 +125,26 @@ pub fn cell_at(l: ref Line, x: i64) -> Cell
   return vec_get::<Cell>(l.cells, x);
 }
 
+pub fn width_of(c: Cell) -> i64
+  ensures 0 <= result && result <= 1023
+{
+  return i64(c.content / WIDTH_UNIT);
+}
+
+pub fn has_text(c: Cell) -> bool
+{
+  return c.content % WIDTH_UNIT != 0;
+}
+
 pub fn width_at(l: ref Line, x: i64) -> i64
   ensures 0 <= result && result <= 1023
 {
-  return i64(cell_at(l, x).content / WIDTH_UNIT);
+  return width_of(cell_at(l, x));
 }
 
 pub fn has_content(l: ref Line, x: i64) -> bool
 {
-  return cell_at(l, x).content % WIDTH_UNIT != 0;
+  return has_text(cell_at(l, x));
 }
 
 pub fn put(inout l: Line, x: i64, c: Cell) -> ()
@@ -307,7 +318,6 @@ fn resize_line(inout l: Line, cols: i64) -> () ! alloc
     invariant len(l.cells) <= cols && l.wrapped == old(l).wrapped
     decreases cols - len(l.cells)
   {
-    let c: Cell = blank_cell(0, 0);
     l.cells = vec_push::<Cell>(move l.cells, blank_cell(0, 0));
   }
 }
@@ -337,9 +347,11 @@ pub fn new_buf(cols: i64, rows: i64, cap: i64) -> Buf ! alloc
   let lines: VecDeque<Line> = vec_new::<Line>();
   let mut tabs: [u8] = alloc(TABS, 0);
   default_tabs(inout tabs, 0, cols);
+  let pool: [u8] = alloc(0, 0);
   return Buf {
     cols: cols, rows: rows, cap: cap, lines: move lines, ybase: 0, x: 0, y: 0,
     top: 0, bot: rows - 1, saved_x: 0, saved_y: 0, saved_fg: 0, saved_bg: 0, saved_cs: 0, tabs: move tabs,
+    pool: move pool,
   };
 }
 
@@ -407,61 +419,43 @@ pub fn push_line(inout b: Buf, f: u32, g: u32, wrap: bool) -> () ! alloc
   }
 }
 
-// Exchanges two lines. A deque has no element swap, remove or insert, so the cells go through a third vector; this
-// is the one place the line operations below depend on that.
-fn swap_lines(inout b: Buf, i: i64, j: i64) -> () ! alloc
-  requires crate::buffer::ok(b) && 0 <= i && i < len(b.lines) && 0 <= j && j < len(b.lines) && i != j
+// Moves line `from` to position `to`; the lines between shift by one (hand Rust: remove, then insert). A deque has no
+// remove or insert, so the line's cells are held while each line on the way takes its neighbour's, from `to` back.
+pub fn move_line(inout b: Buf, from: i64, to: i64) -> () ! alloc
+  requires crate::buffer::ok(b)
   ensures crate::buffer::ok(b) && same_lines(b, old(b))
 {
+  if from < 0 || from >= len(b.lines) || to < 0 || to >= len(b.lines) || from == to { return; }
+  let cols: i64 = b.cols;
   let mut cells: Vec<Cell> = vec_new::<Cell>();
   let mut wrap: bool = false;
-  match vec_at_mut::<Line>(inout b.lines, i) {
+  match vec_at_mut::<Line>(inout b.lines, from) {
     Some(l) => {
       swap(inout l.cells, inout cells);
       wrap = l.wrapped;
     }
     None => {}
   }
-  match vec_at_mut::<Line>(inout b.lines, j) {
-    Some(l) => {
-      swap(inout l.cells, inout cells);
-      let w: bool = l.wrapped;
-      l.wrapped = wrap;
-      wrap = w;
-    }
-    None => {}
-  }
-  match vec_at_mut::<Line>(inout b.lines, i) {
-    Some(l) => {
-      swap(inout l.cells, inout cells);
-      l.wrapped = wrap;
-    }
-    None => {}
-  }
-}
-
-// Moves line `from` to position `to`; the lines between shift by one (hand Rust: remove, then insert).
-pub fn move_line(inout b: Buf, from: i64, to: i64) -> () ! alloc
-  requires crate::buffer::ok(b)
-  ensures crate::buffer::ok(b) && same_lines(b, old(b))
-{
-  if from < 0 || from >= len(b.lines) || to < 0 || to >= len(b.lines) { return; }
-  let mut i: i64 = from;
-  while i < to
-    invariant 0 <= from && from <= i && i < len(b.lines) && to < len(b.lines) && (from <= to ==> i <= to)
-    invariant (from > to ==> i == from) && crate::buffer::ok(b) && same_lines(b, old(b))
-    decreases to - i
+  let count: i64 = if from < to { to - from + 1 } else { from - to + 1 };
+  let mut k: i64 = 0;
+  while k < count
+    invariant 0 <= k && k <= count && count == (if from < to { to - from + 1 } else { from - to + 1 })
+    invariant same_lines(b, old(b)) && cols == b.cols && len(b.tabs) == 1001 && len(b.pool) <= 1048576
+    invariant 2 <= cols && cols <= 1000 && len(b.lines) <= b.cap && (k < count ==> len(cells) == cols)
+    invariant forall j in 0..len(b.lines): (j != from || k == count) ==> len(b.lines[j].cells) == cols
+    decreases count - k
   {
-    swap_lines(inout b, i, i + 1);
-    i = i + 1;
-  }
-  while i > to
-    invariant 0 <= to && i < len(b.lines) && (from >= to ==> to <= i) && (from < to ==> i == to)
-    invariant crate::buffer::ok(b) && same_lines(b, old(b))
-    decreases i - to
-  {
-    swap_lines(inout b, i, i - 1);
-    i = i - 1;
+    let i: i64 = if from < to { to - k } else { to + k };
+    match vec_at_mut::<Line>(inout b.lines, i) {
+      Some(l) => {
+        swap(inout l.cells, inout cells);
+        let w: bool = l.wrapped;
+        l.wrapped = wrap;
+        wrap = w;
+      }
+      None => {}
+    }
+    k = k + 1;
   }
 }
 
@@ -515,6 +509,8 @@ pub fn clear_all(inout b: Buf) -> () ! alloc
   let mut tabs: [u8] = alloc(TABS, 0);
   default_tabs(inout tabs, 0, b.cols);
   b.tabs = move tabs;
+  let pool: [u8] = alloc(0, 0);
+  b.pool = move pool;
 }
 
 // ---------------------------------------------------------------- tab stops
@@ -572,7 +568,7 @@ pub fn restride(inout b: Buf, cols: i64) -> () ! alloc
   let mut i: i64 = 0;
   while i < count
     invariant 0 <= i && i <= count && count == len(b.lines) && count <= 1500
-    invariant same_shape(b, old(b)) && len(b.tabs) == 1001 && count == len(old(b).lines) && count <= b.cap
+    invariant same_shape(b, old(b)) && len(b.tabs) == 1001 && len(b.pool) <= 1048576 && count == len(old(b).lines) && count <= b.cap
     invariant forall k in 0..len(b.lines): k < i ==> len(b.lines[k].cells) == cols
     decreases count - i
   {
@@ -591,19 +587,20 @@ fn compact_marked(inout b: Buf, gone: [bool]) -> () ! alloc
   ensures crate::buffer::ok(b) && same_shape(b, old(b)) && len(b.lines) <= len(old(b).lines)
 {
   let count: i64 = len(b.lines);
-  let mut w: i64 = 0;
   let mut i: i64 = 0;
   while i < count
-    invariant 0 <= w && w <= i && i <= count && count == len(b.lines) && crate::buffer::ok(b) && same_lines(b, old(b))
+    invariant 0 <= i && i <= count && crate::buffer::ok(b) && same_shape(b, old(b))
+    invariant len(b.lines) <= count && count - i <= len(b.lines)
     decreases count - i
   {
-    if !(i < len(gone) && gone[i]) {
-      if w != i { swap_lines(inout b, w, i); }
-      w = w + 1;
+    match vec_pop_front::<Line>(inout b.lines) {
+      Some(line) => {
+        if !(i < len(gone) && gone[i]) { b.lines = vec_push::<Line>(move b.lines, move line); }
+      }
+      None => {}
     }
     i = i + 1;
   }
-  vec_drain::<Line>(inout b.lines, w, count);
 }
 
 // The cells line i gives to its logical line, whose last line is `last` (xterm getWrappedLineTrimmedLength).
@@ -745,7 +742,7 @@ fn reflow_larger(inout b: Buf, old_cols: i64) -> () ! alloc
     if n >= 2 && !(abs >= y && abs < end) {
       let dest: i64 = join_group(inout b, y, n, old_cols);
       let mut k: i64 = n - 1;
-      while k > 0 && (k > dest || wrapped_len(b, y + k, y + k, old_cols) == 0)
+      while k > 0 && (k > dest || trimmed_len(vec_get::<Line>(b.lines, y + k)) == 0)
         invariant 0 <= k && k < n && len(gone) == total && n == end - y && end <= total && total == len(b.lines)
         invariant crate::buffer::ok(b) && removed <= y + (n - 1 - k) && 0 <= removed && 0 <= y && 2 <= old_cols
         invariant old_cols <= 1000
@@ -859,7 +856,7 @@ fn plan_smaller(inout b: Buf, cols: i64, inout marks: [bool]) -> i64
     invariant 0 <= shown && shown <= total && 0 <= added && added <= 2023 * (total - 1 - yy) && 2 <= cols && cols <= 1000
     decreases yy + 1
   {
-    if !wrapped(b, yy) && wrapped_len(b, yy, yy, 0) <= cols {
+    if !wrapped(b, yy) && trimmed_len(vec_get::<Line>(b.lines, yy)) <= cols {
       yy = yy - 1;
     } else {
       let mut start: i64 = yy;

@@ -18,7 +18,7 @@ fn put(inout t: crate::term::Terminal, c: i64) -> () ! alloc
   let join: u32 = t.join;
   let wrap: bool = t.modes.wrap;
   let insert: bool = t.modes.insert;
-  let next: u32 = crate::screen::print_char(inout t.act, inout t.pool, inout t.other, cp, join, f, g, wrap, insert);
+  let next: u32 = crate::screen::print_char(inout t.act, cp, join, f, g, wrap, insert);
   t.join = next;
 }
 
