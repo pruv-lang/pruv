@@ -7957,15 +7957,7 @@ impl<'a> FnVerifier<'a> {
             Val::Arr(a) => {
                 cons.push(a.n.ge_i(0));
                 cons.push(a.n.le_i(MAX_LEN));
-                match (&ty, a.elem.narrow_width()) {
-                    (Ty::User(_), _) => repr.extend(self.wf_of_val(&ty, &res)?),
-                    (_, Some(width)) => repr.push(self.narrow_elem_domain(&a.a, &a.n, width)),
-                    (_, None) => {}
-                }
-                // A [u8] view need not be UTF-8
-                if !matches!(ty, Ty::Array(_)) {
-                    repr.extend(self.str_utf8(&Ty::Str, &res));
-                }
+                repr.extend(self.ens_text_facts(&ty, &res)?);
             }
             Val::Dt(..) => repr.extend(self.wf_of_val(&ty, &res)?),
             _ => {}

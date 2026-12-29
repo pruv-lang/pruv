@@ -1,6 +1,15 @@
 use super::*;
 
 impl<'a> FnVerifier<'a> {
+    /// R-6-2h, R-6-2i: the quantified facts of an applied text or view result; a `[u8]` view need not be UTF-8
+    pub(super) fn ens_text_facts(&self, ty: &Ty, res: &Val) -> R<Vec<Ast>> {
+        let mut facts: Vec<Ast> = self.wf_of_val(ty, res)?.into_iter().collect();
+        if !matches!(ty, Ty::Array(_)) {
+            facts.extend(self.str_utf8(&Ty::Str, res));
+        }
+        Ok(facts)
+    }
+
     pub(super) fn exec_call(
         &mut self,
         e: &Expr,

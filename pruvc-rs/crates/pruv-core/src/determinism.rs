@@ -36,6 +36,11 @@ pub(crate) fn x_view(f: &Function) -> bool {
     f.borrowed_result && f.effects.is_empty() && matches!(f.ret.as_str(), "str" | "array_u8")
 }
 
+/// R-6-2h, R-6-2i: a function every contract applies as its symbol, whatever its body
+pub(crate) fn x_always_sym(f: &Function) -> bool {
+    alloc_only(&f.effects) || x_view(f)
+}
+
 /// R-6-2i: the result of an application: a scalar, a view (R-6-2h), or for an allocating function an owned text
 pub(crate) fn x_result(f: &Function) -> bool {
     x_scalar(&f.ret)

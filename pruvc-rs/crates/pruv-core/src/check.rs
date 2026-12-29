@@ -7,6 +7,7 @@
 
 mod dispatch_cycle;
 mod par_for;
+mod x_apply;
 
 mod live;
 mod resources;
@@ -17160,18 +17161,14 @@ impl Checker {
     /// The reason each function cannot be expanded in a contract, or a raw copy of its body when its signature and
     /// statements allow it (checked before any body is typed, so every template starts from source).
     fn x_prepare(&mut self, prog: &Program) -> Res<()> {
-        // R-6-2h, R-6-2i: an allocating function and one returning a view are always applied as their symbol,
-        // whatever the body; known before any body is scanned, so a pred may name one declared later
+        // R-6-2h, R-6-2i: always symbols; inserted before any scan, so a pred may name a later one
         for f in &prog.functions {
-            if (determinism::alloc_only(&f.effects) || determinism::x_view(f))
-                && determinism::x_sym_body(f, &self.tt)
-            {
+            if determinism::x_always_sym(f) && determinism::x_sym_body(f, &self.tt) {
                 self.x_sym.insert(f.name.clone());
             }
         }
         for f in &prog.functions {
-            // Only a pred expands around an application of a view; any other caller of one stays a symbol
-            self.x_scan_pred = f.pred;
+            self.x_scan_pred = f.pred; // only a pred expands around a view application
             let r = x_sig_reason(f, &self.decls)
                 .or_else(|| x_scan_block(f, &f.body, self))
                 .or_else(|| f.requires.iter().find_map(|q| x_scan_expr(q, self)));
@@ -20958,16 +20955,12 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
             {
                 return Some(format!("it calls the generic function {}", c.name));
             }
-            // R-6-2h, R-6-2i: a function in x_sym that allocates, or (inside a pred) returns a view, is applied,
-            // not expanded, so its result type is free
+            // R-6-2h, R-6-2i: an applied function is not expanded, so its result type is free
             if checker.funcs.get(&c.name).is_some_and(|f| {
                 f.ret.int_width().is_none()
                     && f.ret != boolt()
                     && !f.foreign
-                    && !(checker.x_sym.contains(&c.name)
-                        && (determinism::alloc_only(&f.effects)
-                            || checker.x_scan_pred
-                                && matches!(f.ret.to_key().as_str(), "str" | "array_u8")))
+                    && !checker.x_applies(&c.name, f)
             }) {
                 return Some(format!(
                     "it calls {} returning an aggregate or other non-expandable type",
