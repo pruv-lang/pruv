@@ -864,7 +864,8 @@ mod pruv_ev_win {
             self.idle.retain(|&x| x != op);
             if o.pending { o.dead = true; self.cancel(op); self.dying += 1; } else { drop(unsafe { Box::from_raw(op) }); }
         }
-        // false: a request or the wait failed. Only an event ends the wait before its time
+        // false: a request or the wait failed. Only an event ends the wait before its time; a wait of no time goes on past
+        // completions that were left over, so that they do not hide a ready socket behind them
         pub fn wait(&mut self, ms: i32, n: usize, mut found: impl FnMut(usize, i16)) -> bool {
             self.got.resize(n.max(1), Completion { key: 0, op: 0, internal: 0, bytes: 0 });
             let until = if ms > 0 { Some(super::pruv_clock::Instant::now() + ::std::time::Duration::from_millis(ms as u64)) } else { None };
@@ -873,14 +874,16 @@ mod pruv_ev_win {
                 let limit = match until { Some(d) => super::pruv_ev_ms(Some(d)) as u32, None => if ms < 0 { INFINITE } else { 0 } };
                 let mut got = 0u32;
                 if unsafe { GetQueuedCompletionStatusEx(self.port, self.got.as_mut_ptr(), self.got.len() as u32, &mut got, limit, 0) } == 0 { return unsafe { GetLastError() } == WAIT_TIMEOUT; }
+                // `stale`: the batch held a completion of a removed or re-issued request (there is a finite number of them)
                 let mut live = false;
+                let mut stale = false;
                 for c in &self.got[..got as usize] {
                     let op = c.op as *mut Op;
                     let o = unsafe { &mut *op };
                     o.pending = false;
-                    if o.dead { self.dying -= 1; drop(unsafe { Box::from_raw(op) }); continue; }
+                    if o.dead { stale = true; self.dying -= 1; drop(unsafe { Box::from_raw(op) }); continue; }
                     self.idle.push(op);
-                    if o.cancelled { o.cancelled = false; continue; }
+                    if o.cancelled { stale = true; o.cancelled = false; continue; }
                     // a failed request says nothing about the socket: it is tried
                     let failed = (o.io.status as i32) < 0;
                     let events = if failed { o.want() } else if o.poll.count > 0 { o.poll.events } else { 0 };
@@ -890,7 +893,7 @@ mod pruv_ev_win {
                         found(key, if mask == AFD_WRITE { POLLOUT } else { POLLIN } | if failed || events & AFD_BAD != 0 { POLLBAD } else { 0 });
                     }
                 }
-                if live || ms == 0 || self.ops.is_empty() { return true; }
+                if live || (ms == 0 && !stale) || self.ops.is_empty() { return true; }
             }
         }
     }
