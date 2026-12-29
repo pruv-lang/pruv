@@ -1,4 +1,4 @@
-# engineimport 0.4.0
+# engineimport 0.5.0
 
 Pure parser for importing AI coding tool sessions: Claude, Grok, Qwen, Codex and OpenCode histories, listings,
 directories, session bindings and Grok copy policy. Callers pass bytes they have already read. The
@@ -106,7 +106,7 @@ build exports `inspect` and `codex_page` as Promises that accept an `AbortSignal
 ## Bundle
 
 ```sh
-python3 bundle.py --out DIR                        # DIR/engineimport-0.4.0.tar.gz and .sha256
+python3 bundle.py --out DIR                        # DIR/engineimport-0.5.0.tar.gz and .sha256
 python3 bundle.py --out DIR --check /path/to/pruvc --node
 ```
 

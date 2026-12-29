@@ -11,6 +11,7 @@
 use std::env;
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 
 const RUNTIME_C: &str = "../../../pruvc/runtime.c";
 
@@ -56,8 +57,34 @@ fn build_variant(out: &PathBuf, name: &str, defines: &[&str], target: Option<&st
     fs::copy(&objs[0], &dest).expect("copy runtime object");
 }
 
+fn git(args: &[&str]) -> Option<String> {
+    let out = Command::new("git").args(args).output().ok()?;
+    let text = String::from_utf8(out.stdout).ok()?.trim().to_string();
+    (out.status.success() && !text.is_empty()).then_some(text)
+}
+
+/// `pruvc --version`: a release prints its version, a `-dev` build also names the commit.
+fn version() {
+    let version = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
+    let commit = version
+        .ends_with("-dev")
+        .then(|| git(&["rev-parse", "--short=12", "HEAD"]))
+        .flatten();
+    match commit {
+        Some(commit) => println!("cargo:rustc-env=PRUVC_VERSION={version}+{commit}"),
+        None => println!("cargo:rustc-env=PRUVC_VERSION={version}"),
+    }
+    // The reflog grows with every commit and checkout. A missing path would rerun this script on every build.
+    if let Some(log) = git(&["rev-parse", "--git-path", "logs/HEAD"]) {
+        if std::path::Path::new(&log).exists() {
+            println!("cargo:rerun-if-changed={log}");
+        }
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    version();
     if !cfg!(feature = "llvm") {
         return;
     }
