@@ -980,7 +980,7 @@ let o: Option<bool> = Some::<bool>(true);   // also None::<bool>, Ok::<bool>(x),
   enclosing function. It may stand anywhere inside the value of a `let`, of an assignment to a local, of a `return`,
   inside an expression statement or inside an `if` condition, for example `return Ok(f(x)? + 1);`,
   `g(f(x)?);`, `if f(x)? { .. }` or `let y: i64 = a + (f(x)? + f(y)?);`. It is `type/try_position` in any other
-  statement (a `while` condition, a field or index assignment, an assignment through a reference, a contract),
+  statement (a `while` condition, a `for` header, a field or index assignment, an assignment through a reference, a contract),
   inside a quantifier (also inside one in the right operand of `&&` or `||`), in the right operand of `==>` (a
   contract-only operator, so it is not lowered), in a `return` of a `pred fn` (checked before
   `type/pred_signature`), and when its operand passes an `inout` argument while the statement reads a local

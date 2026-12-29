@@ -1,0 +1,17 @@
+fn small(x: i64) -> Result<i64> {
+  if x >= 0 && x < 10 { return Ok(x); }
+  return Err(x);
+}
+
+// a `?` in a `for` header would turn the loop into a plain while whose `continue` skips the step
+fn count(a: i64, n: i64) -> Result<i64>
+  requires 0 <= a && a <= n && n <= 20
+{
+  let mut c: i64 = 0;
+  for i in small(a)?..n
+    invariant c == 0
+  {
+    continue;
+  }
+  return Ok(c);
+}
