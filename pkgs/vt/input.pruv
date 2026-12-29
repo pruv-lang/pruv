@@ -5,6 +5,8 @@ pub struct Step {
   event: i64,     // crate::term::DONE, REPLY, TITLE, NOTIFY_DONE or NOTIFY_ASKING
 }
 
+// The printing path of each character: without the hint it stays a separate call with nine arguments.
+#[inline(always)]
 fn put(inout t: crate::term::Terminal, c: i64) -> () ! alloc
   requires crate::term::ok(t) && 0 <= c && c <= 1114111
   ensures crate::term::ok(t)

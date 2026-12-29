@@ -349,9 +349,16 @@ pub fn print_char(inout b: crate::buffer::Buf, inout pool: [u8], inout other: cr
   let old_w: i64 = if joined { w } else { 0 };
   // xterm does this once per run of characters: within a run the cursor is only left inside a wide character by the
   // skip below, which must not erase it.
-  if join < 8 && b.x > 0 && width_of(at_cursor(b, b.x - 1)) == 2 {
-    let before: i64 = b.x - 1;
-    put_at(inout b, before, crate::buffer::NULL_CONTENT, f, g);
+  let blank: crate::buffer::Cell = crate::buffer::blank_cell(f, g);
+  if join < 8 && b.x > 0 {
+    let x: i64 = b.x;
+    let i: i64 = b.ybase + b.y;
+    match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
+      Some(l) => {
+        if crate::buffer::width_at(l, x - 1) == 2 { crate::buffer::put(inout l, x - 1, blank); }
+      }
+      None => {}
+    }
   }
   if b.x + w - old_w > b.cols {
     if wrap {
@@ -396,33 +403,30 @@ pub fn print_char(inout b: crate::buffer::Buf, inout pool: [u8], inout other: cr
   }
   let cols: i64 = b.cols;
   let line: i64 = b.ybase + b.y;
-  if insert {
-    let x: i64 = b.x;
-    match vec_at_mut::<crate::buffer::Line>(inout b.lines, line) {
-      Some(l) => {
-        crate::buffer::insert_cells(inout l, x, w - old_w, f, g);
-        if crate::buffer::width_at(l, cols - 1) == 2 {
-          let blank: crate::buffer::Cell = crate::buffer::blank_cell(f, g);
-          crate::buffer::put(inout l, cols - 1, blank);
-        }
-      }
-      None => {}
-    }
-  }
-  let first: i64 = b.x;
   let value: u32 = u32(w) * crate::buffer::WIDTH_UNIT + u32(cp);
-  put_at(inout b, first, value, f, g);
-  if b.x < b.cols { b.x = b.x + 1; }
-  if w == 2 {
-    let second: i64 = b.x;
-    put_at(inout b, second, BLANK_WIDE, f, g);
-    if b.x < b.cols { b.x = b.x + 1; }
+  let mut x: i64 = b.x;
+  match vec_at_mut::<crate::buffer::Line>(inout b.lines, line) {
+    Some(l) => {
+      if insert {
+        crate::buffer::insert_cells(inout l, x, w - old_w, f, g);
+        if crate::buffer::width_at(l, cols - 1) == 2 { crate::buffer::put(inout l, cols - 1, blank); }
+      }
+      let first: crate::buffer::Cell = crate::buffer::Cell { content: value, fg: f, bg: g };
+      crate::buffer::put(inout l, x, first);
+      if x < cols { x = x + 1; }
+      if w == 2 && x < cols {
+        let second: crate::buffer::Cell = crate::buffer::Cell { content: BLANK_WIDE, fg: f, bg: g };
+        crate::buffer::put(inout l, x, second);
+        x = x + 1;
+      }
+      if x < cols {
+        let c: crate::buffer::Cell = crate::buffer::cell_at(l, x);
+        if width_of(c) == 0 && is_empty(c) { crate::buffer::put(inout l, x, blank); }
+      }
+    }
+    None => {}
   }
-  if b.x < b.cols {
-    let x: i64 = b.x;
-    let c: crate::buffer::Cell = at_cursor(b, x);
-    if width_of(c) == 0 && is_empty(c) { put_at(inout b, x, crate::buffer::NULL_CONTENT, f, g); }
-  }
+  b.x = x;
   return state;
 }
 
