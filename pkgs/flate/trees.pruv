@@ -1,0 +1,491 @@
+// RFC 1951 trees. The heap key is frequency, then subtree depth. The low ten
+// bits name a leaf or an internal node and do not participate in tie breaking.
+fn sift(inout heap: [i64], root: i64, n: i64) -> ()
+  requires len(heap) == 288 && 1 <= root && root <= n && n <= 286
+  ensures len(heap) == 288
+{
+  let v: i64 = heap[root];
+  let mut i: i64 = root;
+  while i * 2 <= n
+    invariant 1 <= i && i <= n && len(heap) == 288
+    decreases n - i
+  {
+    let mut j: i64 = i * 2;
+    if j < n && ushr(heap[j + 1], 10) <= ushr(heap[j], 10) { j = j + 1; }
+    if ushr(v, 10) <= ushr(heap[j], 10) { break; }
+    heap[i] = heap[j];
+    i = j;
+  }
+  heap[i] = v;
+}
+
+// Each pair removed from the heap is the pair of children of node 286+i.
+// Reading backwards visits parents first. Reading forwards gives the order
+// in which to reassign leaf lengths after an overflow.
+fn merge(freq: [u16], base: i64, size: i64, inout order: [u16]) -> i64
+  requires len(freq) == 337 && 0 <= base && 2 <= size && size <= 286 && base + size <= 337
+  requires len(order) == 572
+  ensures len(order) == 572 && 2 <= result && result <= size
+{
+  let mut heap: [i64; 288] = [0; 288];
+  let mut n: i64 = 0;
+  let mut high: i64 = -1;
+  for i in 0..size
+    invariant 0 <= n && n <= i && -1 <= high && high < i
+  {
+    let f: i64 = i64(freq[base + i]);
+    if f > 0 {
+      n = n + 1;
+      heap[n] = f * 1048576 + i;
+      high = i;
+    }
+  }
+  // Even the distance alphabet of a literals-only block needs a code.
+  while n < 2
+    invariant 0 <= n && n <= size && -1 <= high && high < size
+    decreases 2 - n
+  {
+    let mut dummy: i64 = 0;
+    if high < 2 && high + 1 < size {
+      high = high + 1;
+      dummy = high;
+    }
+    n = n + 1;
+    heap[n] = 1048576 + dummy;
+  }
+  let mut p: i64 = n / 2;
+  while p > 0
+    invariant 0 <= p && p <= n
+    decreases p
+  {
+    sift(inout heap, p, n);
+    p = p - 1;
+  }
+  let leaves: i64 = n;
+  while n > 1
+    invariant 1 <= n && n <= leaves && len(order) == 572
+    decreases n
+  {
+    let a: i64 = heap[1];
+    heap[1] = heap[n];
+    n = n - 1;
+    sift(inout heap, 1, n);
+    let b: i64 = heap[1];
+    let i: i64 = leaves - n - 1;
+    order[2 * i] = band(a, 1023);
+    order[2 * i + 1] = band(b, 1023);
+    let mut depth: i64 = band(ushr(a, 10), 1023);
+    let right: i64 = band(ushr(b, 10), 1023);
+    if depth < right { depth = right; }
+    let weight: i64 = ushr(a, 20) + ushr(b, 20);
+    heap[1] = bor(wrapping_shl(weight, 20), (depth + 1) * 1024 + 286 + i);
+    sift(inout heap, 1, n);
+  }
+  return leaves;
+}
+
+// Limit the depths as in trees.c. Splitting one shorter code and removing
+// one longest code restores a slot without changing the number of leaves.
+fn lengths(freq: [u16], base: i64, size: i64, limit: i64, inout bits: [u8]) -> ()
+  requires len(freq) == 337 && len(bits) == 337
+  requires 0 <= base && 2 <= size && size <= 286 && base + size <= 337 && 1 <= limit && limit <= 15
+  ensures len(bits) == 337
+{
+  let mut order: [u16; 572] = [0; 572];
+  let leaves: i64 = merge(freq, base, size, inout order);
+  let mut depth: [u8; 1024] = [0; 1024];
+  let mut count: [i64; 16] = [0; 16];
+  let nodes: i64 = 2 * (leaves - 1);
+  let mut excess: i64 = 0;
+  let mut i: i64 = nodes;
+  while i > 0
+    invariant 0 <= i && i <= nodes && len(bits) == 337 && 0 <= excess && excess <= nodes - i
+    invariant forall j in 0..16: 0 <= count[j] && count[j] <= nodes - i
+    decreases i
+  {
+    i = i - 1;
+    let node: i64 = band(i64(order[i]), 1023);
+    let mut width: i64 = i64(depth[286 + i / 2]) + 1;
+    if width > limit {
+      width = limit;
+      excess = excess + 1;
+    }
+    depth[node] = u8(width);
+    if node < size {
+      bits[base + node] = width;
+      count[width] = count[width] + 1;
+    }
+  }
+  if excess == 0 { return; }
+  while excess > 0
+    invariant -1 <= excess && excess <= nodes
+    invariant forall j in 0..16: -572 <= count[j] && count[j] <= 1716 - excess * 2
+    decreases excess
+  {
+    let mut w: i64 = limit - 1;
+    while w > 0 && count[w] == 0
+      invariant 0 <= w && w < limit
+      decreases w
+    {
+      w = w - 1;
+    }
+    if count[w] <= 0 || count[limit] <= 0 { break; }
+    count[w] = count[w] - 1;
+    count[w + 1] = count[w + 1] + 2;
+    count[limit] = count[limit] - 1;
+    excess = excess - 2;
+  }
+  let mut w: i64 = limit;
+  for j in 0..nodes
+    invariant 0 <= w && w <= limit && len(bits) == 337
+  {
+    let node: i64 = i64(order[j]);
+    if node < size {
+      while w > 0 && count[w] == 0
+        invariant 0 <= w && w <= limit
+        decreases w
+      {
+        w = w - 1;
+      }
+      if count[w] > 0 {
+        count[w] = count[w] - 1;
+        bits[base + node] = w;
+      }
+    }
+  }
+}
+
+// Trim trailing unused symbols, retaining the minimum required by the format.
+fn trim(bits: [u8], base: i64, size: i64, least: i64) -> i64
+  requires len(bits) == 337 && 0 <= base && 1 <= least && least <= size && base + size <= 337
+  ensures least <= result && result <= size
+{
+  let mut n: i64 = size;
+  while n > least && bits[base + n - 1] == 0
+    invariant least <= n && n <= size
+    decreases n
+  {
+    n = n - 1;
+  }
+  return n;
+}
+
+// Canonical codes are transmitted most significant bit first. The decoder's
+// fast table uses only ten bits, whereas the writer needs all fifteen.
+fn canonical(bits: [u8], base: i64, size: i64, inout codes: [u16]) -> ()
+  requires len(bits) == 337 && len(codes) == 337 && 0 <= base && 0 <= size && base + size <= 337
+  ensures len(codes) == 337
+{
+  let mut count: [i64; 16] = [0; 16];
+  for i in 0..size
+    invariant forall j in 0..16: 0 <= count[j] && count[j] <= i
+  {
+    let n: i64 = band(i64(bits[base + i]), 15);
+    count[n] = count[n] + 1;
+  }
+  let mut next: [u16; 16] = [0; 16];
+  for n in 2..16 {
+    next[n] = u16(band((i64(next[n - 1]) + count[n - 1]) * 2, 65535));
+  }
+  for i in base..base + size
+    invariant len(codes) == 337
+  {
+    let n: i64 = band(i64(bits[i]), 15);
+    if n > 0 {
+      let mut x: i64 = i64(next[n]);
+      next[n] = u16(band(x + 1, 65535));
+      let mut r: i64 = 0;
+      for j in 0..n
+        invariant 0 <= r && r <= 32767
+      {
+        r = band(2 * r + band(x, 1), 32767);
+        x = ushr(x, 1);
+      }
+      codes[i] = r;
+    }
+  }
+}
+
+// The low byte is the symbol, the high byte its extra bits. Code 16 can
+// repeat the last nonzero width; 17 and 18 represent runs of zeros.
+fn runs(bits: [u8], base: i64, size: i64, inout seq: [u16], start: i64, inout freq: [u16]) -> i64
+  requires len(bits) == 337 && len(freq) == 337 && len(seq) == 316
+  requires 0 <= base && 0 <= size && base + size <= 318 && 0 <= start && start + size <= 316
+  ensures len(seq) == 316 && len(freq) == 337 && start <= result && result <= start + size
+{
+  let mut at: i64 = start;
+  let mut i: i64 = 0;
+  while i < size
+    invariant 0 <= i && i <= size && start <= at && at <= start + i
+    invariant len(seq) == 316 && len(freq) == 337
+    decreases size - i
+  {
+    let w: i64 = band(i64(bits[base + i]), 15);
+    let mut sym: i64 = w;
+    let mut extra: i64 = 0;
+    let mut n: i64 = 1;
+    if w == 0 || (i > 0 && i64(bits[base + i - 1]) == w) {
+      let cap: i64 = if w == 0 { 138 } else { 6 };
+      while n < cap && i + n < size && i64(bits[base + i + n]) == w
+        invariant 1 <= n && n <= cap && i + n <= size
+        decreases cap - n
+      {
+        n = n + 1;
+      }
+      if n < 3 {
+        n = 1;
+      } else if w != 0 {
+        sym = 16;
+        extra = n - 3;
+      } else if n < 11 {
+        sym = 17;
+        extra = n - 3;
+      } else {
+        sym = 18;
+        extra = n - 11;
+      }
+    }
+    seq[at] = sym + extra * 256;
+    freq[318 + sym] = band(i64(freq[318 + sym]) + 1, 65535);
+    at = at + 1;
+    i = i + n;
+  }
+  return at;
+}
+
+fn bl_order(i: i64) -> i64
+  requires 0 <= i && i < 19
+  ensures 0 <= result && result < 19
+{
+  let order: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+  return i64(order[i]);
+}
+
+fn bl_extra(sym: i64) -> i64
+  ensures 0 <= result && result <= 7
+{
+  if sym == 16 { return 2; }
+  if sym == 17 { return 3; }
+  if sym == 18 { return 7; }
+  return 0;
+}
+
+// The three alphabets occupy [0,286), [288,318) and [318,337).
+fn dynamic(inout freq: [u16], inout bits: [u8], inout seq: [u16]) -> (i64, i64, i64, i64)
+  requires len(freq) == 337 && len(bits) == 337 && len(seq) == 316
+  ensures len(freq) == 337 && len(bits) == 337 && len(seq) == 316
+  ensures 257 <= result.0 && result.0 <= 286 && 1 <= result.1 && result.1 <= 30
+  ensures 4 <= result.2 && result.2 <= 19 && 0 <= result.3 && result.3 <= 316
+{
+  lengths(freq, 0, 286, 15, inout bits);
+  lengths(freq, 288, 30, 15, inout bits);
+  let nl: i64 = trim(bits, 0, 286, 257);
+  let nd: i64 = trim(bits, 288, 30, 1);
+  let mid: i64 = runs(bits, 0, nl, inout seq, 0, inout freq);
+  let used: i64 = runs(bits, 288, nd, inout seq, mid, inout freq);
+  lengths(freq, 318, 19, 7, inout bits);
+  let mut nb: i64 = 19;
+  while nb > 4 && bits[318 + bl_order(nb - 1)] == 0
+    invariant 4 <= nb && nb <= 19
+    decreases nb
+  {
+    nb = nb - 1;
+  }
+  return (nl, nd, nb, used);
+}
+
+// At most one four-byte store per put, including the tree description.
+pub const CAP: i64 = 135168;
+
+fn describe(inout k: crate::encode::Sink, inout pend: [u8], bits: [u8], codes: [u16], seq: [u16], h: (i64, i64, i64, i64)) -> ()
+  requires len(pend) == CAP && len(bits) == 337 && len(codes) == 337 && len(seq) == 316
+  requires 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= 4
+  requires 257 <= h.0 && h.0 <= 286 && 1 <= h.1 && h.1 <= 30
+  requires 4 <= h.2 && h.2 <= 19 && 0 <= h.3 && h.3 <= 316
+  ensures len(pend) == CAP && 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= 1348
+{
+  crate::encode::put(inout k, inout pend, h.0 - 257 + 32 * (h.1 - 1) + 1024 * (h.2 - 4), 14);
+  for i in 0..h.2
+    invariant len(pend) == CAP && 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= 8 + 4 * i
+  {
+    crate::encode::put(inout k, inout pend, i64(bits[318 + bl_order(i)]), 3);
+  }
+  for i in 0..h.3
+    invariant len(pend) == CAP && 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= 84 + 4 * i
+  {
+    let v: i64 = i64(seq[i]);
+    let sym: i64 = band(v, 31);
+    if sym < 19 {
+      let n: i64 = band(i64(bits[318 + sym]), 7);
+      let word: i64 = bor(i64(codes[318 + sym]), wrapping_shl(ushr(v, 8), n));
+      crate::encode::put(inout k, inout pend, word, n + bl_extra(sym));
+    }
+  }
+}
+
+// Translation from length - 3 and distance - 1 to their symbol numbers.
+pub fn symbols(inout ls: [u8], inout ds: [u8]) -> ()
+  requires len(ls) == 256 && len(ds) == 512
+  ensures len(ls) == 256 && len(ds) == 512
+{
+  for sym in 257..286
+    invariant len(ls) == 256
+  {
+    let base: i64 = crate::decode::length_of(sym, 0) - 3;
+    let extra: i64 = crate::decode::length_extra(sym);
+    for i in base..base + (1 << extra)
+      invariant len(ls) == 256
+    {
+      if i < 256 { ls[i] = sym - 257; }
+    }
+  }
+  for sym in 0..30
+    invariant len(ds) == 512
+  {
+    let base: i64 = crate::decode::distance_of(sym, 0) - 1;
+    let extra: i64 = crate::decode::distance_extra(sym);
+    for i in base..base + (1 << extra)
+      invariant len(ds) == 512
+    {
+      let at: i64 = if i < 256 { i } else { 256 + i / 128 };
+      if at < 512 { ds[at] = sym; }
+    }
+  }
+}
+
+fn pair(ls: [u8], ds: [u8], v: i64, d: i64) -> (i64, i64)
+  requires len(ls) == 256 && len(ds) == 512 && 0 <= v && v < 256 && 1 <= d && d <= 65535
+  ensures 257 <= result.0 && result.0 <= 285 && 0 <= result.1 && result.1 <= 29
+{
+  let x: i64 = band(d - 1, 32767);
+  let at: i64 = if x < 256 { x } else { 256 + ushr(x, 7) };
+  let l: i64 = i64(ls[v]);
+  let r: i64 = i64(ds[at]);
+  if l > 28 || r > 29 { return (257, 0); }
+  return (257 + l, r);
+}
+
+fn tally(vals: [u8], dist: [u16], count: i64, ls: [u8], ds: [u8], inout freq: [u16]) -> ()
+  requires len(vals) == 16384 && len(dist) == 16384 && 0 <= count && count <= 16383
+  requires len(ls) == 256 && len(ds) == 512 && len(freq) == 337
+  ensures len(freq) == 337
+{
+  freq[256] = 1;
+  for i in 0..count
+    invariant len(freq) == 337
+  {
+    let mut sym: i64 = i64(vals[i]);
+    let d: i64 = i64(dist[i]);
+    if d != 0 {
+      let p: (i64, i64) = pair(ls, ds, sym, d);
+      sym = p.0;
+      freq[288 + p.1] = band(i64(freq[288 + p.1]) + 1, 65535);
+    }
+    freq[sym] = band(i64(freq[sym]) + 1, 65535);
+  }
+}
+
+// Both costs include the three block bits, EOB and all extra bits.
+fn costs(freq: [u16], bits: [u8], fixed: [u8], nb: i64) -> (i64, i64)
+  requires len(freq) == 337 && len(bits) == 337 && len(fixed) == 288 && 4 <= nb && nb <= 19
+  ensures 0 <= result.0 && result.0 <= 7000000000 && 0 <= result.1 && result.1 <= 7000000000
+{
+  let mut a: i64 = 3;
+  let mut b: i64 = 17 + nb * 3;
+  for i in 0..337
+    invariant 0 <= a && a <= 3 + i * 18000000 && 0 <= b && b <= 74 + i * 18000000
+  {
+    let f: i64 = i64(freq[i]);
+    if f > 0 {
+      let mut extra: i64 = 0;
+      if i >= 318 { extra = bl_extra(i - 318); }
+      else if i >= 288 { extra = crate::decode::distance_extra(i - 288); }
+      else if i >= 257 && i <= 285 { extra = crate::decode::length_extra(i); }
+      if i < 318 {
+        let width: i64 = if i < 288 { i64(fixed[i]) } else { 5 };
+        a = a + f * (width + extra);
+      }
+      b = b + f * (i64(bits[i]) + extra);
+    }
+  }
+  return (a, b);
+}
+
+fn send(inout k: crate::encode::Sink, inout pend: [u8], bits: [u8], codes: [u16], sym: i64, value: i64, extra: i64) -> ()
+  requires len(pend) == CAP && len(bits) == 337 && len(codes) == 337 && 0 <= sym && sym < 337
+  requires 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= CAP - 4 && 0 <= extra && extra <= 13
+  ensures len(pend) == CAP && 0 <= k.n && k.n <= 31 && old(k.len) <= k.len && k.len <= old(k.len) + 4
+{
+  let n: i64 = band(i64(bits[sym]), 15);
+  let tail: i64 = band(value, wrapping_shl(1, extra) - 1);
+  crate::encode::put(inout k, inout pend, bor(i64(codes[sym]), wrapping_shl(tail, n)), n + extra);
+}
+
+fn payload(inout k: crate::encode::Sink, inout pend: [u8], bits: [u8], codes: [u16], vals: [u8], dist: [u16], count: i64, ls: [u8], ds: [u8]) -> ()
+  requires len(pend) == CAP && len(bits) == 337 && len(codes) == 337
+  requires len(vals) == 16384 && len(dist) == 16384 && 0 <= count && count <= 16383
+  requires len(ls) == 256 && len(ds) == 512 && 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= 1348
+  ensures len(pend) == CAP && 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= CAP - 16
+{
+  for i in 0..count
+    invariant len(pend) == CAP && 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= 1348 + 8 * i
+  {
+    let v: i64 = i64(vals[i]);
+    let d: i64 = i64(dist[i]);
+    if d == 0 {
+      send(inout k, inout pend, bits, codes, v, 0, 0);
+    } else {
+      let p: (i64, i64) = pair(ls, ds, v, d);
+      send(inout k, inout pend, bits, codes, p.0, v, crate::decode::length_extra(p.0));
+      send(inout k, inout pend, bits, codes, 288 + p.1, d - 1, crate::decode::distance_extra(p.1));
+    }
+  }
+  send(inout k, inout pend, bits, codes, 256, 0, 0);
+}
+
+// 'start' is negative if the first bytes have already slid out of the window.
+pub fn block(inout k: crate::encode::Sink, inout pend: [u8], win: [u8], start: i64, pos: i64, vals: [u8], dist: [u16], count: i64, ls: [u8], ds: [u8], fixed: [u8], rev: [u16], last: bool) -> ()
+  requires len(pend) == CAP && 0 <= k.n && k.n <= 31 && k.len == 0
+  requires len(win) == crate::encode::WIN_CAP && start <= pos && 0 <= pos && pos <= crate::encode::WIN
+  requires len(vals) == 16384 && len(dist) == 16384 && 0 <= count && count <= 16383
+  requires len(ls) == 256 && len(ds) == 512 && len(fixed) == 288 && len(rev) == 288
+  ensures len(pend) == CAP && 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= CAP - 16
+{
+  let mut freq: [u16; 337] = [0; 337];
+  let mut bits: [u8; 337] = [0; 337];
+  let mut codes: [u16; 337] = [0; 337];
+  let mut seq: [u16; 316] = [0; 316];
+  tally(vals, dist, count, ls, ds, inout freq);
+  let h: (i64, i64, i64, i64) = dynamic(inout freq, inout bits, inout seq);
+  let price: (i64, i64) = costs(freq, bits, fixed, h.2);
+  let flag: i64 = if last { 1 } else { 0 };
+  if start >= 0 && pos - start <= 65535 {
+    let n: i64 = pos - start;
+    let stored: i64 = 3 + (8 - (k.n + 3) % 8) % 8 + 32 + n * 8;
+    if stored <= price.0 && stored <= price.1 {
+      crate::encode::put(inout k, inout pend, flag, 3);
+      crate::encode::align(inout k, inout pend);
+      store_le(inout pend, k.len, n, 2);
+      store_le(inout pend, k.len + 2, 65535 - n, 2);
+      copy_range(inout pend, k.len + 4, win, start, n);
+      k.len = k.len + 4 + n;
+      return;
+    }
+  }
+  if price.0 <= price.1 {
+    crate::encode::put(inout k, inout pend, flag + 2, 3);
+    copy_range(inout bits, 0, fixed, 0, 288);
+    copy_range(inout codes, 0, rev, 0, 288);
+    for i in 0..30 {
+      bits[288 + i] = 5;
+      codes[288 + i] = u16(crate::decode::reverse(i, 5));
+    }
+  } else {
+    crate::encode::put(inout k, inout pend, flag + 4, 3);
+    canonical(bits, 0, 286, inout codes);
+    canonical(bits, 288, 30, inout codes);
+    canonical(bits, 318, 19, inout codes);
+    describe(inout k, inout pend, bits, codes, seq, h);
+  }
+  payload(inout k, inout pend, bits, codes, vals, dist, count, ls, ds);
+}

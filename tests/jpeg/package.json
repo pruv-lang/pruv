@@ -1,0 +1,9 @@
+{
+  "name": "pruv-jpeg-judge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "jpeg-js": "0.4.4"
+  }
+}

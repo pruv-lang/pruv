@@ -2,15 +2,8 @@
 pub enum Total { Invalid, Unbounded, Bytes(n: i64) }
 
 pub fn zip_total(data: [u8]) -> Total {
-  let mut end: i64 = len(data) - 22;
+  let end: i64 = crate::zipfmt::records::find_end(data, false);
   if end < 0 { return Total::Invalid; }
-  while load_le(data, end, 4) != 101010256
-    invariant 0 <= end && end + 22 <= len(data)
-    decreases end
-  {
-    if end == 0 || end == len(data) - 65557 { return Total::Invalid; }
-    end = end - 1;
-  }
   let count: i64 = load_le(data, end + 10, 2);
   let mut at: i64 = load_le(data, end + 16, 4);
   if count == 65535 || at == 4294967295 { return Total::Unbounded; }
@@ -19,11 +12,11 @@ pub fn zip_total(data: [u8]) -> Total {
     invariant 0 <= at && at <= 4294967295 + len(data) + 196605
     invariant 0 <= total && total <= i * 4294967294
   {
-    if at + 46 > len(data) || load_le(data, at, 4) != 33639248 { return Total::Invalid; }
-    let size: i64 = load_le(data, at + 24, 4);
-    if size == 4294967295 { return Total::Unbounded; }
-    total = total + size;
-    at = at + 46 + load_le(data, at + 28, 2) + load_le(data, at + 30, 2) + load_le(data, at + 32, 2);
+    if !crate::zipfmt::records::is_central(data, at) { return Total::Invalid; }
+    let c: crate::zipfmt::records::Central = crate::zipfmt::records::central(data, at);
+    if c.size == 4294967295 { return Total::Unbounded; }
+    total = total + c.size;
+    at = at + 46 + c.name_len + c.extra_len + c.comment_len;
   }
   return Total::Bytes(total);
 }
@@ -44,15 +37,16 @@ pub fn parts(data:[u8], budget:i64, sheet:bool) -> Vec<Part> ! alloc {
   let end:i64=len(data)-22;
   let mut count:i64=3;
   if sheet { count=5; }
-  if end<0 || load_le(data,end,4)!=101010256 || load_le(data,end+10,2)!=count { return move empty; }
+  if end<0 || load_le(data,end,4)!=crate::zipfmt::records::END || load_le(data,end+10,2)!=count { return move empty; }
   let mut at:i64=load_le(data,end+16,4);
   let mut total:i64=0;
   let mut out:Vec<Part> = vec_new::<Part>();
   for i in 0..count
     invariant 0<=at && at<=4294967295+len(data)+196605 && len(out)==i && 0<=total && total<=i*4294967294
   {
-    if at+46>end || load_le(data,at,4)!=33639248 { return move empty; }
-    let n:i64=load_le(data,at+28,2);
+    if at+46>end || !crate::zipfmt::records::is_central(data,at) { return move empty; }
+    let c:crate::zipfmt::records::Central=crate::zipfmt::records::central(data,at);
+    let n:i64=c.name_len;
     if at+46+n>end { return move empty; }
     let mut id:i64=0;
     if named(data,at+46,n,"_rels/.rels") { id=1; }
@@ -63,18 +57,19 @@ pub fn parts(data:[u8], budget:i64, sheet:bool) -> Vec<Part> ! alloc {
     else if sheet && named(data,at+46,n,"xl/_rels/workbook.xml.rels") { id=5; }
     else { return move empty; }
     for existing in out.iter() { if existing.id==id { return move empty; } }
-    let local:i64=load_le(data,at+42,4);
-    let compressed:i64=load_le(data,at+20,4);
-    let size:i64=load_le(data,at+24,4);
+    let local:i64=c.offset;
+    let compressed:i64=c.packed;
+    let size:i64=c.size;
     if size==4294967295 || total+size>budget { return move empty; }
     total=total+size;
-    if local+30+n>end || load_le(data,local,4)!=67324752 || load_le(data,at+10,2)!=8 || load_le(data,at+8,2)!=0 { return move empty; }
-    if load_le(data,local+26,2)!=n || load_le(data,local+8,2)!=8 || load_le(data,local+6,2)!=0 { return move empty; }
+    if local+30+n>end || !crate::zipfmt::records::is_local(data,local) || c.method!=8 || c.flags!=0 { return move empty; }
+    let h:crate::zipfmt::records::Local=crate::zipfmt::records::local(data,local);
+    if h.name_len!=n || h.method!=8 || h.flags!=0 { return move empty; }
     for k in 0..n { if data[local+30+k]!=data[at+46+k] { return move empty; } }
-    let offset:i64=local+30+n+load_le(data,local+28,2);
+    let offset:i64=local+30+n+h.extra_len;
     if offset+compressed>end || size<1 || size>budget || (id!=3 && size>65536) { return move empty; }
     out=vec_push::<Part>(move out,Part { id:id,offset:offset,compressed:compressed,size:size });
-    at=at+46+n+load_le(data,at+30,2)+load_le(data,at+32,2);
+    at=at+46+n+c.extra_len+c.comment_len;
   }
   if at!=end { return move empty; }
   return move out;

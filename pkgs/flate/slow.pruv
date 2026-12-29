@@ -1,0 +1,204 @@
+// Level 6. The rolling 15-bit hash forgets the first byte after three shifts.
+fn hash3(win: [u8], p: i64) -> i64
+  requires 0 <= p && p + 3 <= len(win)
+  ensures 0 <= result && result < 32768
+{
+  return band(bxor(bxor(i64(win[p]) << 10, i64(win[p + 1]) << 5), i64(win[p + 2])), 32767);
+}
+
+// The first three bytes have the same hash, but can still differ.
+fn prefix(win: [u8], a: i64, b: i64, cap: i64) -> i64
+  requires len(win) == crate::encode::WIN_CAP && 0 <= a && a < b && 3 <= cap && cap <= 258 && b + cap <= crate::encode::WIN
+  ensures result == 0 || (3 <= result && result <= cap)
+  ensures forall j in 0..result: win[a + j] == win[b + j]
+{
+  if cap >= 4 && eq_range(win, a, win, b, 4) {
+    return crate::encode::match_length(win, a, b, cap);
+  }
+  if eq_range(win, a, win, b, 3) { return 3; }
+  return 0;
+}
+
+// The n bytes at a and at b are equal. Opaque, so that the chain walk carries the
+// fact as one symbol instead of a quantifier.
+opaque pred fn same(win: [u8], a: i64, b: i64, n: i64) -> bool {
+  return 0 <= a && 0 <= b && 0 <= n && n <= len(win) - a && n <= len(win) - b && (forall j in 0..n: win[a + j] == win[b + j]);
+}
+
+// Walk one hash chain for a match longer than 'best'. The result is the length
+// and where that match starts: a position, not a distance, so that the fact
+// about its bytes reads as `prefix` states it.
+fn search(win: [u8], prev: [u16], first: i64, p: i64, cap: i64, best: i64) -> (i64, i64)
+  requires len(win) == crate::encode::WIN_CAP && len(prev) == 32768
+  requires 0 <= p && 2 <= best && best < cap && best < 16 && cap <= 258 && p + cap <= crate::encode::WIN
+  ensures best <= result.0 && result.0 <= cap
+  ensures result.0 > best ==> 0 <= result.1 && result.1 < p && p - result.1 <= 32506
+  ensures result.0 > best ==> same(win, result.1, p, result.0)
+{
+  // As in deflate_slow, a good previous match cuts the search budget by four.
+  let mut left: i64 = if best >= 8 { 32 } else { 128 };
+  let mut a: i64 = first;
+  let mut n: i64 = best;
+  let mut from: i64 = 0;
+  while left > 0 && a > 0 && a < p && a >= p - 32506
+    invariant 0 <= left && left <= 128 && best <= n && n < cap
+    invariant n > best ==> 0 <= from && from < p && p - from <= 32506
+    invariant n > best ==> same(win, from, p, n)
+    decreases left
+  {
+    if load_le(win, a + n - 1, 2) == load_le(win, p + n - 1, 2) {
+      let found: i64 = prefix(win, a, p, cap);
+      if found > n {
+        reveal same;
+        assert same(win, a, p, found);
+        if found >= 128 || found == cap { return (found, a); }
+        n = found;
+        from = a;
+      }
+    }
+    a = i64(prev[band(a, 32767)]);
+    if a <= p - 32506 { break; }
+    left = left - 1;
+  }
+  return (n, from);
+}
+
+// Return a length and distance only for an improvement on 'best'.
+fn longest(win: [u8], prev: [u16], first: i64, p: i64, end: i64, best: i64) -> (i64, i64)
+  requires len(win) == crate::encode::WIN_CAP && len(prev) == 32768
+  requires 0 <= p && p + 3 <= end && end <= crate::encode::WIN && 2 <= best && best < 16
+  ensures (result.0 == 0 && result.1 == 0) || (best < result.0 && result.0 <= 258 && p + result.0 <= end && 1 <= result.1 && result.1 <= p && result.1 <= 32506)
+  ensures forall j in 0..result.0: win[p - result.1 + j] == win[p + j]
+{
+  let cap: i64 = if end - p > 258 { 258 } else { end - p };
+  if cap <= best { return (0, 0); }
+  let hit: (i64, i64) = search(win, prev, first, p, cap, best);
+  let n: i64 = hit.0;
+  if n == best { return (0, 0); }
+  let from: i64 = hit.1;
+  let d: i64 = p - from;
+  if n == 3 && d > 4096 { return (0, 0); }
+  reveal same;
+  assert forall j in 0..n: win[p - d + j] == win[p + j];
+  return (n, d);
+}
+
+// Index every position, including those inside matches. 'next' waits at the
+// last two bytes of a sync flush until the next message supplies the third.
+fn insert(win: [u8], inout head: [u16], inout prev: [u16], inout next: i64, stop: i64, end: i64) -> ()
+  requires len(win) == crate::encode::WIN_CAP && len(head) == 32768 && len(prev) == 32768
+  requires 0 <= next && next <= stop && stop <= end && end <= crate::encode::WIN
+  ensures len(head) == 32768 && len(prev) == 32768 && old(next) <= next && next <= stop
+{
+  while next < stop && next + 3 <= end
+    invariant len(head) == 32768 && len(prev) == 32768 && old(next) <= next && next <= stop
+    decreases stop - next
+  {
+    let h: i64 = hash3(win, next);
+    prev[band(next, 32767)] = head[h];
+    head[h] = next;
+    next = next + 1;
+  }
+}
+
+// Postpone matches shorter than max_lazy (16) if the following position
+// does better. In that case carry its search result to the next iteration.
+fn tokenize(win: [u8], inout head: [u16], inout prev: [u16], inout next: i64, inout pos: i64, end: i64, ahead: i64, inout vals: [u8], inout dist: [u16], inout count: i64) -> ()
+  requires len(win) == crate::encode::WIN_CAP && len(head) == 32768 && len(prev) == 32768
+  requires 0 <= next && next <= pos && pos <= end && end <= crate::encode::WIN && 1 <= ahead && ahead <= crate::encode::AHEAD
+  requires len(vals) == 16384 && len(dist) == 16384 && 0 <= count && count < 16383
+  ensures len(head) == 32768 && len(prev) == 32768 && len(vals) == 16384 && len(dist) == 16384
+  ensures old(pos) <= pos && pos <= end && 0 <= next && next <= pos && old(count) <= count && count <= 16383
+  ensures pos == old(pos) ==> end - pos < ahead && count == old(count)
+  ensures count < 16383 ==> end - pos < ahead
+{
+  let mut cached: (i64, i64) = (0, 0);
+  while end - pos >= ahead && count < 16383
+    invariant len(head) == 32768 && len(prev) == 32768 && len(vals) == 16384 && len(dist) == 16384
+    invariant old(pos) <= pos && pos <= end && 0 <= next && next <= pos && old(count) <= count && count <= 16383
+    invariant pos == old(pos) ==> count == old(count)
+    invariant cached.0 == 0 || (3 <= cached.0 && cached.0 <= 258 && pos + cached.0 <= end && 1 <= cached.1 && cached.1 <= 32506)
+    decreases end - pos
+  {
+    let mut hit: (i64, i64) = cached;
+    cached = (0, 0);
+    if end - pos >= 3 {
+      insert(win, inout head, inout prev, inout next, pos, end);
+      if hit.0 == 0 {
+        hit = longest(win, prev, i64(head[hash3(win, pos)]), pos, end, 2);
+      }
+      if hit.0 >= 3 && hit.0 < 16 && end - pos >= 4 {
+        insert(win, inout head, inout prev, inout next, pos + 1, end);
+        cached = longest(win, prev, i64(head[hash3(win, pos + 1)]), pos + 1, end, hit.0);
+      }
+    }
+    if hit.0 >= 3 && cached.0 == 0 {
+      vals[count] = hit.0 - 3;
+      dist[count] = hit.1;
+      pos = pos + hit.0;
+    } else {
+      vals[count] = win[pos];
+      dist[count] = 0;
+      pos = pos + 1;
+    }
+    count = count + 1;
+  }
+}
+
+// Fills the window from `input` and compresses until the output is full (1) or
+// all input has been taken in and as much as possible encoded (2).
+pub fn pump(inout s: crate::Deflate6, input: [u8], inout out: [u8], flushing: bool) -> i64
+  requires crate::deflate6_ok(s) && s.io.used == 0 && s.io.made == 0 && s.io.state != 0
+  ensures crate::deflate6_ok(s) && s.io.format == old(s.io.format) && s.io.check == old(s.io.check)
+  ensures s.io.total == old(s.io.total) && s.io.state == old(s.io.state)
+  ensures 0 <= s.io.used && s.io.used <= len(input)
+  ensures len(out) == old(len(out)) && 0 <= s.io.made && s.io.made <= len(out)
+  ensures forall k in s.io.made..len(out): out[k] == old(out)[k]
+  ensures result == 1 || result == 2
+  ensures result == 1 ==> s.io.made == len(out) && s.io.sent < s.sink.len
+  ensures result == 2 ==> (s.io.state == 2 || s.io.used == len(input)) && s.sink.len == 0 && s.io.sent == 0
+  ensures result == 2 && flushing && s.io.state != 2 ==> s.pos == s.end
+{
+  while true
+    invariant crate::deflate6_ok(s) && s.io.format == old(s.io.format) && s.io.check == old(s.io.check)
+    invariant s.io.total == old(s.io.total) && s.io.state == old(s.io.state) && s.io.state != 0
+    invariant 0 <= s.io.used && s.io.used <= len(input)
+    invariant len(out) == old(len(out)) && 0 <= s.io.made && s.io.made <= len(out)
+    invariant forall k in s.io.made..len(out): out[k] == old(out)[k]
+    decreases 2 * (len(input) - s.io.used) + (s.end - s.pos)
+  {
+    let had: i64 = s.io.made;
+    let made: i64 = crate::decode::drain(s.pend, s.sink.len, inout s.io.sent, inout out, had);
+    s.io.made = made;
+    if s.io.sent < s.sink.len { return 1; }
+    s.io.sent = 0;
+    s.sink.len = 0;
+    if s.io.state == 2 {
+      // Nothing more is taken in after the last block.
+      return 2;
+    }
+    if s.end == crate::encode::WIN && s.end - s.pos < crate::encode::AHEAD {
+      s.start = if s.start >= 32768 { s.start - 32768 } else { -1 };
+      s.next = if s.next >= 32768 { s.next - 32768 } else { 0 };
+      crate::encode::slide_links(inout s.prev);
+      crate::encode::slide(inout s.win, inout s.head, inout s.pos, inout s.end);
+    }
+    let mut take: i64 = len(input) - s.io.used;
+    if take > crate::encode::WIN - s.end { take = crate::encode::WIN - s.end; }
+    copy_range(inout s.win, s.end, input, s.io.used, take);
+    s.end = s.end + take;
+    s.io.used = s.io.used + take;
+    if take > 0 { s.io.dirty = true; }
+    let mut ahead: i64 = crate::encode::AHEAD;
+    if flushing && s.io.used == len(input) { ahead = 1; }
+    let before: i64 = s.pos;
+    tokenize(s.win, inout s.head, inout s.prev, inout s.next, inout s.pos, s.end, ahead, inout s.vals, inout s.dist, inout s.count);
+    if s.count == 16383 {
+      crate::trees::block(inout s.sink, inout s.pend, s.win, s.start, s.pos, s.vals, s.dist, s.count, s.ls, s.ds, s.bits, s.codes, false);
+      s.count = 0;
+      s.start = s.pos;
+    }
+    if take == 0 && s.pos == before { return 2; }
+  }
+  return 2;
+}

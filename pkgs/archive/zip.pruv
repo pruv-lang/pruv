@@ -1,0 +1,338 @@
+// ZIP reading (APPNOTE 6.3), with ZIP64.
+//
+// 1. Read the last `tail_len(file_len)` bytes and give them to `find_dir`.
+//    On `Zip64(at)` read the 56 bytes at `at` and give them to `find_dir64`.
+// 2. Read the central directory (`dir.size` bytes at `dir.start`) and call
+//    `next_entry` until it answers End.
+// 3. For an entry, read 30 + name_len bytes at `e.offset` and call `data_start`;
+//    then `start_body` and feed the `e.packed` bytes from there to `read_body`.
+
+// Where the central directory is and how many headers it holds.
+pub struct Dir { count: i64, start: i64, size: i64 }
+
+pub enum End { Refused(why: crate::Why), Found(dir: Dir), Zip64(at: i64) }
+
+// The end record, its comment and a ZIP64 locator.
+pub fn tail_len(file_len: i64) -> i64
+  requires file_len >= 0
+  ensures 0 <= result && result <= file_len && (file_len <= 65577 ==> result == file_len)
+{
+  if file_len < 65577 { return file_len; }
+  return 65577;
+}
+
+// The directory lies before `limit` and is long enough for the headers it claims.
+pub pred fn dir_ok(d: Dir, limit: i64) -> bool {
+  return 0 <= d.start && 0 <= d.size && d.start <= limit - d.size && 0 <= d.count && d.count <= d.size / 46;
+}
+
+// `tail` is the end of a file of `file_len` bytes.
+pub fn find_dir(tail: [u8], file_len: i64) -> End
+  requires len(tail) <= file_len
+  ensures is_variant(result, End::Found) ==> dir_ok(variant_field(result, End::Found, dir), file_len)
+  ensures is_variant(result, End::Zip64) ==> 0 <= variant_field(result, End::Zip64, at)
+    && variant_field(result, End::Zip64, at) <= file_len - 56
+{
+  let at: i64 = crate::zipfmt::find_end(tail, true);
+  if at < 0 { return End::Refused(crate::Why::Damaged); }
+  let disk: i64 = load_le(tail, at + 4, 2);
+  let cd_disk: i64 = load_le(tail, at + 6, 2);
+  let here: i64 = load_le(tail, at + 8, 2);
+  let count: i64 = load_le(tail, at + 10, 2);
+  let size: i64 = load_le(tail, at + 12, 4);
+  let start: i64 = load_le(tail, at + 16, 4);
+  let pos: i64 = file_len - len(tail) + at;
+  let located: bool = at >= 20 && load_le(tail, at - 20, 4) == crate::zipfmt::LOCATOR;
+  let full: bool = size == 4294967295 || start == 4294967295 || disk == 65535 || cd_disk == 65535;
+  // Without a locator, a count of 65535 is that many entries.
+  if full || count == 65535 && located {
+    if !located { return End::Refused(crate::Why::Damaged); }
+    if load_le(tail, at - 16, 4) != 0 || load_le(tail, at - 4, 4) > 1 { return End::Refused(crate::Why::MultiDisk); }
+    let record: i64 = load_le(tail, at - 12, 8);
+    if record < 0 || record > pos - 76 { return End::Refused(crate::Why::Damaged); }
+    return End::Zip64(record);
+  }
+  if disk != 0 || cd_disk != 0 || here != count { return End::Refused(crate::Why::MultiDisk); }
+  if start > pos - size { return End::Refused(crate::Why::Outside); }
+  if count > size / 46 { return End::Refused(crate::Why::Damaged); }
+  return End::Found(Dir { count: count, start: start, size: size });
+}
+
+// `record` holds the bytes at `at`, the position `find_dir` asked for.
+pub fn find_dir64(record: [u8], at: i64) -> End
+  requires 0 <= at
+  ensures is_variant(result, End::Found) ==> dir_ok(variant_field(result, End::Found, dir), at)
+  ensures !is_variant(result, End::Zip64)
+{
+  if len(record) < 56 || load_le(record, 0, 4) != crate::zipfmt::END64 { return End::Refused(crate::Why::Damaged); }
+  let here: i64 = load_le(record, 24, 8);
+  let count: i64 = load_le(record, 32, 8);
+  let size: i64 = load_le(record, 40, 8);
+  let start: i64 = load_le(record, 48, 8);
+  if load_le(record, 16, 4) != 0 || load_le(record, 20, 4) != 0 || here != count { return End::Refused(crate::Why::MultiDisk); }
+  if count < 0 || size < 0 || start < 0 || size > at || start > at - size { return End::Refused(crate::Why::Outside); }
+  if count > size / 46 { return End::Refused(crate::Why::Damaged); }
+  return End::Found(Dir { count: count, start: start, size: size });
+}
+
+pub struct Entry {
+  method: i64,    // 0 stored, 8 DEFLATE (anything else only on a directory)
+  time: i64,      // MS-DOS time and date
+  date: i64,
+  crc: i64,       // CRC-32 of the content
+  packed: i64,    // bytes in the archive
+  size: i64,      // bytes of content
+  offset: i64,    // of the local header
+  name_at: i64,   // the name is cd[name_at..name_at + name_len]
+  name_len: i64,
+  dir: bool,      // the name ends in '/'
+}
+
+// The entry's header, name and data fit between `offset` and the central
+// directory at `end`, and the name is safe.
+pub pred fn entry_within(e: Entry, cd: [u8], end: i64) -> bool {
+  return 0 <= e.packed && 0 <= e.size && 0 <= e.offset && 0 <= e.crc && e.crc <= 4294967295
+    && 0 <= e.name_at && 0 < e.name_len && e.name_len <= 65535 && e.name_at <= len(cd) - e.name_len
+    && 0 <= end && e.packed <= end && e.offset <= end - 30 - e.name_len - e.packed
+    && (e.dir || e.method == 8 || e.method == 0 && e.packed == e.size)
+    && crate::path::safe_name(cd, e.name_at, e.name_at + e.name_len);
+}
+
+pub struct Walk { at: i64, left: i64 }
+
+pub enum Next { End, Entry(entry: Entry), Refused(why: crate::Why) }
+
+pub fn walk(dir: Dir) -> Walk
+  requires 0 <= dir.count
+  ensures result.at == 0 && result.left == dir.count
+{
+  return Walk { at: 0, left: dir.count };
+}
+
+// The next header of the central directory `cd`, read from `dir`.
+pub fn next_entry(cd: [u8], inout w: Walk, dir: Dir) -> Next
+  requires 0 <= w.at && w.at <= len(cd) && 0 <= w.left && 0 <= dir.start
+  ensures 0 <= w.at && w.at <= len(cd) && 0 <= w.left
+  ensures is_variant(result, Next::Entry) ==> w.left == old(w.left) - 1 && w.at >= old(w.at) + 46
+  ensures is_variant(result, Next::Entry) ==> entry_within(variant_field(result, Next::Entry, entry), cd, dir.start)
+{
+  if w.left == 0 {
+    if w.at != len(cd) { return Next::Refused(crate::Why::Damaged); }
+    return Next::End;
+  }
+  if !crate::zipfmt::is_central(cd, w.at) { return Next::Refused(crate::Why::Damaged); }
+  let c: crate::zipfmt::Central = crate::zipfmt::central(cd, w.at);
+  let name_at: i64 = w.at + 46;
+  let rest: i64 = c.name_len + c.extra_len + c.comment_len;
+  if rest > len(cd) - name_at { return Next::Refused(crate::Why::Damaged); }
+  if band(c.flags, 65) != 0 { return Next::Refused(crate::Why::Encrypted); }
+  let extra: i64 = name_at + c.name_len;
+  let v: Wide = wide(cd, extra, extra + c.extra_len, c);
+  if !v.ok { return Next::Refused(crate::Why::Damaged); }
+  if v.disk != 0 { return Next::Refused(crate::Why::MultiDisk); }
+  if c.name_len == 0 { return Next::Refused(crate::Why::UnsafeName); }
+  let folder: bool = cd[extra - 1] == 47;
+  if !folder && c.method != 0 && c.method != 8 { return Next::Refused(crate::Why::Unsupported); }
+  if !folder && c.method == 0 && v.packed != v.size { return Next::Refused(crate::Why::Damaged); }
+  if v.packed > dir.start || v.offset > dir.start - 30 - c.name_len - v.packed { return Next::Refused(crate::Why::Outside); }
+  if !crate::path::safe(cd, name_at, extra) { return Next::Refused(crate::Why::UnsafeName); }
+  let e: Entry = Entry {
+    method: c.method, time: c.time, date: c.date, crc: c.crc, packed: v.packed, size: v.size, offset: v.offset,
+    name_at: name_at, name_len: c.name_len, dir: folder,
+  };
+  w.at = name_at + rest;
+  w.left = w.left - 1;
+  return Next::Entry(e);
+}
+
+// Where the data starts, given `head`, the bytes at `e.offset` (30 + name_len
+// of them at least). -1 when the local header does not agree with the central
+// one or the data would run into the central directory.
+pub fn data_start(head: [u8], cd: [u8], e: Entry, end: i64) -> i64
+  requires entry_within(e, cd, end)
+  ensures result == -1 || e.offset + 30 + e.name_len <= result && result <= end - e.packed
+  ensures result >= 0 ==> forall k in 0..e.name_len: head[30 + k] == cd[e.name_at + k]
+{
+  if !crate::zipfmt::is_local(head, 0) || len(head) - 30 < e.name_len { return -1; }
+  let h: crate::zipfmt::Local = crate::zipfmt::local(head, 0);
+  if band(h.flags, 65) != 0 || h.method != e.method || h.name_len != e.name_len { return -1; }
+  for k in 0..e.name_len
+    invariant forall j in 0..k: head[30 + j] == cd[e.name_at + j]
+  {
+    if head[30 + k] != cd[e.name_at + k] { return -1; }
+  }
+  let start: i64 = e.offset + 30 + e.name_len;
+  if h.extra_len > end - e.packed - start { return -1; }
+  return start + h.extra_len;
+}
+
+// ---- an entry's content
+
+// The decompressor's buffers and the progress of one entry. Make one and reuse it.
+pub struct Body {
+  z: crate::flate::Inflate,
+  stored: bool,
+  left: i64,    // packed bytes still to come
+  size: i64,
+  total: i64,   // bytes delivered
+  crc: i64,     // CRC-32 of them
+  want: i64,
+  used: i64,    // input bytes consumed by the last call
+  made: i64,    // output bytes written by the last call
+}
+
+// The decompressor is in one piece, whatever the entry's progress.
+pub pred fn ready(b: Body) -> bool {
+  return crate::flate::inflate_ok(b.z) && len(b.z.table) == 8192;
+}
+
+pub pred fn body_ok(b: Body) -> bool {
+  return ready(b) && 0 <= b.left && 0 <= b.total && b.total <= b.size
+    && 0 <= b.crc && b.crc <= 4294967295
+    && (b.stored ==> b.left == b.size - b.total)
+    && (!b.stored ==> b.z.io.format == 0 && b.z.io.budget == b.size && b.z.io.total == b.total);
+}
+
+pub fn new_body() -> Body ! alloc
+  ensures body_ok(result)
+{
+  let z: crate::flate::Inflate = crate::flate::inflate_new(0, 0);
+  return Body { z: move z, stored: true, left: 0, size: 0, total: 0, crc: 0, want: 0, used: 0, made: 0 };
+}
+
+// Takes `e.size` out of `room` and sets `b` up for the entry. False (and nothing
+// taken) when the entry is larger than the room left or is not a file.
+pub fn start_body(inout b: Body, e: Entry, inout room: i64) -> bool
+  requires ready(b) && 0 <= e.crc && e.crc <= 4294967295
+  ensures ready(b)
+  ensures result ==> body_ok(b) && room == old(room) - e.size && room >= 0
+  ensures result ==> b.size == e.size && b.total == 0 && b.left == e.packed && b.want == e.crc
+  ensures !result ==> room == old(room)
+  ensures result ==> b.crc == 0
+{
+  if e.dir || e.size < 0 || e.packed < 0 || e.size > room || e.method != 0 && e.method != 8 { return false; }
+  if e.method == 0 && e.packed != e.size { return false; }
+  room = room - e.size;
+  b.stored = e.method == 0;
+  b.left = e.packed;
+  b.size = e.size;
+  b.total = 0;
+  b.crc = 0;
+  b.want = e.crc;
+  b.used = 0;
+  b.made = 0;
+  crate::flate::inflate_reset(inout b.z, 0, e.size);
+  return true;
+}
+
+pub enum Read { NeedInput, OutputFull, Done, BadData, BadSize, BadChecksum }
+
+// Turns the next packed bytes into content. `input` may hold more than the
+// entry; `b.used` and `b.made` tell how far the call got.
+pub fn read_body(inout b: Body, input: [u8], inout out: [u8]) -> Read
+  requires body_ok(b)
+  ensures body_ok(b) && b.size == old(b.size) && b.want == old(b.want)
+  ensures 0 <= b.used && b.used <= len(input) && b.left == old(b.left) - b.used
+  ensures 0 <= b.made && b.made <= len(out) && len(out) == old(len(out))
+  ensures b.total == old(b.total) + b.made && b.total <= b.size
+  ensures b.crc == crate::flate::checksum::crc32(b.z.table, old(b.crc), out, 0, b.made)
+  ensures is_variant(result, Read::Done) ==> b.total == b.size && b.left == 0 && b.crc == b.want
+{
+  let mut n: i64 = len(input);
+  if n > b.left { n = b.left; }
+  let mut status: crate::flate::Status = crate::flate::Status::NeedInput;
+  if b.stored {
+    let mut made: i64 = n;
+    if made > len(out) { made = len(out); }
+    copy_range(inout out, 0, input, 0, made);
+    b.used = made;
+    b.made = made;
+  } else {
+    status = crate::flate::inflate(inout b.z, subview(input, 0, n), inout out);
+    b.used = b.z.io.used;
+    b.made = b.z.io.made;
+  }
+  let made: i64 = b.made;
+  b.left = b.left - b.used;
+  b.total = b.total + made;
+  b.crc = crate::flate::checksum::crc32(b.z.table, b.crc, out, 0, made);
+  if b.stored {
+    if b.left > 0 {
+      if made < n { return Read::OutputFull; }
+      return Read::NeedInput;
+    }
+  } else {
+    match status {
+      crate::flate::Status::OutputFull => { return Read::OutputFull; }
+      crate::flate::Status::OverBudget => { return Read::BadSize; }
+      crate::flate::Status::NeedInput => {
+        if b.left == 0 { return Read::BadData; }
+        return Read::NeedInput;
+      }
+      crate::flate::Status::Done => {}
+      crate::flate::Status::BadData => { return Read::BadData; }
+      crate::flate::Status::BadChecksum => { return Read::BadData; }
+      crate::flate::Status::BadLength => { return Read::BadData; }
+    }
+    if b.left != 0 { return Read::BadData; }
+    if b.total != b.size { return Read::BadSize; }
+  }
+  if b.crc != b.want { return Read::BadChecksum; }
+  return Read::Done;
+}
+
+// ---- the ZIP64 extra field (APPNOTE 4.5.3)
+
+// The four values of a central header that may live in the extra field.
+struct Wide { ok: bool, size: i64, packed: i64, offset: i64, disk: i64 }
+
+// Reads extra[lo..hi]. A value the header holds as all ones is taken from the
+// field with id 1, in this order; not finding it there is a failure.
+fn wide(data: [u8], lo: i64, hi: i64, c: crate::zipfmt::Central) -> Wide
+  requires 0 <= lo && lo <= hi && hi <= len(data)
+  ensures result.ok ==> result.size >= 0 && result.packed >= 0 && result.offset >= 0 && result.disk >= 0
+{
+  let mut w: Wide = Wide { ok: true, size: c.size, packed: c.packed, offset: c.offset, disk: c.disk };
+  let big: bool = c.size == 4294967295 || c.packed == 4294967295 || c.offset == 4294967295 || c.disk == 65535;
+  if c.size < 0 || c.packed < 0 || c.offset < 0 || c.disk < 0 { w.ok = false; return w; }
+  if !big { return w; }
+  let mut p: i64 = lo;
+  while p <= hi - 4
+    invariant lo <= p && p <= hi
+    invariant w.ok && w.size == c.size && w.packed == c.packed && w.offset == c.offset && w.disk == c.disk
+    decreases hi - p
+  {
+    let id: i64 = load_le(data, p, 2);
+    let n: i64 = load_le(data, p + 2, 2);
+    if n > hi - p - 4 { break; }
+    if id == 1 {
+      let mut q: i64 = p + 4;
+      let end: i64 = q + n;
+      if c.size == 4294967295 {
+        if q > end - 8 { break; }
+        w.size = load_le(data, q, 8);
+        q = q + 8;
+      }
+      if c.packed == 4294967295 {
+        if q > end - 8 { break; }
+        w.packed = load_le(data, q, 8);
+        q = q + 8;
+      }
+      if c.offset == 4294967295 {
+        if q > end - 8 { break; }
+        w.offset = load_le(data, q, 8);
+        q = q + 8;
+      }
+      if c.disk == 65535 {
+        if q > end - 4 { break; }
+        w.disk = load_le(data, q, 4);
+      }
+      // Eight bytes with the top bit set read back as a negative number.
+      if w.size < 0 || w.packed < 0 || w.offset < 0 || w.disk < 0 { w.ok = false; }
+      return w;
+    }
+    p = p + 4 + n;
+  }
+  w.ok = false;
+  return w;
+}

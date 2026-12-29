@@ -19,8 +19,8 @@ struct Vector<'a> {
     comp: &'a [u8],
 }
 
-/// One stream for check.py: kind 0..2 is a whole stream of that format, 3 a message of the
-/// running raw stream, 4 the end of that stream.
+/// One stream for check.py: kind 0..2 is a whole stream of that format, 3 + 2*format a sync flush,
+/// 4 + 2*format the end of that stream.
 fn push(record: &mut Vec<u8>, kind: i64, plain: &[u8], comp: &[u8]) {
     record.push(kind as u8);
     record.extend_from_slice(&(plain.len() as u32).to_le_bytes());
@@ -46,6 +46,171 @@ fn vectors(mut blob: &[u8]) -> Vec<Vector<'_>> {
         blob = &blob[9 + n + m..];
     }
     all
+}
+
+// Use the same streaming and randomized tests for both encoders.
+macro_rules! encoder {
+    ($level:ident, $state:ident, $new:ident, $reset:ident, $step:ident, $six:literal) => {
+        pub mod $level {
+            use super::*;
+
+            /// Compresses `data` handed over in `piece` bytes at a time into `room` bytes of output.
+            /// The last piece is flushed with `end`.
+            pub fn deflate(s: &mut flate::$state, data: &[u8], piece: usize, room: usize, end: flate::Flush) -> Vec<u8> {
+                let mut out = Vec::new();
+                let mut buf = vec![0u8; room];
+                let mut at = 0usize;
+                let mut probe = $six;
+                let mut stop = data.len().min(piece);
+                loop {
+                    if !$six { stop = data.len().min(at.saturating_add(piece)); }
+                    let last = stop == data.len();
+                    let flush = if last { end } else { flate::Flush::No };
+                    let available = if probe { 0 } else { room };
+                    probe = false;
+                    buf[..available].fill(0xa5);
+                    let before = s.io.total;
+                    let status = flate::$step(s, &data[at..stop], &mut buf[..available], flush);
+                    let (used, made) = (s.io.used as usize, s.io.made as usize);
+                    assert!(used <= stop - at && made <= available);
+                    assert!(buf[made..available].iter().all(|&b| b == 0xa5));
+                    assert_eq!(s.io.total, (before + used as i64) & 0xffff_ffff);
+                    if status == flate::Status::OutputFull { assert_eq!(made, available); }
+                    at += used;
+                    out.extend_from_slice(&buf[..made]);
+                    if status != flate::Status::OutputFull {
+                        assert!(at == stop, "input left behind");
+                        assert!((status == flate::Status::Done) == (flush == flate::Flush::Finish));
+                        if last {
+                            assert_eq!(s.pos, s.end);
+                            return out;
+                        }
+                        stop = data.len().min(at.saturating_add(piece));
+                    }
+                }
+            }
+
+            /// Compressed streams must read back here and, through `record`, in zlib.
+            pub fn compress(all: &[Vec<u8>], record: &mut Vec<u8>) -> usize {
+                let mut runs = 0;
+                let mut s = flate::$new(0);
+                let mut r = flate::inflate_new(0, BIG);
+                for (index, data) in all.iter().enumerate() {
+                    for format in 0..3i64 {
+                        let mut shapes: Vec<(usize, usize)> = vec![(usize::MAX, 1 << 20), (4096, 777), (65536, 16384), (100_000, 100)];
+                        if data.len() <= 3000 {
+                            shapes.extend([(1, 1), (1, 65536), (usize::MAX, 1), (7, 3)]);
+                        }
+                        if $six {
+                            shapes.extend([(263, 1), (1, 17)]);
+                        }
+                        let mut first: Option<Vec<u8>> = None;
+                        for (piece, room) in shapes {
+                            flate::$reset(&mut s, format);
+                            let comp = deflate(&mut s, data, piece, room, flate::Flush::Finish);
+                            flate::inflate_reset(&mut r, format, BIG);
+                            let got = inflate(&mut r, &comp, &[5000], 3000);
+                            assert_eq!((got.status, got.used), ("done", comp.len()), "sample {index} format {format} {piece} {room}");
+                            assert!(got.out == *data, "sample {index} format {format} {piece} {room}");
+                            // How the data is cut up does not change what comes out.
+                            match &first {
+                                None => first = Some(comp),
+                                Some(one) if *one == comp => {}
+                                Some(_) => push(record, format, data, &comp),
+                            }
+                            runs += 1;
+                        }
+                        push(record, format, data, &first.unwrap());
+                    }
+                }
+                runs
+            }
+
+            /// Messages on one stream, each ended with a sync flush, as permessage-deflate does.
+            pub fn messages(all: &[Vec<u8>], record: &mut Vec<u8>) -> usize {
+                let mut count = 0;
+                for (piece, room) in [(usize::MAX, 1 << 20), (1000, 9)] {
+                    for format in 0..if $six { 3 } else { 1 } {
+                        let mut s = flate::$new(format);
+                        let mut r = flate::inflate_new(format, BIG);
+                        let mut send = |data: &[u8], count: &mut usize, record: &mut Vec<u8>| -> usize {
+                            let comp = deflate(&mut s, data, piece, room, flate::Flush::Sync);
+                            assert!(comp.ends_with(&[0, 0, 255, 255]), "a message ends with the sync marker");
+                            // Nothing new since the flush: nothing to write.
+                            assert!(deflate(&mut s, &[], usize::MAX, 64, flate::Flush::Sync).is_empty());
+                            // Exactly the room this message needs.
+                            let budget = r.io.total + data.len() as i64;
+                            flate::inflate_set_budget(&mut r, budget);
+                            let got = inflate(&mut r, &comp, &[usize::MAX], 4096);
+                            assert_eq!((got.status, got.used), ("need_input", comp.len()));
+                            assert!(got.out == data, "message {count}");
+                            push(record, 3 + format * 2, data, &comp);
+                            *count += 1;
+                            comp.len()
+                        };
+                        if $six { send(&[], &mut count, record); }
+                        for _ in 0..3 {
+                            for data in all.iter().filter(|d| !d.is_empty() && d.len() <= 70000) {
+                                let once = send(data, &mut count, record);
+                                // The same message again is found in the window.
+                                let twice = send(data, &mut count, record);
+                                // Incompressible once, a row of matches the second time.
+                                if data.len() == 70000 && once > 70000 {
+                                    let head = send(&data[..3000], &mut count, record);
+                                    let again = send(&data[..3000], &mut count, record);
+                                    assert!(again < head / 4, "context takeover: {head} then {again} ({twice})");
+                                }
+                            }
+                        }
+                        let end = deflate(&mut s, &[], usize::MAX, 64, flate::Flush::Finish);
+                        assert_eq!(inflate(&mut r, &end, &[usize::MAX], 64).status, "done");
+                        push(record, 4 + format * 2, &[], &end);
+                    }
+                }
+                count
+            }
+
+            /// Mixed literals and repeats of random lengths and distances.
+            pub fn random_round_trips(record: &mut Vec<u8>) -> usize {
+                let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+                let mut random = move |n: usize| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    (seed % n as u64) as usize
+                };
+                let mut s = flate::$new(0);
+                let mut r = flate::inflate_new(0, BIG);
+                for round in 0..400 {
+                    let size = if round % 20 == 0 { 100_000 + random(200_000) } else { random(3000) };
+                    let spread = 1 + random(256);
+                    let mut data = Vec::with_capacity(size);
+                    while data.len() < size {
+                        if data.is_empty() || random(3) == 0 {
+                            for _ in 0..1 + random(20) {
+                                data.push(random(spread) as u8);
+                            }
+                        } else {
+                            let reach = if random(4) == 0 { 40_000 } else { 100 };
+                            let back = 1 + random(data.len().min(reach));
+                            for _ in 0..1 + random(600) {
+                                data.push(data[data.len() - back]);
+                            }
+                        }
+                    }
+                    let format = random(3) as i64;
+                    flate::$reset(&mut s, format);
+                    let comp = deflate(&mut s, &data, 1 + random(70_000), 1 + random(70_000), flate::Flush::Finish);
+                    flate::inflate_reset(&mut r, format, data.len() as i64);
+                    let got = inflate(&mut r, &comp, &[1 + random(5000)], 1 + random(5000));
+                    assert_eq!((got.status, got.used), ("done", comp.len()), "round {round}");
+                    assert!(got.out == data, "round {round}");
+                    push(record, format, &data, &comp);
+                }
+                400
+            }
+        }
+    };
 }
 
 macro_rules! suite {
@@ -144,143 +309,26 @@ macro_rules! suite {
                 runs
             }
 
-            /// Compresses `data` handed over in `piece` bytes at a time into `room` bytes of output.
-            /// The last piece is flushed with `end`.
-            pub fn deflate(s: &mut flate::Deflate, data: &[u8], piece: usize, room: usize, end: flate::Flush) -> Vec<u8> {
-                let mut out = Vec::new();
-                let mut buf = vec![0u8; room];
-                let mut at = 0usize;
-                loop {
-                    let stop = data.len().min(at.saturating_add(piece));
-                    let last = stop == data.len();
-                    let flush = if last { end } else { flate::Flush::No };
-                    let status = flate::deflate(s, &data[at..stop], &mut buf, flush);
-                    let (used, made) = (s.io.used as usize, s.io.made as usize);
-                    assert!(used <= stop - at && made <= room);
-                    at += used;
-                    out.extend_from_slice(&buf[..made]);
-                    if status != flate::Status::OutputFull {
-                        assert!(at == stop, "input left behind");
-                        assert!((status == flate::Status::Done) == (flush == flate::Flush::Finish));
-                        if last {
-                            return out;
-                        }
-                    }
-                }
-            }
+            encoder!(speed, Deflate, deflate_new, deflate_reset, deflate, false);
+            encoder!(six, Deflate6, deflate6_new, deflate6_reset, deflate6, true);
 
-            /// Compressed streams must read back here and, through `record`, in zlib.
-            pub fn compress(all: &[Vec<u8>], record: &mut Vec<u8>) -> usize {
-                let mut runs = 0;
+            pub fn pinned() {
+                let data = b"hello hello hello, hello!";
+                let raw = [0xca, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0x40, 0x22, 0x75, 0x20, 0x1c, 0x45, 0xc0, 0x00];
                 let mut s = flate::deflate_new(0);
-                let mut r = flate::inflate_new(0, BIG);
-                for (index, data) in all.iter().enumerate() {
-                    for format in 0..3i64 {
-                        let mut shapes: Vec<(usize, usize)> = vec![(usize::MAX, 1 << 20), (4096, 777), (65536, 16384), (100_000, 100)];
-                        if data.len() <= 3000 {
-                            shapes.extend([(1, 1), (1, 65536), (usize::MAX, 1), (7, 3)]);
-                        }
-                        let mut first: Option<Vec<u8>> = None;
-                        for (piece, room) in shapes {
-                            flate::deflate_reset(&mut s, format);
-                            let comp = deflate(&mut s, data, piece, room, flate::Flush::Finish);
-                            flate::inflate_reset(&mut r, format, BIG);
-                            let got = inflate(&mut r, &comp, &[5000], 3000);
-                            assert_eq!((got.status, got.used), ("done", comp.len()), "sample {index} format {format} {piece} {room}");
-                            assert!(got.out == *data, "sample {index} format {format} {piece} {room}");
-                            // How the data is cut up does not change what comes out.
-                            match &first {
-                                None => first = Some(comp),
-                                Some(one) if *one == comp => {}
-                                Some(_) => push(record, format, data, &comp),
-                            }
-                            runs += 1;
-                        }
-                        push(record, format, data, &first.unwrap());
+                for format in 0..3 {
+                    let mut want = Vec::new();
+                    if format == 1 { want.extend([120, 1]); }
+                    if format == 2 { want.extend([31, 139, 8, 0, 0, 0, 0, 0, 4, 255]); }
+                    want.extend(raw);
+                    if format == 1 { want.extend(0x78b208feu32.to_be_bytes()); }
+                    if format == 2 {
+                        want.extend(0x1569d81eu32.to_le_bytes());
+                        want.extend((data.len() as u32).to_le_bytes());
                     }
-                }
-                runs
-            }
-
-            /// Messages on one stream, each ended with a sync flush, as permessage-deflate does.
-            pub fn messages(all: &[Vec<u8>], record: &mut Vec<u8>) -> usize {
-                let mut count = 0;
-                for (piece, room) in [(usize::MAX, 1 << 20), (1000, 9)] {
-                    let mut s = flate::deflate_new(0);
-                    let mut r = flate::inflate_new(0, BIG);
-                    let mut send = |data: &[u8], count: &mut usize, record: &mut Vec<u8>| -> usize {
-                        let comp = deflate(&mut s, data, piece, room, flate::Flush::Sync);
-                        assert!(comp.ends_with(&[0, 0, 255, 255]), "a message ends with the sync marker");
-                        // Nothing new since the flush: nothing to write.
-                        assert!(deflate(&mut s, &[], usize::MAX, 64, flate::Flush::Sync).is_empty());
-                        // Exactly the room this message needs.
-                        let budget = r.io.total + data.len() as i64;
-                        flate::inflate_set_budget(&mut r, budget);
-                        let got = inflate(&mut r, &comp, &[usize::MAX], 4096);
-                        assert_eq!((got.status, got.used), ("need_input", comp.len()));
-                        assert!(got.out == data, "message {count}");
-                        push(record, 3, data, &comp);
-                        *count += 1;
-                        comp.len()
-                    };
-                    for _ in 0..3 {
-                        for data in all.iter().filter(|d| !d.is_empty() && d.len() <= 70000) {
-                            let once = send(data, &mut count, record);
-                            // The same message again is found in the window.
-                            let twice = send(data, &mut count, record);
-                            // Incompressible once, a row of matches the second time.
-                            if data.len() == 70000 && once > 70000 {
-                                let head = send(&data[..3000], &mut count, record);
-                                let again = send(&data[..3000], &mut count, record);
-                                assert!(again < head / 4, "context takeover: {head} then {again} ({twice})");
-                            }
-                        }
-                    }
-                    let end = deflate(&mut s, &[], usize::MAX, 64, flate::Flush::Finish);
-                    assert_eq!(inflate(&mut r, &end, &[usize::MAX], 64).status, "done");
-                    push(record, 4, &[], &end);
-                }
-                count
-            }
-
-            /// Mixed literals and repeats of random lengths and distances.
-            pub fn random_round_trips(record: &mut Vec<u8>) -> usize {
-                let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-                let mut random = move |n: usize| {
-                    seed ^= seed << 13;
-                    seed ^= seed >> 7;
-                    seed ^= seed << 17;
-                    (seed % n as u64) as usize
-                };
-                let mut s = flate::deflate_new(0);
-                let mut r = flate::inflate_new(0, BIG);
-                for round in 0..400 {
-                    let size = if round % 20 == 0 { 100_000 + random(200_000) } else { random(3000) };
-                    let spread = 1 + random(256);
-                    let mut data = Vec::with_capacity(size);
-                    while data.len() < size {
-                        if data.is_empty() || random(3) == 0 {
-                            for _ in 0..1 + random(20) {
-                                data.push(random(spread) as u8);
-                            }
-                        } else {
-                            let reach = if random(4) == 0 { 40_000 } else { 100 };
-                            let back = 1 + random(data.len().min(reach));
-                            for _ in 0..1 + random(600) {
-                                data.push(data[data.len() - back]);
-                            }
-                        }
-                    }
-                    let format = random(3) as i64;
                     flate::deflate_reset(&mut s, format);
-                    let comp = deflate(&mut s, &data, 1 + random(70_000), 1 + random(70_000), flate::Flush::Finish);
-                    flate::inflate_reset(&mut r, format, data.len() as i64);
-                    let got = inflate(&mut r, &comp, &[1 + random(5000)], 1 + random(5000));
-                    assert_eq!((got.status, got.used), ("done", comp.len()), "round {round}");
-                    assert!(got.out == data, "round {round}");
-                    push(record, format, &data, &comp);
+                    assert_eq!(speed::deflate(&mut s, data, 3, 1, flate::Flush::Finish), want);
                 }
-                400
             }
 
             /// Truncated and damaged streams: an error or a wait for input, never a wrong result.
@@ -353,9 +401,19 @@ fn main() {
     samples.dedup();
     samples.truncate(10);
     let mut record = Vec::new();
-    let runs = plain::compress(&samples, &mut record) + strict::compress(&samples, &mut record);
-    let messages = plain::messages(&samples, &mut record) + strict::messages(&samples, &mut record);
-    let random = plain::random_round_trips(&mut record) + strict::random_round_trips(&mut record);
-    std::fs::write(&args[2], &record).unwrap();
+    plain::pinned();
+    strict::pinned();
+    let runs = plain::speed::compress(&samples, &mut record) + strict::speed::compress(&samples, &mut record);
+    let messages = plain::speed::messages(&samples, &mut record) + strict::speed::messages(&samples, &mut record);
+    let random = plain::speed::random_round_trips(&mut record) + strict::speed::random_round_trips(&mut record);
     println!("deflate: {runs} streams, {messages} messages, {random} random round trips");
+    // A run spanning several window slides, a full symbol buffer and a skewed histogram.
+    samples.push(vec![42; 400_000]);
+    samples.push(samples[4][..16383].to_vec());
+    samples.push((0..16).flat_map(|n| std::iter::repeat(n).take(1 << n)).collect());
+    let runs = plain::six::compress(&samples, &mut record) + strict::six::compress(&samples, &mut record);
+    let messages = plain::six::messages(&samples, &mut record) + strict::six::messages(&samples, &mut record);
+    let random = plain::six::random_round_trips(&mut record) + strict::six::random_round_trips(&mut record);
+    std::fs::write(&args[2], &record).unwrap();
+    println!("deflate6: {runs} streams, {messages} messages, {random} random round trips");
 }

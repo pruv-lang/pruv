@@ -1,0 +1,148 @@
+// The integer inverse DCT of jpeg-js 0.4.4 (Loeffler, Ligtenberg and Moschytz,
+// as in poppler), bit for bit, including both all-zero shortcuts.
+
+// Dequantized coefficients, natural order.
+pub pred fn block_ok(b: [i64]) -> bool {
+  return len(b) == 64 && forall k in 0..64: -2147483648 <= b[k] && b[k] <= 2147483648;
+}
+
+// The stages after the two passes' own first ones. `m` bounds the inputs and is
+// only there for the proof.
+fn flow(m: i64, a0: i64, a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64) -> (i64, i64, i64, i64, i64, i64, i64, i64)
+  requires 1 <= m && m <= 281474976710656
+  requires -m <= a0 && a0 <= m && -m <= a1 && a1 <= m && -m <= a2 && a2 <= m && -m <= a3 && a3 <= m
+  requires -m <= a4 && a4 <= m && -m <= a5 && a5 <= m && -m <= a6 && a6 <= m && -m <= a7 && a7 <= m
+  ensures -16 * m <= result.0 && result.0 <= 16 * m && -16 * m <= result.1 && result.1 <= 16 * m
+  ensures -16 * m <= result.2 && result.2 <= 16 * m && -16 * m <= result.3 && result.3 <= 16 * m
+  ensures -16 * m <= result.4 && result.4 <= 16 * m && -16 * m <= result.5 && result.5 <= 16 * m
+  ensures -16 * m <= result.6 && result.6 <= 16 * m && -16 * m <= result.7 && result.7 <= 16 * m
+{
+  let b0: i64 = (a0 + a1 + 1) >> 1;
+  let b1: i64 = (a0 - a1 + 1) >> 1;
+  let b4: i64 = (a4 + a6 + 1) >> 1;
+  let b6: i64 = (a4 - a6 + 1) >> 1;
+  let b7: i64 = (a7 + a5 + 1) >> 1;
+  let b5: i64 = (a7 - a5 + 1) >> 1;
+
+  let c0: i64 = (b0 + a3 + 1) >> 1;
+  let c3: i64 = (b0 - a3 + 1) >> 1;
+  let c1: i64 = (b1 + a2 + 1) >> 1;
+  let c2: i64 = (b1 - a2 + 1) >> 1;
+  let c7: i64 = (b4 * 2276 + b7 * 3406 + 2048) >> 12;
+  let c4: i64 = (b4 * 3406 - b7 * 2276 + 2048) >> 12;
+  let c6: i64 = (b5 * 799 + b6 * 4017 + 2048) >> 12;
+  let c5: i64 = (b5 * 4017 - b6 * 799 + 2048) >> 12;
+
+  return (c0 + c7, c1 + c6, c2 + c5, c3 + c4, c3 - c4, c2 - c5, c1 - c6, c0 - c7);
+}
+
+fn sample(p: i64) -> i64
+  requires -4503599627370496 <= p && p <= 4503599627370496
+  ensures 0 <= result && result <= 255
+{
+  let s: i64 = 128 + ((p + 8) >> 4);
+  if s < 0 { return 0; }
+  if s > 255 { return 255; }
+  return s;
+}
+
+// Rows of `block` into `tmp`.
+fn rows(block: [i64], inout tmp: [i64]) -> ()
+  requires block_ok(block) && len(tmp) == 64
+  ensures len(tmp) == 64
+  ensures forall k in 0..64: -2199023255552 <= tmp[k] && tmp[k] <= 2199023255552
+{
+  for i in 0..8
+    invariant len(tmp) == 64
+    invariant forall k in 0..8 * i: -2199023255552 <= tmp[k] && tmp[k] <= 2199023255552
+  {
+    let at: i64 = 8 * i;
+    let p0: i64 = block[at];
+    let p1: i64 = block[at + 1];
+    let p2: i64 = block[at + 2];
+    let p3: i64 = block[at + 3];
+    let p4: i64 = block[at + 4];
+    let p5: i64 = block[at + 5];
+    let p6: i64 = block[at + 6];
+    let p7: i64 = block[at + 7];
+    if p1 == 0 && p2 == 0 && p3 == 0 && p4 == 0 && p5 == 0 && p6 == 0 && p7 == 0 {
+      let t: i64 = (5793 * p0 + 512) >> 10;
+      tmp[at] = t;
+      tmp[at + 1] = t;
+      tmp[at + 2] = t;
+      tmp[at + 3] = t;
+      tmp[at + 4] = t;
+      tmp[at + 5] = t;
+      tmp[at + 6] = t;
+      tmp[at + 7] = t;
+    } else {
+      let a0: i64 = (5793 * p0 + 128) >> 8;
+      let a1: i64 = (5793 * p4 + 128) >> 8;
+      let a4: i64 = (2896 * (p1 - p7) + 128) >> 8;
+      let a7: i64 = (2896 * (p1 + p7) + 128) >> 8;
+      let a3: i64 = (p2 * 3784 + p6 * 1567 + 128) >> 8;
+      let a2: i64 = (p2 * 1567 - p6 * 3784 + 128) >> 8;
+      let (o0, o1, o2, o3, o4, o5, o6, o7): (i64, i64, i64, i64, i64, i64, i64, i64) =
+        flow(137438953472, a0, a1, a2, a3, a4, p3 * 16, p5 * 16, a7);
+      tmp[at] = o0;
+      tmp[at + 1] = o1;
+      tmp[at + 2] = o2;
+      tmp[at + 3] = o3;
+      tmp[at + 4] = o4;
+      tmp[at + 5] = o5;
+      tmp[at + 6] = o6;
+      tmp[at + 7] = o7;
+    }
+  }
+}
+
+// Writes the eight by eight samples at `off`, rows `stride` apart.
+pub fn idct(block: [i64], inout tmp: [i64], inout plane: [u8], off: i64, stride: i64) -> ()
+  requires block_ok(block) && len(tmp) == 64
+  requires 8 <= stride && stride <= 1048576 && 0 <= off && off + 7 * stride + 8 <= len(plane)
+  ensures len(tmp) == 64 && len(plane) == old(len(plane))
+{
+  rows(block, inout tmp);
+  for i in 0..8
+    invariant len(tmp) == 64 && len(plane) == old(len(plane))
+    invariant forall k in 0..64: -2199023255552 <= tmp[k] && tmp[k] <= 2199023255552
+  {
+    let p0: i64 = tmp[i];
+    let p1: i64 = tmp[i + 8];
+    let p2: i64 = tmp[i + 16];
+    let p3: i64 = tmp[i + 24];
+    let p4: i64 = tmp[i + 32];
+    let p5: i64 = tmp[i + 40];
+    let p6: i64 = tmp[i + 48];
+    let p7: i64 = tmp[i + 56];
+    let at: i64 = off + i;
+    if p1 == 0 && p2 == 0 && p3 == 0 && p4 == 0 && p5 == 0 && p6 == 0 && p7 == 0 {
+      let s: i64 = sample((5793 * p0 + 8192) >> 14);
+      plane[at] = s;
+      plane[at + stride] = s;
+      plane[at + 2 * stride] = s;
+      plane[at + 3 * stride] = s;
+      plane[at + 4 * stride] = s;
+      plane[at + 5 * stride] = s;
+      plane[at + 6 * stride] = s;
+      plane[at + 7 * stride] = s;
+    } else {
+      let a0: i64 = (5793 * p0 + 2048) >> 12;
+      let a1: i64 = (5793 * p4 + 2048) >> 12;
+      let a4: i64 = (2896 * (p1 - p7) + 2048) >> 12;
+      let a7: i64 = (2896 * (p1 + p7) + 2048) >> 12;
+      let a3: i64 = (p2 * 3784 + p6 * 1567 + 2048) >> 12;
+      let a2: i64 = (p2 * 1567 - p6 * 3784 + 2048) >> 12;
+      let (o0, o1, o2, o3, o4, o5, o6, o7): (i64, i64, i64, i64, i64, i64, i64, i64) =
+        flow(8796093022208, a0, a1, a2, a3, a4, p3, p5, a7);
+      plane[at] = sample(o0);
+      plane[at + stride] = sample(o1);
+      plane[at + 2 * stride] = sample(o2);
+      plane[at + 3 * stride] = sample(o3);
+      plane[at + 4 * stride] = sample(o4);
+      plane[at + 5 * stride] = sample(o5);
+      plane[at + 6 * stride] = sample(o6);
+      plane[at + 7 * stride] = sample(o7);
+    }
+  }
+}

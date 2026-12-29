@@ -92,7 +92,7 @@ pub fn distance_codes(inout rev: [u8], inout extras: [u8]) -> ()
 }
 
 // Appends the low `n` bits of `v`.
-fn put(inout k: Sink, inout pend: [u8], v: i64, n: i64) -> ()
+pub fn put(inout k: Sink, inout pend: [u8], v: i64, n: i64) -> ()
   requires 0 <= k.n && k.n <= 31 && 0 <= n && n <= 32 && 0 <= k.len && k.len <= len(pend) - 4
   ensures 0 <= k.n && k.n <= 31 && old(k.len) <= k.len && k.len <= old(k.len) + 4 && len(pend) == old(len(pend))
 {
@@ -107,7 +107,7 @@ fn put(inout k: Sink, inout pend: [u8], v: i64, n: i64) -> ()
 }
 
 // Pads to a byte boundary with zero bits and moves everything into `pend`.
-fn align(inout k: Sink, inout pend: [u8]) -> ()
+pub fn align(inout k: Sink, inout pend: [u8]) -> ()
   requires 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= len(pend) - 4
   ensures k.n == 0 && old(k.len) <= k.len && k.len <= old(k.len) + 4 && len(pend) == old(len(pend))
 {
@@ -136,8 +136,8 @@ pub fn open_block(inout k: Sink, inout pend: [u8]) -> ()
 // A sync flush: end the block and add an empty stored block, so that everything
 // so far can be decoded and the output ends with 00 00 FF FF.
 pub fn sync_block(inout k: Sink, inout pend: [u8], open: bool) -> ()
-  requires 0 <= k.n && k.n <= 31 && k.len == 0 && len(pend) == PEND_CAP
-  ensures 0 <= k.n && k.n <= 31 && 4 <= k.len && k.len <= 16 && len(pend) == PEND_CAP
+  requires 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= len(pend) - 16
+  ensures k.n == 0 && old(k.len) + 4 <= k.len && k.len <= old(k.len) + 16 && len(pend) == old(len(pend))
   // The marker of a sync flush.
   ensures pend[k.len - 4] == 0 && pend[k.len - 3] == 0 && pend[k.len - 2] == 255 && pend[k.len - 1] == 255
 {
@@ -156,6 +156,32 @@ pub fn last_block(inout k: Sink, inout pend: [u8], open: bool, format: i64, chec
   if open { put(inout k, inout pend, 0, 7); }
   put(inout k, inout pend, 3, 3);
   put(inout k, inout pend, 0, 7);
+  trailer(inout k, inout pend, format, check, total);
+}
+
+pub fn header(inout pend: [u8], format: i64, quick: bool) -> i64
+  requires len(pend) >= 10
+  ensures len(pend) == old(len(pend)) && 0 <= result && result <= 10
+{
+  if format == 1 {
+    pend[0] = 120;
+    pend[1] = if quick { 1 } else { 156 };
+    return 2;
+  }
+  if format == 2 {
+    store_le(inout pend, 0, 559903, 4);
+    store_le(inout pend, 4, 0, 4);
+    pend[8] = if quick { 4 } else { 0 };
+    pend[9] = 255;
+    return 10;
+  }
+  return 0;
+}
+
+pub fn trailer(inout k: Sink, inout pend: [u8], format: i64, check: i64, total: i64) -> ()
+  requires 0 <= k.n && k.n <= 31 && 0 <= k.len && k.len <= len(pend) - 12
+  ensures k.n == 0 && old(k.len) <= k.len && k.len <= old(k.len) + 12 && len(pend) == old(len(pend))
+{
   align(inout k, inout pend);
   if format == 1 {
     store_be(inout pend, k.len, check, 4);
@@ -247,6 +273,15 @@ pub fn slide(inout win: [u8], inout head: [u16], inout pos: i64, inout end: i64)
   ensures pos == old(pos) - 32768 && end == old(end) - 32768
 {
   copy_range(inout win, 0, win, 32768, end - 32768);
+  slide_links(inout head);
+  pos = pos - 32768;
+  end = end - 32768;
+}
+
+pub fn slide_links(inout head: [u16]) -> ()
+  requires len(head) == 32768
+  ensures len(head) == 32768
+{
   for i in 0..32768
     invariant len(head) == 32768
   {
@@ -255,8 +290,6 @@ pub fn slide(inout win: [u8], inout head: [u16], inout pos: i64, inout end: i64)
     if h >= 32768 { moved = h - 32768; }
     head[i] = moved;
   }
-  pos = pos - 32768;
-  end = end - 32768;
 }
 
 // Fills the window from `input` and compresses until the output is full (1) or
