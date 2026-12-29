@@ -20,5 +20,7 @@ fn main() {
     let n = sol::terminal_output(&file, "100000");
     assert!(if cfg!(windows) { n > 0 } else { n >= 200000 }, "terminal output: {n}");
     assert_eq!(sol::terminal_dropped(&file), 11, "terminal removed and closed");
+    assert_eq!(sol::failed_exit(&file, b"x"), 1, "exit event of a failed slot");
+    assert!(sol::terminal_polled(&file), "terminal read without a wait");
     println!("async runtime ok");
 }

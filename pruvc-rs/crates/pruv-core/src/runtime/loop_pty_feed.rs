@@ -2,6 +2,7 @@
     // cannot be written with a deadline. Dropping the end ends the thread
     pub fn feed(mut to: ::std::fs::File) -> io::Result<::std::os::windows::io::OwnedHandle> {
         use ::std::os::windows::io::{FromRawHandle, OwnedHandle};
+        if !super::pruv_ev_pin() { return Err(io::Error::last_os_error()); }
         static NEXT: ::std::sync::atomic::AtomicUsize = ::std::sync::atomic::AtomicUsize::new(0);
         let name = wide(&format!(r"\\.\pipe\pruv-feed-{}-{}", ::std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)))?;
         let near = instance(&name, 0, true)?;

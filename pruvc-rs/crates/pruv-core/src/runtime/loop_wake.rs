@@ -28,6 +28,19 @@ fn pruv_ev_filled(l: &mut pruv_Loop, i: usize, kind: i64, r: PruvEvResource) {
 // ev_resolve and ev_connect add a slot as the ev_add_ operations do
 fn pruv_ev_adds(op: &str) -> bool { op.as_bytes().starts_with(b"ev_add_") || op == "ev_resolve" || op == "ev_connect" }
 
+// Keeps this image mapped for the life of the process: a thread or a handler of it may outlive the loop, and a
+// Node worker can unload its addon
+#[cfg(windows)]
+fn pruv_ev_pin() -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" { fn GetModuleHandleExW(flags: u32, address: *const u8, module: *mut usize) -> i32; }
+    let mut module = 0usize;
+    // GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+    unsafe { GetModuleHandleExW(0x1 | 0x4, pruv_ev_pin as *const u8, &mut module) != 0 }
+}
+#[cfg(not(windows))]
+fn pruv_ev_pin() -> bool { true }
+
 // The lookup thread is not joined: a lookup cannot be cancelled. A removed slot detaches the route, so a late
 // answer goes nowhere
 #[allow(dead_code)]
@@ -37,7 +50,7 @@ fn pruv_ev_resolve(mut l: pruv_Loop, host: &str) -> pruv_Loop {
     let route: PruvEvRoute = ::std::sync::Arc::new(::std::sync::Mutex::new((l.shared.clone(), i, 0, true)));
     let tx = PruvEvTx { route: route.clone(), discard: Default::default() };
     let host = host.to_string();
-    if pruv_ev_spawn(move || pruv_ev_lookup(&host, tx)).is_none() { pruv_ev_fail(&mut l, 2); return l; }
+    if !pruv_ev_pin() || pruv_ev_spawn(move || pruv_ev_lookup(&host, tx)).is_none() { pruv_ev_fail(&mut l, 2); return l; }
     pruv_ev_filled(&mut l, i, 1, PruvEvResource::Lookup(PruvEvLookup(PruvEvRx { route })));
     l
 }
@@ -86,7 +99,10 @@ fn pruv_ev_dial(a: &::std::net::SocketAddr) -> ::std::io::Result<(::std::net::Tc
         else if cfg!(target_os="freebsd") { 28 }
         else if cfg!(any(target_os="solaris",target_os="illumos")) { 26 }
         else { 24 };
-    let raw = unsafe { socket(family, 1, 0) }; // SOCK_STREAM
+    // SOCK_STREAM; Linux takes SOCK_CLOEXEC with it, so no child spawned meanwhile inherits the socket
+    let cloexec = if cfg!(any(target_arch="sparc",target_arch="sparc64")) { 0x400000 } else { 0x80000 };
+    let kind = if cfg!(any(target_os="linux",target_os="android")) { 1 | cloexec } else { 1 };
+    let raw = unsafe { socket(family, kind, 0) };
     if raw < 0 { return Err(::std::io::Error::last_os_error()); }
     let st = ::std::net::TcpStream::from(unsafe { OwnedFd::from_raw_fd(raw) });
     unsafe { pruv_ev_sys::fcntl(raw, 2, 1i32); } // F_SETFD FD_CLOEXEC
@@ -253,7 +269,7 @@ fn pruv_ev_sig_start() -> bool {
     #[link(name = "kernel32")]
     unsafe extern "system" { fn SetConsoleCtrlHandler(f: unsafe extern "system" fn(u32) -> i32, add: i32) -> i32; }
     static STARTED: ::std::sync::OnceLock<bool> = ::std::sync::OnceLock::new();
-    *STARTED.get_or_init(|| unsafe { SetConsoleCtrlHandler(pruv_ev_on_console, 1) } != 0)
+    *STARTED.get_or_init(|| pruv_ev_pin() && unsafe { SetConsoleCtrlHandler(pruv_ev_on_console, 1) } != 0)
 }
 #[cfg(windows)]
 fn pruv_ev_sig_handlers(_t: &mut PruvEvSigTable) -> bool { true }

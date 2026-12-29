@@ -42,6 +42,11 @@ fn pruv_ev_console(l: &mut pruv_Loop, i: usize) {
 }
 #[cfg(not(windows))]
 fn pruv_ev_console(_l: &mut pruv_Loop, _i: usize) {}
+// a read with nothing queued asks too, so a program that only reads reaches the end
+#[cfg(windows)]
+fn pruv_ev_console_read(p: &mut pruv_Process) { if p.session.is_some() { let _ = pruv_proc_poll(p); } }
+#[cfg(not(windows))]
+fn pruv_ev_console_read(_p: &mut pruv_Process) {}
 // the end of a terminal slot, before the finish of its handle: the loop's handles are given back. A kill closes the
 // terminal first; a wait reads and drops it, and reads the loop's other sources, until the child exits
 fn pruv_ev_pty_end(l: &mut pruv_Loop, p: &mut pruv_Process, kill: bool) {

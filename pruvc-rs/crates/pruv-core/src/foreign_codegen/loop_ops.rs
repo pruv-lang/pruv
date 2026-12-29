@@ -53,7 +53,8 @@ const EXITS: &[(&str, &str)] = &[
     ("event=pruv_ev_scan(&l,&q,now,deadline).0;", "let _=pruv_ev_children(&mut l,&mut q,now); event=pruv_ev_scan(&l,&q,now,deadline).0;"),
     ("| pruv_ev_collect_wake(&mut l,&q);", "| pruv_ev_collect_wake(&mut l,&q) | pruv_ev_collect_children(&mut l,&q);"),
     ("if k==0 && pruv_ev_woke(", "if k==5 { q[i].child.fired=if r&pruv_ev_os::POLLBAD==0 {1} else {2}; continue; }\n        if k==0 && pruv_ev_woke("),
-    // event 8, once
+    // event 8, once, also of a slot that failed
+    ("if l.public[i].failed{continue;}", "if l.public[i].failed && !pruv_ev_exit_due(&q[i]){continue;}"),
     ("_=>pruv_ev_wake_kind(l,i,s),", "_=>pruv_ev_exit_kind(l,i,s),"),
     ("pruv_ev_wake_reported(&mut l,&mut q[i],i,k);", "pruv_ev_wake_reported(&mut l,&mut q[i],i,k); if k==8 { q[i].child.told=true; }"),
 ];
@@ -75,7 +76,7 @@ const PTYS: &[(&str, &str)] = &[
     ("if !kill && !pruv_proc_poll(&mut p).unwrap_or(true) && pruv_ev_sources(l) {", "if p.session.is_some() { pruv_ev_pty_end(l,&mut p,kill); }\n            else if !kill && !pruv_proc_poll(&mut p).unwrap_or(true) && pruv_ev_sources(l) {"),
     // a blocking write to a terminal waits for room on its non-blocking handle
     ("else if cfg!(any(unix,windows)) && pruv_ev_sources(&l) {", "else if cfg!(any(unix,windows)) && (pruv_ev_sources(&l) || pruv_ev_terminal(&l.slots[i])) {"),
-    ("Some(f)=>::std::io::Read::read(&mut &*f,dst), None=>return Ok(None) },", "Some(f)=>pruv_ev_hangup(::std::io::Read::read(&mut &*f,dst), p.session.is_some()), None=>return Ok(None) },"),
+    ("Some(f)=>::std::io::Read::read(&mut &*f,dst), None=>return Ok(None) },", "Some(f)=>pruv_ev_hangup(::std::io::Read::read(&mut &*f,dst), p.session.is_some()), None=>{ pruv_ev_console_read(p); return Ok(None) } },"),
 ];
 
 /// Rewrites of the socket texts: accept, close and the port 0 of a Unix listener.

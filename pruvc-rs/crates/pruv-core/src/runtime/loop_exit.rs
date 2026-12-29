@@ -22,7 +22,7 @@ fn pruv_ev_children(l: &mut pruv_Loop, q: &mut [PruvEvQueue], now: pruv_clock::I
     let mut step = None;
     for i in 0..l.top {
         let c = &mut q[i].child;
-        if !c.armed || c.exited || l.public[i].failed || c.watch.is_some() && c.fired == 0 { continue; }
+        if !c.armed || c.exited || c.watch.is_some() && c.fired == 0 { continue; }
         let PruvEvResource::Process(p) = &mut l.slots[i] else { continue; };
         // a unix watch that is ready is the answer: the child stays unreaped, so a remove still kills its group.
         // The Windows console ends only when the child is asked
@@ -39,13 +39,15 @@ fn pruv_ev_collect_children(l: &mut pruv_Loop, q: &[PruvEvQueue]) -> bool {
     #[cfg(any(unix,windows))]
     for i in 0..l.top {
         let c = &q[i].child;
-        if c.exited || c.fired != 0 || l.public[i].failed { continue; }
+        if c.exited || c.fired != 0 { continue; }
         if let Some(w) = &c.watch { let fd = pruv_ev_os::raw(w); pruv_ev_poll_for(l, (i, 5), fd, pruv_ev_os::POLLIN); }
     }
     false
 }
+// event 8 is waiting to be reported
+fn pruv_ev_exit_due(s: &PruvEvQueue) -> bool { s.child.asked && s.child.exited && !s.child.told }
 fn pruv_ev_exit_kind(l: &pruv_Loop, i: usize, s: &PruvEvQueue) -> i64 {
-    if s.child.asked && s.child.exited && !s.child.told { 8 } else { pruv_ev_wake_kind(l, i, s) }
+    if pruv_ev_exit_due(s) { 8 } else { pruv_ev_wake_kind(l, i, s) }
 }
 #[allow(dead_code)]
 fn pruv_ev_watch_exit(mut l: pruv_Loop, slot: i64) -> pruv_Loop {
