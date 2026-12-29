@@ -53,6 +53,16 @@ pub fn hollow(bg: i64) -> i64
   return set_bits(clear_bits(bg & 4294967295, EXTENDED), HOLLOW);
 }
 
+// A saved word put back over a pen that holds (`filled`) or does not hold extended attributes: the word says whether it
+// had the flag, the pen says whether anything is behind it.
+pub fn restored(bg: i64, filled: bool) -> i64
+  ensures 0 <= result && result <= 4294967295
+{
+  let word: i64 = hollow(bg);
+  if filled && (word & HOLLOW) != 0 { return set_bits(clear_bits(word, HOLLOW), EXTENDED); }
+  return word;
+}
+
 fn clear_bits(v: i64, m: i64) -> i64
   requires 0 <= m && m <= 4294967295
   ensures 0 <= result && result <= 4294967295

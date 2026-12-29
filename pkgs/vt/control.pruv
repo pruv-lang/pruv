@@ -74,7 +74,8 @@ fn restore(inout t: crate::term::Terminal) -> ()
   t.pen.fg = t.act.saved_fg;
   // xterm saves the two words only: the underline style and the link stay as they are now.
   let bg: i64 = t.act.saved_bg;
-  t.pen.bg = if t.pen.ul == 0 && !t.pen.link { crate::sgr::hollow(bg) } else { bg };
+  let filled: bool = t.pen.ul != 0 || t.pen.link;
+  t.pen.bg = crate::sgr::restored(bg, filled);
   t.cs = t.act.saved_cs;
 }
 
@@ -489,6 +490,7 @@ fn designate(inout t: crate::term::Terminal, collect: i64, c: i64) -> ()
     return;
   }
   let id: i64 = crate::charset::charset_id(c);
+  if id < 0 { return; }
   t.charsets[g] = id;
   if t.gl == g { t.cs = id; }
 }

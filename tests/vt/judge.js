@@ -102,8 +102,9 @@ function reference(cols, rows, codex, ops) {
   }
   const handler = core._inputHandler;
   const print = handler.print.bind(handler);
-  // Known difference (pkgs/vt/README.md): a lone zero width character moves xterm's cursor past the right margin.
-  // Each zero width character is its own call, so that the clamp applies before the next one can wrap.
+  // Known difference (pkgs/vt/README.md): a lone zero width character (one with no character before it in the run to
+  // join) moves xterm's cursor past the right margin. Each one is its own call, so that the clamp applies before the
+  // next one can wrap. A joined one is left in its run: a call of its own would blank a wide character under the cursor.
   const piece = (data, start, end) => {
     if (start === end) return;
     print(data, start, end);
@@ -111,8 +112,11 @@ function reference(cols, rows, codex, ops) {
   };
   handler.print = (data, start, end) => {
     let from = start;
+    // The width the parser remembers of the last printed character; 0 when there is none to join.
+    let lone = ((handler._parser.precedingJoinState >> 1) & 3) === 0;
     for (let i = start; i < end; i++) {
-      if (core.unicodeService.wcwidth(data[i]) !== 0) continue;
+      if (core.unicodeService.wcwidth(data[i]) !== 0) { lone = false; continue; }
+      if (!lone) continue;
       piece(data, from, i);
       piece(data, i, i + 1);
       from = i + 1;
@@ -132,7 +136,14 @@ function reference(cols, rows, codex, ops) {
     } else if (op.op === 3) {
       palette[op.data[0]] = (op.data[1] << 16) | (op.data[2] << 8) | op.data[3];
     } else if (op.op === 4) {
-      records.push({ kind: 5, ...snapshot(term, core, serializer), tail, live: op.data[0] !== 0 });
+      const record = { kind: 5, ...snapshot(term, core, serializer), tail, live: op.data[0] !== 0 };
+      if (op.cap) {
+        // What the addon writes with 0, 1, 2 ... lines of history, to find how many the cap leaves room for.
+        record.cap = op.cap;
+        const history = Math.max(term.buffer.normal.length - term.rows, 0);
+        record.bodies = Array.from({ length: history + 1 }, (_, n) => snapshot(term, core, serializer, n).body);
+      }
+      records.push(record);
     } else if (op.op === 5) {
       records.push({ kind: 6, state: stateOf(term) });
     }
@@ -151,7 +162,7 @@ function trimAlternate(term, core) {
 
 // The snapshot without the addon's closing SGR (which restores the current style): that style is made unmistakable
 // while serializing and its SGR removed, and checked on its own.
-function snapshot(term, core, serializer) {
+function snapshot(term, core, serializer, scrollback) {
   const input = core._inputHandler;
   const real = input._curAttrData;
   const marked = real.clone();
@@ -159,7 +170,7 @@ function snapshot(term, core, serializer) {
   marked.bg = 0;
   input._curAttrData = marked;
   let text;
-  try { text = serializer.serialize(); } finally { input._curAttrData = real; }
+  try { text = serializer.serialize(scrollback === undefined ? undefined : { scrollback }); } finally { input._curAttrData = real; }
   text = text.replace(/\x1b\[38;2;1;2;3[0-9;]*m/g, '');
   const extra = [];
   const top = core.buffer.scrollTop, bottom = core.buffer.scrollBottom;
@@ -230,7 +241,7 @@ function encodeScript(ops) {
     if (op.op === 4) {
       data = Buffer.alloc(5);
       data[0] = op.data[0];
-      data.writeUInt32LE(64 << 20, 1);
+      data.writeUInt32LE(op.cap || 64 << 20, 1);
     }
     const head = Buffer.alloc(5);
     head[0] = op.op;
@@ -261,7 +272,9 @@ function decodeRecords(bytes) {
     const last = records[records.length - 1];
     if (kind === 1 && last && last.kind === 1) last.data = Buffer.concat([last.data, data]);
     else if (kind === 6) records.push({ kind, state: decodeState(data) });
-    else if (kind !== 7) records.push({ kind, data: Buffer.from(data) });
+    // the history lines the snapshot before holds, plus 1
+    else if (kind === 7) last.used = data.readUInt32LE(0) - 1;
+    else records.push({ kind, data: Buffer.from(data) });
   }
   return records;
 }
@@ -288,7 +301,18 @@ function compare(want, got) {
       if (a !== b) return `state: ${a}\n   got: ${b}`;
     } else if (w.kind === 5) {
       const text = g.data.toString('utf8');
-      const head = w.body + '\x1b[0m';
+      let body = w.body;
+      if (w.bodies) {
+        // The most history that fits: `used` lines do and one more does not; -1 when not even the screen does.
+        const used = g.used;
+        const after = w.live ? g.data.length - Buffer.byteLength((w.bodies[used] ?? '') + '\x1b[0m') : 0;
+        const fits = n => Buffer.byteLength(w.bodies[n]) + 4 + after <= w.cap;
+        if (g.data.length > w.cap || used >= w.bodies.length || (used >= 0 && !fits(used)) || (used + 1 < w.bodies.length && fits(used + 1))) {
+          return `capped snapshot: ${g.data.length} bytes, ${used} of ${w.bodies.length - 1} history lines, cap ${w.cap}`;
+        }
+        body = w.bodies[used] ?? '';
+      }
+      const head = body + '\x1b[0m';
       if (!w.live) {
         if (text !== head) return `snapshot: ${JSON.stringify(head)}\n   got: ${JSON.stringify(text)}`;
         continue;

@@ -27,7 +27,8 @@ fn feed(inout t: crate::term::Terminal, cp: i64) -> () ! alloc
   crate::tail::track(inout t.tail, cp);
   let action: i64 = crate::parser::advance(inout t.parser, cp);
   if action == 1 { put(inout t, cp); return; }
-  if action == 0 { return; }
+  // anything that is not printed ends the run of characters, and with it the mark of a skipped wide character
+  if action == 0 { t.join = t.join % 8; return; }
   if action == 2 {
     crate::control::exec(inout t, cp);
   } else if action == 3 {

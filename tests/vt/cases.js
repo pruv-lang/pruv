@@ -10,7 +10,8 @@ const size = (cols, rows) => {
   b.writeUInt16LE(rows, 2);
   return { op: 2, data: b };
 };
-const snap = live => ({ op: 4, data: Buffer.from([live ? 1 : 0]) });
+// `cap` bounds the snapshot; without one it is larger than any case needs.
+const snap = (live, cap) => ({ op: 4, data: Buffer.from([live ? 1 : 0]), cap });
 const state = { op: 5 };
 
 const fixed = [
@@ -40,6 +41,13 @@ const fixed = [
   ['sgr', 30, 3, '\x1b[38;5;200mA\x1b[48;2;1;2;3mB\x1b[38:2::4:5:6mC\x1b[4:3mD\x1b[24;9;53mE\x1b[1;2;3;5;7;8mF\x1b[22;23;25;27;28;29;55;39;49mG\x1b[91;104mH'],
   ['c1', 10, 3, 'a\x9b31mb\x9d0;t\x9cc\x84d\x85e'],
   ['sync', 10, 3, '\x1b[?2026hx\x1b[?2026l\x1b[?12h\x1bP$q q\x1b\\'],
+  ['charset-unknown', 10, 3, '\x1b(0\x1b(1q\x1b(B\x1b)0\x1b)1\x0eq\x0f\x1b(0\x1b(Bq'],
+  ['save-link', 10, 2, '\x1b]8;;u\x07\x1b7\x1b]8;;\x07\x1b8\x1b7\x1b]8;;u\x07\x1b8x'],
+  ['save-underline', 10, 2, '\x1b[4m\x1b7\x1b[0m\x1b8\x1b7\x1b[4m\x1b8b\x1b[4mc'],
+  ['skip-combine', 4, 2, '\x1b[?7lab한글\u0301c'],
+  ['skip-rep', 4, 2, '\x1b[?7lab한글\x1b[b'],
+  ['skip-del', 4, 2, '\x1b[?7lab한글\x7fc'],
+  ['skip-wide', 4, 2, '\x1b[?7lab한글글c\u0301'],
 ];
 
 function fixedCases() {
@@ -52,6 +60,21 @@ function fixedCases() {
   for (const [name, cols, rows] of [['narrow', 4, 4], ['wider', 17, 4], ['shorter', 9, 2], ['taller', 9, 8]]) {
     out.push({ name: `resize-${name}`, cols: 9, rows: 4, codex: false, ops: [data('first line is long enough to wrap twice\r\nshort\r\n한글도 감긴다 감긴다\r\n\r\nlast'), size(cols, rows), state, snap(true), size(9, 4), state] });
   }
+  // A column saved on the alternate screen survives narrowing while that screen is empty.
+  out.push({ name: 'resize-empty-alt', cols: 30, rows: 4, codex: false, ops: [data('\x1b[?47h\x1b[1;20H\x1b7\x1b[?47l'), size(10, 4), size(30, 4), data('\x1b[?47h\x1b8X'), state, snap(true)] });
+  out.push({ name: 'resize-empty-alt-narrow', cols: 30, rows: 4, codex: false, ops: [data('\x1b[?47h\x1b[1;20H\x1b7\x1b[?47l'), size(10, 4), data('\x1b[?47h\x1b8X'), state, size(15, 4), data('\x1b8Y'), state, snap(true)] });
+  // More lines than the scrollback holds, wrapped and wide ones among them, then everything that moves lines.
+  const long = Array.from({ length: 1100 }, (_, i) => (i % 7 === 0 ? `${i} 긴 줄은 화면 너비에서 감긴다\r\n` : `\x1b[3${i % 8}m${i}\r\n`)).join('');
+  const step = [state, snap(true)];
+  out.push({ name: 'full-scrollback', cols: 10, rows: 5, codex: false, ops: [data(long), ...step,
+    data('\x1b[1;3r\x1b[3;1Ha\r\nb\r\nc\x1b[r\x1b[5;1Hd\r\n'), ...step, size(6, 5),
+    // narrowing a full buffer leaves xterm a stale piece of text in the last row (the reflow difference in the README)
+    data('\x1b[5;1H\x1b[2K'), ...step, size(15, 5), ...step, size(15, 3), ...step,
+    data('\x1b[3J'), ...step, data('after\r\n'.repeat(5)), ...step] });
+  // A cap that leaves room for part of the history, for none and not even for the screen.
+  const history = Array.from({ length: 30 }, (_, i) => `\x1b[3${i % 8}mline ${i} 긴 줄\r\n`).join('') + '\x1b[4;1mtail\x1b[1';
+  out.push({ name: 'capped', cols: 12, rows: 3, codex: false, ops: [data(history),
+    ...[600, 250, 90, 40].flatMap(cap => [snap(false, cap), snap(true, cap)]), snap(false, 12), snap(false, 4)] });
   out.push({ name: 'resize-alt', cols: 9, rows: 4, codex: false, ops: [data('one two three four five\x1b[?1049h\x1b[2J\x1b[Hfullscreen text here'), size(6, 6), state, data('\x1b[?1049l'), state, snap(false)] });
   return out;
 }

@@ -56,7 +56,7 @@ pub pred fn ok(b: crate::buffer::Buf) -> bool {
     && len(b.tabs) == 1001
     && 0 <= b.ybase && b.ybase <= 1500 && 0 <= b.x && b.x <= b.cols && 0 <= b.y && b.y < b.rows
     && 0 <= b.top && b.top <= b.bot && b.bot < b.rows
-    && 0 <= b.saved_x && b.saved_x <= b.cols && 0 <= b.saved_y && b.saved_y <= 4000
+    && 0 <= b.saved_x && b.saved_x <= 1000 && 0 <= b.saved_y && b.saved_y <= 4000
     && 0 <= b.saved_fg && b.saved_fg <= 4294967295 && 0 <= b.saved_bg && b.saved_bg <= 4294967295
     && 0 <= b.saved_cs && b.saved_cs <= 20
     && (forall k in 0..len(b.tab): 0 <= b.tab[k] && b.tab[k] <= len(b.cells) - b.stride);
@@ -558,7 +558,7 @@ pub fn set_mark(inout b: Buf, i: i64, v: bool) -> ()
 
 // Gives every line `cols` cells: new ones are blank, the ones beyond are dropped.
 pub fn restride(inout b: Buf, cols: i64) -> () ! alloc
-  requires crate::buffer::ok(b) && 2 <= cols && cols <= 1000 && b.x <= cols && b.saved_x <= cols
+  requires crate::buffer::ok(b) && 2 <= cols && cols <= 1000 && b.x <= cols
   ensures crate::buffer::ok(b) && b.cols == cols && b.rows == old(b).rows && b.cap == old(b).cap
   ensures b.count == old(b).count && b.x == old(b).x && b.y == old(b).y && b.ybase == old(b).ybase
   ensures b.top == old(b).top && b.bot == old(b).bot && b.saved_x == old(b).saved_x && b.saved_y == old(b).saved_y
@@ -1079,7 +1079,6 @@ pub fn resize_buf(inout b: Buf, cols: i64, rows: i64, scrollback: bool) -> () ! 
   let cap: i64 = if scrollback { rows + SCROLLBACK } else { rows };
   if b.count == 0 {
     b.x = imin(b.x, imin(cols, old_cols) - 1);
-    b.saved_x = imin(b.saved_x, imin(cols, old_cols) - 1);
     restride(inout b, cols);
     b.y = imin(b.y, rows - 1);
     b.top = 0;

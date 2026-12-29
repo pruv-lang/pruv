@@ -362,7 +362,8 @@ pub fn print_char(inout b: crate::buffer::Buf, cp: i64, join: i64, f: i64, g: i6
       if b.x < b.cols { b.x = b.x + 1; }
       more = more - 1;
     }
-    return state;
+    // a combining mark does not end the run, so a skip before it still stands
+    return if join >= 8 { state + 8 } else { state };
   }
   let cols: i64 = b.cols;
   if insert {
@@ -713,7 +714,8 @@ pub fn restore_cursor(inout b: crate::buffer::Buf, origin: bool) -> ()
   requires crate::buffer::ok(b)
   ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
 {
-  b.x = b.saved_x;
+  // an empty buffer keeps a column it was resized below
+  b.x = crate::buffer::clamp(b.saved_x, 0, b.cols - 1);
   b.y = crate::buffer::clamp(b.saved_y - b.ybase, 0, b.rows - 1);
   let max_x: i64 = b.cols - 1;
   restrict(inout b, max_x, origin);
