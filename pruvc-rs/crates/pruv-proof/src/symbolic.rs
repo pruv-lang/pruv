@@ -7699,11 +7699,7 @@ impl<'a> FnVerifier<'a> {
     /// reached, while the definition equation app == body is pushed once per application, unguarded.
     fn opq(&mut self, f: &'a ast::Function, args: &[Val], st: &mut State, g: &[Ast]) -> R<Ast> {
         let parts = opq_parts(args)?;
-        if !self.qstack.is_empty()
-            && parts
-                .iter()
-                .any(|t| self.qstack.iter().any(|c| t.occurs(c)))
-        {
+        if parts.iter().any(|t| self.under_binder(t)) {
             return self.opq_body(f, args, st, g);
         }
         if !self.opq_fns.contains_key(&f.name) {
@@ -7861,6 +7857,7 @@ impl<'a> FnVerifier<'a> {
             cenv.set(&p.name, a.clone());
         }
         let mut ant = self.ens_ranges(f, args);
+        ant.extend(self.ghost_domain(f, args)?);
         for r in &f.requires {
             ant.push(self.ev_ast(r, st, g, false, &cenv)?);
         }
@@ -7884,9 +7881,7 @@ impl<'a> FnVerifier<'a> {
             _ => {}
         }
         // A quantified fact that applies F again would match itself without end
-        let bound = parts
-            .iter()
-            .any(|t| self.qstack.iter().any(|q| t.occurs(q)));
+        let bound = parts.iter().any(|t| self.under_binder(t));
         self.ens_busy.insert(f.name.clone());
         let ensured: R<Vec<Ast>> = f
             .ensures

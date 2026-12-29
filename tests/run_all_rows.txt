@@ -7004,7 +7004,10 @@
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "p13_host=libp13_host.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_g4_reject_recursion.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "p13_host=libp13_host.rlib"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/p13_g4_reject_requires.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/b16_ghost_det_without_ghost.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/b16_ghost_len_bound.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/b16_ghost_len_bound_trusted.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/b16_ghost_moved.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/b16_ghost_name_clash.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/b16_ghost_non_bytes.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/b16_ghost_old_local.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--rust-extern", "pruv_crypto=adapter"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/b16_ghost_partial.pruv"}

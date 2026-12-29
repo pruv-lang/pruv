@@ -4,34 +4,28 @@
 use super::*;
 use std::collections::HashSet;
 
-/// The names of every ghost field a program declares
-pub(crate) fn names(types: &[TypeDecl]) -> HashSet<&str> {
-    types
-        .iter()
-        .filter_map(|d| match d {
-            TypeDecl::Struct(s) => Some(s),
-            _ => None,
+/// The clause reads a ghost field. Decided by the checked type of the base, so a record field
+/// that merely has a ghost field's name is an ordinary read.
+pub(crate) fn reads(e: &Expr, types: &[TypeDecl]) -> bool {
+    let ghost = |f: &FieldAccess| {
+        let base = super::expr_ty(&f.base).as_deref();
+        types.iter().any(|d| {
+            matches!(d, TypeDecl::Struct(s) if base == Some(s.name.as_str())
+                && s.ghost_fields.iter().any(|g| g.name == f.field))
         })
-        .flat_map(|s| s.ghost_fields.iter().map(|f| f.name.as_str()))
-        .collect()
-}
-
-/// The clause reads a field with a ghost field's name
-pub(crate) fn reads(e: &Expr, names: &HashSet<&str>) -> bool {
-    matches!(e, Expr::FieldAccess(f) if names.contains(f.field.as_str()))
-        || crate::refine::kids(e).into_iter().any(|k| reads(k, names))
+    };
+    matches!(e, Expr::FieldAccess(f) if ghost(f))
+        || crate::refine::kids(e).into_iter().any(|k| reads(k, types))
 }
 
 /// The clauses a runtime check can evaluate.
 pub(crate) fn checkable<'e>(clauses: &'e [Expr], types: &[TypeDecl]) -> Vec<&'e Expr> {
-    let ghost = names(types);
-    clauses.iter().filter(|e| !reads(e, &ghost)).collect()
+    clauses.iter().filter(|e| !reads(e, types)).collect()
 }
 
 /// The clauses about ghost fields: assumed, never checked at run time.
 pub(crate) fn unchecked<'e>(clauses: &'e [Expr], types: &[TypeDecl]) -> Vec<&'e Expr> {
-    let ghost = names(types);
-    clauses.iter().filter(|e| reads(e, &ghost)).collect()
+    clauses.iter().filter(|e| reads(e, types)).collect()
 }
 
 /// A ghost field is a `[u8]` with a name of its own

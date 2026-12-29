@@ -154,7 +154,6 @@ pub(crate) fn check_positions(prog: &Program) -> Res<()> {
         return Ok(());
     }
     // A trusted ensures that reads a ghost field may apply a deterministic trusted fn
-    let ghost = crate::check::ghost_fields::names(&prog.types);
     let check = |e: &Expr, at: &str, det: bool| -> Res<()> {
         let mut found: Option<(i64, i64, String)> = None;
         e.walk(&mut |node| {
@@ -206,7 +205,7 @@ pub(crate) fn check_positions(prog: &Program) -> Res<()> {
         loop_measures(&f.body, &|d| reject(d, "a decreases clause"))?;
         if f.trusted() {
             for e in &f.ensures {
-                let det = crate::check::ghost_fields::reads(e, &ghost);
+                let det = crate::check::ghost_fields::reads(e, &prog.types);
                 check(e, "a contract of a trusted rust fn", det)?;
             }
         }

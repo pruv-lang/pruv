@@ -515,6 +515,9 @@ pub fn module_plan(
             m.pkg.as_deref().unwrap_or(""),
             m.path.join("::")
         );
+        if prog.has_ghost_handles() {
+            t.push_str("ghost handles\n");
+        }
         for (j, d) in mods.iter().enumerate() {
             if seen[j] {
                 t.push_str(&format!(

@@ -1728,6 +1728,13 @@ pub struct Program {
     pub traits: crate::traits::Traits,
 }
 
+impl Program {
+    /// Some trusted handle declares ghost fields, which changes how applications are encoded
+    pub fn has_ghost_handles(&self) -> bool {
+        (self.types.iter()).any(|d| matches!(d, TypeDecl::Struct(s) if !s.ghost_fields.is_empty()))
+    }
+}
+
 /// How a method takes its receiver (`self`, `inout self`, `take self`), or none (an associated function).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Receiver {

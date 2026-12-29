@@ -67,14 +67,15 @@ Pruv relies on the following parts without proving that they are correct. The st
     stand for changes only through calls that take the handle as `inout` or `take` (two handles sharing state, for
     example through an `Arc`, break this and nothing detects it); (A3) a deterministic function named in those
     `ensures` means the same as the streaming code (`bridge/crypto` has a host test of `ed25519_valid` and
-    `sha256_is` against the streaming calls). `--foreign-checks all` cannot evaluate these clauses and lists them as
+    `sha256_is` against the streaming calls), and its result depends only on the lengths and contents of its
+    arguments, which the prover uses. `--foreign-checks all` cannot evaluate these clauses and lists them as
     `unchecked` in `<out>.foreign.json`.
 
   This repository declares trusted contracts for the Rust crates under `bridge/` and for adapters such as
   `pkgs/json/adapter`. A drop effect declares what Rust may do when it destroys a value of a given type, such as
   access the file system. `--trust-report FILE` writes a report listing, for each package, the trusted Rust functions
   the compiler loaded and the trusted Rust types that declare drop effects or ghost fields (docs/G4B_SPEC.md:267-268,
-  `pruvc-rs/crates/pruvc/src/trust_report.rs:137`, `:166`).
+  `pruvc-rs/crates/pruvc/src/trust_report.rs:137`, `:170`).
 - **Built-in catalog models.** The catalog is the compiler's list of built-in operations on collections and on the
   `File`, `Process`, `Net` and `Loop` types, where `Loop` is the event loop type of SPEC.md §6n and not the `loop`
   statement. Their contracts are models written in the compiler (docs/G4B_SPEC.md:34-35). They are "part of the

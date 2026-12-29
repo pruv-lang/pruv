@@ -1245,8 +1245,8 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   deterministic function (R-6d-14) gives them a meaning (`result == ed25519_valid(h.key, h.sig, h.fed)`).
   - **Fields.** Each is a `[u8]` with a distinct name (`type/foreign_signature` otherwise). Only an opaque
     `trusted rust type` has them (`type/foreign_syntax`).
-  - **Reads.** Allowed in the `ensures`, `invariant` and `assert` of Pruv functions, in the arguments of `pred`s used
-    there and in trusted `ensures`, through a handle name, a record field path, `result` or `some_val(..)` of an
+  - **Reads.** Allowed in the `ensures`, `invariant` and `assert` of Pruv functions and in trusted `ensures`, also
+    as an argument of a `pred` or of another function those clauses may apply (R-6-2h, R-6d-14), through a handle name, a record field path, `result` or `some_val(..)` of an
     `Option`; not through a `Vec` or `HashMap` element. A read in code is `ghost/runtime_use`; in a `requires`,
     `decreases`, struct invariant or `opaque fn` it is `type/foreign_contract`. `old(h.fed)` and `old(len(h.fed))`
     need `inout h` of the enclosing function (`type/old_argument` otherwise).
@@ -1257,7 +1257,8 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
     run stores it. An `inout` call, a loop or a branch forgets or keeps the contents as for any record; nothing is
     known about them beyond the `ensures` and invariants. In a program with ghost handles, two applications of one
     deterministic function with a `bool` or integer result are equal when their arguments are equal in length and
-    contents (arrays may differ past their length).
+    contents (arrays may differ past their length). The `ensures` of a function was proved for arguments of ordinary
+    size, so in such a program an application of it says nothing about an argument longer than 2^40 elements.
   - **Writing the clauses.** State an append with a quantifier over the new indices
     (`forall i in old(len(h.fed))..len(h.fed): h.fed[i] == chunk[i - old(len(h.fed))]`). The equivalent
     `eq_range(h.fed, old(len(h.fed)), chunk, 0, len(chunk))` is correct but the solver does not find its instances.

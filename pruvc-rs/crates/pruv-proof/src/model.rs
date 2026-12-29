@@ -2058,6 +2058,11 @@ impl Model {
         self.order.iter().find(|d| d.name == name)
     }
     /// A trusted handle with ghost fields.
+    /// The program declares a trusted handle with ghost fields
+    pub fn has_ghost(&self) -> bool {
+        self.order.iter().any(|d| d.ghost)
+    }
+
     pub fn is_ghost(&self, ty: &Ty) -> bool {
         matches!(ty, Ty::User(n) if self.decl_opt(n).is_some_and(|d| d.ghost))
     }

@@ -34,6 +34,29 @@ impl FnVerifier<'_> {
         Ok(conj(&self.z, parts))
     }
 
+    /// What the proof of `f` may rely on about its parameters, asked of the arguments of an
+    /// application in a program with ghost handles: ghost bytes have no `2^40` bound, so `f`'s
+    /// ensures say nothing about longer ones.
+    pub(super) fn ghost_domain(&self, f: &ast::Function, args: &[Val]) -> R<Vec<Ast>> {
+        let mut out = Vec::new();
+        if !self.model.has_ghost() {
+            return Ok(out);
+        }
+        for (p, a) in f.params.iter().zip(args.iter()) {
+            match a {
+                Val::Arr(x) => out.push(x.n.le_i(MAX_LEN)),
+                Val::Dt(..) => out.extend(self.wf_of_val(&Ty::from_name(&p.ty), a)?),
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// The term mentions a variable bound by an enclosing quantifier
+    pub(super) fn under_binder(&self, t: &Ast) -> bool {
+        self.qstack.iter().any(|q| t.occurs(q))
+    }
+
     /// In a program with ghost handles, two applications `F(x..)`, `F(y..)` on a path are equal or
     /// some argument differs: a sequence in length or at one index, a scalar in value. The index is
     /// a fresh constant, so the fact stays quantifier free.
@@ -45,7 +68,7 @@ impl FnVerifier<'_> {
         st: &mut State,
     ) -> R<()> {
         let key = (app.id(), vec![TAG]);
-        if st.app_ids.contains(&key) || !self.model.order.iter().any(|d| d.ghost) {
+        if st.app_ids.contains(&key) || !self.model.has_ghost() {
             return Ok(());
         }
         let mut parts = Vec::new();
@@ -55,10 +78,9 @@ impl FnVerifier<'_> {
                 v => Part::Scalar(v.try_ast()?.clone()),
             });
         }
-        let under_binder = |t: &Ast| self.qstack.iter().any(|q| t.occurs(q));
         if parts.iter().any(|p| match p {
-            Part::Seq(a, n) => under_binder(a) || under_binder(n),
-            Part::Scalar(v) => under_binder(v),
+            Part::Seq(a, n) => self.under_binder(a) || self.under_binder(n),
+            Part::Scalar(v) => self.under_binder(v),
         }) {
             return Ok(());
         }
