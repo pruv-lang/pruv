@@ -1,0 +1,39 @@
+// A wait of 0 ms reports a ready listener even when the ready set still holds what is left of a removed socket. On
+// windows the cancelled request of that socket leaves a completion behind, and the wait takes only as many completions
+// at a time as it has sources. 1 on success, else minus the step that failed.
+pub fn stale_wait(port: i64) -> i64 ! async, net, proc, alloc
+  requires 0 <= port && port <= 65535
+{
+  let x: Listener = net_listen("127.0.0.1", port);
+  let mut l: Loop = ev_new(3);
+  l = ev_add_listener(move l, move x);
+  let a: Socket = net_connect("127.0.0.1", port);
+  l = ev_wait(move l, 2000);
+  let first: i64 = ev_event_kind(l);
+  l = ev_accept(move l, 0);
+  // this wait is woken by the listener, so the request of the socket in slot 1 stays pending
+  let b: Socket = net_connect("127.0.0.1", port);
+  l = ev_wait(move l, 2000);
+  let second: i64 = ev_event_kind(l);
+  l = ev_accept(move l, 0);
+  l = ev_remove(move l, 2);
+  l = ev_remove(move l, 1);
+  let c: Socket = net_connect("127.0.0.1", port);
+  // time for the connection to reach the listener, on a loop of its own: a wait on l would take what is left over
+  let mut p: Loop = ev_new(1);
+  p = ev_add_timer(move p, 50);
+  p = ev_wait(move p, -1);
+  let slept: Result<i64> = ev_close(move p);
+  l = ev_wait(move l, 0);
+  let third: i64 = ev_event_kind(l);
+  let ok: bool = ev_ok(l);
+  let r: Result<i64> = ev_close(move l);
+  let ra: Result<i64> = net_close(move a);
+  let rb: Result<i64> = net_close(move b);
+  let rc: Result<i64> = net_close(move c);
+  if first != 2 { return -1; }
+  if second != 2 { return -2; }
+  if third != 2 { return -3; }
+  if !ok { return -4; }
+  return 1;
+}

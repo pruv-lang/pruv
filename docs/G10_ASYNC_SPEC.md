@@ -38,8 +38,7 @@ and `proc §x` point there.
 - Local tests use only 127.0.0.1 and local fixture children and never depend on an outside network.
 
 Non-goals of this slice: `async fn` / `await`, taking a handle back out of a loop, non-blocking writes with
-output queues, UDP, TLS, sharing a loop across `par`, a completion-port poller on Windows (IOCP),
-connect timeouts. See §9. The must-consume rule becomes a rule over {`Process`, `Socket`, `Listener`, `Loop`} in the same analyzer.
+output queues, UDP, TLS, sharing a loop across `par`, connect timeouts. See §9. The must-consume rule becomes a rule over {`Process`, `Socket`, `Listener`, `Loop`} in the same analyzer.
 The `File` auto-close policy does not change.
 
 Why this slice exists. Handles cannot be stored in arrays, structs or collections (`type/foreign_owned_type`),
