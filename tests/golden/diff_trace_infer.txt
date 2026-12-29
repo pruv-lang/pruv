@@ -2126,6 +2126,10 @@ must_reject|tests/must_reject/p9b_false_ensures.pruv	1 case: obl=2 1	--infer=d81
 must_reject|tests/must_reject/p9b_take_use.pruv	1 case: obl=0 1	--infer=cfdd3e7cfc5d
 must_reject|tests/must_reject/p9b_unknown_method.pruv	1 case: obl=0 1	--infer=af13fcd98219
 must_reject|tests/must_reject/par_for_refinement.pruv	1 case: obl=10 1	--infer=2636f8f98f1a
+must_reject|tests/must_reject/r6_2h_view_bytes_utf8.pruv	1 case: obl=18 1	--infer=726aede05290
+must_reject|tests/must_reject/r6_2h_view_changed.pruv	1 case: obl=22 1	--infer=98689345e2a2
+must_reject|tests/must_reject/r6_2h_view_requires.pruv	1 case: obl=0 1	--infer=9a6d83ae7167
+must_reject|tests/must_reject/r6_2h_view_unknown.pruv	1 case: obl=20 1	--infer=9152ec96106f
 must_reject|tests/must_reject/r6_2i_float_min.pruv	1 case: obl=0 1	--infer=4b6d70569805
 must_reject|tests/must_reject/r6_2i_float_pow.pruv	1 case: obl=0 1	--infer=a13a8ba7081e
 must_reject|tests/must_reject/r6_2i_in_cost.pruv	1 case: obl=0 1	--infer=25445044b0c9
@@ -2901,6 +2905,7 @@ runtime|tests/runtime/g10n_r17_copy_contract.pruv	1 case: obl=34 1	--infer=56ef5
 runtime|tests/runtime/g10n_r18_stop.pruv	1 case: obl=0 1	--infer=c8b67deaa0da
 runtime|tests/runtime/g10n_r19_write_some.pruv	1 case: obl=358 1	--infer=d9919c337847
 runtime|tests/runtime/g10n_r20_write_some_stop.pruv	1 case: obl=0 1	--infer=b17e1ff0f6c8
+runtime|tests/runtime/g10n_self_connect.pruv	1 case: obl=0 1	--infer=4a5e3a63e32e
 runtime|tests/runtime/g10p_exec.pruv	1 case: obl=0 1	--infer=cc547c698f80
 runtime|tests/runtime/g10p_exec_tail.pruv	1 case: obl=0 1	--infer=be850feafce8
 runtime|tests/runtime/g10p_live.pruv	1 case: obl=13 1	--infer=6967fe928afe
