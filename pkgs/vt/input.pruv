@@ -1,0 +1,104 @@
+// Program output in: UTF-8 decoding, then each code point through the parser to the screen.
+
+pub struct Step {
+  at: i64,        // bytes of `data` used
+  event: i64,     // crate::term::DONE, REPLY, TITLE, NOTIFY_DONE or NOTIFY_ASKING
+}
+
+// The printing path of each character: without the hint it stays a separate call with nine arguments.
+#[inline(always)]
+fn put(inout t: crate::term::Terminal, c: i64) -> () ! alloc
+  requires crate::term::ok(t) && 0 <= c && c <= 1114111
+  ensures crate::term::ok(t)
+{
+  let mut cp: i64 = c;
+  if c < 127 && t.cs != 0 { cp = crate::charset::translate(i64(t.cs), c); }
+  let f: u32 = t.pen.fg;
+  let g: u32 = t.pen.bg;
+  let join: u32 = t.join;
+  let wrap: bool = t.modes.wrap;
+  let insert: bool = t.modes.insert;
+  let next: u32 = crate::screen::print_char(inout t.act, cp, join, f, g, wrap, insert);
+  t.join = next;
+}
+
+fn feed(inout t: crate::term::Terminal, cp: i64) -> () ! alloc
+  requires crate::term::ok(t) && 0 <= cp && cp <= 1114111
+  ensures crate::term::ok(t)
+{
+  crate::tail::track(inout t.tail, cp);
+  let action: i64 = crate::parser::advance(inout t.parser, cp);
+  if action == 1 { put(inout t, cp); return; }
+  // anything that is not printed ends the run of characters, and with it the mark of a skipped wide character
+  if action == 0 { t.join = t.join % 8; return; }
+  if action == 2 {
+    crate::control::exec(inout t, cp);
+  } else if action == 3 {
+    crate::control::csi(inout t, cp);
+  } else if action == 4 {
+    crate::control::esc(inout t, cp);
+  } else if action == 5 {
+    crate::string::osc(inout t);
+  } else {
+    crate::string::dcs(inout t);
+  }
+  t.join = 0;
+}
+
+// Reads `data` from `at` until it is used up or something needs the caller: an answer to send to the program, a new
+// title or a codex signal. The caller handles the event and calls again with `result.at`. Input may be split anywhere,
+// inside a character or a sequence.
+pub fn step(inout t: crate::term::Terminal, data: [u8], at: i64) -> Step ! alloc
+  requires crate::term::ok(t) && 0 <= at && at <= len(data)
+  ensures crate::term::ok(t) && at <= result.at && result.at <= len(data)
+  ensures result.event == 0 ==> result.at == len(data)
+{
+  arr_truncate(inout t.reply, 0);
+  t.event = 0;
+  let n: i64 = len(data);
+  let mut i: i64 = at;
+  let mut need: u32 = t.need;
+  let mut acc: u32 = t.acc;
+  let mut lo: i64 = t.lo;
+  let mut hi: i64 = t.hi;
+  while i < n && t.event == 0
+    invariant crate::term::ok(t) && at <= i && i <= n && n == len(data)
+    invariant need <= 3 && acc <= 1114111 && 0 <= lo && lo <= 255 && 0 <= hi && hi <= 255
+    decreases (n - i) * 2 + (if need > 0 { 1 } else { 0 })
+  {
+    let b: i64 = data[i];
+    if need == 0 {
+      i = i + 1;
+      if b < 128 {
+        if b >= 32 && b < 127 && !t.tail.on && t.parser.state == 0 {
+          put(inout t, b);
+        } else {
+          feed(inout t, b);
+        }
+      } else if b >= 194 && b <= 223 {
+        need = 1; acc = u32(b - 192); lo = 128; hi = 191;
+      } else if b >= 224 && b <= 239 {
+        need = 2; acc = u32(b - 224); lo = if b == 224 { 160 } else { 128 }; hi = if b == 237 { 159 } else { 191 };
+      } else if b >= 240 && b <= 244 {
+        need = 3; acc = u32(b - 240); lo = if b == 240 { 144 } else { 128 }; hi = if b == 244 { 143 } else { 191 };
+      } else {
+        feed(inout t, 65533);
+      }
+    } else if b >= lo && b <= hi {
+      i = i + 1;
+      acc = u32(crate::buffer::clamp(i64(acc) * 64 + b - 128, 0, 1114111));
+      lo = 128;
+      hi = 191;
+      need = need - 1;
+      if need == 0 && acc != 65279 { feed(inout t, i64(acc)); }
+    } else {
+      need = 0;
+      feed(inout t, 65533);     // the byte is read again
+    }
+  }
+  t.need = need;
+  t.acc = acc;
+  t.lo = lo;
+  t.hi = hi;
+  return Step { at: i, event: t.event };
+}

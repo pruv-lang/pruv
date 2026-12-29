@@ -1,0 +1,70 @@
+// Appending to a byte buffer: text, the escape byte and decimal numbers.
+
+pub fn text(inout out: [u8], s: str) -> () ! alloc
+  requires len(s) <= 64 && len(out) <= 1099511627000
+  ensures len(out) == len(old(out)) + len(s)
+{
+  arr_append(inout out, s, 0, len(s));
+}
+
+pub fn byte(inout out: [u8], v: i64) -> () ! alloc
+  requires 0 <= v && v <= 255 && len(out) <= 1099511627000
+  ensures len(out) == len(old(out)) + 1
+{
+  arr_push(inout out, v);
+}
+
+// ESC.
+pub fn esc(inout out: [u8]) -> () ! alloc
+  requires len(out) <= 1099511627000
+  ensures len(out) == len(old(out)) + 1
+{
+  arr_push(inout out, 27);
+}
+
+// ESC [
+pub fn csi(inout out: [u8]) -> () ! alloc
+  requires len(out) <= 1099511627000
+  ensures len(out) == len(old(out)) + 2
+{
+  arr_push(inout out, 27);
+  arr_push(inout out, 91);
+}
+
+// The decimal digits of v.
+pub fn num(inout out: [u8], v: i64) -> () ! alloc
+  requires 0 <= v && len(out) <= 1099511627000
+  ensures len(old(out)) < len(out) && len(out) <= len(old(out)) + 20
+{
+  let mut digits: [u8; 20] = [0; 20];
+  let mut i: i64 = 19;
+  let mut x: i64 = v;
+  digits[i] = u8(48 + x % 10);
+  x = x / 10;
+  while x > 0 && i > 0
+    invariant 0 <= i && i <= 19 && 0 <= x && len(digits) == 20
+    decreases x
+  {
+    i = i - 1;
+    digits[i] = u8(48 + x % 10);
+    x = x / 10;
+  }
+  arr_append(inout out, digits, i, 20 - i);
+}
+
+fn hex_digit(v: i64) -> i64
+  requires 0 <= v && v < 16
+  ensures 0 <= result && result <= 255
+{
+  if v < 10 { return 48 + v; }
+  return 87 + v;
+}
+
+// A byte as two lowercase hex digits.
+pub fn hex2(inout out: [u8], v: i64) -> () ! alloc
+  requires 0 <= v && len(out) <= 1099511627000
+  ensures len(out) == len(old(out)) + 2
+{
+  arr_push(inout out, hex_digit(v / 16 % 16));
+  arr_push(inout out, hex_digit(v % 16));
+}

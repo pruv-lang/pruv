@@ -1,0 +1,72 @@
+// Answers to queries. They are collected in `reply`; a step returns as soon as there is one.
+
+// DA1.
+pub fn attributes(inout t: crate::term::Terminal) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if len(t.reply) > 1048320 { return; }
+  crate::out::csi(inout t.reply);
+  crate::out::text(inout t.reply, "?1;2c");
+  t.event = 1;
+}
+
+// DA2.
+pub fn secondary(inout t: crate::term::Terminal) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if len(t.reply) > 1048320 { return; }
+  crate::out::csi(inout t.reply);
+  crate::out::text(inout t.reply, ">0;276;0c");
+  t.event = 1;
+}
+
+// DSR 5 and 6.
+pub fn status(inout t: crate::term::Terminal, p: i64) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if p == 6 {
+    position(inout t, false);
+  } else if p == 5 {
+    if len(t.reply) > 1048320 { return; }
+    crate::out::csi(inout t.reply);
+    crate::out::text(inout t.reply, "0n");
+    t.event = 1;
+  }
+}
+
+// CPR (`private`: DECXCPR).
+pub fn position(inout t: crate::term::Terminal, private: bool) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if len(t.reply) > 1048320 { return; }
+  let y: i64 = t.act.y + 1;
+  let x: i64 = t.act.x + 1;
+  crate::out::csi(inout t.reply);
+  if private { crate::out::byte(inout t.reply, 63); }
+  crate::out::num(inout t.reply, y);
+  crate::out::byte(inout t.reply, 59);
+  crate::out::num(inout t.reply, x);
+  crate::out::byte(inout t.reply, 82);
+  t.event = 1;
+}
+
+// DECRQM.
+pub fn mode(inout t: crate::term::Terminal, private: bool, m: i64) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if len(t.reply) > 1048320 { return; }
+  let asked: i64 = crate::buffer::imax(m, 0);
+  let value: i64 = crate::term::mode_value(t, private, asked);
+  crate::out::csi(inout t.reply);
+  if private { crate::out::byte(inout t.reply, 63); }
+  crate::out::num(inout t.reply, asked);
+  crate::out::byte(inout t.reply, 59);
+  crate::out::num(inout t.reply, value);
+  crate::out::text(inout t.reply, "$y");
+  t.event = 1;
+}

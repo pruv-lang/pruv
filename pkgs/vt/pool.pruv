@@ -1,0 +1,137 @@
+// Cells that hold more than one code point (a base and combining marks). Such a cell has the COMBINED flag and an
+// offset into its buffer's `pool`; an entry is a count byte and that many code points of 3 bytes.
+//
+// Proved: a cell holds at most MAX_MARKS code points and the pool at most POOL_MAX bytes. A mark that does not fit
+// is dropped.
+
+pub const KEEP: i64 = 524288;      // compaction keeps at most this much, so it cannot run again at once
+
+// The number of code points of the entry at `at`; 0 when there is no such entry.
+pub fn cluster_len(pool: [u8], at: i64) -> i64
+  ensures 0 <= result && result <= 32
+  ensures result > 0 ==> 0 <= at && at < len(pool) && 3 * result <= len(pool) - at - 1
+{
+  if at < 0 || at >= len(pool) { return 0; }
+  let n: i64 = pool[at];
+  if n > 32 || 3 * n > len(pool) - at - 1 { return 0; }
+  return n;
+}
+
+// Code point k of the entry at `at`.
+pub fn cluster_cp(pool: [u8], at: i64, k: i64) -> i64
+  ensures 0 <= result && result <= 1114111
+{
+  let n: i64 = cluster_len(pool, at);
+  if k < 0 || k >= n { return 0; }
+  let p: i64 = at + 1 + 3 * k;
+  let v: i64 = pool[p] + 256 * pool[p + 1] + 65536 * pool[p + 2];
+  if v > 1114111 { return 0; }
+  return v;
+}
+
+fn push_cp(inout pool: [u8], cp: i64) -> () ! alloc
+  requires 0 <= cp && cp <= 1114111 && len(pool) <= 1048576
+  ensures len(pool) == len(old(pool)) + 3
+{
+  arr_push(inout pool, cp % 256);
+  arr_push(inout pool, cp / 256 % 256);
+  arr_push(inout pool, cp / 65536);
+}
+
+// Moves the entries the cells of b point at into `kept`. An entry that would pass KEEP leaves its cell with the first
+// code point alone.
+fn keep_line(pool: [u8], inout kept: [u8], inout l: crate::buffer::Line) -> () ! alloc
+  requires len(kept) <= 524288
+  ensures len(l.cells) == len(old(l).cells) && l.wrapped == old(l).wrapped && len(kept) <= 524288
+{
+  let mut x: i64 = 0;
+  while x < len(l.cells)
+    invariant 0 <= x && len(l.cells) == len(old(l).cells) && l.wrapped == old(l).wrapped && len(kept) <= 524288
+    decreases len(l.cells) - x
+  {
+    let c: crate::buffer::Cell = vec_get::<crate::buffer::Cell>(l.cells, x);
+    let low: u32 = c.content % crate::buffer::WIDTH_UNIT;
+    if low >= crate::buffer::COMBINED {
+      let at: i64 = i64(low - crate::buffer::COMBINED);
+      let n: i64 = cluster_len(pool, at);
+      let size: i64 = 1 + 3 * n;
+      let mut content: u32 = c.content - low;
+      if n > 0 && size <= KEEP - len(kept) {
+        content = content + crate::buffer::COMBINED + u32(len(kept));
+        arr_append(inout kept, pool, at, size);
+      } else if n > 0 {
+        content = content + u32(cluster_cp(pool, at, 0));
+      }
+      l.cells[x] = crate::buffer::Cell { content: content, fg: c.fg, bg: c.bg };
+    }
+    x = x + 1;
+  }
+}
+
+// Rewrites the buffer's pool with only the entries its cells still point at.
+pub fn compact(inout b: crate::buffer::Buf) -> () ! alloc
+  requires crate::buffer::ok(b)
+  ensures crate::buffer::ok(b) && crate::buffer::same_lines(b, old(b)) && len(b.pool) <= 524288
+{
+  let mut full: [u8] = alloc(0, 0);
+  swap(inout b.pool, inout full);
+  let mut kept: [u8] = alloc(0, 0);
+  let count: i64 = len(b.lines);
+  let mut i: i64 = 0;
+  while i < count
+    invariant 0 <= i && i <= count && count == len(b.lines) && len(kept) <= 524288
+    invariant crate::buffer::ok(b) && crate::buffer::same_lines(b, old(b))
+    decreases count - i
+  {
+    match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
+      Some(l) => { keep_line(full, inout kept, inout l); }
+      None => {}
+    }
+    i = i + 1;
+  }
+  b.pool = move kept;
+}
+
+// xterm addCodepointToCell: appends a code point to the text of the cell and gives it the width `w` when it is not 0.
+pub fn combine(inout pool: [u8], inout c: crate::buffer::Cell, w: u32, cp: i64) -> () ! alloc
+  requires 0 <= cp && cp <= 1114111 && w <= 2 && len(pool) <= 1048448
+  ensures len(pool) <= 1048576
+{
+  let low: u32 = c.content % crate::buffer::WIDTH_UNIT;
+  let mut wide: u32 = c.content / crate::buffer::WIDTH_UNIT;
+  let mut text: u32 = low;
+  let start: i64 = len(pool);
+  if low >= crate::buffer::COMBINED {
+    let at: i64 = i64(low - crate::buffer::COMBINED);
+    let n: i64 = cluster_len(pool, at);
+    if n > 0 && n < 32 {
+      // The longer entry goes to the end of the pool: the old one may be shared by another cell after a reflow.
+      arr_push(inout pool, n + 1);
+      let size: i64 = 3 * n;
+      let mut k: i64 = 0;
+      while k < size
+        invariant 0 <= k && k <= size && size <= 96 && len(pool) == start + 1 + k && at + 1 + size <= start
+        invariant start <= 1048448
+        decreases size - k
+      {
+        let v: i64 = pool[at + 1 + k];
+        arr_push(inout pool, v);
+        k = k + 1;
+      }
+      push_cp(inout pool, cp);
+      text = crate::buffer::COMBINED + u32(start);
+    }
+  } else if low != 0 {
+    if low <= 1114111 {
+      arr_push(inout pool, 2);
+      push_cp(inout pool, i64(low));
+      push_cp(inout pool, cp);
+      text = crate::buffer::COMBINED + u32(start);
+    }
+  } else {
+    text = u32(cp);
+    wide = 1;
+  }
+  if w != 0 { wide = w; }
+  c.content = wide * crate::buffer::WIDTH_UNIT + text;
+}

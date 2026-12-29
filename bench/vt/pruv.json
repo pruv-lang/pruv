@@ -1,0 +1,1 @@
+{"name": "bench_vt", "version": "0.1.0", "root": "bench.pruv", "dependencies": {"vt": {"path": "../../pkgs/vt", "version": "0.1"}}}

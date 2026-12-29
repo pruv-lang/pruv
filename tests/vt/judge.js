@@ -1,0 +1,372 @@
+// Compares pkgs/vt with the terminal Lair runs today (@xterm/headless with the serialize and unicode11 addons, used
+// the way Lair's model worker uses it). Test harness only.
+//   node judge.js <harness binary> <node_modules> [random cases] [first seed]
+'use strict';
+const { spawnSync } = require('child_process');
+const path = require('path');
+
+const [bin, modules, randomText, seedText] = process.argv.slice(2);
+if (!bin || !modules) throw new Error('usage: node judge.js <binary> <node_modules> [cases] [seed]');
+const need = name => require(path.resolve(modules, name));
+const { Terminal } = need('@xterm/headless');
+const { SerializeAddon } = need('@xterm/addon-serialize');
+const { Unicode11Addon } = need('@xterm/addon-unicode11');
+
+const PALETTE = [
+  0xd0d0d0, 0x101010, 0xf0c000, 0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5,
+  0x7f7f7f, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff,
+];
+
+// ------------------------------------------------------------------ the reference
+
+const hex = v => v.toString(16).padStart(2, '0');
+const rgbText = c => 'rgb:' + [(c >> 16) & 255, (c >> 8) & 255, c & 255].map(v => hex(v) + hex(v)).join('/');
+function indexedColor(palette, index) {
+  if (index < 16) return palette[3 + index];
+  if (index < 232) {
+    const steps = [0, 95, 135, 175, 215, 255], v = index - 16;
+    return (steps[Math.floor(v / 36) % 6] << 16) | (steps[Math.floor(v / 6) % 6] << 8) | steps[v % 6];
+  }
+  const grey = 8 + (index - 232) * 10;
+  return (grey << 16) | (grey << 8) | grey;
+}
+
+const C1_KIND = { '\x9b': '[', '\x9d': ']', '\x90': 'P', '\x9f': '_', '\x9e': '^', '\x98': 'X' };
+function lastIntroducer(text) {
+  for (let i = text.length - 1; i >= 0; i--) if (text[i] === '\x1b' || C1_KIND[text[i]]) return i;
+  return -1;
+}
+function sequenceDone(text) {
+  const c1 = C1_KIND[text[0]];
+  if (!c1 && text.length < 2) return false;
+  const kind = c1 || text[1], body = c1 ? 1 : 2;
+  const found = test => { for (let i = body; i < text.length; i++) if (test(text.charCodeAt(i))) return true; return false; };
+  if (kind === '[') return found(code => code >= 0x40 && code <= 0x7e);
+  if (kind === ']') return found(code => code === 7 || code === 0x9c);
+  if ('P_^X'.includes(kind)) return found(code => code === 0x9c);
+  if ('()*+-./#% '.includes(kind)) return text.length >= 3;
+  return true;
+}
+function nextTail(previous, data) {
+  const at = lastIntroducer(data);
+  const rest = at >= 0 ? data.slice(at) : previous ? previous + data : '';
+  return !rest || sequenceDone(rest) || rest.length > 65536 ? '' : rest;
+}
+
+const MOUSE_ENCODING = { SGR: '?1006h', SGR_PIXELS: '?1016h', URXVT: '?1015h', UTF8: '?1005h' };
+const CURSOR_SHAPE = { block: 1, underline: 3, bar: 5 };
+
+function reference(cols, rows, codex, ops) {
+  const records = [];
+  const reply = text => {
+    const bytes = Buffer.from(text, 'utf8');
+    const last = records[records.length - 1];
+    if (last && last.kind === 1) last.data = Buffer.concat([last.data, bytes]);
+    else records.push({ kind: 1, data: bytes });
+  };
+  const term = new Terminal({ cols, rows, scrollback: 1000, allowProposedApi: true, logLevel: 'off' });
+  const serializer = new SerializeAddon();
+  term.loadAddon(serializer);
+  term.loadAddon(new Unicode11Addon());
+  term.unicode.activeVersion = '11';
+  const core = term._core;
+  const palette = PALETTE.slice();
+  term.onData(reply);
+  term.onTitleChange(title => records.push({ kind: 2, data: Buffer.from(title.slice(0, 200).replace(/[\uD800-\uDBFF]$/, ''), 'utf8') }));
+  for (const ident of [10, 11, 12]) {
+    term.parser.registerOscHandler(ident, data => {
+      const parts = data.split(';');
+      if (!parts.includes('?')) return false;
+      parts.forEach((part, index) => {
+        const slot = ident + index;
+        if (part === '?' && slot <= 12) reply(`\x1b]${slot};${rgbText(palette[slot - 10])}\x1b\\`);
+      });
+      return true;
+    });
+  }
+  term.parser.registerOscHandler(4, data => {
+    const parts = data.split(';');
+    if (!parts.some((part, index) => index % 2 === 1 && part === '?')) return false;
+    for (let index = 0; index + 1 < parts.length; index += 2) {
+      const slot = Number(parts[index]);
+      if (parts[index + 1] === '?' && Number.isInteger(slot) && slot >= 0 && slot <= 255) reply(`\x1b]4;${slot};${rgbText(indexedColor(palette, slot))}\x1b\\`);
+    }
+    return true;
+  });
+  if (codex) {
+    term.parser.registerOscHandler(9, data => {
+      if (/^\d+;/.test(data)) return false;
+      records.push({ kind: /approv|permission|승인/i.test(data) ? 4 : 3, data: Buffer.alloc(0) });
+      return true;
+    });
+  }
+  const handler = core._inputHandler;
+  const print = handler.print.bind(handler);
+  // Known difference (pkgs/vt/README.md): a lone zero width character (one with no character before it in the run to
+  // join) moves xterm's cursor past the right margin. Each one is its own call, so that the clamp applies before the
+  // next one can wrap. A joined one is left in its run: a call of its own would blank a wide character under the cursor.
+  const piece = (data, start, end) => {
+    if (start === end) return;
+    print(data, start, end);
+    if (core.buffer.x > term.cols) core.buffer.x = term.cols;
+  };
+  handler.print = (data, start, end) => {
+    let from = start;
+    // The width the parser remembers of the last printed character; 0 when there is none to join.
+    let lone = ((handler._parser.precedingJoinState >> 1) & 3) === 0;
+    for (let i = start; i < end; i++) {
+      if (core.unicodeService.wcwidth(data[i]) !== 0) { lone = false; continue; }
+      if (!lone) continue;
+      piece(data, from, i);
+      piece(data, i, i + 1);
+      from = i + 1;
+    }
+    piece(data, from, end);
+  };
+  const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+  let tail = '';
+  for (const op of ops) {
+    if (op.op === 1) {
+      const text = decoder.decode(op.data, { stream: true });
+      core.writeSync(text);
+      tail = nextTail(tail, text);
+    } else if (op.op === 2) {
+      term.resize(op.data.readUInt16LE(0), op.data.readUInt16LE(2));
+      trimAlternate(term, core);
+    } else if (op.op === 3) {
+      palette[op.data[0]] = (op.data[1] << 16) | (op.data[2] << 8) | op.data[3];
+    } else if (op.op === 4) {
+      const record = { kind: 5, ...snapshot(term, core, serializer), tail, live: op.data[0] !== 0 };
+      if (op.cap) {
+        // What the addon writes with 0, 1, 2 ... lines of history, to find how many the cap leaves room for.
+        record.cap = op.cap;
+        const history = Math.max(term.buffer.normal.length - term.rows, 0);
+        record.bodies = Array.from({ length: history + 1 }, (_, n) => snapshot(term, core, serializer, n).body);
+      }
+      records.push(record);
+    } else if (op.op === 5) {
+      records.push({ kind: 6, state: stateOf(term) });
+    }
+  }
+  term.dispose();
+  return records;
+}
+
+// Known differences (pkgs/vt/README.md): after a resize xterm keeps the alternate screen's cells right of the new
+// width, and an empty alternate screen keeps the old height as hidden scrollback.
+function trimAlternate(term, core) {
+  const alt = core.buffers.alt;
+  if (alt.lines.length === 0) alt.lines.maxLength = term.rows;
+  for (let i = 0; i < alt.lines.length; i++) alt.lines.get(i).resize(term.cols, alt.getNullCell());
+}
+
+// The snapshot without the addon's closing SGR (which restores the current style): that style is made unmistakable
+// while serializing and its SGR removed, and checked on its own.
+function snapshot(term, core, serializer, scrollback) {
+  const input = core._inputHandler;
+  const real = input._curAttrData;
+  const marked = real.clone();
+  marked.fg = 0x3000000 | 0x010203;
+  marked.bg = 0;
+  input._curAttrData = marked;
+  let text;
+  try { text = serializer.serialize(scrollback === undefined ? undefined : { scrollback }); } finally { input._curAttrData = real; }
+  text = text.replace(/\x1b\[38;2;1;2;3[0-9;]*m/g, '');
+  const extra = [];
+  const top = core.buffer.scrollTop, bottom = core.buffer.scrollBottom;
+  if (top !== 0 || bottom !== term.rows - 1) {
+    const cursor = term.buffer.active;
+    extra.push(`\x1b[${top + 1};${bottom + 1}r`, `\x1b[${cursor.cursorY - (term.modes.originMode ? top : 0) + 1};${cursor.cursorX + 1}H`);
+  }
+  const encoding = MOUSE_ENCODING[core.coreMouseService?.activeEncoding ?? ''];
+  if (encoding) extra.push(`\x1b[${encoding}`);
+  if (core.coreService.isCursorHidden) extra.push('\x1b[?25l');
+  const shape = core.coreService.decPrivateModes.cursorStyle;
+  if (shape && CURSOR_SHAPE[shape]) extra.push(`\x1b[${CURSOR_SHAPE[shape] + (core.coreService.decPrivateModes.cursorBlink === false ? 1 : 0)} q`);
+  return { body: text + extra.join(''), pen: styleOf(real) };
+}
+
+function styleOf(a) {
+  // The addon writes a palette colour below 16 with the 16 colour codes, whichever way it was set.
+  const mode = (m, c) => (m === 0x2000000 && c < 16 ? 0x1000000 : m);
+  return [
+    mode(a.getFgColorMode(), a.getFgColor()), a.getFgColorMode() ? a.getFgColor() : 0,
+    mode(a.getBgColorMode(), a.getBgColor()), a.getBgColorMode() ? a.getBgColor() : 0,
+    !!a.isInverse(), !!a.isBold(), !!a.isUnderline(), !!a.isOverline(), !!a.isBlink(), !!a.isInvisible(), !!a.isItalic(),
+    !!a.isDim(), !!a.isStrikethrough(),
+  ].join();
+}
+
+// The style a fresh terminal has after `sgr`.
+function styleAfter(sgr) {
+  const term = new Terminal({ cols: 10, rows: 2, allowProposedApi: true, logLevel: 'off' });
+  term._core.writeSync(sgr);
+  const style = styleOf(term._core._inputHandler._curAttrData);
+  term.dispose();
+  return style;
+}
+
+function stateOf(term) {
+  const b = term.buffer.active;
+  const lines = [];
+  for (let i = 0; i < b.length; i++) {
+    const line = b.getLine(i);
+    // The cells beyond the current width that xterm keeps hidden are not part of the line.
+    lines.push({ wrapped: line.isWrapped, text: line.translateToString(true, 0, term.cols) });
+  }
+  return {
+    cols: term.cols, rows: term.rows, alt: b.type === 'alternate' ? 1 : 0, x: Math.min(b.cursorX, term.cols),
+    y: b.cursorY, base: b.baseY, lines,
+  };
+}
+
+// ------------------------------------------------------------------ pkgs/vt
+
+function encodeCase(cols, rows, codex, chunk, script) {
+  const head = Buffer.alloc(17);
+  head.writeInt32LE(cols, 0);
+  head.writeInt32LE(rows, 4);
+  head[8] = codex ? 1 : 0;
+  head.writeInt32LE(chunk, 9);
+  head.writeInt32LE(script.length, 13);
+  return Buffer.concat([head, script]);
+}
+
+function encodeScript(ops) {
+  const parts = [];
+  // The palette the reference starts with.
+  PALETTE.forEach((c, slot) => parts.push(Buffer.from([3, 4, 0, 0, 0, slot, c >> 16, (c >> 8) & 255, c & 255])));
+  for (const op of ops) {
+    let data = op.data || Buffer.alloc(0);
+    if (op.op === 4) {
+      data = Buffer.alloc(5);
+      data[0] = op.data[0];
+      data.writeUInt32LE(op.cap || 64 << 20, 1);
+    }
+    const head = Buffer.alloc(5);
+    head[0] = op.op;
+    head.writeUInt32LE(data.length, 1);
+    parts.push(head, data);
+  }
+  return Buffer.concat(parts);
+}
+
+function runBinary(cases) {
+  const run = spawnSync(bin, { input: Buffer.concat(cases), maxBuffer: 1 << 30 });
+  if (run.status !== 0) throw new Error(`harness failed: ${run.status} ${run.signal}\n${run.stderr}`);
+  const out = [];
+  for (let at = 0; at < run.stdout.length;) {
+    const size = run.stdout.readUInt32LE(at);
+    out.push(run.stdout.subarray(at + 4, at + 4 + size));
+    at += 4 + size;
+  }
+  return out;
+}
+
+function decodeRecords(bytes) {
+  const records = [];
+  for (let at = 0; at < bytes.length;) {
+    const kind = bytes[at], size = bytes.readUInt32LE(at + 1);
+    const data = bytes.subarray(at + 5, at + 5 + size);
+    at += 5 + size;
+    const last = records[records.length - 1];
+    if (kind === 1 && last && last.kind === 1) last.data = Buffer.concat([last.data, data]);
+    else if (kind === 6) records.push({ kind, state: decodeState(data) });
+    // the history lines the snapshot before holds, plus 1
+    else if (kind === 7) last.used = data.readUInt32LE(0) - 1;
+    else records.push({ kind, data: Buffer.from(data) });
+  }
+  return records;
+}
+
+function decodeState(data) {
+  const word = i => data.readUInt32LE(4 * i);
+  const state = { cols: word(0), rows: word(1), alt: word(2), x: word(3), y: word(4), base: word(5), lines: [] };
+  let at = 28;
+  for (let i = 0; i < word(6); i++) {
+    const wrapped = data[at] !== 0, size = data.readUInt32LE(at + 1);
+    state.lines.push({ wrapped, text: data.toString('utf8', at + 5, at + 5 + size) });
+    at += 5 + size;
+  }
+  return state;
+}
+
+// The first difference, or null.
+function compare(want, got) {
+  for (let i = 0; i < Math.max(want.length, got.length); i++) {
+    const w = want[i], g = got[i];
+    if (!w || !g || w.kind !== g.kind) return `record ${i}: kind ${w && w.kind} / ${g && g.kind}`;
+    if (w.kind === 6) {
+      const a = JSON.stringify(w.state), b = JSON.stringify(g.state);
+      if (a !== b) return `state: ${a}\n   got: ${b}`;
+    } else if (w.kind === 5) {
+      const text = g.data.toString('utf8');
+      let body = w.body;
+      if (w.bodies) {
+        // The most history that fits: `used` lines do and one more does not; -1 when not even the screen does.
+        const used = g.used;
+        const after = w.live ? g.data.length - Buffer.byteLength((w.bodies[used] ?? '') + '\x1b[0m') : 0;
+        const fits = n => Buffer.byteLength(w.bodies[n]) + 4 + after <= w.cap;
+        if (g.data.length > w.cap || used >= w.bodies.length || (used >= 0 && !fits(used)) || (used + 1 < w.bodies.length && fits(used + 1))) {
+          return `capped snapshot: ${g.data.length} bytes, ${used} of ${w.bodies.length - 1} history lines, cap ${w.cap}`;
+        }
+        body = w.bodies[used] ?? '';
+      }
+      const head = body + '\x1b[0m';
+      if (!w.live) {
+        if (text !== head) return `snapshot: ${JSON.stringify(head)}\n   got: ${JSON.stringify(text)}`;
+        continue;
+      }
+      if (!text.startsWith(head) || !text.endsWith(w.tail)) return `live snapshot: ${JSON.stringify(head + '<pen>' + w.tail)}\n   got: ${JSON.stringify(text)}`;
+      const pen = text.slice(head.length, text.length - w.tail.length);
+      if (!/^(\x1b\[[0-9;]*m)?$/.test(pen) || styleAfter(pen) !== w.pen) return `pen: ${w.pen}\n   got: ${JSON.stringify(pen)} -> ${styleAfter(pen)}`;
+    } else if (!w.data.equals(g.data)) {
+      return `record ${i} (kind ${w.kind}): ${JSON.stringify(w.data.toString())}\n   got: ${JSON.stringify(g.data.toString())}`;
+    }
+  }
+  return null;
+}
+
+module.exports = { reference, encodeCase, encodeScript, runBinary, decodeRecords, compare, Terminal, Unicode11Addon };
+
+if (require.main === module) {
+  const { fixedCases, randomCase } = require('./cases.js');
+  const cases = fixedCases();
+  const count = Number(randomText ?? 1500), first = Number(seedText ?? 1);
+  for (let seed = first; seed < first + count; seed++) cases.push(randomCase(seed));
+
+  // Each case whole and in pieces of 1, 3 and 7 bytes: the pieces must not change anything.
+  const inputs = [];
+  for (const c of cases) {
+    const script = encodeScript(c.ops);
+    for (const chunk of [1 << 30, 1, 3, 7]) inputs.push(encodeCase(c.cols, c.rows, c.codex, chunk, script));
+  }
+  inputs.push(encodeCase(-1, 0, false, 1, Buffer.alloc(0)));
+  const outputs = runBinary(inputs);
+
+  let failures = 0;
+  const threw = [];
+  const fail = text => { if (++failures <= 8) console.log(text.slice(0, 3000)); };
+  cases.forEach((c, i) => {
+    const whole = outputs[4 * i];
+    for (let k = 1; k < 4; k++) if (!whole.equals(outputs[4 * i + k])) fail(`${c.name}: split input changed the result (${k})`);
+    let want;
+    // xterm 6.0.0 throws on some input (`CSI 1 J` with the cursor in the bottom right corner); nothing to compare then.
+    try { want = reference(c.cols, c.rows, c.codex, c.ops); } catch (error) { threw.push(`${c.name}: ${error.message}`); return; }
+    const difference = compare(want, decodeRecords(whole));
+    if (difference) fail(`${c.name} (${c.cols}x${c.rows}): ${difference}\n   ops: ${JSON.stringify(c.ops.map(o => [o.op, o.data && o.data.toString('latin1')]))}`);
+  });
+
+  // Every code point's width against the table of the unicode11 addon.
+  const widths = outputs[outputs.length - 1];
+  const term = new Terminal({ cols: 10, rows: 2, allowProposedApi: true, logLevel: 'off' });
+  term.loadAddon(new Unicode11Addon());
+  term.unicode.activeVersion = '11';
+  const service = term._core.unicodeService;
+  let wrong = 0;
+  for (let cp = 0; cp < 0x110000; cp++) if (service.wcwidth(cp) !== widths[cp]) wrong++;
+  if (wrong || widths.length !== 0x110000) fail(`widths: ${wrong} of ${widths.length} code points differ`);
+  if (threw.length) console.log(`reference threw in ${threw.length} cases, first: ${threw[0]}`);
+  console.log(`vt judge: ${cases.length} cases, 1114112 widths, ${failures} failures`);
+  process.exit(failures ? 1 : 0);
+}
