@@ -11,6 +11,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import unicodedata
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -71,6 +72,17 @@ def wide(size, cols, seed=3):
     return "".join(out).encode()
 
 
+def decomposed(size, cols, seed=5):
+    """Korean file names as macOS lists them: each syllable a wide character followed by marks."""
+    rng, out, used = random.Random(seed), [], 0
+    names = [unicodedata.normalize("NFD", w) for w in CJK if "가" <= w[0] <= "힣"]
+    while used < size:
+        line = words(rng, names, rng.randrange(cols)) + "\r\n"
+        out.append(line)
+        used += len(line.encode())
+    return "".join(out).encode()
+
+
 def tui(size, cols, rows, seed=4):
     """A full-screen program: header, a scrolling middle region, rows rewritten in place, a status bar."""
     rng, out, used, frame = random.Random(seed), ["\x1b[?1049h\x1b[2J"], 0, 0
@@ -103,6 +115,7 @@ TIME = [
     ("colour L", lambda: colored(4 * MB, 200), L, 200, 0, 1),
     ("wide M", lambda: wide(4 * MB, 80), M, 80, 0, 1),
     ("wide L", lambda: wide(4 * MB, 200), L, 200, 0, 1),
+    ("marks M", lambda: decomposed(4 * MB, 80), M, 80, 0, 1),
     ("redraw M", lambda: tui(4 * MB, 80, 24), M, 80, 0, 1),
     ("redraw L", lambda: tui(4 * MB, 200, 50), L, 200, 0, 1),
     ("snapshot M", lambda: colored(MB // 4, 80), M, 80, 0, 200),

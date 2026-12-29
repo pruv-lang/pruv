@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 const NULL: u32 = 4194304; // nothing, one cell wide
+const COMBINED: u32 = 2097152; // the low part of content points into the pool of several code points
 const UNIT: u32 = 4194304; // content / UNIT is the width
 
 const CM: u32 = 50331648;
@@ -362,8 +363,13 @@ impl Terminal {
         }
         let cols = b.cols;
         if joined && b.x > 0 {
-            let at = b.x - 1;
-            combine(&mut self.pool, &mut b.cur().cells[at], cp);
+            if self.pool.len() > (1 << 20) - 128 {
+                compact(&mut self.pool, b);
+            }
+            let x = b.x;
+            let line = b.cur();
+            let at = if line.cells[x - 1].width() != 0 { x - 1 } else { x - 2 };
+            combine(&mut self.pool, &mut line.cells[at], w as u32, cp);
             self.join = state + 1;
             return;
         }
@@ -1136,7 +1142,7 @@ impl Walk {
         self.nulls = 0;
     }
 
-    fn cell(&mut self, out: &mut Vec<u8>, c: Cell, line: usize, x: usize) {
+    fn cell(&mut self, out: &mut Vec<u8>, pool: &[u8], c: Cell, line: usize, x: usize) {
         let width = c.width();
         if width == 0 || width > 2 {
             return;
@@ -1156,9 +1162,16 @@ impl Walk {
             let cp = c.content % UNIT;
             if cp < 128 {
                 out.push(cp as u8);
-            } else {
+            } else if cp < COMBINED {
                 let mut utf8 = [0u8; 4];
                 out.extend_from_slice(char::from_u32(cp).unwrap_or('\u{fffd}').encode_utf8(&mut utf8).as_bytes());
+            } else {
+                let at = (cp - COMBINED) as usize;
+                for code in pool[at + 1..at + 1 + 3 * pool[at] as usize].chunks_exact(3) {
+                    let cp = u32::from_le_bytes([code[0], code[1], code[2], 0]);
+                    let mut utf8 = [0u8; 4];
+                    out.extend_from_slice(char::from_u32(cp).unwrap_or('\u{fffd}').encode_utf8(&mut utf8).as_bytes());
+                }
             }
             (self.row, self.col, self.content_row, self.content_col) = (line, x + width, line, x + width);
         }
@@ -1211,7 +1224,7 @@ fn relative(out: &mut Vec<u8>, delta: i64, forward: u8, back: u8) {
     }
 }
 
-fn lines(out: &mut Vec<u8>, b: &Buf, start: usize, limit: usize) -> bool {
+fn lines(out: &mut Vec<u8>, pool: &[u8], b: &Buf, start: usize, limit: usize) -> bool {
     let end = b.lines.len();
     if out.len() > limit {
         return false;
@@ -1219,7 +1232,7 @@ fn lines(out: &mut Vec<u8>, b: &Buf, start: usize, limit: usize) -> bool {
     let mut w = Walk { row: start, content_row: start, mark: out.len(), ..Walk::default() };
     for line in start..end {
         for (x, &c) in b.lines[line].cells.iter().enumerate() {
-            w.cell(out, c, line, x);
+            w.cell(out, pool, c, line, x);
             if out.len() > limit {
                 return false;
             }
@@ -1263,12 +1276,12 @@ impl Terminal {
         out.clear();
         if self.alt {
             let start = self.other.lines.len() - (history + self.rows).min(self.other.lines.len());
-            assert!(lines(out, &self.other, start, limit));
+            assert!(lines(out, &self.pool, &self.other, start, limit));
             out.extend_from_slice(b"\x1b[?1049h\x1b[H");
-            assert!(lines(out, &self.act, 0, limit));
+            assert!(lines(out, &self.pool, &self.act, 0, limit));
         } else {
             let start = self.act.lines.len() - (history + self.rows).min(self.act.lines.len());
-            assert!(lines(out, &self.act, start, limit));
+            assert!(lines(out, &self.pool, &self.act, start, limit));
         }
         if self.act.top != 0 || self.act.bot != self.rows - 1 {
             out.extend_from_slice(b"\x1b[");
@@ -1325,8 +1338,51 @@ fn translate(_set: u32, cp: u32) -> u32 {
     cp + 0x2400
 }
 
+// An entry is a count and that many code points of 3 bytes; a longer one is written again at the end, as the old one
+// may be shared by another cell after a reflow.
+fn combine(pool: &mut Vec<u8>, cell: &mut Cell, width: u32, cp: u32) {
+    let low = cell.content % UNIT;
+    let start = pool.len();
+    let mut text = low;
+    if low >= COMBINED {
+        let at = (low - COMBINED) as usize;
+        let n = pool[at];
+        if n < 32 {
+            pool.push(n + 1);
+            pool.extend_from_within(at + 1..at + 1 + 3 * n as usize);
+            pool.extend_from_slice(&cp.to_le_bytes()[..3]);
+            text = COMBINED + start as u32;
+        }
+    } else if low != 0 {
+        pool.push(2);
+        pool.extend_from_slice(&low.to_le_bytes()[..3]);
+        pool.extend_from_slice(&cp.to_le_bytes()[..3]);
+        text = COMBINED + start as u32;
+    } else {
+        text = cp;
+    }
+    cell.content = width * UNIT + text;
+}
+
+// Keeps only the entries cells still point at.
 #[cold]
-fn combine(pool: &mut Vec<u8>, cell: &mut Cell, cp: u32) {
-    pool.extend_from_slice(&cp.to_le_bytes());
-    cell.content = cell.content / UNIT * UNIT + pool.len() as u32;
+fn compact(pool: &mut Vec<u8>, b: &mut Buf) {
+    let mut kept = Vec::new();
+    for line in &mut b.lines {
+        for cell in &mut line.cells {
+            let low = cell.content % UNIT;
+            if low < COMBINED {
+                continue;
+            }
+            let at = (low - COMBINED) as usize;
+            let size = 1 + 3 * pool[at] as usize;
+            if size <= (1 << 19) - kept.len() {
+                cell.content = cell.content - low + COMBINED + kept.len() as u32;
+                kept.extend_from_slice(&pool[at..at + size]);
+            } else {
+                cell.content = cell.content - low + u32::from_le_bytes([pool[at + 1], pool[at + 2], pool[at + 3], 0]);
+            }
+        }
+    }
+    *pool = kept;
 }
