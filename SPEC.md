@@ -6128,7 +6128,11 @@ spawns nothing. A worker consumes each Process it creates inside its own call.
 Workers cannot share a Process (`type/parallel_argument`). Scratch cannot hold a
 handle that must be consumed, such as a Process, because no later statement
 could consume it (`type/proc_unconsumed` for a Process). `par` blocks still
-reject `proc`. Tests:
+reject `proc`.
+
+The `?` of a `par for` leaves the function after the join, like a `return`: no
+handle that must be consumed may be live there
+([rejected](tests/must_reject/g10p_for_try_live.pruv)). Tests:
 [accept](tests/spec/r6i_1_par_proc.pruv),
 [runtime, both backends](tests/runtime/g10p_r27_par.pruv),
 [shared Cancel and inherited pipes](tests/runtime/g10p_r26_par.pruv),

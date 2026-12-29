@@ -58,6 +58,10 @@ impl Ownership<'_> {
         for c in p.exprs() {
             self.expr(c, &mut st)?;
         }
+        // R-6i-1: a `?` leaves the function after the join, like a `return`.
+        if let Some((line, col)) = p.try_pos {
+            self.no_live_handle(&st, line, col, "the `?` of a par for")?;
+        }
         if let Some(name) = p.slot_name() {
             self.use_(name, p.line, p.col, &st)?;
         }

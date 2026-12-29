@@ -1,0 +1,12 @@
+// R-6i-1: the `?` of a par for leaves the function, so it cannot skip the wait of a live Process.
+fn one(file: str, i: i64) -> Result<i64> ! proc, alloc {
+  let p: Process = proc_spawn(file, proc_args_new(), "");
+  return proc_wait(move p);
+}
+
+fn all(file: str) -> Result<i64> ! proc, alloc {
+  let p: Process = proc_spawn(file, proc_args_new(), "");
+  let mut got: [i64] = alloc(4, 0);
+  par for i in 0..4 workers 4 { got[i] = one(file, i)?; }
+  return proc_wait(move p);
+}

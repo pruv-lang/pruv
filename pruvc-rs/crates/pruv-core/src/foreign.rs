@@ -2370,6 +2370,19 @@ impl<'a> Ownership<'a> {
         Ok(())
     }
 
+    /// G10: leaving the function at (line, col) must not lose a must-consume duty.
+    fn no_live_handle(&self, st: &St, line: i64, col: i64, exit: &str) -> Res<()> {
+        for (n, v) in st.iter() {
+            if let Some(kind) = self.proc.get(n) {
+                if *v != V::Dead {
+                    let msg = format!("{} {} is not consumed before {}", kind, n, exit);
+                    return Err(handle_lost(kind, line, col, msg));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn block(&mut self, stmts: &[Stmt], st: St) -> Res<Option<St>> {
         let mut declared: Vec<String> = Vec::new();
         let mut cur: Option<St> = Some(st);
@@ -2794,18 +2807,7 @@ impl<'a> Ownership<'a> {
                     None => {}
                 }
                 // every owned handle leaving the function must be dead (the value was consumed first)
-                for (n, v) in st.iter() {
-                    if let Some(kind) = self.proc.get(n) {
-                        if *v != V::Dead {
-                            return Err(handle_lost(
-                                kind,
-                                r.line,
-                                r.col,
-                                format!("{} {} is not consumed before return", kind, n),
-                            ));
-                        }
-                    }
-                }
+                self.no_live_handle(&st, r.line, r.col, "return")?;
                 Ok(None)
             }
             Stmt::ParFor(p) => self.parallel_for(p, st).map_err(|e| *e),
