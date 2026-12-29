@@ -87,8 +87,8 @@ def unpack(blob):
 def main(work):
     src = ROOT / "pkgs/flate/root.pruv"
     for mode, name in (("off", "generated.rs"), ("all", "checked.rs")):
-        result = subprocess.run([COMPILER, src, "--emit", "rs", "--foreign-checks", mode, "-o", work / name],
-                                capture_output=True, text=True)
+        result = subprocess.run([COMPILER, src, "--emit", "rs", "--foreign-checks", mode, "-o", work / name,
+                                 "--module-cache", work / "modules"], capture_output=True, text=True)
         assert result.returncode == 0, result
     shutil.copy(HERE / "host.rs", work / "main.rs")
     exe = work / ("flate_probe.exe" if os.name == "nt" else "flate_probe")

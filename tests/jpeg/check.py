@@ -43,7 +43,8 @@ LIMIT = 4_000_000
 def build(work):
     for mode, name in (("off", "generated.rs"), ("all", "checked.rs")):
         result = subprocess.run(
-            [COMPILER, ROOT / "pkgs/jpeg/root.pruv", "--emit", "rs", "--foreign-checks", mode, "-o", work / name],
+            [COMPILER, ROOT / "pkgs/jpeg/root.pruv", "--emit", "rs", "--foreign-checks", mode, "-o", work / name,
+             "--module-cache", work / "modules"],
             capture_output=True, text=True)
         assert result.returncode == 0, result
     shutil.copy(HERE / "host.rs", work / "main.rs")

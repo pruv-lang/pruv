@@ -30,7 +30,7 @@ name: ci
 # What runs where (the lists are in tools/ci/plan.py). The goal: a pull request is done within 30 minutes.
 # - pull request: Linux; Windows build, unit, proc and napi only when the change can affect them; no macOS.
 #   A documentation-only change runs `gate` alone, and the required check still reports.
-# - push to main: Linux, the macOS runtime rows, Windows engineimport and host (and the Windows jobs of a related pull
+# - push to main: Linux, the macOS runtime rows, Windows engineimport, host and packages (and the Windows jobs of a related pull
 #   request when they have not passed on this tree).
 # - nightly: every job of every OS, including the proof-cache verdict check (tests/pcache_check.py) and the second-solver
 #   cross-check (tests/cvc5_check.py) on Linux.

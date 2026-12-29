@@ -438,7 +438,8 @@ def cases(work):
 def main(work):
     for mode, name in (("off", "generated.rs"), ("all", "checked.rs")):
         result = subprocess.run([COMPILER, HERE / "probe.pruv", "--manifest", HERE / "pruv.json", "--emit", "rs",
-                                 "--foreign-checks", mode, "-o", work / name], capture_output=True, text=True)
+                                 "--foreign-checks", mode, "-o", work / name, "--module-cache", work / "modules"],
+                                capture_output=True, text=True)
         assert result.returncode == 0, result
     shutil.copy(HERE / "host.rs", work / "main.rs")
     exe = work / ("archive_probe.exe" if os.name == "nt" else "archive_probe")
