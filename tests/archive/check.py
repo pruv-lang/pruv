@@ -226,7 +226,9 @@ def tar_expected(blob):
     out = b""
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r:") as t:
         for info in t:
-            name = info.name.encode("utf-8", "surrogateescape") + (b"/" if info.isdir() else b"")
+            name = info.name.encode("utf-8", "surrogateescape")
+            if info.isdir():  # some Python versions keep the slash of a GNU long directory name
+                name = name.rstrip(b"/") + b"/"
             out += record(name, info.isdir(), 0 if info.isdir() else info.mode & 0o777,
                           t.extractfile(info).read() if info.isreg() else b"")
     return out
