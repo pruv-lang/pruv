@@ -184,6 +184,10 @@ not return the public buffer; copy it first with `net_bytes`.
 Socket ! net, alloc` gives an ok, write-open socket, or error 1 or 2. The handles are the TCP handle types, so
 every other operation applies to them.
 
+On Windows the two calls open a named pipe (`\\.\pipe\NAME`). The handle is one end of a loopback TCP pair and two
+threads copy between it and the pipe, so reads, writes, timeouts and the event loop work as on any socket. A pipe has
+no half-close: `net_shutdown_write` is not seen by the other end before the close.
+
 Observers are allowed in code and contracts. **Observers never query the OS.** The same Pruv value always
 gives the same observer results, whatever the peer does in the meantime. Data becomes public only at the next
 explicit effect operation.

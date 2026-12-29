@@ -45,6 +45,11 @@ fn first_call(prog: &Program, names: &[&str]) -> Option<(i64, i64, String)> {
     found
 }
 
+/// Some call is one of these operations; a program's own function of such a name is not.
+pub fn calls_added(prog: &Program, names: &[&str]) -> bool {
+    first_call(prog, names).is_some()
+}
+
 /// The program can see the added event codes and slot kind, which changes the Loop facts of every function.
 pub fn loop_events_used(prog: &Program) -> bool {
     first_call(prog, &EVENT_OPS).is_some()
@@ -70,8 +75,14 @@ pub fn proof_key_lines(prog: &Program) -> String {
 
 /// Code generation refuses an operation that has no runtime (both backends; the proof has already run).
 pub fn runtime_missing_error(prog: &Program) -> Option<PruvError> {
-    let mut names = EV_OPS.to_vec();
-    names.extend(UNIX_OPS);
+    let names = [
+        "ev_watch_exit",
+        "ev_add_stop",
+        "ev_resolve",
+        "ev_connect",
+        "ev_add_signals",
+        "ev_proc_resize",
+    ];
     let (line, col, name) = first_call(prog, &names)?;
     Some(PruvError::new(
         "codegen",

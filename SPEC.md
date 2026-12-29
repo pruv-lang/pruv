@@ -6895,7 +6895,7 @@ multiplexing are not part of this slice.
 - R-6m-5 **Unix sockets.** `net_listen_unix` and `net_connect_unix` give the same `Listener` and `Socket` types as
   TCP, so every other operation, the must-consume rule and `ev_add_listener` / `ev_add_socket` work on them
   unchanged. `mode` is the permission bits of the socket file. A path that already exists is error 2: removing a
-  stale socket file is the program's decision, and closing the listener does not remove the file. A Unix listener has no port: `net_listener_port` is 0. So in a program
+  stale socket file is the program's decision, and closing the listener does not remove the file. On Windows the path names a named pipe and starts with `\\.\pipe\` (else error 1); only the owner and the system may open it unless `mode` lets others read or write (they get no right to add an instance of the pipe), the name is free again once the listener and its connections are closed, closing a connection waits up to 5 s for the other end to take what is left and drops the rest, and `net_shutdown_write` is not seen by the other end before the close, because a pipe has no half-close. A Unix listener has no port: `net_listener_port` is 0. So in a program
   that calls `net_listen_unix` anywhere, an ok `Listener` promises only `0 <= net_listener_port(l) <= 65535`; the
   result of `net_listen` still promises a port of at least 1. Programs without the call keep `1 <=` for every ok
   listener. Tests: [accept](tests/spec/r6m_5_unix_ok.pruv), [reject mode](tests/spec/r6m_5_unix_mode.pruv), [reject port](tests/spec/r6m_5_unix_port.pruv).
@@ -11404,7 +11404,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `verify/verify_timeout` | verify | the wall-clock safety timeout fired |
 | `verify/verify_unknown` | verify | the solver could not decide for another reason |
 | `codegen/foreign_target` | codegen | a program with foreign or file operations sent to native emission without the Rust host build |
-| `codegen/runtime_missing` | codegen | a program that calls an operation which this compiler checks and proves but cannot build yet (R-6n-3 to R-6n-9, R-6m-5) |
+| `codegen/runtime_missing` | codegen | a program that calls an operation which this compiler checks and proves but cannot build yet (R-6n-5 to R-6n-8) |
 | `codegen/tuple_host_unsupported` | codegen | a tuple with a component outside the value set (`char`, enum, `Option`, `Result`) in a host-facing signature sent to the LLVM backend (R-6p-7, R-6p-10) |
 | `codegen/small_int_unsupported` | codegen | an integer type other than `i64`, or `[u16]`, in a type-checked signature outside the host positions supported by LLVM or its Rust bindings under R-6p-9 and R-6p-14 through R-6p-17 (R-6p-6) |
 | `codegen/tuple_llvm_owned` | codegen | a tuple with a `String` or owned-collection component outside the supported LLVM positions (R-6s-3, R-6p-17) |

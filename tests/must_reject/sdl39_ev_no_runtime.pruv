@@ -1,6 +1,6 @@
-// R-6n-3: verified, but no backend can build a new Loop operation yet
-fn f(take l: Loop, s: i64) -> Loop ! async
-  requires ev_ok(l) && 0 <= s && s < ev_cap(l) && ev_kind(l, s) == 1
+// R-6n-5: verified, but no backend can build the operation yet
+fn f(take l: Loop, s: i64) -> Loop ! async, proc
+  requires ev_ok(l) && 0 <= s && s < ev_cap(l) && ev_kind(l, s) == 3
 {
-  return ev_interest(move l, s, false, false);
+  return ev_watch_exit(move l, s);
 }
