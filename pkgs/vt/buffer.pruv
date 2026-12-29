@@ -903,6 +903,29 @@ fn plan_smaller(inout b: Buf, cols: i64) -> i64
   return total - shown;
 }
 
+// Copies the n cells from column sx of the line at `src` of b to column dx of the line at `dst` of d. Cells past the
+// width of b are blank.
+fn take_cells(b: Buf, src: i64, sx: i64, inout d: Buf, dst: i64, dx: i64, n: i64) -> ()
+  requires crate::buffer::ok(b) && crate::buffer::ok(d) && 0 <= src && src <= len(b.cells) - b.stride
+  requires 0 <= dst && dst <= len(d.cells) - d.stride && 0 <= sx && sx <= 2023 && 0 <= dx && 0 <= n && n <= d.cols - dx
+  ensures crate::buffer::ok(d) && same_lines(d, old(d))
+{
+  let have: i64 = clamp(b.cols - sx, 0, n);
+  if have > 0 {
+    let cells = inout d.cells;
+    copy_range(inout cells, dst + HDR + CELL * dx, b.cells, src + HDR + CELL * sx, CELL * have);
+  }
+  let mut x: i64 = have;
+  while x < n
+    invariant 0 <= have && have <= x && x <= n && n <= d.cols - dx && crate::buffer::ok(d) && same_lines(d, old(d))
+    invariant 0 <= dst && dst <= len(d.cells) - d.stride && 0 <= dx
+    decreases n - x
+  {
+    put(inout d, dst, dx + x, NULL_CONTENT, 0, 0);
+    x = x + 1;
+  }
+}
+
 // Appends a copy of line i, cut or padded to the width of d.
 fn append_line(b: Buf, i: i64, inout d: Buf) -> () ! alloc
   requires crate::buffer::ok(b) && crate::buffer::ok(d)
@@ -914,16 +937,7 @@ fn append_line(b: Buf, i: i64, inout d: Buf) -> () ! alloc
   let last: i64 = d.count - 1;
   let dst: i64 = line_off(d, last);
   let cols: i64 = d.cols;
-  let mut x: i64 = 0;
-  while x < cols
-    invariant 0 <= x && x <= cols && cols == d.cols && crate::buffer::ok(b) && crate::buffer::ok(d)
-    invariant same_shape(d, old(d)) && 0 <= dst && dst <= len(d.cells) - d.stride
-    invariant 0 <= src && src <= len(b.cells) - b.stride
-    decreases cols - x
-  {
-    put(inout d, dst, x, content(b, src, x), fg(b, src, x), bg(b, src, x));
-    x = x + 1;
-  }
+  take_cells(b, src, 0, inout d, dst, 0, cols);
 }
 
 // The logical line [start, start + n) of b, cut at the width of d. Lines of b from `keep` on were popped.
@@ -968,12 +982,13 @@ fn emit_group(b: Buf, inout d: Buf, start: i64, n: i64, keep: i64) -> () ! alloc
         c = 0;
         if s < n { t = wrapped_len(b, start + s, start + n - 1, old_cols); }
       } else {
+        let run: i64 = imin(t - c, want - filled);
         if show {
           let src: i64 = line_off(b, start + s);
-          put(inout d, dst, filled, content(b, src, c), fg(b, src, c), bg(b, src, c));
+          take_cells(b, src, c, inout d, dst, filled, run);
         }
-        c = c + 1;
-        filled = filled + 1;
+        c = c + run;
+        filled = filled + run;
       }
     }
     if show && want > 0 && want < cols { put(inout d, dst, want, NULL_CONTENT, 0, 0); }

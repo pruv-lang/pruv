@@ -75,6 +75,11 @@ function fixedCases() {
   const history = Array.from({ length: 30 }, (_, i) => `\x1b[3${i % 8}mline ${i} 긴 줄\r\n`).join('') + '\x1b[4;1mtail\x1b[1';
   out.push({ name: 'capped', cols: 12, rows: 3, codex: false, ops: [data(history),
     ...[600, 250, 90, 40].flatMap(cap => [snap(false, cap), snap(true, cap)]), snap(false, 12), snap(false, 4)] });
+  // Cells of several code points (decomposed Korean, long mark runs) through narrowing and widening, and a mark added
+  // to a copy the reflow left behind.
+  const marks = '각난닫 é̂ x'.normalize('NFD').repeat(6) + 'z' + '\u0301'.repeat(20) + '\r\n' + '한글 파일 이름.txt  '.normalize('NFD').repeat(3);
+  out.push({ name: 'marks', cols: 17, rows: 5, codex: false, ops: [data(marks), state, snap(false), size(7, 5), state, snap(true),
+    data('\x1b[1;4H\u0301\x1b[2;2H\u0302\x1b[5;3Ha\u0303'), state, snap(true), size(23, 5), state, snap(true)] });
   out.push({ name: 'resize-alt', cols: 9, rows: 4, codex: false, ops: [data('one two three four five\x1b[?1049h\x1b[2J\x1b[Hfullscreen text here'), size(6, 6), state, data('\x1b[?1049l'), state, snap(false)] });
   return out;
 }

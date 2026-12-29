@@ -103,11 +103,21 @@ pub fn add_codepoint(inout b: crate::buffer::Buf, off: i64, x: i64, cp: i64, w: 
     let at: i64 = low - 2097152;
     let n: i64 = cluster_len(b.pool, at);
     if n > 0 && n < 32 {
-      let mut entry: [u8] = alloc(0, 0);
-      arr_push(inout entry, n + 1);
-      arr_append(inout entry, b.pool, at + 1, 3 * n);
-      push_cp(inout entry, cp);
-      arr_append(inout b.pool, entry, 0, len(entry));
+      // The longer entry goes to the end of the pool: the old one may be shared by another cell after a reflow.
+      arr_push(inout b.pool, n + 1);
+      let size: i64 = 3 * n;
+      let mut k: i64 = 0;
+      while k < size
+        invariant 0 <= k && k <= size && size <= 96 && len(b.pool) == start + 1 + k && at + 1 + size <= start
+        invariant crate::buffer::ok(b) && crate::buffer::same_lines(b, old(b)) && start <= 1048448
+        invariant 0 <= off && off <= len(b.cells) - b.stride
+        decreases size - k
+      {
+        let v: i64 = b.pool[at + 1 + k];
+        arr_push(inout b.pool, v);
+        k = k + 1;
+      }
+      push_cp(inout b.pool, cp);
       text = 2097152 + start;
     }
   } else if low != 0 {
