@@ -25,6 +25,16 @@ pub fn js_number_to_string(x: f64) -> String {
     ryu_js::Buffer::new().format(x).to_owned()
 }
 
+/// The text of `js_number_to_string` written into `out` at `at`, with no allocation. Returns its length (at
+/// most 25); `out` has to hold that many bytes there.
+pub fn js_number_write(out: &mut [u8], at: i64, x: f64) -> i64 {
+    let mut buffer = ryu_js::Buffer::new();
+    let text = buffer.format(x).as_bytes();
+    let at = at as usize;
+    out[at..at + text.len()].copy_from_slice(text);
+    text.len() as i64
+}
+
 /// Default full lowercase mapping with the final-sigma rule, as JavaScript `toLowerCase()`.
 pub fn lowercase(text: &str) -> String {
     text.to_lowercase()

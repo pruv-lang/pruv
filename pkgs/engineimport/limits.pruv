@@ -11,8 +11,12 @@
 //   items   plan items kept
 //   text    UTF-16 units kept per plan item
 
-// window * json::MAX_RECORDS must stay below the 10^15 tool-count bound.
+// Longest text joined from one parsed document: up to 7 times a document of json::MAX_INPUT bytes.
+pub const TEXT_BYTES_MAX: i64 = 4000000000;
+// window * ROW_TOOLS_MAX must stay below the 10^15 tool-count bound.
 pub const WINDOW_MAX: i64 = 16777216;
+// Tool calls counted for one history record; a record claiming more is not counted.
+pub const ROW_TOOLS_MAX: i64 = 33554432;
 // A skipped line is classified by its first 8 KiB, so a line limit holds at least that.
 pub const LINE_MIN: i64 = 8192;
 pub const LINE_MAX: i64 = 16777216;

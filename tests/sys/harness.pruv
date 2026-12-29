@@ -1,0 +1,55 @@
+// Host entries over pkgs/sys and pkgs/ct for tests/sys/host.rs.
+mod sys;
+mod ct;
+
+pub fn same(a: [u8], b: [u8]) -> bool {
+  return crate::ct::bytes_equal_ct(a, b);
+}
+
+pub fn pid() -> i64 ! fs {
+  return crate::sys::self_pid();
+}
+
+pub fn ppid() -> i64 ! fs {
+  return crate::sys::self_ppid();
+}
+
+pub fn rss() -> i64 ! fs {
+  return crate::sys::self_rss();
+}
+
+pub fn statm(text: [u8], page: i64) -> i64 {
+  return crate::sys::statm_resident_bytes(text, len(text), page);
+}
+
+pub fn name_ok(name: str) -> bool {
+  return crate::sys::env_name_ok(name);
+}
+
+// The value with a '+' in front when the variable is set, "-" when it is not.
+pub fn env(name: str) -> String ! fs, alloc {
+  let mut found: bool = false;
+  let value: String = crate::sys::env_get(name, inout found);
+  if !found || len(value) > 1000000 { return string_from("-"); }
+  let mut out: String = string_from("+");
+  out = string_push_str(move out, value);
+  return move out;
+}
+
+// The UUID text, or "" when the random source failed.
+pub fn uuid() -> String ! fs, alloc {
+  let mut ok: bool = false;
+  let text: String = crate::sys::uuid_v4(inout ok);
+  assert ok ==> len(text) == 36;
+  return move text;
+}
+
+pub fn leave(code: i64) -> i64 ! proc
+  ensures result == code
+{
+  if 0 <= code && code <= 255 {
+    crate::sys::exit_now(code);
+    assert false;
+  }
+  return code;
+}

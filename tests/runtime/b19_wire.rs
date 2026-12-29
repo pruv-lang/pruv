@@ -1,5 +1,5 @@
 // pkgs/wire: base64 test vectors, random round trips against a bit-by-bit reference, hostile text,
-// and utf8_cut against std at every prefix.
+// utf8_cut against std at every prefix, and UUID text against formatted hex.
 fn reference(data: &[u8], alphabet: &[u8], pad: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let (mut acc, mut bits) = (0u32, 0);
@@ -77,6 +77,20 @@ fn main() {
     // not UTF-8: left whole for the decoder to report
     for bad in [&[0x80u8, 0x80, 0x80, 0x80][..], &[b'a', 0xff], &[b'a', 0xc0], &[0x80]] {
         assert_eq!(sol::cut(bad) as usize, bad.len());
+    }
+    // uuid_v4_text: the hex of the bytes with the version and variant bits set, in the 8-4-4-4-12 form
+    for round in 0..1000usize {
+        let random: [u8; 16] = match round {
+            0 => [0; 16],
+            1 => [255; 16],
+            _ => std::array::from_fn(|_| next() as u8),
+        };
+        let mut b = random;
+        b[6] = (b[6] & 0x0f) | 0x40;
+        b[8] = (b[8] & 0x3f) | 0x80;
+        let hex: String = b.iter().map(|v| format!("{v:02x}")).collect();
+        let want = format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]);
+        assert_eq!(&sol::uuid(&random)[..], want.as_bytes(), "uuid {:?}", random);
     }
     println!("wire ok");
 }

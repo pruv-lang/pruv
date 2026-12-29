@@ -1,6 +1,6 @@
 //! A TLS connection as a byte-in, byte-out handle over rustls. It does no I/O:
 //! the caller owns the socket, the deadline and the cancel flag. The Pruv
-//! declarations are in `pkgs/tls/client.pruv`. Certificate and name checks
+//! declarations are in `pkgs/tls/handle.pruv`. Certificate and name checks
 //! cannot be turned off.
 //!
 //! The handle holds a `rustls::Connection`, so a server constructor can be added

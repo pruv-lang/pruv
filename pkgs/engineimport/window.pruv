@@ -190,7 +190,7 @@ fn chain(b: [u8], take rows: Vec<Slot>, leaf: i64, inout c: crate::turns::Collec
   let mut pending: bool = false;
   for i in 0..len(slots)
     invariant crate::turns::ok(c) && c.begun <= i
-    invariant crate::turns::tools_within(c, crate::json::MAX_RECORDS * i)
+    invariant crate::turns::tools_within(c, crate::limits::ROW_TOOLS_MAX * i)
   {
     if interrupted() { return true; }
     if vec_get::<Slot>(slots,i).dropped {
@@ -210,7 +210,7 @@ fn chain(b: [u8], take rows: Vec<Slot>, leaf: i64, inout c: crate::turns::Collec
         let mut prompt: String = string_new();
         for j in 0..len(row.replies)
           invariant crate::turns::ok(c) && c.begun <= i
-          invariant crate::turns::tools_within(c,crate::json::MAX_RECORDS*i)
+          invariant crate::turns::tools_within(c,crate::limits::ROW_TOOLS_MAX*i)
         {
           let src: ref Part = vec_get::<Part>(row.replies,j);
           let mut piece: String = string_new();
@@ -218,15 +218,15 @@ fn chain(b: [u8], take rows: Vec<Slot>, leaf: i64, inout c: crate::turns::Collec
             let raw: ref [u8] = subview(b,src.lo,src.hi);
             piece = string_from_utf8_lossy(raw);
           } else { piece = string_from(src.owned); }
-          if len(piece) > 1000000000 { return true; }
+          if len(piece) > crate::limits::TEXT_BYTES_MAX { return true; }
           if row.user {
-            if len(prompt) > 1000000000 { return true; }
+            if len(prompt) > crate::limits::TEXT_BYTES_MAX { return true; }
             if j > 0 { prompt = string_push_str(move prompt,"\n\n"); }
             prompt = string_push_str(move prompt,piece);
           } else { crate::turns::answer(inout c,piece,crate::data::stamp(row.at)); }
         }
         if row.user {
-          if len(prompt)<=1000000000 && !crate::text::is_blank(prompt) {
+          if len(prompt)<=crate::limits::TEXT_BYTES_MAX && !crate::text::is_blank(prompt) {
             crate::turns::begin(inout c,prompt,crate::data::stamp(row.at));
           }
         } else {
@@ -236,7 +236,7 @@ fn chain(b: [u8], take rows: Vec<Slot>, leaf: i64, inout c: crate::turns::Collec
             let at: String = replace(inout saved.at,string_new());
             plan = crate::data::Plan { items: move items, at: move at, more: saved.more };
           }
-          if row.tools >= 0 && row.tools <= crate::json::MAX_RECORDS { crate::turns::tool(inout c,row.tools); }
+          if row.tools >= 0 && row.tools <= crate::limits::ROW_TOOLS_MAX { crate::turns::tool(inout c,row.tools); }
         }
       }
       None => {}
@@ -266,7 +266,7 @@ pub fn read(b: [u8], engine: str, take initial: String, take initial_model: Stri
     invariant len(slots) <= w - len(b) + i && len(slots) <= w
     invariant crate::turns::ok(c) && c.begun <= w - len(b) + i
     invariant engine == "qwen" ==> c.begun == 0
-    invariant crate::turns::tools_within(c, crate::json::MAX_RECORDS * (w - len(b) + i))
+    invariant crate::turns::tools_within(c, crate::limits::ROW_TOOLS_MAX * (w - len(b) + i))
     decreases len(b)+1-i
   {
     if interrupted() { return crate::data::fail("read-failed"); }
@@ -294,7 +294,8 @@ pub fn read(b: [u8], engine: str, take initial: String, take initial_model: Stri
     match crate::parse::parse_json(bytes) {
       crate::json::JsonParse::Failed(e) => {}
       crate::json::JsonParse::Parsed(d) => {
-        if crate::data::kind(d,0) == 6 {
+        // A record with more values than ROW_TOOLS_MAX is skipped, like a line that does not parse.
+        if len(d.tape)/6 <= crate::limits::ROW_TOOLS_MAX && crate::data::kind(d,0) == 6 {
           if engine != "grok" {
             let found: crate::messages::Title = crate::messages::title(d,engine == "qwen");
             if found.rank > 0 && found.rank >= rank {

@@ -1,0 +1,35 @@
+// Brotli (RFC 7932) decompression, streaming. The names and contracts here are Pruv's; the decoder behind
+// them is borrowed for now (bridge/brotli, over the brotli-decompressor crate) and can be replaced without
+// changing a caller. Build with --rust-extern pruv_brotli=bridge/brotli.
+//
+// Make one with `new_decoder`, then call `decode` with the input that has arrived and room for output until it
+// answers Done or Bad. The caller bounds the total: at most len(out) bytes come out of one call.
+
+pub trusted rust type Decoder = "::pruv_brotli::Brotli" drop;
+trusted rust fn brotli_new() -> Decoder ! alloc ensures true = "::pruv_brotli::brotli_new";
+trusted rust fn brotli_step(inout d: Decoder, input: [u8], inout used: i64, inout out: [u8], inout made: i64) -> i64
+  ! alloc
+  ensures 0 <= used && used <= len(input) && 0 <= made && made <= len(out) && len(out) == old(len(out))
+  ensures 0 <= result && result <= 3
+  ensures result == 0 ==> used == len(input)
+  ensures result == 1 ==> made == len(out) = "::pruv_brotli::brotli_step";
+
+pub enum Status { NeedInput, OutputFull, Done, BadData }
+
+pub fn new_decoder() -> Decoder ! alloc {
+  return brotli_new();
+}
+
+// Decodes from `input` into `out` until one of them runs out or the stream ends. `used` bytes of the input
+// were consumed and `made` bytes written to the front of `out`.
+pub fn decode(inout d: Decoder, input: [u8], inout used: i64, inout out: [u8], inout made: i64) -> Status ! alloc
+  ensures 0 <= used && used <= len(input) && 0 <= made && made <= len(out) && len(out) == old(len(out))
+  ensures result == Status::NeedInput ==> used == len(input)
+  ensures result == Status::OutputFull ==> made == len(out)
+{
+  let code: i64 = brotli_step(inout d, input, inout used, inout out, inout made);
+  if code == 0 { return Status::NeedInput; }
+  if code == 1 { return Status::OutputFull; }
+  if code == 2 { return Status::Done; }
+  return Status::BadData;
+}
