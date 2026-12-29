@@ -63,4 +63,10 @@ fn same_blank(s: str) -> bool
   return blank(s);
 }
 
+pred fn empty_field(t: str) -> bool { return blank(t); }
+
+fn need_empty(t: str) -> i64
+  requires empty_field(t)
+{ return need_blank(t); }
+
 fn main() -> () ! alloc { let s: String = put("x"); }

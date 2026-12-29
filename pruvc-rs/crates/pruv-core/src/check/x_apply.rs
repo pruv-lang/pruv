@@ -8,6 +8,6 @@ impl Checker {
     pub(super) fn x_applies(&self, name: &str, f: &FuncInfo) -> bool {
         self.x_sym.contains(name)
             && (determinism::alloc_only(&f.effects)
-                || self.x_scan_pred && matches!(f.ret.to_key().as_str(), "str" | "array_u8"))
+                || self.x_scan_pred && crate::row_view::plain_type(&f.ret.to_key()))
     }
 }

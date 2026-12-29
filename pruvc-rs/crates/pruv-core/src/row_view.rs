@@ -11,7 +11,12 @@ pub(crate) fn annotated(ty: &str) -> bool {
 
 /// After prepare: a lent plain row view (text or bytes).
 pub(crate) fn plain(f: &Function) -> bool {
-    f.borrowed_result && matches!(f.ret.as_str(), "str" | "array_u8")
+    f.borrowed_result && plain_type(&f.ret)
+}
+
+/// The type of a plain row view once the annotation is stripped.
+pub(crate) fn plain_type(ty: &str) -> bool {
+    matches!(ty, "str" | "array_u8")
 }
 
 /// After prepare: a lent plain or optional row view.

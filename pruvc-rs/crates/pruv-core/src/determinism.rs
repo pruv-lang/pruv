@@ -33,7 +33,7 @@ pub(crate) fn alloc_only(effects: &[String]) -> bool {
 /// R-6-2h: a `ref str` or `ref [u8]` result of a function without effects. A contract applies such a function as
 /// its symbol, the view's length and bytes as a function of the argument values.
 pub(crate) fn x_view(f: &Function) -> bool {
-    f.borrowed_result && f.effects.is_empty() && matches!(f.ret.as_str(), "str" | "array_u8")
+    crate::row_view::plain(f) && f.effects.is_empty()
 }
 
 /// R-6-2h, R-6-2i: a function every contract applies as its symbol, whatever its body
