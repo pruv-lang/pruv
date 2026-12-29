@@ -1565,7 +1565,7 @@ pub fn build_shim(
     if crate::foreign::first_async_use(prog).is_some()
         && std::env::var("PRUV_ASYNC_TEST_HOOK").map_or(false, |h| h == "queue_len")
     {
-        out.push("pub use self::pruv_g6_shim::{PRUV_HOOK_QUEUED, PRUV_HOOK_SPLIT};".to_string());
+        out.push("pub use self::pruv_g6_shim::PRUV_HOOK_QUEUED;".to_string());
     }
     let mut s = out.join("\n");
     s.push('\n');

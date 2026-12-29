@@ -183,7 +183,7 @@ mod pruv_net_stop {
         }
     }
 
-    // Back to a blocking socket, as the event loop reads it from its own thread.
+    // Back to a plain blocking socket; the event loop then switches it to non-blocking itself.
     fn blocking(socket: &TcpStream) -> bool {
         #[cfg(windows)]
         {
@@ -348,7 +348,7 @@ mod pruv_net_stop {
     fn accept(flag: &::pruv_fs::Cancel, listener: &::std::net::TcpListener, deadline: Option<Instant>) -> Result<pruv_Socket, i64> {
         listener.set_nonblocking(true).map_err(|_| 5i64)?;
         let got = take(flag, listener, deadline);
-        // net_accept and ev_add_listener expect a blocking listener
+        // net_accept expects a blocking listener
         let restored = listener.set_nonblocking(false);
         let stream = got?;
         // macOS hands the listener's mode to the new socket, Linux does not

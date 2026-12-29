@@ -6,7 +6,7 @@ generated Rust and the unchanged runtime drivers are copied over SSH to a fresh 
 there with rustc (MSVC target) and run there, one fresh working directory per case. Every case uses the 127.0.0.1
 loopback only. The remote directory is removed at the end.
 
-Cases: two-client echo, timer, child/socket relay, blocked reader/accept cancellation, backpressure, byte copy.
+Cases: two-client echo, timer, child/socket relay, silent socket and idle listener removal, backpressure, byte copy.
 
 usage: tests/g10_async/windows.py [--host USER@HOST] [--compiler rs|py] [--rustc PATH]
 exit 0 when every case passes; the output lists each case.

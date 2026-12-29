@@ -16,5 +16,5 @@
   "exit": 0,
   "stdout_contains": "async runtime ok",
   "g6_drop_balance": true,
-  "async_hook": "direct_spawn_fail"
+  "async_hook": "end_unseen"
 }
