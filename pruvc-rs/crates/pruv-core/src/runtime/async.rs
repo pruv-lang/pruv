@@ -893,7 +893,7 @@ mod pruv_ev_win {
                         found(key, if mask == AFD_WRITE { POLLOUT } else { POLLIN } | if failed || events & AFD_BAD != 0 { POLLBAD } else { 0 });
                     }
                 }
-                if live || (ms == 0 && !stale) || self.ops.is_empty() { return true; }
+                if (ms != 0 && live) || (ms == 0 && !stale) || self.ops.is_empty() { return true; }
             }
         }
     }
