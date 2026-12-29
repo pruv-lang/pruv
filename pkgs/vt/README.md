@@ -51,6 +51,9 @@ input split differently gives the same result, and that the text ends in a reset
 - An alternate screen entered after the terminal lost rows has no history. xterm.js keeps the old height as hidden
   scrollback.
 - A resize that makes xterm.js corrupt a reflowed line is done correctly.
+- What depends on how output is split into writes is decided as if consecutive text were one write: after a wide
+  character dropped at the margin with autowrap off, a combining mark stays on the character before it.
+- A DEL inside a DCS string is always ignored. xterm.js keeps one that follows other payload in the same write.
 - A repeat count (`CSI n b`) above what fills the whole buffer is reduced; very large insert and delete counts are
   applied once. xterm.js loops over them.
 - OSC 4 slot numbers are decimal digits only. OSC 8 trims only ASCII white space.
