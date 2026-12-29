@@ -2794,7 +2794,9 @@ impl<'a> Ownership<'a> {
                     None => {}
                 }
                 // every owned handle leaving the function must be dead (the value was consumed first)
-                self.no_live_handle(&st, r.line, r.col, "return")?;
+                if let Some(e) = self.live_handle(&st, r.line, r.col, "return") {
+                    return Err(e);
+                }
                 Ok(None)
             }
             Stmt::ParFor(p) => self.parallel_for(p, st).map_err(|e| *e),

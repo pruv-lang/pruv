@@ -44,16 +44,22 @@ pub fn g7_target_error(prog: &Program) -> Option<PruvError> {
 
 impl Ownership<'_> {
     /// G10: leaving the function at (line, col) must not lose a must-consume duty.
-    pub(super) fn no_live_handle(&self, st: &St, line: i64, col: i64, exit: &str) -> Res<()> {
+    pub(super) fn live_handle(
+        &self,
+        st: &St,
+        line: i64,
+        col: i64,
+        exit: &str,
+    ) -> Option<PruvError> {
         for (n, v) in st.iter() {
             if let Some(kind) = self.proc.get(n) {
                 if *v != V::Dead {
                     let msg = format!("{} {} is not consumed before {}", kind, n, exit);
-                    return Err(handle_lost(kind, line, col, msg));
+                    return Some(handle_lost(kind, line, col, msg));
                 }
             }
         }
-        Ok(())
+        None
     }
 
     pub(super) fn parallel_for(
@@ -73,7 +79,9 @@ impl Ownership<'_> {
         }
         // R-6i-1: a `?` leaves the function after the join, like a `return`.
         if let Some((line, col)) = p.try_pos {
-            self.no_live_handle(&st, line, col, "the `?` of a par for")?;
+            if let Some(e) = self.live_handle(&st, line, col, "the `?` of a par for") {
+                return Err(e.into());
+            }
         }
         if let Some(name) = p.slot_name() {
             self.use_(name, p.line, p.col, &st)?;
