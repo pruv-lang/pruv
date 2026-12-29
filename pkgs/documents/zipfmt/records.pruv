@@ -1,0 +1,89 @@
+// ZIP record layouts (APPNOTE 4.3) and the search for the end record. One copy
+// for two packages: pkgs/documents loads this file as its module
+// `zipfmt::records`, pkgs/archive mounts the directory as the package `zipfmt`.
+// So nothing here names another module.
+
+pub const END: i64 = 101010256;        // "PK\5\6", end of central directory
+pub const END64: i64 = 101075792;      // "PK\6\6"
+pub const LOCATOR: i64 = 117853008;    // "PK\6\7", says where END64 is
+pub const CENTRAL: i64 = 33639248;     // "PK\1\2"
+pub const LOCAL: i64 = 67324752;       // "PK\3\4"
+
+// Position of the last end record signature in `data` that a comment (at most
+// 65535 bytes) can follow, or -1. With `whole`, the comment length stored there
+// must also fit in `data`.
+pub fn find_end(data: [u8], whole: bool) -> i64
+  ensures result == -1 || (0 <= result && result + 22 <= len(data) && load_le(data, result, 4) == 101010256)
+  ensures whole && result >= 0 ==> result + 22 + load_le(data, result + 20, 2) <= len(data)
+{
+  let mut at: i64 = len(data) - 22;
+  while at >= 0 && at >= len(data) - 65557
+    invariant at + 22 <= len(data) && at >= -23
+    decreases at + 23
+  {
+    if load_le(data, at, 4) == 101010256 && (!whole || at + 22 + load_le(data, at + 20, 2) <= len(data)) { return at; }
+    at = at - 1;
+  }
+  return -1;
+}
+
+// A central directory header: 46 fixed bytes, then name, extra field and comment.
+pub struct Central {
+  flags: i64,
+  method: i64,
+  time: i64,
+  date: i64,
+  crc: i64,
+  packed: i64,
+  size: i64,
+  name_len: i64,
+  extra_len: i64,
+  comment_len: i64,
+  disk: i64,
+  offset: i64,
+}
+
+pub fn is_central(data: [u8], at: i64) -> bool
+  ensures result == (0 <= at && at <= len(data) - 46 && load_le(data, at, 4) == 33639248)
+{
+  return 0 <= at && at <= len(data) - 46 && load_le(data, at, 4) == 33639248;
+}
+
+pub fn central(data: [u8], at: i64) -> Central
+  requires 0 <= at && at <= len(data) - 46
+  ensures 0 <= result.flags && result.flags <= 65535 && 0 <= result.method && result.method <= 65535
+  ensures 0 <= result.time && result.time <= 65535 && 0 <= result.date && result.date <= 65535
+  ensures 0 <= result.crc && result.crc <= 4294967295
+  ensures 0 <= result.packed && result.packed <= 4294967295 && 0 <= result.size && result.size <= 4294967295
+  ensures 0 <= result.name_len && result.name_len <= 65535 && 0 <= result.extra_len && result.extra_len <= 65535
+  ensures 0 <= result.comment_len && result.comment_len <= 65535 && 0 <= result.disk && result.disk <= 65535
+  ensures 0 <= result.offset && result.offset <= 4294967295
+{
+  return Central {
+    flags: load_le(data, at + 8, 2), method: load_le(data, at + 10, 2),
+    time: load_le(data, at + 12, 2), date: load_le(data, at + 14, 2), crc: load_le(data, at + 16, 4),
+    packed: load_le(data, at + 20, 4), size: load_le(data, at + 24, 4), name_len: load_le(data, at + 28, 2),
+    extra_len: load_le(data, at + 30, 2), comment_len: load_le(data, at + 32, 2), disk: load_le(data, at + 34, 2),
+    offset: load_le(data, at + 42, 4),
+  };
+}
+
+// A local header: 30 fixed bytes, then name and extra field, then the data.
+pub struct Local { flags: i64, method: i64, name_len: i64, extra_len: i64 }
+
+pub fn is_local(data: [u8], at: i64) -> bool
+  ensures result == (0 <= at && at <= len(data) - 30 && load_le(data, at, 4) == 67324752)
+{
+  return 0 <= at && at <= len(data) - 30 && load_le(data, at, 4) == 67324752;
+}
+
+pub fn local(data: [u8], at: i64) -> Local
+  requires 0 <= at && at <= len(data) - 30
+  ensures 0 <= result.flags && result.flags <= 65535 && 0 <= result.method && result.method <= 65535
+  ensures 0 <= result.name_len && result.name_len <= 65535 && 0 <= result.extra_len && result.extra_len <= 65535
+{
+  return Local {
+    flags: load_le(data, at + 6, 2), method: load_le(data, at + 8, 2),
+    name_len: load_le(data, at + 26, 2), extra_len: load_le(data, at + 28, 2),
+  };
+}

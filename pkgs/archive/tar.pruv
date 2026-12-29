@@ -1,0 +1,306 @@
+// tar reading: POSIX ustar and the GNU variant of it.
+//
+// Streaming: give `next_event` the bytes as they come and act on each event, then
+// call it again with the rest of the chunk. Regular files, directories and
+// GNU long names, in ustar or GNU headers; links, pax headers, devices, sparse
+// files and base-256 numbers are refused. At the end of input `finished` says
+// whether the archive was complete.
+
+pub enum Event {
+  More,                        // the chunk is used up
+  Entry,                       // `s.name`, `s.size`, `s.mode` and `s.dir` describe it
+  Data(from: i64, to: i64),    // chunk[from..to] is content of the current entry
+  Refused(why: crate::Why),
+}
+
+pub struct Tar {
+  left: i64,       // entries still allowed
+  room: i64,       // content bytes still allowed
+  body: i64,       // content bytes of the current entry still to come
+  pad: i64,        // then this much padding
+  long_left: i64,  // bytes of a GNU long name still to come
+  long_len: i64,   // and those collected; -1 when none is pending
+  have: i64,       // bytes in `head`
+  zeros: i64,      // zero blocks seen; 2 ends the archive
+  failed: bool,
+  size: i64,       // of the current entry
+  mode: i64,       // permission bits, 0 for a directory
+  dir: bool,
+  name_len: i64,
+  used: i64,       // input bytes consumed by the last call
+  head: [u8],
+  name: [u8],
+}
+
+pub pred fn tar_ok(s: Tar) -> bool {
+  return len(s.head) == 512 && len(s.name) == 4096
+    && 0 <= s.left && 0 <= s.room && 0 <= s.body && 0 <= s.size
+    && 0 <= s.pad && s.pad < 512 && 0 <= s.have && s.have < 512 && 0 <= s.zeros && s.zeros <= 2
+    && 0 <= s.long_left && s.long_left <= 4096 && -1 <= s.long_len && s.long_len <= 4096 - s.long_left
+    && (s.long_left > 0 ==> s.long_len >= 0)
+    && 0 <= s.name_len && s.name_len <= 4096;
+}
+
+pub fn reader(entries: i64, budget: i64) -> Tar ! alloc
+  requires 0 <= entries && 0 <= budget
+  ensures tar_ok(result) && result.left == entries && result.room == budget && result.body == 0 && !result.failed
+{
+  let head: [u8] = alloc(512, 0);
+  let name: [u8] = alloc(4096, 0);
+  return Tar {
+    left: entries, room: budget, body: 0, pad: 0, long_left: 0, long_len: -1, have: 0, zeros: 0, failed: false,
+    size: 0, mode: 0, dir: false, name_len: 0, used: 0, head: move head, name: move name,
+  };
+}
+
+// What one header block means: 0 an entry, 1 nothing to report, else refused.
+enum Head { Entry, Quiet, Refused(why: crate::Why) }
+
+fn header(inout s: Tar) -> Head
+  requires tar_ok(s) && s.have == 0 && s.body == 0 && s.pad == 0 && s.long_left == 0
+  ensures tar_ok(s) && s.have == 0
+  ensures !is_variant(result, Head::Entry) ==> s.room == old(s.room) && s.left == old(s.left) && s.body == 0
+  ensures is_variant(result, Head::Entry) ==> s.size <= old(s.room) && s.room == old(s.room) - s.size && s.body == s.size
+  ensures is_variant(result, Head::Entry) ==> s.left == old(s.left) - 1 && s.long_left == 0
+  ensures is_variant(result, Head::Entry) ==> 0 <= s.mode && s.mode <= 511
+  ensures is_variant(result, Head::Entry) ==> crate::path::safe_name(s.name, 0, s.name_len)
+{
+  let pending: bool = s.long_len >= 0;
+  let zero: bool = blank(s.head, 0, 512);
+  if zero && !pending {
+    s.zeros = s.zeros + 1;
+    if s.zeros > 2 { s.zeros = 2; }
+    return Head::Quiet;
+  }
+  if s.zeros != 0 || zero { return Head::Refused(crate::Why::Damaged); }
+  if s.head[148] >= 128 { return Head::Refused(crate::Why::Unsupported); }
+  if octal(subview(s.head, 148, 156)) != checksum(s.head) { return Head::Refused(crate::Why::Damaged); }
+  let kind: i64 = magic(s.head);
+  if kind == 0 || s.head[124] >= 128 { return Head::Refused(crate::Why::Unsupported); }
+  let size: i64 = octal(subview(s.head, 124, 136));
+  if size < 0 { return Head::Refused(crate::Why::Damaged); }
+  let flag: i64 = s.head[156];
+  let pad: i64 = (512 - size % 512) % 512;
+  if flag == 76 {  // 'L': the content is the next entry's name
+    if pending { return Head::Refused(crate::Why::Damaged); }
+    if size <= 0 || size > 4096 { return Head::Refused(crate::Why::Limit); }
+    s.long_left = size;
+    s.long_len = 0;
+    s.pad = pad;
+    return Head::Quiet;
+  }
+  if flag != 0 && flag != 48 && flag != 53 { return Head::Refused(crate::Why::Unsupported); }
+  if s.left <= 0 { return Head::Refused(crate::Why::Limit); }
+  let folder: bool = flag == 53;
+  let mut n: i64 = 0;
+  if pending {
+    n = s.long_len;
+    while n > 0 && s.name[n - 1] == 0
+      invariant 0 <= n && n <= s.long_len
+      decreases n
+    {
+      n = n - 1;
+    }
+  } else {
+    if kind == 1 && s.head[345] != 0 {
+      n = text(s.head, 345, 155, inout s.name, 0);
+      s.name[n] = 47;
+      n = n + 1;
+    }
+    n = text(s.head, 0, 100, inout s.name, n);
+  }
+  s.name_len = n;
+  if !folder && n > 0 && s.name[n - 1] == 47 { return Head::Refused(crate::Why::Unsupported); }
+  if folder && size != 0 { return Head::Refused(crate::Why::Damaged); }
+  if !crate::path::safe(s.name, 0, n) { return Head::Refused(crate::Why::UnsafeName); }
+  if size > s.room { return Head::Refused(crate::Why::Limit); }
+  let mut mode: i64 = 0;
+  if !folder {
+    if s.head[100] >= 128 { return Head::Refused(crate::Why::Unsupported); }
+    let bits: i64 = octal(subview(s.head, 100, 108));
+    if bits < 0 { return Head::Refused(crate::Why::Damaged); }
+    mode = band(bits, 511);
+  }
+  s.left = s.left - 1;
+  s.room = s.room - size;
+  s.size = size;
+  s.mode = mode;
+  s.dir = folder;
+  s.body = size;
+  s.pad = pad;
+  s.long_len = -1;
+  return Head::Entry;
+}
+
+// `s.used` tells how far this call got; pass the rest of the chunk next.
+pub fn next_event(inout s: Tar, chunk: [u8]) -> Event
+  requires tar_ok(s)
+  ensures tar_ok(s) && 0 <= s.used && s.used <= len(chunk)
+  ensures is_variant(result, Event::More) ==> s.used == len(chunk)
+  ensures is_variant(result, Event::Data) ==> 0 <= variant_field(result, Event::Data, from)
+    && variant_field(result, Event::Data, from) < variant_field(result, Event::Data, to)
+    && variant_field(result, Event::Data, to) == s.used
+  // A new entry takes its stated size out of the room; nothing else does.
+  ensures is_variant(result, Event::Entry) ==> s.body == s.size && s.size <= old(s.room) && s.room == old(s.room) - s.size
+  ensures is_variant(result, Event::Entry) ==> crate::path::safe_name(s.name, 0, s.name_len)
+  ensures is_variant(result, Event::Entry) ==> 0 <= s.mode && s.mode <= 511
+  ensures !is_variant(result, Event::Entry) ==> s.room == old(s.room)
+  // Content never passes the size of its entry.
+  ensures is_variant(result, Event::Data) ==> s.body == old(s.body) - (variant_field(result, Event::Data, to) - variant_field(result, Event::Data, from))
+{
+  s.used = 0;
+  if s.failed { return Event::Refused(crate::Why::Damaged); }
+  let mut pos: i64 = 0;
+  while pos < len(chunk)
+    invariant tar_ok(s) && 0 <= pos && pos <= len(chunk)
+    invariant s.room == old(s.room) && s.body == old(s.body)
+    decreases len(chunk) - pos
+  {
+    let avail: i64 = len(chunk) - pos;
+    if s.zeros == 2 {
+      // Writers pad the archive to a whole record with zeros.
+      if !blank(chunk, pos, len(chunk)) {
+        s.failed = true;
+        s.used = pos;
+        return Event::Refused(crate::Why::Damaged);
+      }
+      pos = len(chunk);
+    } else if s.body > 0 {
+      let mut n: i64 = s.body;
+      if n > avail { n = avail; }
+      let from: i64 = pos;
+      pos = pos + n;
+      s.body = s.body - n;
+      s.used = pos;
+      return Event::Data(from, pos);
+    } else if s.long_left > 0 {
+      let mut n: i64 = s.long_left;
+      if n > avail { n = avail; }
+      copy_range(inout s.name, s.long_len, chunk, pos, n);
+      pos = pos + n;
+      s.long_len = s.long_len + n;
+      s.long_left = s.long_left - n;
+    } else if s.pad > 0 {
+      let mut n: i64 = s.pad;
+      if n > avail { n = avail; }
+      pos = pos + n;
+      s.pad = s.pad - n;
+    } else {
+      let mut n: i64 = 512 - s.have;
+      if n > avail { n = avail; }
+      copy_range(inout s.head, s.have, chunk, pos, n);
+      pos = pos + n;
+      if s.have + n < 512 {
+        s.have = s.have + n;
+      } else {
+        s.have = 0;
+        let h: Head = header(inout s);
+        s.used = pos;
+        match h {
+          Head::Entry => { return Event::Entry; }
+          Head::Quiet => {}
+          Head::Refused(why) => {
+            s.failed = true;
+            return Event::Refused(why);
+          }
+        }
+      }
+    }
+  }
+  s.used = pos;
+  return Event::More;
+}
+
+// At the end of input: both zero blocks were there and no entry is half read.
+pub fn finished(s: Tar) -> bool
+  requires tar_ok(s)
+  ensures result ==> s.zeros == 2 && s.body == 0 && !s.failed
+{
+  return s.zeros == 2 && s.body == 0 && !s.failed;
+}
+
+// ---- one header block
+
+// An octal field: blanks, digits, then a blank or NUL. -1 when it is not one.
+fn octal(field: [u8]) -> i64
+  requires len(field) <= 12
+  ensures -1 <= result && result <= 68719476735
+{
+  let mut value: i64 = 0;
+  let mut seen: bool = false;
+  let mut done: bool = false;
+  for i in 0..len(field)
+    invariant 0 <= value && value <= 68719476735
+  {
+    let c: i64 = i64(field[i]);
+    if c >= 48 && c <= 55 {
+      if done || value > 8589934591 { return -1; }
+      seen = true;
+      value = value * 8 + c - 48;
+    } else {
+      if c != 32 && c != 0 { return -1; }
+      if seen || c == 0 { done = true; }
+    }
+  }
+  if !seen { return -1; }
+  return value;
+}
+
+// The sum of a header with the checksum field read as blanks.
+fn checksum(head: [u8]) -> i64
+  requires len(head) == 512
+{
+  let mut sum: i64 = 256;
+  for i in 0..148
+    invariant 256 <= sum && sum <= 256 + i * 255
+  {
+    sum = sum + i64(head[i]);
+  }
+  for i in 156..512
+    invariant 0 <= sum && sum <= 256 + (i - 8) * 255
+  {
+    sum = sum + i64(head[i]);
+  }
+  return sum;
+}
+
+fn blank(data: [u8], lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(data)
+  ensures result == (forall k in lo..hi: data[k] == 0)
+{
+  for i in lo..hi
+    invariant forall k in lo..i: data[k] == 0
+  {
+    if data[i] != 0 { return false; }
+  }
+  return true;
+}
+
+// 0: neither format. 1: POSIX (the prefix field continues the name). 2: GNU.
+fn magic(head: [u8]) -> i64
+  requires len(head) == 512
+  ensures 0 <= result && result <= 2
+{
+  if head[257] != 117 || head[258] != 115 || head[259] != 116 || head[260] != 97 || head[261] != 114 { return 0; }
+  if head[262] == 0 && head[263] == 48 && head[264] == 48 { return 1; }
+  if head[262] == 32 && head[263] == 32 && head[264] == 0 { return 2; }
+  return 0;
+}
+
+// The bytes of head[at..at+width] up to the first NUL go to name[to..].
+fn text(head: [u8], at: i64, width: i64, inout name: [u8], to: i64) -> i64
+  requires 0 <= at && 0 <= width && at <= len(head) - width
+  requires 0 <= to && to <= len(name) - width
+  ensures to <= result && result <= to + width && len(name) == old(len(name))
+  ensures forall k in 0..to: name[k] == old(name)[k]
+{
+  let mut n: i64 = 0;
+  while n < width && head[at + n] != 0
+    invariant 0 <= n && n <= width
+    decreases width - n
+  {
+    n = n + 1;
+  }
+  copy_range(inout name, to, head, at, n);
+  return to + n;
+}

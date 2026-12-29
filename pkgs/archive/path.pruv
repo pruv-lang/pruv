@@ -1,0 +1,51 @@
+// Which entry names may be joined to a directory: relative, with no control
+// byte, no backslash, no drive letter and no empty, "." or ".." component.
+// One trailing '/' (a directory entry) is allowed. Bytes from 128 up pass:
+// no file system reads them as a separator.
+
+pub pred fn letter(c: u8) -> bool {
+  return 65 <= c && c <= 90 || 97 <= c && c <= 122;
+}
+
+// What byte `k` of the name data[lo..hi] must satisfy, given where it stands.
+pub pred fn byte_ok(data: [u8], lo: i64, hi: i64, k: i64) -> bool {
+  return 0 <= lo && lo <= k && k < hi && hi <= len(data)
+    && data[k] >= 32 && data[k] != 127 && data[k] != 92
+    && ((k == lo || data[k - 1] == 47) ==> data[k] != 47
+      && !(data[k] == 46 && (k + 1 == hi || data[k + 1] == 47
+        || data[k + 1] == 46 && (k + 2 == hi || data[k + 2] == 47))));
+}
+
+pub pred fn safe_name(data: [u8], lo: i64, hi: i64) -> bool {
+  return 0 <= lo && lo < hi && hi <= len(data) && data[lo] != 47
+    && !(hi - lo >= 2 && data[lo + 1] == 58 && letter(data[lo]))
+    && (forall k in lo..hi: byte_ok(data, lo, hi, k));
+}
+
+pub fn safe(data: [u8], lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(data)
+  ensures result == safe_name(data, lo, hi)
+{
+  if lo == hi || data[lo] == 47 { return false; }
+  if hi - lo >= 2 && data[lo + 1] == 58 && (65 <= data[lo] && data[lo] <= 90 || 97 <= data[lo] && data[lo] <= 122) {
+    return false;
+  }
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi
+    invariant forall k in lo..i: byte_ok(data, lo, hi, k)
+    decreases hi - i
+  {
+    let c: i64 = data[i];
+    if c < 32 || c == 127 || c == 92 { assert !byte_ok(data, lo, hi, i); return false; }
+    if i == lo || data[i - 1] == 47 {
+      if c == 47 { assert !byte_ok(data, lo, hi, i); return false; }
+      if c == 46 {
+        if i + 1 == hi || data[i + 1] == 47 { assert !byte_ok(data, lo, hi, i); return false; }
+        if data[i + 1] == 46 && (i + 2 == hi || data[i + 2] == 47) { assert !byte_ok(data, lo, hi, i); return false; }
+      }
+    }
+    i = i + 1;
+  }
+  return true;
+}

@@ -3,6 +3,8 @@
 mod checksum;
 mod decode;
 mod encode;
+mod slow;
+mod trees;
 
 // ---------------------------------------------------------------- inflate
 //
@@ -391,17 +393,8 @@ pub fn deflate(inout s: Deflate, input: [u8], inout out: [u8], flush: Flush) -> 
   s.io.used = 0;
   s.io.made = 0;
   if s.io.state == 0 {
-    if s.io.format == 1 {
-      s.pend[0] = 120;
-      s.pend[1] = 1;
-      s.sink.len = 2;
-    } else if s.io.format == 2 {
-      store_le(inout s.pend, 0, 559903, 4);  // 1f 8b 08 00
-      store_le(inout s.pend, 4, 0, 4);       // no time stamp
-      s.pend[8] = 4;                         // fastest
-      s.pend[9] = 255;                       // unknown system
-      s.sink.len = 10;
-    }
+    let header_len: i64 = crate::encode::header(inout s.pend, s.io.format, true);
+    s.sink.len = header_len;
     s.io.state = 1;
   }
   let flushing: bool = flush != Flush::No;
@@ -421,6 +414,159 @@ pub fn deflate(inout s: Deflate, input: [u8], inout out: [u8], flush: Flush) -> 
   } else if flush == Flush::Sync && s.io.state == 1 && s.io.dirty {
     crate::encode::sync_block(inout s.sink, inout s.pend, s.io.open);
     s.io.open = false;
+    s.io.dirty = false;
+  }
+  let before: i64 = s.io.made;
+  let made: i64 = crate::decode::drain(s.pend, s.sink.len, inout s.io.sent, inout out, before);
+  s.io.made = made;
+  if s.io.sent < s.sink.len { return Status::OutputFull; }
+  if s.io.state == 2 { return Status::Done; }
+  return Status::NeedInput;
+}
+
+// Level 6: lazy hash-chain search and a choice of stored, fixed or dynamic
+// encoding for each block. A distance of zero denotes a literal in vals.
+pub struct Deflate6 {
+  io: Progress,
+  sink: crate::encode::Sink,
+  pos: i64,
+  end: i64,
+  next: i64,       // first position not yet in the chains
+  start: i64,      // block start, or -1 if it slid out
+  count: i64,      // buffered symbols
+  win: [u8],
+  head: [u16],
+  prev: [u16],
+  pend: [u8],
+  vals: [u8],      // literal or length minus three
+  dist: [u16],
+  ls: [u8],
+  ds: [u8],
+  codes: [u16],
+  bits: [u8],
+  table: [u8],
+}
+
+pub pred fn deflate6_ok(s: Deflate6) -> bool {
+  return len(s.win) == crate::encode::WIN_CAP && len(s.head) == 32768 && len(s.prev) == 32768
+    && len(s.pend) == crate::trees::CAP && len(s.vals) == 16384 && len(s.dist) == 16384
+    && len(s.codes) == 288 && len(s.bits) == 288 && len(s.ls) == 256 && len(s.ds) == 512 && len(s.table) == 8192
+    && 0 <= s.next && s.next <= s.pos && s.pos <= s.end && s.end <= crate::encode::WIN
+    && -1 <= s.start && s.start <= s.pos && 0 <= s.count && s.count < 16383
+    && 0 <= s.sink.n && s.sink.n <= 31 && 0 <= s.sink.len && s.sink.len <= crate::trees::CAP
+    && 0 <= s.io.sent && s.io.sent <= s.sink.len
+    && 0 <= s.io.format && s.io.format <= 2 && 0 <= s.io.state && s.io.state <= 2
+    && 0 <= s.io.check && s.io.check <= 4294967295 && 0 <= s.io.total && s.io.total <= 4294967295
+    && (s.io.state != 0 || s.sink.len == 0);
+}
+
+pub fn deflate6_new(format: i64) -> Deflate6 ! alloc
+  requires 0 <= format && format <= 2
+  ensures deflate6_ok(result) && result.io.format == format && result.io.state == 0 && result.io.total == 0
+{
+  let win: [u8] = alloc(crate::encode::WIN_CAP, 0);
+  let head: [u16] = alloc(32768, 0);
+  let pend: [u8] = alloc(crate::trees::CAP, 0);
+  let mut codes: [u16] = alloc(288, 0);
+  let mut bits: [u8] = alloc(288, 0);
+  let prev: [u16] = alloc(32768, 0);
+  let vals: [u8] = alloc(16384, 0);
+  let dist: [u16] = alloc(16384, 0);
+  let mut ls: [u8] = alloc(256, 0);
+  let mut ds: [u8] = alloc(512, 0);
+  crate::encode::literal_codes(inout codes, inout bits);
+  crate::trees::symbols(inout ls, inout ds);
+  let table: [u8] = crate::checksum::crc_table();
+  let mut check: i64 = 0;
+  if format == 1 { check = 1; }
+  let io: Progress = Progress {
+    format: format, used: 0, made: 0, sent: 0, check: check, total: 0, state: 0, open: false, dirty: true,
+  };
+  return Deflate6 {
+    io: io, sink: crate::encode::Sink { hold: 0, n: 0, len: 0 }, pos: 0, end: 0,
+    next: 0, start: 0, count: 0, win: move win, head: move head, prev: move prev, pend: move pend,
+    vals: move vals, dist: move dist, ls: move ls, ds: move ds, codes: move codes, bits: move bits, table: move table,
+  };
+}
+
+// A new stream on the same buffers, with nothing to refer back to.
+pub fn deflate6_reset(inout s: Deflate6, format: i64) -> ()
+  requires deflate6_ok(s) && 0 <= format && format <= 2
+  ensures deflate6_ok(s) && s.io.format == format && s.io.state == 0 && s.io.total == 0
+{
+  s.io.format = format;
+  s.io.used = 0;
+  s.io.made = 0;
+  s.io.sent = 0;
+  s.io.check = 0;
+  if format == 1 { s.io.check = 1; }
+  s.io.total = 0;
+  s.io.state = 0;
+  s.io.open = false;
+  s.io.dirty = true;
+  s.sink.hold = 0;
+  s.sink.n = 0;
+  s.sink.len = 0;
+  s.pos = 0;
+  s.end = 0;
+  s.head.fill(0);
+  s.next = 0;
+  s.start = 0;
+  s.count = 0;
+}
+
+// Compresses from `input` into `out`. On `OutputFull` call again with the rest of
+// the input, the same `flush` and more room; `s.io.used` and `s.io.made` tell how
+// far this call got. A sync flush with nothing new since the last one writes
+// nothing, as in zlib.
+pub fn deflate6(inout s: Deflate6, input: [u8], inout out: [u8], flush: Flush) -> Status
+  requires deflate6_ok(s)
+  ensures deflate6_ok(s) && s.io.format == old(s.io.format)
+  ensures 0 <= s.io.used && s.io.used <= len(input)
+  ensures 0 <= s.io.made && s.io.made <= len(out) && len(out) == old(len(out))
+  ensures forall k in s.io.made..len(out): out[k] == old(out)[k]
+  ensures s.io.format == 1 ==> s.io.check == crate::checksum::adler32(old(s.io.check), input, 0, s.io.used)
+  ensures s.io.format == 2 ==> s.io.check == crate::checksum::crc32(s.table, old(s.io.check), input, 0, s.io.used)
+  ensures s.io.total == (old(s.io.total) + s.io.used) % 4294967296
+  ensures result == Status::NeedInput || result == Status::OutputFull || result == Status::Done
+  ensures result == Status::OutputFull ==> s.io.made == len(out)
+  ensures result != Status::OutputFull ==> s.io.sent == s.sink.len
+  ensures result != Status::OutputFull && old(s.io.state) != 2 ==> s.io.used == len(input)
+  // A flush leaves no byte of the window unencoded.
+  ensures flush != Flush::No && result != Status::OutputFull && old(s.io.state) != 2 ==> s.pos == s.end && s.count == 0
+  ensures flush == Flush::Finish && result != Status::OutputFull ==> result == Status::Done
+  ensures result == Status::Done ==> s.io.state == 2
+{
+  s.io.used = 0;
+  s.io.made = 0;
+  if s.io.state == 0 {
+    let header_len: i64 = crate::encode::header(inout s.pend, s.io.format, false);
+    s.sink.len = header_len;
+    s.io.state = 1;
+  }
+  let flushing: bool = flush != Flush::No;
+  let why: i64 = crate::slow::pump(inout s, input, inout out, flushing);
+  let used: i64 = s.io.used;
+  if s.io.format == 1 {
+    s.io.check = crate::checksum::adler32(s.io.check, input, 0, used);
+  } else if s.io.format == 2 {
+    s.io.check = crate::checksum::crc32(s.table, s.io.check, input, 0, used);
+  }
+  s.io.total = (s.io.total + used) % 4294967296;
+  if why == 1 { return Status::OutputFull; }
+  if flush == Flush::Finish && s.io.state != 2 {
+    crate::trees::block(inout s.sink, inout s.pend, s.win, s.start, s.pos, s.vals, s.dist, s.count, s.ls, s.ds, s.bits, s.codes, true);
+    s.count = 0;
+    s.start = s.pos;
+    crate::encode::trailer(inout s.sink, inout s.pend, s.io.format, s.io.check, s.io.total);
+    s.io.state = 2;
+  } else if flush == Flush::Sync && s.io.state == 1 && (s.io.dirty || s.count > 0) {
+    if s.count > 0 {
+      crate::trees::block(inout s.sink, inout s.pend, s.win, s.start, s.pos, s.vals, s.dist, s.count, s.ls, s.ds, s.bits, s.codes, false);
+      s.count = 0;
+      s.start = s.pos;
+    }
+    crate::encode::sync_block(inout s.sink, inout s.pend, false);
     s.io.dirty = false;
   }
   let before: i64 = s.io.made;

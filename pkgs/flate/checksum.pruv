@@ -103,6 +103,15 @@ pub fn crc32(table: [u8], start: i64, data: [u8], lo: i64, hi: i64) -> i64
   if lo == hi { return start; }
   let mut c: i64 = bxor(start, 4294967295);
   let mut i: i64 = lo;
+  // One view per 256-entry table, so that each lookup indexes from its own base.
+  let t0: ref [u8] = subview(table, 0, 1024);
+  let t1: ref [u8] = subview(table, 1024, 2048);
+  let t2: ref [u8] = subview(table, 2048, 3072);
+  let t3: ref [u8] = subview(table, 3072, 4096);
+  let t4: ref [u8] = subview(table, 4096, 5120);
+  let t5: ref [u8] = subview(table, 5120, 6144);
+  let t6: ref [u8] = subview(table, 6144, 7168);
+  let t7: ref [u8] = subview(table, 7168, 8192);
   while hi - i >= 8
     invariant lo <= i && i <= hi
     decreases hi - i
@@ -110,13 +119,13 @@ pub fn crc32(table: [u8], start: i64, data: [u8], lo: i64, hi: i64) -> i64
     let w: i64 = load_le(data, i, 8);
     let x: i64 = bxor(c, band(w, 4294967295));
     let y: i64 = ushr(w, 32);
-    c = bxor(load_le(table, (1792 + band(x, 255)) * 4, 4), load_le(table, (1536 + band(ushr(x, 8), 255)) * 4, 4));
-    c = bxor(c, load_le(table, (1280 + band(ushr(x, 16), 255)) * 4, 4));
-    c = bxor(c, load_le(table, (1024 + band(ushr(x, 24), 255)) * 4, 4));
-    c = bxor(c, load_le(table, (768 + band(y, 255)) * 4, 4));
-    c = bxor(c, load_le(table, (512 + band(ushr(y, 8), 255)) * 4, 4));
-    c = bxor(c, load_le(table, (256 + band(ushr(y, 16), 255)) * 4, 4));
-    c = bxor(c, load_le(table, band(ushr(y, 24), 255) * 4, 4));
+    c = bxor(load_le(t7, band(x, 255) * 4, 4), load_le(t6, band(ushr(x, 8), 255) * 4, 4));
+    c = bxor(c, load_le(t5, band(ushr(x, 16), 255) * 4, 4));
+    c = bxor(c, load_le(t4, band(ushr(x, 24), 255) * 4, 4));
+    c = bxor(c, load_le(t3, band(y, 255) * 4, 4));
+    c = bxor(c, load_le(t2, band(ushr(y, 8), 255) * 4, 4));
+    c = bxor(c, load_le(t1, band(ushr(y, 16), 255) * 4, 4));
+    c = bxor(c, load_le(t0, band(ushr(y, 24), 255) * 4, 4));
     i = i + 8;
   }
   while i < hi
