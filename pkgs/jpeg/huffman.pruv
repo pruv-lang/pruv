@@ -1,0 +1,244 @@
+// Entropy bits, highest first, and canonical Huffman tables (T.81 annex C).
+
+// Bytes are taken until a marker or the end of the input; after that zeros are
+// fed in and counted, so a stream that stops early is seen by `short_of_data`.
+pub struct Bits {
+  pos: i64,   // next input byte; never past a marker
+  hold: i64,  // unread bits, left aligned
+  n: i64,     // bits held
+  fake: i64,  // how many of the bits fed in are not from the input
+}
+
+pub pred fn bits_ok(b: Bits, size: i64) -> bool {
+  return 0 <= b.pos && b.pos <= size && 0 <= b.n && b.n <= 64 && 0 <= b.fake && b.fake <= 1099511627776;
+}
+
+pub fn short_of_data(b: Bits) -> bool {
+  return b.n < b.fake;
+}
+
+fn fill(inout b: Bits, data: [u8]) -> ()
+  requires bits_ok(b, len(data))
+  ensures bits_ok(b, len(data)) && b.n >= 57
+{
+  while b.n <= 56
+    invariant bits_ok(b, len(data))
+    decreases 64 - b.n
+  {
+    let mut c: i64 = 0;
+    let mut real: bool = false;
+    if b.pos < len(data) {
+      c = data[b.pos];
+      if c != 255 {
+        b.pos = b.pos + 1;
+        real = true;
+      } else if b.pos + 1 < len(data) && data[b.pos + 1] == 0 {
+        b.pos = b.pos + 2;
+        real = true;
+      } else {
+        c = 0;
+      }
+    }
+    b.hold = bor(b.hold, wrapping_shl(c, 56 - b.n));
+    b.n = b.n + 8;
+    if !real && b.fake < 1099511627000 { b.fake = b.fake + 8; }
+  }
+}
+
+// The next `k` bits without taking them.
+fn peek(b: Bits, k: i64) -> i64
+  requires 1 <= k && k <= 16
+  ensures 0 <= result && result <= 65535
+{
+  return band(ushr(b.hold, 64 - k), 65535);
+}
+
+fn skip(inout b: Bits, k: i64) -> ()
+  requires 0 <= k && k <= 16 && k <= b.n && b.n <= 64
+  ensures b.n == old(b.n) - k && b.pos == old(b.pos) && b.fake == old(b.fake)
+{
+  b.hold = wrapping_shl(b.hold, k);
+  b.n = b.n - k;
+}
+
+pub fn bit(inout b: Bits, data: [u8]) -> i64
+  requires bits_ok(b, len(data))
+  ensures bits_ok(b, len(data)) && 0 <= result && result <= 1
+{
+  if b.n < 32 { fill(inout b, data); }
+  let v: i64 = band(ushr(b.hold, 63), 1);
+  skip(inout b, 1);
+  return v;
+}
+
+// `k` raw bits as an unsigned number.
+pub fn take(inout b: Bits, data: [u8], k: i64) -> i64
+  requires bits_ok(b, len(data)) && 0 <= k && k <= 15
+  ensures bits_ok(b, len(data)) && 0 <= result && result <= 65535
+{
+  if k == 0 { return 0; }
+  if b.n < 32 { fill(inout b, data); }
+  let v: i64 = peek(b, k);
+  skip(inout b, k);
+  return v;
+}
+
+// A `k` bit magnitude with the sign convention of T.81 F.2.2.1.
+pub fn extend(inout b: Bits, data: [u8], k: i64) -> i64
+  requires bits_ok(b, len(data)) && 0 <= k && k <= 15
+  ensures bits_ok(b, len(data)) && -32767 <= result && result <= 32767
+{
+  if k == 0 { return 0; }
+  let v: i64 = take(inout b, data, k);
+  let half: i64 = wrapping_shl(1, k - 1);
+  let mut r: i64 = v;
+  if v < half && 0 <= half && half <= 32768 { r = v - 2 * half + 1; }
+  if r < -32767 || r > 32767 { return 0; }
+  return r;
+}
+
+// Eight tables (DC 0..3, then AC 0..3) side by side. `fast` answers a code of up
+// to nine bits at once: length * 256 + symbol, 0 when the code is longer.
+pub struct Huffman {
+  fast: [u16],     // 8 * 512
+  maxcode: [i64],  // 8 * 17: the largest code of each length, -1 for none
+  delta: [i64],    // 8 * 17: index in `values` minus code
+  values: [u8],    // 8 * 256
+}
+
+pub pred fn huffman_ok(t: Huffman) -> bool {
+  return len(t.fast) == 4096 && len(t.maxcode) == 136 && len(t.delta) == 136 && len(t.values) == 2048;
+}
+
+pub fn huffman_new() -> Huffman ! alloc
+  ensures huffman_ok(result)
+{
+  let fast: [u16] = alloc(4096, 0);
+  let maxcode: [i64] = alloc(136, -1);
+  let delta: [i64] = alloc(136, 0);
+  let values: [u8] = alloc(2048, 0);
+  return Huffman { fast: move fast, maxcode: move maxcode, delta: move delta, values: move values };
+}
+
+// Builds table `which` from a DHT entry at `at`: sixteen counts, then the
+// symbols. The answer is how many bytes the entry takes, or -1 when it does not
+// fit in `data[..end]`, holds more than 256 symbols or more codes than fit.
+pub fn build(inout t: Huffman, which: i64, data: [u8], at: i64, end: i64) -> i64
+  requires huffman_ok(t) && 0 <= which && which < 8 && 0 <= at && at <= end && end <= len(data)
+  ensures huffman_ok(t) && (result == -1 || (16 <= result && at + result <= end))
+{
+  if at + 16 > end { return -1; }
+  for i in 0..512
+    invariant huffman_ok(t)
+  {
+    t.fast[which * 512 + i] = 0;
+  }
+  let mut code: i64 = 0;
+  let mut k: i64 = 0;
+  let mut from: i64 = at + 16;
+  for l in 1..17
+    invariant huffman_ok(t)
+    invariant 0 <= code && code <= 131072 && 0 <= k && k <= 256
+    invariant from == at + 16 + k && from <= end
+  {
+    let n: i64 = data[at + l - 1];
+    let room: i64 = wrapping_shl(1, l);
+    if k + n > 256 || from + n > end || code + n > room || room > 65536 { return -1; }
+    let base: i64 = which * 17 + l;
+    t.delta[base] = k - code;
+    let mut i: i64 = 0;
+    while i < n
+      invariant huffman_ok(t)
+      invariant 0 <= i && i <= n && 0 <= code && code <= 65536 - n + i && 0 <= k && k <= 256 - n + i
+      invariant from == at + 16 + k && from + n - i <= end
+      decreases n - i
+    {
+      let symbol: i64 = data[from];
+      t.values[which * 256 + k] = symbol;
+      if l <= 9 {
+        let first: i64 = wrapping_shl(code, 9 - l);
+        let span: i64 = wrapping_shl(1, 9 - l);
+        if 0 <= first && 0 <= span && first + span <= 512 {
+          for j in first..first + span
+            invariant huffman_ok(t)
+          {
+            t.fast[which * 512 + j] = l * 256 + symbol;
+          }
+        }
+      }
+      code = code + 1;
+      k = k + 1;
+      from = from + 1;
+      i = i + 1;
+    }
+    if n > 0 { t.maxcode[base] = code - 1; } else { t.maxcode[base] = -1; }
+    code = code * 2;
+  }
+  return from - at;
+}
+
+// The next symbol of table `which`, or -1 for a code the table does not have.
+pub fn symbol(inout b: Bits, data: [u8], t: Huffman, which: i64) -> i64
+  requires bits_ok(b, len(data)) && huffman_ok(t) && 0 <= which && which < 8
+  ensures bits_ok(b, len(data)) && -1 <= result && result <= 255
+{
+  if b.n < 32 { fill(inout b, data); }
+  let entry: i64 = t.fast[which * 512 + band(peek(b, 9), 511)];
+  let len9: i64 = entry / 256;
+  if 0 < len9 && len9 <= 9 {
+    skip(inout b, len9);
+    return entry % 256;
+  }
+  let code16: i64 = peek(b, 16);
+  for l in 10..17
+    invariant bits_ok(b, len(data)) && b.n >= 16
+  {
+    let code: i64 = band(ushr(code16, 16 - l), 65535);
+    let max: i64 = t.maxcode[which * 17 + l];
+    if code <= max {
+      let d: i64 = t.delta[which * 17 + l];
+      if d < -65536 || d > 65536 { return -1; }
+      let index: i64 = code + d;
+      if index < 0 || index >= 256 { return -1; }
+      skip(inout b, l);
+      return t.values[which * 256 + index];
+    }
+  }
+  return -1;
+}
+
+// At the end of a restart interval only padding bits are left, and the marker
+// follows. Starts the next interval.
+pub fn restart(inout b: Bits, data: [u8]) -> bool
+  requires bits_ok(b, len(data))
+  ensures bits_ok(b, len(data)) && b.pos >= old(b.pos)
+{
+  if b.n - b.fake >= 8 { return false; }
+  if b.pos + 2 > len(data) { return false; }
+  if data[b.pos] != 255 || data[b.pos + 1] < 208 || data[b.pos + 1] > 215 { return false; }
+  b.pos = b.pos + 2;
+  b.hold = 0;
+  b.n = 0;
+  b.fake = 0;
+  return true;
+}
+
+// The first marker at or after `from`, past one restart marker if that is what
+// is there.
+pub fn next_marker(data: [u8], from: i64, start: i64) -> i64
+  requires 0 <= start && start <= from && from <= len(data)
+  ensures start <= result && result <= len(data)
+{
+  let mut p: i64 = from;
+  while p + 1 < len(data)
+    invariant start <= p && p <= len(data)
+    decreases len(data) - p
+  {
+    if data[p] == 255 && data[p + 1] != 0 && data[p + 1] != 255 {
+      if data[p + 1] >= 208 && data[p + 1] <= 215 { return p + 2; }
+      break;
+    }
+    p = p + 1;
+  }
+  return p;
+}

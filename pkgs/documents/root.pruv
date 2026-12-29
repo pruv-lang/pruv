@@ -11,6 +11,7 @@ mod word;
 mod chunker;
 mod decode;
 mod zip;
+mod zipfmt;
 
 trusted rust fn interrupted() -> bool ensures true = "::pruv_str::interrupted";
 pub fn stopped() -> bool { return interrupted(); }

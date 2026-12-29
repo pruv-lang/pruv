@@ -1,0 +1,3 @@
+// ZIP record layouts, shared with pkgs/archive (which mounts zipfmt/ as a
+// package). A plain module here, so this package needs no manifest to build.
+mod records;

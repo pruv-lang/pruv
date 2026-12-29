@@ -1,0 +1,22 @@
+// ZIP (with ZIP64) and tar readers over byte slices. The caller does the file
+// reads; these functions decide what the bytes mean.
+//
+// Proved for every input: an entry handed out lies inside the archive, its name
+// is safe to join to a directory, the bytes delivered for it never exceed its
+// stated size, stated sizes are taken from the caller's budget before anything
+// is delivered, and a ZIP entry reports Done only with its size and CRC-32
+// equal to the central directory's. That the fields are read from the right
+// offsets is tested against other readers.
+//
+// Left to the caller: which names may repeat or overwrite each other, how many
+// entries and how large a central directory to accept, and how large a ratio.
+//
+// Not reported: the Unix modes and links of ZIP entries (every entry that is not
+// a directory reads as a plain file). A tar entry's mode is its permission bits.
+mod flate;
+mod zipfmt;
+mod path;
+mod tar;
+mod zip;
+
+pub enum Why { Damaged, Unsupported, Encrypted, MultiDisk, Outside, UnsafeName, Limit }

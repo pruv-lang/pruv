@@ -687,13 +687,17 @@ struct Codes {
     dist_extra: [u8; 512],
 }
 
-fn codes() -> Box<Codes> {
-    let mut t = Box::new(Codes { codes: [0; 288], bits: [0; 288], len_code: [0; 256], len_bits: [0; 256], dist_rev: [0; 512], dist_extra: [0; 512] });
+fn literal_codes(codes: &mut [u16], bits: &mut [u8]) {
     for v in 0..288u32 {
         let (code, n) = match v { 0..=143 => (48 + v, 8), 144..=255 => (256 + v, 9), 256..=279 => (v - 256, 7), _ => (v - 88, 8) };
-        t.codes[v as usize] = reverse(code, n) as u16;
-        t.bits[v as usize] = n as u8;
+        codes[v as usize] = reverse(code, n) as u16;
+        bits[v as usize] = n as u8;
     }
+}
+
+fn codes() -> Box<Codes> {
+    let mut t = Box::new(Codes { codes: [0; 288], bits: [0; 288], len_code: [0; 256], len_bits: [0; 256], dist_rev: [0; 512], dist_extra: [0; 512] });
+    literal_codes(&mut t.codes, &mut t.bits);
     for sym in 257..286u32 {
         let (base, extra, n) = (length_of(sym, 0), length_extra(sym), t.bits[sym as usize] as u32);
         for j in 0..1usize << extra {
@@ -884,6 +888,482 @@ impl Deflate {
             self.pend[at..at + 4].copy_from_slice(&[0, 0, 255, 255]);
             self.k.len += 4;
             self.open = false;
+            self.dirty = false;
+        }
+        self.drain(out);
+        if self.sent < self.k.len { return Status::OutputFull; }
+        if self.state == 2 { Status::Done } else { Status::NeedInput }
+    }
+}
+
+// ---------------------------------------------------------------- level 6
+
+const BL_ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+
+fn sift(heap: &mut [u64], mut i: usize, n: usize) {
+    let v = heap[i];
+    while i * 2 <= n {
+        let mut j = i * 2;
+        if j < n && heap[j + 1] >> 10 <= heap[j] >> 10 { j += 1; }
+        if v >> 10 <= heap[j] >> 10 { break; }
+        heap[i] = heap[j];
+        i = j;
+    }
+    heap[i] = v;
+}
+
+// Heap entries pack frequency, subtree depth and node index. The depth
+// breaks ties. Pairs of removed nodes are children of successive parents.
+fn lengths(freq: &[u16], bits: &mut [u8], limit: usize) {
+    let mut heap = [0u64; 288];
+    let mut order = [0u16; 572];
+    let (mut n, mut high) = (0, 0);
+    for (i, &f) in freq.iter().enumerate() {
+        if f != 0 {
+            n += 1;
+            heap[n] = (f as u64) << 20 | i as u64;
+            high = i + 1;
+        }
+    }
+    while n < 2 {
+        n += 1;
+        let dummy = if high <= 2 && high < freq.len() { high += 1; high - 1 } else { 0 };
+        heap[n] = 1 << 20 | dummy as u64;
+    }
+    for i in (1..=n / 2).rev() { sift(&mut heap, i, n); }
+    let leaves = n;
+    while n > 1 {
+        let a = heap[1];
+        heap[1] = heap[n];
+        n -= 1;
+        sift(&mut heap, 1, n);
+        let b = heap[1];
+        let i = leaves - n - 1;
+        order[2 * i] = (a & 1023) as u16;
+        order[2 * i + 1] = (b & 1023) as u16;
+        let depth = (a >> 10 & 1023).max(b >> 10 & 1023) + 1;
+        heap[1] = ((a >> 20) + (b >> 20)) << 20 | depth << 10 | (286 + i as u64);
+        sift(&mut heap, 1, n);
+    }
+    let mut depth = [0u8; 1024];
+    let mut count = [0i64; 16];
+    let mut excess = 0;
+    let order = &order[..2 * (leaves - 1)];
+    for (i, &node) in order.iter().enumerate().rev() {
+        let node = node as usize;
+        let mut w = depth[286 + i / 2] as usize + 1;
+        if w > limit {
+            w = limit;
+            excess += 1;
+        }
+        depth[node] = w as u8;
+        if node < bits.len() {
+            bits[node] = w as u8;
+            count[w] += 1;
+        }
+    }
+    if excess == 0 { return; }
+    while excess > 0 {
+        let mut w = limit - 1;
+        while count[w] == 0 { w -= 1; }
+        count[w] -= 1;
+        count[w + 1] += 2;
+        count[limit] -= 1;
+        excess -= 2;
+    }
+    let mut w = limit;
+    for &node in order {
+        if (node as usize) < bits.len() {
+            while count[w] == 0 { w -= 1; }
+            count[w] -= 1;
+            bits[node as usize] = w as u8;
+        }
+    }
+}
+
+fn canonical(bits: &[u8], codes: &mut [u16]) {
+    let mut count = [0i64; 16];
+    for &n in bits { count[n as usize] += 1; }
+    let mut next = [0u16; 16];
+    for n in 2..16 { next[n] = (next[n - 1] + count[n - 1] as u16) * 2; }
+    for (&n, code) in bits.iter().zip(codes) {
+        if n > 0 {
+            let mut x = next[n as usize];
+            next[n as usize] += 1;
+            let mut r = 0;
+            for _ in 0..n {
+                r = 2 * r + (x & 1);
+                x >>= 1;
+            }
+            *code = r;
+        }
+    }
+}
+
+fn runs(bits: &[u8], seq: &mut [u16], mut at: usize, freq: &mut [u16]) -> usize {
+    let mut i = 0;
+    while i < bits.len() {
+        let w = bits[i];
+        let (mut sym, mut extra, mut n) = (w as usize, 0, 1);
+        if w == 0 || i > 0 && bits[i - 1] == w {
+            let cap = if w == 0 { 138 } else { 6 };
+            while n < cap && i + n < bits.len() && bits[i + n] == w { n += 1; }
+            if n < 3 { n = 1; }
+            else if w != 0 { sym = 16; extra = n - 3; }
+            else if n < 11 { sym = 17; extra = n - 3; }
+            else { sym = 18; extra = n - 11; }
+        }
+        seq[at] = (sym + 256 * extra) as u16;
+        freq[318 + sym] += 1;
+        at += 1;
+        i += n;
+    }
+    at
+}
+
+fn bl_extra(sym: usize) -> u32 {
+    match sym { 16 => 2, 17 => 3, 18 => 7, _ => 0 }
+}
+
+fn trim(bits: &[u8], least: usize) -> usize {
+    let mut n = bits.len();
+    while n > least && bits[n - 1] == 0 { n -= 1; }
+    n
+}
+
+fn hash3(win: &[u8], p: usize) -> usize {
+    ((win[p] as usize) << 10 ^ (win[p + 1] as usize) << 5 ^ win[p + 2] as usize) & 32767
+}
+
+fn longest(win: &[u8], prev: &[u16], mut a: usize, p: usize, end: usize, best: usize) -> (usize, usize) {
+    let cap = (end - p).min(258);
+    if cap <= best { return (0, 0); }
+    let mut left = if best >= 8 { 32 } else { 128 };
+    let (mut n, mut d) = (best, 0);
+    while left > 0 && a > 0 && a < p && p - a <= 32506 {
+        if win[a + n - 1..a + n + 1] == win[p + n - 1..p + n + 1] {
+            let found = if cap >= 4 && load4(win, a) == load4(win, p) {
+                match_length(win, a, p, cap)
+            } else if win[a..a + 3] == win[p..p + 3] { 3 } else { 0 };
+            if found > n {
+                n = found;
+                d = p - a;
+                if n >= 128 || n == cap { break; }
+            }
+        }
+        a = prev[a & 32767] as usize;
+        if a <= p.saturating_sub(32506) { break; }
+        left -= 1;
+    }
+    if n == best || n == 3 && d > 4096 { (0, 0) } else { (n, d) }
+}
+
+pub struct Deflate6 {
+    format: u8,
+    pub used: usize,
+    pub made: usize,
+    sent: usize,
+    check: u32,
+    total: u32,
+    state: u8,
+    dirty: bool,
+    k: Sink,
+    pos: usize,
+    end: usize,
+    next: usize,
+    start: Option<usize>,
+    count: usize,
+    win: Vec<u8>,
+    head: Vec<u16>,
+    prev: Vec<u16>,
+    pend: Vec<u8>,
+    vals: Vec<u8>,
+    dist: Vec<u16>,
+    ls: Vec<u8>,
+    ds: Vec<u8>,
+    codes: Vec<u16>,
+    bits: Vec<u8>,
+    table: Box<[[u32; 256]; 8]>,
+}
+
+impl Deflate6 {
+    pub fn new(format: u8) -> Self {
+        let mut s = Self {
+            format, used: 0, made: 0, sent: 0, check: u32::from(format == 1), total: 0, state: 0, dirty: true,
+            k: Sink { hold: 0, n: 0, len: 0 }, pos: 0, end: 0, next: 0, start: Some(0), count: 0,
+            win: vec![0; WIN_CAP], head: vec![0; 32768], prev: vec![0; 32768], pend: vec![0; 135168],
+            vals: vec![0; 16384], dist: vec![0; 16384], ls: vec![0; 256], ds: vec![0; 512],
+            codes: vec![0; 288], bits: vec![0; 288], table: crc_table(),
+        };
+        literal_codes(&mut s.codes, &mut s.bits);
+        for sym in 257..286 {
+            let base = length_of(sym, 0) - 3;
+            for i in base..base + (1 << length_extra(sym)) {
+                if i < 256 { s.ls[i] = (sym - 257) as u8; }
+            }
+        }
+        for sym in 0..30 {
+            let base = distance_of(sym, 0) - 1;
+            for i in base..base + (1 << distance_extra(sym)) {
+                let at = if i < 256 { i } else { 256 + i / 128 };
+                s.ds[at] = sym as u8;
+            }
+        }
+        s
+    }
+
+    pub fn reset(&mut self, format: u8) {
+        self.format = format;
+        self.used = 0;
+        self.made = 0;
+        self.sent = 0;
+        self.check = u32::from(format == 1);
+        self.total = 0;
+        self.state = 0;
+        self.dirty = true;
+        self.k = Sink { hold: 0, n: 0, len: 0 };
+        self.pos = 0;
+        self.end = 0;
+        self.next = 0;
+        self.start = Some(0);
+        self.count = 0;
+        self.head.fill(0);
+    }
+
+    fn insert(&mut self, stop: usize) {
+        while self.next < stop && self.next + 3 <= self.end {
+            let h = hash3(&self.win, self.next);
+            self.prev[self.next & 32767] = self.head[h];
+            self.head[h] = self.next as u16;
+            self.next += 1;
+        }
+    }
+
+    fn search(&self, p: usize, best: usize) -> (usize, usize) {
+        let first = self.head[hash3(&self.win, p)] as usize;
+        longest(&self.win, &self.prev, first, p, self.end, best)
+    }
+
+    fn tokenize(&mut self, ahead: usize) {
+        let mut cached = (0, 0);
+        while self.end - self.pos >= ahead && self.count < 16383 {
+            let p = self.pos;
+            let mut hit = cached;
+            cached = (0, 0);
+            if self.end - p >= 3 {
+                self.insert(p);
+                if hit.0 == 0 { hit = self.search(p, 2); }
+                if hit.0 >= 3 && hit.0 < 16 && self.end - p >= 4 {
+                    self.insert(p + 1);
+                    cached = self.search(p + 1, hit.0);
+                }
+            }
+            if hit.0 >= 3 && cached.0 == 0 {
+                self.vals[self.count] = (hit.0 - 3) as u8;
+                self.dist[self.count] = hit.1 as u16;
+                self.pos += hit.0;
+            } else {
+                self.vals[self.count] = self.win[p];
+                self.dist[self.count] = 0;
+                self.pos += 1;
+            }
+            self.count += 1;
+        }
+    }
+
+    fn pair(&self, v: usize, d: usize) -> (usize, usize) {
+        let x = (d - 1) & 32767;
+        let at = if x < 256 { x } else { 256 + (x >> 7) };
+        let (l, r) = (self.ls[v] as usize, self.ds[at] as usize);
+        if l > 28 || r > 29 { return (257, 0); }
+        (257 + l, r)
+    }
+
+    fn block(&mut self, last: bool) {
+        let mut freq = [0u16; 337];
+        let mut bits = [0u8; 337];
+        let mut code = [0u16; 337];
+        let mut seq = [0u16; 316];
+        freq[256] = 1;
+        for i in 0..self.count {
+            let v = self.vals[i] as usize;
+            let d = self.dist[i] as usize;
+            if d == 0 {
+                freq[v] += 1;
+            } else {
+                let (l, r) = self.pair(v, d);
+                freq[l] += 1;
+                freq[288 + r] += 1;
+            }
+        }
+        lengths(&freq[..286], &mut bits[..286], 15);
+        lengths(&freq[288..318], &mut bits[288..318], 15);
+        let nl = trim(&bits[..286], 257);
+        let nd = trim(&bits[288..318], 1);
+        let mid = runs(&bits[..nl], &mut seq, 0, &mut freq);
+        let used = runs(&bits[288..288 + nd], &mut seq, mid, &mut freq);
+        lengths(&freq[318..], &mut bits[318..], 7);
+        let mut nb = 19;
+        while nb > 4 && bits[318 + BL_ORDER[nb - 1]] == 0 { nb -= 1; }
+
+        let (mut fixed, mut dynamic) = (3, 17 + nb * 3);
+        for (i, &f) in freq.iter().enumerate() {
+            if f == 0 { continue; }
+            let extra = match i {
+                257..=285 => length_extra(i as u32),
+                288..=317 => distance_extra((i - 288) as u32),
+                318.. => bl_extra(i - 318),
+                _ => 0,
+            } as usize;
+            if i < 318 {
+                let w = if i < 288 { self.bits[i] as usize } else { 5 };
+                fixed += f as usize * (w + extra);
+            }
+            dynamic += f as usize * (bits[i] as usize + extra);
+        }
+        let flag = last as u64;
+        if let Some(start) = self.start {
+            let n = self.pos - start;
+            let stored = 3 + (8 - (self.k.n as usize + 3) % 8) % 8 + 32 + n * 8;
+            if n <= 65535 && stored <= fixed.min(dynamic) {
+                put(&mut self.k, &mut self.pend, flag, 3);
+                align(&mut self.k, &mut self.pend);
+                let at = self.k.len;
+                self.pend[at..at + 2].copy_from_slice(&(n as u16).to_le_bytes());
+                self.pend[at + 2..at + 4].copy_from_slice(&(!(n as u16)).to_le_bytes());
+                self.pend[at + 4..at + 4 + n].copy_from_slice(&self.win[start..self.pos]);
+                self.k.len += 4 + n;
+                return;
+            }
+        }
+        if fixed <= dynamic {
+            put(&mut self.k, &mut self.pend, flag + 2, 3);
+            bits[..288].copy_from_slice(&self.bits);
+            code[..288].copy_from_slice(&self.codes);
+            for i in 0..30 {
+                bits[288 + i] = 5;
+                code[288 + i] = reverse(i as u32, 5) as u16;
+            }
+        } else {
+            put(&mut self.k, &mut self.pend, flag + 4, 3);
+            canonical(&bits[..286], &mut code[..286]);
+            canonical(&bits[288..318], &mut code[288..318]);
+            canonical(&bits[318..], &mut code[318..]);
+            let header = nl - 257 + 32 * (nd - 1) + 1024 * (nb - 4);
+            put(&mut self.k, &mut self.pend, header as u64, 14);
+            for &sym in &BL_ORDER[..nb] {
+                put(&mut self.k, &mut self.pend, bits[318 + sym] as u64, 3);
+            }
+            for &v in &seq[..used] {
+                let sym = v as usize & 31;
+                let n = bits[318 + sym] as u32;
+                let word = code[318 + sym] as u64 | (v as u64 >> 8) << n;
+                put(&mut self.k, &mut self.pend, word, n + bl_extra(sym));
+            }
+        }
+        let send = |k: &mut Sink, pend: &mut [u8], sym: usize, value: usize, extra: u32| {
+            let n = bits[sym] as u32 & 15;
+            let tail = value as u64 & ((1 << extra) - 1);
+            put(k, pend, code[sym] as u64 | tail << n, n + extra);
+        };
+        for i in 0..self.count {
+            let v = self.vals[i] as usize;
+            let d = self.dist[i] as usize;
+            if d == 0 {
+                send(&mut self.k, &mut self.pend, v, 0, 0);
+            } else {
+                let (l, r) = self.pair(v, d);
+                send(&mut self.k, &mut self.pend, l, v, length_extra(l as u32));
+                send(&mut self.k, &mut self.pend, 288 + r, d - 1, distance_extra(r as u32));
+            }
+        }
+        send(&mut self.k, &mut self.pend, 256, 0, 0);
+    }
+
+    fn flush_block(&mut self, last: bool) {
+        self.block(last);
+        self.start = Some(self.pos);
+        self.count = 0;
+    }
+
+    fn drain(&mut self, out: &mut [u8]) {
+        let k = (self.k.len - self.sent).min(out.len() - self.made);
+        out[self.made..self.made + k].copy_from_slice(&self.pend[self.sent..self.sent + k]);
+        self.sent += k;
+        self.made += k;
+    }
+
+    fn pump(&mut self, input: &[u8], out: &mut [u8], flushing: bool) -> bool {
+        loop {
+            self.drain(out);
+            if self.sent < self.k.len { return true; }
+            self.sent = 0;
+            self.k.len = 0;
+            if self.state == 2 { return false; }
+            if self.end == WIN && self.end - self.pos < AHEAD {
+                self.start = self.start.and_then(|v| v.checked_sub(32768));
+                self.next = self.next.saturating_sub(32768);
+                for h in &mut self.prev { *h = h.saturating_sub(32768); }
+                self.win.copy_within(32768..self.end, 0);
+                for h in &mut self.head { *h = h.saturating_sub(32768); }
+                self.pos -= 32768;
+                self.end -= 32768;
+            }
+            let take = (input.len() - self.used).min(WIN - self.end);
+            self.win[self.end..self.end + take].copy_from_slice(&input[self.used..self.used + take]);
+            self.end += take;
+            self.used += take;
+            if take > 0 { self.dirty = true; }
+            let ahead = if flushing && self.used == input.len() { 1 } else { AHEAD };
+            let before = self.pos;
+            self.tokenize(ahead);
+            if self.count == 16383 { self.flush_block(false); }
+            if take == 0 && self.pos == before { return false; }
+        }
+    }
+
+    pub fn deflate(&mut self, input: &[u8], out: &mut [u8], flush: Flush) -> Status {
+        self.used = 0;
+        self.made = 0;
+        if self.state == 0 {
+            if self.format == 1 {
+                self.pend[..2].copy_from_slice(&[120, 156]);
+                self.k.len = 2;
+            } else if self.format == 2 {
+                self.pend[..10].copy_from_slice(&[31, 139, 8, 0, 0, 0, 0, 0, 0, 255]);
+                self.k.len = 10;
+            }
+            self.state = 1;
+        }
+        let full = self.pump(input, out, flush != Flush::No);
+        let taken = &input[..self.used];
+        if self.format == 1 {
+            self.check = adler32(self.check, taken);
+        } else if self.format == 2 {
+            self.check = crc32(&self.table, self.check, taken);
+        }
+        self.total = self.total.wrapping_add(self.used as u32);
+        if full { return Status::OutputFull; }
+        if flush == Flush::Finish && self.state != 2 {
+            self.flush_block(true);
+            align(&mut self.k, &mut self.pend);
+            let at = self.k.len;
+            if self.format == 1 {
+                self.pend[at..at + 4].copy_from_slice(&self.check.to_be_bytes());
+                self.k.len += 4;
+            } else if self.format == 2 {
+                self.pend[at..at + 4].copy_from_slice(&self.check.to_le_bytes());
+                self.pend[at + 4..at + 8].copy_from_slice(&self.total.to_le_bytes());
+                self.k.len += 8;
+            }
+            self.state = 2;
+        } else if flush == Flush::Sync && self.state == 1 && (self.dirty || self.count > 0) {
+            if self.count > 0 { self.flush_block(false); }
+            put(&mut self.k, &mut self.pend, 0, 3);
+            align(&mut self.k, &mut self.pend);
+            let at = self.k.len;
+            self.pend[at..at + 4].copy_from_slice(&[0, 0, 255, 255]);
+            self.k.len += 4;
             self.dirty = false;
         }
         self.drain(out);

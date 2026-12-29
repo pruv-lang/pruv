@@ -301,6 +301,13 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
           python tests/flate/check.py "$compiler"
 
+      - name: ZIP and tar reading in pkgs/archive against Python's zipfile and tarfile (all platforms)
+        if: contains(matrix.parts, 'host')
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/archive/check.py "$compiler"
+
       - name: Host zlib streams, randomness and clocks (all platforms)
         if: contains(matrix.parts, 'host')
         env:
@@ -334,6 +341,13 @@ jobs:
           cargo test --locked --release --manifest-path bridge/text/Cargo.toml
           cargo test --locked --release --manifest-path bridge/regex/Cargo.toml
           python tests/iod/fs.py "$compiler"
+
+      - name: JPEG decode and encode in pkgs/jpeg against jpeg-js (all platforms)
+        if: contains(matrix.parts, 'host')
+        run: |
+          compiler=pruvc-rs/target/release/pruvc
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler+=.exe; fi
+          python tests/jpeg/check.py "$compiler"
 
       - name: Recursive directory watches (all platforms)
         if: contains(matrix.parts, 'host')
