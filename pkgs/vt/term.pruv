@@ -173,6 +173,8 @@ pub fn set_size(inout t: Terminal, cols: i64, rows: i64) -> () ! alloc
   let c: i64 = clamp_cols(cols);
   let r: i64 = clamp_rows(rows);
   if c == t.cols && r == t.rows { return; }
+  // a resize comes between two writes, so it ends the run of characters as a control does (input.pruv feed)
+  t.join = t.join % 8;
   let normal: bool = !t.alt;
   let alternate: bool = t.alt;
   crate::buffer::resize_buf(inout t.act, c, r, normal);

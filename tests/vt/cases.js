@@ -61,6 +61,9 @@ function fixedCases() {
     out.push({ name: `resize-${name}`, cols: 9, rows: 4, codex: false, ops: [data('first line is long enough to wrap twice\r\nshort\r\n한글도 감긴다 감긴다\r\n\r\nlast'), size(cols, rows), state, snap(true), size(9, 4), state] });
   }
   // A column saved on the alternate screen survives narrowing while that screen is empty.
+  for (const [name, text] of [['resize-after-skip', '\x1b[?7lab한글'], ['resize-after-skip-mark', '\x1b[?7lab한글\u0301']]) {
+    out.push({ name, cols: 4, rows: 2, codex: false, ops: [data(text), size(6, 2), data('c'), state, snap(true)] });
+  }
   out.push({ name: 'resize-empty-alt', cols: 30, rows: 4, codex: false, ops: [data('\x1b[?47h\x1b[1;20H\x1b7\x1b[?47l'), size(10, 4), size(30, 4), data('\x1b[?47h\x1b8X'), state, snap(true)] });
   out.push({ name: 'resize-empty-alt-narrow', cols: 30, rows: 4, codex: false, ops: [data('\x1b[?47h\x1b[1;20H\x1b7\x1b[?47l'), size(10, 4), data('\x1b[?47h\x1b8X'), state, size(15, 4), data('\x1b8Y'), state, snap(true)] });
   // More lines than the scrollback holds, wrapped and wide ones among them, then everything that moves lines.
