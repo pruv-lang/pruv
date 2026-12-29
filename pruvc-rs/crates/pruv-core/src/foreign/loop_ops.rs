@@ -75,14 +75,7 @@ pub fn proof_key_lines(prog: &Program) -> String {
 
 /// Code generation refuses an operation that has no runtime (both backends; the proof has already run).
 pub fn runtime_missing_error(prog: &Program) -> Option<PruvError> {
-    let names = [
-        "ev_watch_exit",
-        "ev_add_stop",
-        "ev_resolve",
-        "ev_connect",
-        "ev_add_signals",
-        "ev_proc_resize",
-    ];
+    let names = ["ev_watch_exit", "ev_proc_resize"];
     let (line, col, name) = first_call(prog, &names)?;
     Some(PruvError::new(
         "codegen",

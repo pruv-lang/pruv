@@ -6,6 +6,8 @@ use super::*;
 const UNIX: &str = include_str!("../runtime/unix_sock.rs");
 const PIPE: &str = include_str!("../runtime/pipe_win.rs");
 const LOOP: &str = include_str!("../runtime/loop_ops.rs");
+const WAKE: &str = include_str!("../runtime/loop_wake.rs");
+const STOP: &str = include_str!("../runtime/loop_stop.rs");
 
 /// The operations of the group that has a runtime: partial writes, interest, peer id, Unix sockets.
 const GROUP_IO: [&str; 6] = [
@@ -15,6 +17,25 @@ const GROUP_IO: [&str; 6] = [
     "ev_peer_uid",
     "net_listen_unix",
     "net_connect_unix",
+];
+
+/// The operations of the group after it: lookup, connect, stop flag, signals. Their rewrites come after ASYNC.
+const GROUP_WAKE: [&str; 4] = ["ev_resolve", "ev_connect", "ev_add_stop", "ev_add_signals"];
+
+const WAKES: &[(&str, &str)] = &[
+    ("writable: bool, turn: bool }", "writable: bool, turn: bool, wake: u8 }"),
+    ("Timer(pruv_clock::Instant) }", "Timer(pruv_clock::Instant), Lookup(PruvEvLookup), Signals(PruvEvSignals), Stop(PruvEvStop) }"),
+    ("PruvEvResource::Socket(s,_) if k==0=>::std::io::Read::read(&mut &*s,dst),", "PruvEvResource::Socket(s,_) if k==0=>::std::io::Read::read(&mut &*s,dst),\n            PruvEvResource::Signals(g) if k==0=>::std::io::Read::read(&mut &g.read,dst),"),
+    // a connecting socket is not read
+    ("PruvEvResource::Socket(s,_)=>if x.err==0", "PruvEvResource::Socket(s,_)=>if x.wake!=1 && x.err==0"),
+    ("if q[i].err == 0 && !q[i].ended[k] {", "if q[i].err == 0 && !q[i].ended[k] && q[i].wake != 1 {"),
+    // the poll and the events 6 and 7
+    ("| pruv_ev_collect_writes(&mut l,&q);", "| pruv_ev_collect_writes(&mut l,&q) | pruv_ev_collect_wake(&mut l,&q);"),
+    ("let r=if k<3 {", "if k==0 && pruv_ev_woke(&l.slots[i],r,&mut q[i]) { continue; }\n        let r=if k<3 {"),
+    ("_=>pruv_ev_slot_kind(l,i,s),", "_=>pruv_ev_wake_kind(l,i,s),"),
+    ("pruv_ev_reported(&mut q[i],k);", "pruv_ev_reported(&mut q[i],k); pruv_ev_wake_reported(&mut l,&mut q[i],i,k);"),
+    ("if r.event_kind==4 || r.event_kind==5{r.event_slot}", "if r.event_kind>=4 && r.event_kind<=6{r.event_slot}"),
+    ("op.starts_with(\"ev_add_\")", "pruv_ev_adds(op)"),
 ];
 
 /// Rewrites of the socket texts: accept, close and the port 0 of a Unix listener.
@@ -80,8 +101,12 @@ const ASYNC: &[(&str, &str)] = &[
     ("(0..=4).contains(&p.kind)", "(0..=5).contains(&p.kind)"),
 ];
 
+fn uses_wake(prog: &Program) -> bool {
+    crate::foreign::calls_added(prog, &GROUP_WAKE)
+}
+
 fn uses_io(prog: &Program) -> bool {
-    crate::foreign::calls_added(prog, &GROUP_IO)
+    crate::foreign::calls_added(prog, &GROUP_IO) || uses_wake(prog)
 }
 
 /// The added runtime, next to the socket and loop texts.
@@ -93,6 +118,12 @@ pub(crate) fn push_loop_runtime(out: &mut Vec<String>, prog: &Program, hook: &st
     out.push(PIPE.to_string());
     if crate::foreign::first_async_use(prog).is_some() {
         out.push(net_hooked(LOOP, hook));
+        if uses_wake(prog) {
+            out.push(WAKE.to_string());
+        }
+        if crate::foreign::calls_added(prog, &["ev_add_stop"]) {
+            out.push(STOP.to_string());
+        }
     }
 }
 
@@ -115,6 +146,11 @@ pub(crate) fn rewrite_loop_runtime(mut s: String, prog: &Program) -> String {
     if crate::foreign::first_async_use(prog).is_some() {
         for &(from, to) in ASYNC {
             replace(&mut s, from, to);
+        }
+        if uses_wake(prog) {
+            for &(from, to) in WAKES {
+                replace(&mut s, from, to);
+            }
         }
     }
     s
@@ -163,6 +199,10 @@ pub(super) fn wrapper(op: &str) -> Option<Wrapper> {
         "ev_proc_write_some" => ("l: pruv_Loop, slot: i64, data: &[u8], start: i64, n: &mut i64", "pruv_Loop", "pruv_ev_valid(&l, slot, 3) && l.public[slot as usize].open && start >= 0 && start <= data.len() as i64", "pruv_ev_proc_write_some(l, slot, data, start, n)", "pruv_ev_wf(&pruv_r) && 0 <= *n && start + *n <= data.len() as i64"),
         "ev_interest" => ("l: pruv_Loop, slot: i64, read: bool, write: bool", "pruv_Loop", "pruv_ev_valid(&l, slot, 0) && l.public[slot as usize].kind >= 1 && l.public[slot as usize].kind <= 3 && (!write || l.public[slot as usize].kind != 2 && l.public[slot as usize].open)", "pruv_ev_interest(l, slot, read, write)", ""),
         "ev_peer_uid" => ("l: &pruv_Loop, slot: i64", "i64", "pruv_ev_valid(l, slot, 1)", "pruv_ev_peer_uid(l, slot)", "pruv_r >= -1 && pruv_r <= 4294967295"),
+        "ev_resolve" => ("l: pruv_Loop, host: &str", "pruv_Loop", "l.error == 0 && pruv_ev_count(&l) < l.slots.len() as i64", "pruv_ev_resolve(l, host)", ""),
+        "ev_connect" => ("l: pruv_Loop, ip: &str, port: i64", "pruv_Loop", "l.error == 0 && pruv_ev_count(&l) < l.slots.len() as i64 && port >= 1 && port <= 65535", "pruv_ev_connect(l, ip, port)", ""),
+        "ev_add_stop" => ("l: pruv_Loop, flag: &::pruv_fs::Cancel", "pruv_Loop", "l.error == 0 && pruv_ev_count(&l) < l.slots.len() as i64", "pruv_ev_add_stop(l, flag)", ""),
+        "ev_add_signals" => ("l: pruv_Loop, set: i64", "pruv_Loop", "l.error == 0 && pruv_ev_count(&l) < l.slots.len() as i64 && set >= 1 && set <= 3", "pruv_ev_add_signals(l, set)", ""),
         _ => return None,
     })
 }
@@ -207,6 +247,21 @@ pub(crate) fn loop_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
             "i64",
             format!("pruv_g6_guard(|| {helper}(pruv_g6_ref::<pruv_Loop>(a0), a1) as i64)"),
         ),
+        "ev_resolve" => (
+            "a0: PruvH, a1: *const u8, n1: i64",
+            "PruvH",
+            format!("pruv_g6_guard(|| {{ {take} pruv_g6_new({helper}(pruv_o0, pruv_g6_str(a1, n1))) }})"),
+        ),
+        "ev_connect" => (
+            "a0: PruvH, a1: *const u8, n1: i64, a2: i64",
+            "PruvH",
+            format!("pruv_g6_guard(|| {{ {take} pruv_g6_new({helper}(pruv_o0, pruv_g6_str(a1, n1), a2)) }})"),
+        ),
+        "ev_add_signals" => (
+            "a0: PruvH, a1: i64",
+            "PruvH",
+            format!("pruv_g6_guard(|| {{ {take} pruv_g6_new({helper}(pruv_o0, a1)) }})"),
+        ),
         _ => return Err(format!("unknown async adapter {op}")),
     };
     Ok(crate::foreign_shim::fn_text(sym, params, Some(ret), &body))
@@ -238,6 +293,14 @@ mod tests {
         let loop_text = include_str!("../runtime/async.rs");
         for &(from, _) in super::ASYNC {
             assert!(loop_text.contains(from), "async.rs: {from}");
+        }
+        let mut hooked = loop_text.to_string();
+        for &(from, to) in super::ASYNC {
+            hooked = hooked.replace(from, to);
+        }
+        for &(from, to) in super::WAKES {
+            assert!(hooked.contains(from), "wake: {from}");
+            hooked = hooked.replace(from, to);
         }
         let net = include_str!("../runtime/net.rs");
         for (from, _) in super::NET {

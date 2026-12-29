@@ -1,0 +1,54 @@
+// R-6n-6: a stop flag wakes a waiting loop
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+
+// 1 when event 7 came once for slot 0; a listener keeps the wait in the poll. -k for another first event k
+pub fn stopped(stop: Stop, listen: bool) -> i64 ! async, net, proc, alloc
+{
+ let mut l: Loop = ev_new(3);
+ l = ev_add_stop(move l, stop);
+ if ev_write_open(l, 0) || ev_kind(l, 0) != 5 { let r: Result<i64> = ev_close(move l); return -100; }
+ if listen {
+  let x: Listener = net_listen("127.0.0.1", 0);
+  l = ev_add_listener(move l, move x);
+ }
+ l = ev_wait(move l, 30000);
+ let k: i64 = ev_event_kind(l);
+ if k != 7 || ev_event_slot(l) != 0 { let r: Result<i64> = ev_close(move l); return -k; }
+ l = ev_wait(move l, 200);
+ let again: i64 = ev_event_kind(l);
+ l = ev_remove(move l, 0);
+ let r: Result<i64> = ev_close(move l);
+ if again != 0 { return -10 - again; }
+ return 1;
+}
+
+// two slots of one flag: the sum of the slots' bits that reported
+pub fn two(stop: Stop) -> i64 ! async, net, proc, alloc
+{
+ let mut l: Loop = ev_new(2);
+ l = ev_add_stop(move l, stop);
+ l = ev_add_stop(move l, stop);
+ let mut seen: i64 = 0;
+ let mut rounds: i64 = 3;
+ while ev_ok(l) && rounds > 0 decreases rounds {
+  l = ev_wait(move l, 300);
+  if ev_event_kind(l) == 7 {
+   if ev_event_slot(l) == 0 { seen = seen + 1; } else { seen = seen + 2; }
+  }
+  rounds = rounds - 1;
+ }
+ let r: Result<i64> = ev_close(move l);
+ return seen;
+}
+
+// a flag that is not set: the wait ends by its own limit, and a removed slot reports nothing
+pub fn quiet(stop: Stop) -> i64 ! async, net, proc, alloc
+{
+ let mut l: Loop = ev_new(1);
+ l = ev_add_stop(move l, stop);
+ l = ev_wait(move l, 200);
+ let k: i64 = ev_event_kind(l);
+ l = ev_remove(move l, 0);
+ let r: Result<i64> = ev_close(move l);
+ return k;
+}

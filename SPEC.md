@@ -11404,7 +11404,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `verify/verify_timeout` | verify | the wall-clock safety timeout fired |
 | `verify/verify_unknown` | verify | the solver could not decide for another reason |
 | `codegen/foreign_target` | codegen | a program with foreign or file operations sent to native emission without the Rust host build |
-| `codegen/runtime_missing` | codegen | a program that calls an operation which this compiler checks and proves but cannot build yet (R-6n-5 to R-6n-8) |
+| `codegen/runtime_missing` | codegen | a program that calls an operation which this compiler checks and proves but cannot build yet (R-6n-5 `ev_watch_exit`, R-6n-8 `ev_proc_resize`) |
 | `codegen/tuple_host_unsupported` | codegen | a tuple with a component outside the value set (`char`, enum, `Option`, `Result`) in a host-facing signature sent to the LLVM backend (R-6p-7, R-6p-10) |
 | `codegen/small_int_unsupported` | codegen | an integer type other than `i64`, or `[u16]`, in a type-checked signature outside the host positions supported by LLVM or its Rust bindings under R-6p-9 and R-6p-14 through R-6p-17 (R-6p-6) |
 | `codegen/tuple_llvm_owned` | codegen | a tuple with a `String` or owned-collection component outside the supported LLVM positions (R-6s-3, R-6p-17) |

@@ -20,12 +20,12 @@ mod pruv_unix {
     }
     // accepted sockets inherit it: a write to a closed peer is an error, never a SIGPIPE death (LLVM main keeps SIGPIPE)
     #[cfg(target_vendor="apple")]
-    fn quiet(fd: i32) {
+    pub fn quiet(fd: i32) {
         unsafe extern "C" { fn setsockopt(fd: i32, level: i32, name: i32, value: *const i32, len: u32) -> i32; }
         unsafe { setsockopt(fd, 0xffff, 0x1022, &1i32, 4); } // SOL_SOCKET, SO_NOSIGPIPE
     }
     #[cfg(not(target_vendor="apple"))]
-    fn quiet(_fd: i32) {}
+    pub fn quiet(_fd: i32) {}
     // bind, set the mode, then listen: nobody can connect before the permission bits are in place
     pub fn listen_at(path: &str, mode: u32) -> io::Result<TcpListener> {
         let mut addr: SockAddrUn = unsafe { ::std::mem::zeroed() };

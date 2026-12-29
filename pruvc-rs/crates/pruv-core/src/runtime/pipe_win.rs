@@ -67,7 +67,7 @@ mod pruv_unix {
     struct Link { pipe: Handle, stop: Handle, sent: (Mutex<bool>, Condvar), ended: AtomicBool }
     static LINKS: Mutex<Vec<(SocketAddr, SocketAddr, Arc<Link>)>> = Mutex::new(Vec::new());
     // a loopback socket pair; a stranger that reaches the one-time listener first is dropped
-    fn pair() -> io::Result<(TcpStream, TcpStream)> {
+    pub fn pair() -> io::Result<(TcpStream, TcpStream)> {
         let l = TcpListener::bind("127.0.0.1:0")?;
         let near = TcpStream::connect(l.local_addr()?)?;
         let want = near.local_addr()?;

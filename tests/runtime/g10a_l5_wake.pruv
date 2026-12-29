@@ -1,0 +1,141 @@
+// R-6n-7, R-6n-8: lookup, connect and signals in the loop
+
+// the lines ev_resolve delivers before the end of its slot; -5 when the lookup failed, -1 when a paused slot reported
+fn resolve(host: str, pause: bool) -> i64 ! async, net, proc, alloc {
+ let mut l: Loop = ev_new(1);
+ l = ev_resolve(move l, host);
+ if pause {
+  l = ev_interest(move l, 0, false, false);
+  l = ev_wait(move l, 300);
+  if ev_event_kind(l) != 0 && ev_event_kind(l) != 5 { let r: Result<i64> = ev_close(move l); return -1; }
+  if ev_event_kind(l) == 0 { l = ev_interest(move l, 0, true, false); }
+  else { let r: Result<i64> = ev_close(move l); return -5; }
+ }
+ let mut lines: i64 = 0;
+ let mut rounds: i64 = 1000;
+ while ev_ok(l) && rounds > 0 decreases rounds {
+  l = ev_wait(move l, 30000);
+  if ev_event_kind(l) == 1 {
+   l = ev_read(move l, 0, 65536);
+   let mut i: i64 = 0;
+   while i < ev_size(l) decreases ev_size(l) - i {
+    if ev_byte(l, i) == 10 { lines = lines + 1; }
+    i = i + 1;
+   }
+   rounds = rounds - 1;
+  } else {
+   if ev_event_kind(l) == 3 { l = ev_read(move l, 0, 16); if !ev_eof(l, 0) { lines = -2; } }
+   else { lines = -ev_event_kind(l); }
+   rounds = 0;
+  }
+ }
+ let r: Result<i64> = ev_close(move l);
+ return lines;
+}
+
+// a lookup dropped before its answer
+fn resolve_dropped(host: str) -> i64 ! async, net, proc, alloc {
+ let mut l: Loop = ev_new(1);
+ l = ev_resolve(move l, host);
+ l = ev_remove(move l, 0);
+ l = ev_add_timer(move l, 300);
+ l = ev_wait(move l, 5000);
+ let k: i64 = ev_event_kind(l);
+ let r: Result<i64> = ev_close(move l);
+ match r { Ok(n) => { return k; } Err(e) => { return -e; } }
+}
+
+// connect, then ping and read the answer: the bytes read; -1 when the write side was open too early, -10-k on the
+// first event k other than 6
+fn connect(port: i64, pause: bool, data: [u8]) -> i64 ! async, net, proc, alloc
+ requires 1 <= port && port <= 65535
+{
+ let mut l: Loop = ev_new(1);
+ l = ev_connect(move l, "127.0.0.1", port);
+ if ev_write_open(l, 0) { let r: Result<i64> = ev_close(move l); return -1; }
+ l = ev_read(move l, 0, 16);
+ if ev_size(l) != 0 { let r: Result<i64> = ev_close(move l); return -2; }
+ if pause { l = ev_interest(move l, 0, false, false); }
+ l = ev_wait(move l, 30000);
+ let k: i64 = ev_event_kind(l);
+ if k != 6 || !ev_write_open(l, 0) { let r: Result<i64> = ev_close(move l); return -10 - k; }
+ if pause { l = ev_interest(move l, 0, true, false); }
+ l = ev_write(move l, 0, data);
+ let mut total: i64 = 0;
+ let mut rounds: i64 = 1000;
+ while ev_ok(l) && rounds > 0 decreases rounds {
+  l = ev_wait(move l, 30000);
+  if ev_event_kind(l) == 1 {
+   l = ev_read(move l, 0, 65536);
+   total = total + ev_size(l);
+   rounds = rounds - 1;
+  } else {
+   if ev_event_kind(l) != 3 { total = -10 - ev_event_kind(l); }
+   rounds = 0;
+  }
+ }
+ let r: Result<i64> = ev_close(move l);
+ return total;
+}
+
+// the event of a connect that fails, then the code ev_close gives
+fn refused(ip: str, port: i64) -> i64 ! async, net, proc, alloc
+ requires 1 <= port && port <= 65535
+{
+ let mut l: Loop = ev_new(1);
+ l = ev_connect(move l, ip, port);
+ if !ev_ok(l) { let e: i64 = ev_error(l); let r: Result<i64> = ev_close(move l); return -e; }
+ l = ev_interest(move l, 0, false, false);
+ l = ev_wait(move l, 30000);
+ let k: i64 = ev_event_kind(l);
+ let mut open: i64 = 0;
+ if ev_write_open(l, 0) { open = 100; }
+ let r: Result<i64> = ev_close(move l);
+ match r { Ok(n) => { return k + open; } Err(e) => { return open + k * 10 + e; } }
+}
+
+// a connect removed while it is on its way
+fn connect_dropped(ip: str) -> i64 ! async, net, proc, alloc {
+ let mut l: Loop = ev_new(1);
+ l = ev_connect(move l, ip, 9);
+ l = ev_remove(move l, 0);
+ l = ev_add_timer(move l, 100);
+ l = ev_wait(move l, 5000);
+ let k: i64 = ev_event_kind(l);
+ let r: Result<i64> = ev_close(move l);
+ match r { Ok(n) => { return k; } Err(e) => { return -e; } }
+}
+
+// reads signal bytes until `want` have come: 1 when an interrupt was among them, plus 2 for a termination
+fn signals(set: i64, want: i64) -> i64 ! async, net, proc, alloc
+ requires 1 <= set && set <= 3
+{
+ let mut l: Loop = ev_new(1);
+ l = ev_add_signals(move l, set);
+ if ev_write_open(l, 0) { let r: Result<i64> = ev_close(move l); return -1; }
+ let mut seen: i64 = 0;
+ let mut ones: bool = false;
+ let mut twos: bool = false;
+ let mut got: i64 = 0;
+ let mut rounds: i64 = 10000;
+ while ev_ok(l) && got < want && rounds > 0 decreases rounds {
+  l = ev_wait(move l, 30000);
+  if ev_event_kind(l) != 1 { rounds = 1; }
+  else {
+   l = ev_read(move l, 0, 4096);
+   let mut i: i64 = 0;
+   while i < ev_size(l) decreases ev_size(l) - i {
+    if ev_byte(l, i) == 1 { ones = true; } else { if ev_byte(l, i) == 2 { twos = true; } else { seen = 100; } }
+    got = got + 1;
+    i = i + 1;
+   }
+  }
+  rounds = rounds - 1;
+ }
+ if ones { seen = seen + 1; }
+ if twos { seen = seen + 2; }
+ let r: Result<i64> = ev_close(move l);
+ return seen;
+}
+
+fn main() -> i64 { return 0; }

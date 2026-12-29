@@ -33,7 +33,7 @@ fn pruv_ev_polls_write(s: &PruvEvResource) -> bool {
 // the write side of every slot that waits for room joins the poll array, which stays in key order. True when a slot
 // is waited for through its writer thread, which ends the poll with the wake datagram
 fn pruv_ev_collect_writes(l: &mut pruv_Loop, q: &[PruvEvQueue]) -> bool {
-    use pruv_ev_os::{PollFd, POLLOUT};
+    use pruv_ev_os::POLLOUT;
     let mut fed = false;
     for i in 0..l.top {
         if l.public[i].failed || !l.public[i].open || !q[i].want_write || q[i].writable { continue; }
@@ -44,11 +44,15 @@ fn pruv_ev_collect_writes(l: &mut pruv_Loop, q: &[PruvEvQueue]) -> bool {
             PruvEvResource::Process(p) => match p.stdin.as_ref() { Some(s) => (pruv_ev_os::raw(s), 2), None => continue },
             _ => continue,
         };
-        let at = l.who.iter().position(|&w| pruv_ev_key(w) >= pruv_ev_key((i, k))).unwrap_or(l.who.len());
-        if l.who.get(at) == Some(&(i, k)) { l.fds[at].events |= POLLOUT; }
-        else { l.who.insert(at, (i, k)); l.fds.insert(at, PollFd { fd, events: POLLOUT, revents: 0 }); }
+        pruv_ev_poll_for(l, (i, k), fd, POLLOUT);
     }
     fed
+}
+// a descriptor to poll for `events` under `who`, at its place in key order
+fn pruv_ev_poll_for(l: &mut pruv_Loop, who: (usize, usize), fd: pruv_ev_os::Raw, events: i16) {
+    let at = l.who.iter().position(|&w| pruv_ev_key(w) >= pruv_ev_key(who)).unwrap_or(l.who.len());
+    if l.who.get(at) == Some(&who) { l.fds[at].events |= events; }
+    else { l.who.insert(at, who); l.fds.insert(at, pruv_ev_os::PollFd { fd, events, revents: 0 }); }
 }
 // the write half of one poll result; what is left is for the read side
 fn pruv_ev_written(events: i16, revents: i16, s: &mut PruvEvQueue) -> i16 {
