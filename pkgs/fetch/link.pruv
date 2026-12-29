@@ -1,0 +1,214 @@
+// The blocking transport of a Call: the socket, the buffers, the deadline and the cancel flag. `fetch` of the root
+// and stream.pruv drive their calls with it.
+
+trusted rust fn cancelled(flag: crate::tls::Stop) -> bool ! fs ensures true = "::pruv_fs::cancelled";
+
+fn dial(host: str, port: i64, timeout_ms: i64, stop: crate::tls::Stop) -> Socket ! net, alloc
+  requires 1 <= port && port <= 65535 && 1 <= timeout_ms && timeout_ms <= 86400000
+  ensures net_ok(result) ==> net_write_open(result)
+{
+  return net_connect_for(host, port, timeout_ms, stop);
+}
+
+// Writes data[0..n]. `stopped` becomes 1 (deadline) or 2 (cancel) if the call must end before all of it has gone.
+fn send(take input: Socket, data: [u8], n: i64, stop: crate::tls::Stop, start_ns: i64, timeout_ms: i64,
+        inout stopped: i64) -> Socket ! net, alloc, fs
+  requires net_ok(input) && net_write_open(input) && 0 <= n && n <= len(data)
+  requires 0 <= start_ns && 1 <= timeout_ms && timeout_ms <= 86400000
+  ensures net_ok(result) ==> net_write_open(result)
+{
+  let mut s: Socket = move input;
+  let mut at: i64 = 0;
+  while at < n && net_ok(s)
+    invariant 0 <= at && at <= n
+    invariant net_ok(s) ==> net_write_open(s)
+    decreases n - at + if net_ok(s) { 1 } else { 0 }
+  {
+    if cancelled(stop) {
+      stopped = 2;
+      break;
+    }
+    let left: i64 = crate::tls::left_ms(start_ns, timeout_ms);
+    if left == 0 {
+      stopped = 1;
+      break;
+    }
+    s = net_set_timeout(move s, left);
+    if !net_ok(s) { break; }
+    let chunk: ref [u8] = subview(data, at, n);
+    let mut k: i64 = 0;
+    s = net_write_some(move s, chunk, inout k);
+    at = at + k;
+  }
+  return move s;
+}
+
+// The buffers of one connection: input[pos..have] is what came from the network and the call has not taken.
+pub struct Link {
+  input: [u8],
+  out: [u8],
+  pos: i64,
+  have: i64,
+  invariant 0 <= pos && pos <= have && have <= len(input) && len(input) == 65536
+  invariant 16384 <= len(out)
+}
+
+pub pred fn link_ok(l: Link) -> bool {
+  return 0 <= l.pos && l.pos <= l.have && l.have <= len(l.input) && len(l.input) == 65536 && 16384 <= len(l.out);
+}
+
+pub fn link_new(body_len: i64) -> Link ! alloc
+{
+  // a TLS record fits in 16 KiB; a large upload is copied through the output buffer, so it gets more
+  let room: i64 = if body_len > 16384 { 65536 } else { 16384 };
+  let input: [u8] = alloc(65536, 0);
+  let out: [u8] = alloc(room, 0);
+  return Link { input: move input, out: move out, pos: 0, have: 0 };
+}
+
+// Ends the call and returns 0 once it is cancelled or its time is up, else the milliseconds left.
+pub fn time_left(inout c: crate::call::Call, stop: crate::tls::Stop, start_ns: i64, timeout_ms: i64) -> i64 ! alloc, fs
+  requires 0 <= start_ns && 1 <= timeout_ms && timeout_ms <= 86400000
+  ensures 0 <= result && result <= timeout_ms && (result == 0 ==> c.phase >= 2)
+  ensures result > 0 ==> c.phase == old(c.phase)
+  ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+  ensures c.have_head == old(c.have_head)
+{
+  if cancelled(stop) {
+    crate::call::call_abort(inout c, crate::Failure::Cancelled);
+    return 0;
+  }
+  let left: i64 = crate::tls::left_ms(start_ns, timeout_ms);
+  if left == 0 { crate::call::call_abort(inout c, crate::Failure::Timeout); }
+  return left;
+}
+
+// Does what a step asked for: writes out[0..made], or reads more into the input buffer.
+// The buffers are those of a Link, one by one: net_read_into takes only a whole parameter.
+pub fn carry_out(take input_socket: Socket, inout c: crate::call::Call, inout input: [u8], inout pos: i64,
+                 inout have: i64, out: [u8], want: crate::call::Want, made: i64, stop: crate::tls::Stop, start_ns: i64,
+                 timeout_ms: i64, left: i64) -> Socket ! net, alloc, fs
+  requires net_ok(input_socket) && net_write_open(input_socket) && 0 <= made && made <= len(out)
+  requires 0 <= pos && pos <= have && have <= len(input) && 1 <= len(input)
+  ensures 0 <= pos && pos <= have && have <= len(input) && len(input) == old(len(input))
+  requires 0 <= start_ns && 1 <= timeout_ms && timeout_ms <= 86400000 && 1 <= left && left <= 86400000
+  ensures net_ok(result) ==> net_write_open(result)
+  ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+{
+  let mut s: Socket = move input_socket;
+  match want {
+    crate::call::Want::Send => {
+      let mut stopped: i64 = 0;
+      s = send(move s, out, made, stop, start_ns, timeout_ms, inout stopped);
+      if stopped == 1 { crate::call::call_abort(inout c, crate::Failure::Timeout); }
+      if stopped == 2 { crate::call::call_abort(inout c, crate::Failure::Cancelled); }
+    }
+    crate::call::Want::Read => {
+      s = net_set_timeout(move s, left);
+      if !net_ok(s) { return move s; }
+      pos = 0;
+      have = 0;
+      s = net_read_into(move s, inout input, inout have);
+      if !net_ok(s) { return move s; }
+      if net_eof(s) {
+        crate::call::call_eof(inout c);
+        have = 0;
+      }
+    }
+    crate::call::Want::Again => {}
+    crate::call::Want::Done => {}
+    crate::call::Want::Failed => {}
+  }
+  return move s;
+}
+
+// What a socket fault means for the call. Returns net_error of the socket.
+pub fn net_fault(s: Socket, inout c: crate::call::Call) -> i64 ! alloc
+  ensures net_ok(s) ==> result == 0 && c.phase == old(c.phase)
+  ensures !net_ok(s) ==> c.phase >= 2
+  ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+  ensures c.have_head == old(c.have_head)
+{
+  let net: i64 = net_error(s);
+  if net == 6 {
+    crate::call::call_abort(inout c, crate::Failure::Timeout);
+  } else if net == 7 {
+    crate::call::call_abort(inout c, crate::Failure::Cancelled);
+  } else if net != 0 {
+    crate::call::call_abort(inout c, crate::Failure::Net);
+  }
+  return net;
+}
+
+// Steps the call until it ends, or with `to_head` until the reply head is read.
+pub fn drive(take input_socket: Socket, inout c: crate::call::Call, inout link: Link, request: crate::Request,
+         stop: crate::tls::Stop, start_ns: i64, timeout_ms: i64, to_head: bool) -> Socket ! net, alloc, fs
+  requires net_ok(input_socket) ==> net_write_open(input_socket)
+  requires 0 <= start_ns && 1 <= timeout_ms && timeout_ms <= 86400000
+  ensures net_ok(result) ==> net_write_open(result)
+  ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+  ensures net_ok(result) && !(to_head && c.have_head) ==> c.phase >= 2
+{
+  let mut s: Socket = move input_socket;
+  // the deadline is the bound that matters; this one only shows that the loop ends
+  let mut fuel: i64 = 1000000000000000;
+  while net_ok(s) && c.phase < 2 && !(to_head && c.have_head) && fuel > 0
+    invariant net_ok(s) ==> net_write_open(s)
+    invariant link_ok(link)
+    invariant crate::call::call_ok(c)
+    invariant c.phase == 3 ==> !is_variant(c.failure, crate::Failure::No)
+    invariant c.phase != 3 ==> is_variant(c.failure, crate::Failure::No)
+    invariant c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+    invariant 0 <= fuel
+    decreases fuel
+  {
+    fuel = fuel - 1;
+    let left: i64 = time_left(inout c, stop, start_ns, timeout_ms);
+    if left == 0 { break; }
+    let mut used: i64 = 0;
+    let mut made: i64 = 0;
+    let want: crate::call::Want =
+      crate::call::call_step(inout c, request, subview(link.input, link.pos, link.have), inout used, inout link.out, inout made);
+    link.pos = link.pos + used;
+    s = carry_out(move s, inout c, inout link.input, inout link.pos, inout link.have, link.out, want, made, stop, start_ns,
+                  timeout_ms, left);
+  }
+  // only a loop that ran out of rounds can still be live without what it was asked for
+  if net_ok(s) && !(to_head && c.have_head) { crate::call::call_abort(inout c, crate::Failure::Timeout); }
+  return move s;
+}
+
+// Checks what a call needs before it connects. Returns the milliseconds left to connect, 0 once the call ended.
+pub fn begin(inout c: crate::call::Call, stop: crate::tls::Stop, request: crate::Request, start_ns: i64, timeout_ms: i64) -> i64
+  ! alloc, fs
+  requires 0 <= start_ns
+  ensures 0 <= result && result <= 86400000 && (result == 0 ==> c.phase >= 2)
+  ensures result > 0 ==> 1 <= timeout_ms && timeout_ms <= 86400000 && 1 <= port_of(request) && port_of(request) <= 65535
+  ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+{
+  if timeout_ms < 1 || timeout_ms > 86400000 { crate::call::call_abort(inout c, crate::Failure::BadRequest); }
+  if cancelled(stop) { crate::call::call_abort(inout c, crate::Failure::Cancelled); }
+  if port_of(request) < 1 || port_of(request) > 65535 { crate::call::call_abort(inout c, crate::Failure::BadRequest); }
+  if !crate::call::call_live(c) { return 0; }
+  if timeout_ms < 1 || timeout_ms > 86400000 { return 0; }
+  if port_of(request) < 1 || port_of(request) > 65535 { return 0; }
+  return time_left(inout c, stop, start_ns, timeout_ms);
+}
+
+// The port to connect to: the proxy's if there is one.
+pub fn port_of(request: crate::Request) -> i64
+  ensures result == if len(request.proxy_host) > 0 { request.proxy_port } else { request.port }
+{
+  if len(request.proxy_host) > 0 { return request.proxy_port; }
+  return request.port;
+}
+
+// Connects to the server, or to the proxy if there is one.
+pub fn connect(request: crate::Request, left: i64, stop: crate::tls::Stop) -> Socket ! net, alloc
+  requires 1 <= port_of(request) && port_of(request) <= 65535 && 1 <= left && left <= 86400000
+  ensures net_ok(result) ==> net_write_open(result)
+{
+  if len(request.proxy_host) > 0 { return dial(request.proxy_host, port_of(request), left, stop); }
+  return dial(request.host, port_of(request), left, stop);
+}
+

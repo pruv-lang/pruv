@@ -170,7 +170,13 @@ mod tests {
 
     #[test]
     fn differs_from_javascript_where_spec_says() {
-        for (text, href) in [("file:////foo", "file:///foo"), ("data:a ?x", "data:a ?x"), ("a://:@/x", "a:///x")] {
+        for (text, href) in [
+            ("file:////foo", "file:///foo"),
+            ("data:a ?x", "data:a ?x"),
+            ("a://:@/x", "a:///x"),
+            ("http://a/C:/..", "http://a/C:/"),
+            ("http://a/C:/../x", "http://a/C:/x"),
+        ] {
             assert_eq!(url_parse(text).unwrap().href, href, "{text}");
         }
     }

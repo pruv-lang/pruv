@@ -1,0 +1,54 @@
+// The program the host tests of pkgs/fetch call (host.rs): `whole`, which is `fetch`, and `follow`, which reads a reply with
+// the stream API and hands the head and every piece to the host as they arrive.
+
+mod tls;
+mod fetch;
+
+trusted rust fn on_head(status: i64, encoding: i64) -> () ! fs ensures true = "::probe_host::on_head";
+trusted rust fn on_piece(piece: [u8]) -> () ! fs ensures true = "::probe_host::on_piece";
+
+fn code(why: crate::fetch::Failure) -> i64 {
+  match why {
+    crate::fetch::Failure::No => { return 0; }
+    crate::fetch::Failure::BadRequest => { return 1; }
+    crate::fetch::Failure::Net => { return 2; }
+    crate::fetch::Failure::Timeout => { return 3; }
+    crate::fetch::Failure::Cancelled => { return 4; }
+    crate::fetch::Failure::Tls => { return 5; }
+    crate::fetch::Failure::Proxy => { return 6; }
+    crate::fetch::Failure::BadResponse => { return 7; }
+    crate::fetch::Failure::Truncated => { return 8; }
+    crate::fetch::Failure::TooLarge => { return 9; }
+    crate::fetch::Failure::Encoding => { return 10; }
+    crate::fetch::Failure::BadRange => { return 11; }
+  }
+}
+
+pub fn whole(stop: crate::tls::Stop, request: crate::fetch::Request, timeout_ms: i64) -> crate::fetch::Reply
+  ! net, alloc, fs
+{
+  return crate::fetch::fetch(stop, request, timeout_ms);
+}
+
+// How the stream ended, as `code` numbers it.
+pub fn follow(stop: crate::tls::Stop, request: crate::fetch::Request, open_ms: i64, read_ms: i64) -> i64
+  ! net, alloc, fs
+{
+  let mut st: crate::fetch::stream::Stream = crate::fetch::stream::stream_new();
+  let mut s: Socket = crate::fetch::stream::stream_open(stop, inout st, request, open_ms);
+  if st.call.have_head { on_head(st.reply.status, st.reply.encoding); }
+  let mut piece: [u8] = alloc(0, 0);
+  let mut fuel: i64 = 1000000000;
+  while fuel > 0
+    invariant net_ok(s) ==> net_write_open(s)
+    invariant 0 <= fuel
+    decreases fuel
+  {
+    fuel = fuel - 1;
+    s = crate::fetch::stream::stream_read(move s, inout st, stop, inout piece, read_ms);
+    if len(piece) == 0 { break; }
+    on_piece(piece);
+  }
+  let closed: Result<i64> = net_close(move s);
+  return code(st.reply.error);
+}

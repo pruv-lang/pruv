@@ -1,0 +1,121 @@
+// A reply that is read piece by piece. The exchange is call.pruv's and the transport link.pruv's, the same as
+// `fetch` uses, so what is proved of the body holds here too.
+
+// ---- the body as it arrives ----
+
+// For a body that is large, slow or never ends. The socket is a value of its own, passed in and returned, as a
+// Socket cannot be a struct field:
+//
+//   let mut st: Stream = stream_new();
+//   let mut s: Socket = stream_open(stop, inout st, request, 20000);
+//   let mut piece: [u8] = alloc(0, 0);
+//   while fuel > 0 decreases fuel {           // st.reply.status and .fields are already there
+//     fuel = fuel - 1;
+//     s = stream_read(move s, inout st, stop, inout piece, 60000);
+//     if len(piece) == 0 { break; }           // the end: only now does st.reply.error say whether it is whole
+//     ...use piece...
+//   }
+//   let closed: Result<i64> = net_close(move s);
+//
+// request.max_body bounds the bytes of all the pieces together. A compressed body (gzip, deflate, br) is decoded
+// as it arrives.
+pub struct Stream {
+  reply: crate::Reply,            // the head, then how it ended; its body stays empty
+  call: crate::call::Call,
+  link: crate::link::Link,
+}
+
+pub fn stream_new() -> Stream ! alloc
+  ensures result.call.phase == 3 && result.call.taken == 0
+{
+  let mut c: crate::call::Call = crate::call::call_idle();
+  let reply: crate::Reply = crate::call::call_head(inout c);
+  return Stream { reply: move reply, call: move c, link: crate::link::link_new(0) };
+}
+
+// Sends `request` and reads up to the end of the reply head, within timeout_ms. st.reply holds the head, or
+// st.reply.error says why there is none. Body bytes that came with the head are kept in the call, which may even
+// have ended by then: call stream_read until it hands out an empty piece in every case. The socket returned
+// belongs to this `st`: pass it to each stream_read and in the end to net_close.
+pub fn stream_open(stop: crate::tls::Stop, inout st: Stream, request: crate::Request, timeout_ms: i64) -> Socket
+  ! net, alloc, fs
+  ensures net_ok(result) ==> net_write_open(result)
+  ensures st.call.taken == 0 && st.call.range_from == request.range_from
+  ensures 0 <= request.max_body ==> st.call.sink.max <= request.max_body
+  ensures st.call.phase >= 2 || st.call.have_head
+{
+  let start: i64 = crate::tls::now_ns();
+  st.call = crate::call::call_start(request);
+  st.link = crate::link::link_new(len(request.body));
+  let left: i64 = crate::link::begin(inout st.call, stop, request, start, timeout_ms);
+  if left == 0 {
+    let reply: crate::Reply = crate::call::call_head(inout st.call);
+    st.reply = move reply;
+    // never connected: a limit of 0 makes no socket
+    return net_connect_for("localhost", 1, 0, stop);
+  }
+  let mut s: Socket = crate::link::connect(request, left, stop);
+  s = crate::link::drive(move s, inout st.call, inout st.link, request, stop, start, timeout_ms, true);
+  let net: i64 = crate::link::net_fault(s, inout st.call);
+  let reply: crate::Reply = crate::call::call_head(inout st.call);
+  st.reply = move reply;
+  st.reply.net = net;
+  return move s;
+}
+
+// Waits for the next part of the body, at most timeout_ms (1 to 86400000), and puts it in `piece`. An empty
+// piece is the end: st.reply.error is No when the body is whole. A timeout or a cancel ends the stream, as does
+// any fault or a timeout_ms out of range; what was decoded before a fault is handed out first.
+// `input_socket` must be the one stream_open returned for `st` (the bytes of another would be read as this body),
+// and `stop` the flag given to it: a wait on the socket watches that one only.
+pub fn stream_read(take input_socket: Socket, inout st: Stream, stop: crate::tls::Stop, inout piece: [u8],
+                   timeout_ms: i64) -> Socket ! net, alloc, fs
+  requires net_ok(input_socket) ==> net_write_open(input_socket)
+  ensures net_ok(result) ==> net_write_open(result)
+  ensures len(piece) == st.call.taken - old(st.call.taken)
+  // with what was taken before, never more than the limit set at the open
+  ensures st.call.taken + st.call.sink.max == old(st.call.taken) + old(st.call.sink.max)
+  ensures st.call.range_from == old(st.call.range_from)
+  ensures len(piece) == 0 ==> st.call.phase >= 2
+{
+  let mut s: Socket = move input_socket;
+  // the socket of a call that has ended says nothing about it
+  let live: bool = st.call.phase < 2;
+  if timeout_ms < 1 || timeout_ms > 86400000 {
+    crate::call::call_abort(inout st.call, crate::Failure::BadRequest);
+  } else {
+    let start: i64 = crate::tls::now_ns();
+    let mut fuel: i64 = 1000000000000000;
+    while net_ok(s) && st.call.phase < 2 && len(st.call.body) == 0 && fuel > 0
+      invariant net_ok(s) ==> net_write_open(s)
+      invariant crate::link::link_ok(st.link)
+      invariant crate::call::call_ok(st.call)
+      invariant st.call.phase == 3 ==> !is_variant(st.call.failure, crate::Failure::No)
+      invariant st.call.phase != 3 ==> is_variant(st.call.failure, crate::Failure::No)
+      invariant st.call.taken == old(st.call.taken) && st.call.sink.max == old(st.call.sink.max)
+      invariant st.call.range_from == old(st.call.range_from)
+      invariant 0 <= fuel
+      decreases fuel
+    {
+      fuel = fuel - 1;
+      let left: i64 = crate::link::time_left(inout st.call, stop, start, timeout_ms);
+      if left == 0 { break; }
+      let mut used: i64 = 0;
+      let mut made: i64 = 0;
+      let want: crate::call::Want =
+        crate::call::call_recv(inout st.call, subview(st.link.input, st.link.pos, st.link.have), inout used, inout st.link.out, inout made);
+      st.link.pos = st.link.pos + used;
+      s = crate::link::carry_out(move s, inout st.call, inout st.link.input, inout st.link.pos, inout st.link.have,
+                                st.link.out, want, made, stop, start, timeout_ms, left);
+    }
+  }
+  let net: i64 = crate::link::net_fault(s, inout st.call);
+  if live { st.reply.net = net; }
+  // only a loop that ran out of rounds is still live with nothing to give
+  if len(st.call.body) == 0 { crate::call::call_abort(inout st.call, crate::Failure::Timeout); }
+  crate::call::call_take(inout st.call, inout piece);
+  st.reply.error = st.call.failure;
+  st.reply.tls = st.call.tls_code;
+  st.reply.sent = st.call.sent;
+  return move s;
+}
