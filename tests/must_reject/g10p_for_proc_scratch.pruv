@@ -1,0 +1,15 @@
+// R-6i-1: nothing can consume a worker's scratch, so it cannot be a Process. The annotation is the
+// internal type key: a `Process` spelling is not accepted in a scratch declaration at all.
+fn start(file: str) -> Process ! proc, alloc {
+  return proc_spawn(file, proc_args_new(), "");
+}
+
+fn touch(i: i64) -> () {}
+
+fn all(file: str) -> () ! proc, alloc {
+  par for i in 0..4 workers 4
+    scratch p: process = start(file)
+  {
+    touch(i);
+  }
+}

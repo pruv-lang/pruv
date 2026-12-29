@@ -1,0 +1,7 @@
+// G10 proc: `par for` workers may reach proc, and that does not admit another effect
+fn probe(i: i64) -> () ! proc, net {
+}
+
+fn demo() -> () ! proc, net {
+  par for i in 0..4 workers 4 { probe(i); }
+}

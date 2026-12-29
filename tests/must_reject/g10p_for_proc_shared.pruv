@@ -1,0 +1,11 @@
+// R-6i-1: workers cannot share one Process.
+fn look(p: Process, i: i64) -> i64 ! proc {
+  return proc_error(p);
+}
+
+fn all(file: str) -> () ! proc, alloc {
+  let p: Process = proc_spawn(file, proc_args_new(), "");
+  let mut got: [i64] = alloc(4, 0);
+  par for i in 0..4 workers 4 { got[i] = look(p, i); }
+  let r: Result<i64> = proc_wait(move p);
+}

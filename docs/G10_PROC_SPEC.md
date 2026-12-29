@@ -36,8 +36,8 @@ Repository facts this design relies on:
 - `file_open_read` returns a `File`, not a `Result`; failure is `file_ok == false`.
 - The ownership checker tracks live/dead/maybe, moves, branch joins and loop restoration, but today it does
   not require a live owner to be consumed at scope end or return.
-- The `par` forbidden-effect collection lists `io` and `fs` explicitly (`pruvc/check.py` `par_info`,
-  `C/check.rs`).
+- `par` blocks reject `io`, `fs`, `proc`, `net` and `async`; `par for` workers may reach `fs` and `proc`
+  (`C/check/par_for.rs`).
 - LLVM keeps `File` as an opaque pointer; consuming adapters unbox, updates return a new box; scope cleanup
   calls the drop adapter on non-null owned slots. Native `--emit exe|obj` refuses shim programs with
   `codegen/foreign_target`.
@@ -223,8 +223,8 @@ also write output while the parent is writing stdin. Therefore:
 - A grandchild holding an output pipe can delay EOF and collector join. Process trees and timeouts are
   non-goals.
 
-The internal reader threads are an implementation means. They do not add user-facing async or `par`
-process sharing.
+The internal reader threads are an implementation means. They do not add user-facing async, and
+`par` or `par for` workers cannot share a Process.
 
 ### 2.6 Examples
 
@@ -342,8 +342,9 @@ slice does not add them.
 
 ### 3.4 `par` and contracts
 
-- Add `proc` to the `par_info` forbidden effects. Direct and indirect `proc` calls are rejected with
-  `type/parallel_effect`.
+- `par` blocks reject `proc`: a branch that reaches it through a function is `effect/parallel_effect`.
+- A `par for` worker may reach `proc` through ordinary Pruv functions ([SPEC R-6i-1](../SPEC.md)).
+  A Process can be neither worker scratch nor an argument shared by workers.
 - Existing owned-argument and catalog-leaf limits are not relaxed.
 - Define a separate `PROC_OBSERVERS` list. Calling spawn/read/write/wait/kill or the allocating
   `proc_bytes` in a contract is `type/foreign_contract`.
@@ -558,7 +559,7 @@ a temporary Process.
 | handle in a host entry | `type/entry_signature` (`pub fn`), `type/foreign_export` (`fn main`) |
 | trusted declaration bypassing signatures | `type/foreign_signature` |
 | effect operation in a contract | `type/foreign_contract` |
-| `proc` on a `par` path | `type/parallel_effect` |
+| `proc` on a `par` block path | `effect/parallel_effect` |
 | unproved catalog requires | `verify/call_requires` |
 | contract observer domain not met | existing `verify/contract_domain` |
 | staging guard for unimplemented batches | `codegen/unsupported_type` |

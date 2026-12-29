@@ -199,8 +199,8 @@ jobs:
           import re, runpy, subprocess, sys
           names = [name for group in ("g10_proc", "g10_async")
                    for name, _ in runpy.run_path(f"tests/{group}/windows.py")["PORTABLE"]]
-          # g10n_r18_stop needs the pruv_fs crate, which only run_all builds.
-          for name in names + ["g10n_r18_stop"]:
+          # g10n_r18_stop and g10p_r26_par need the pruv_fs crate, which only run_all builds.
+          for name in names + ["g10n_r18_stop", "g10p_r26_par", "g10p_r27_par"]:
               # Exercise the full flags matrix for each portable driver.
               result = subprocess.run([sys.executable, "tests/run_all.py", "--only", "runtime", "--backend", "rust",
                                        "--sample-prefix", f"tests/runtime/{name}.pruv"], stdout=subprocess.PIPE, text=True)
