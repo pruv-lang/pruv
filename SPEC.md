@@ -6597,7 +6597,8 @@ whatever a descendant holds (R-6l-5).
   one is ready or the next timer or deadline: through epoll on Linux and Android and kqueue on the 64-bit Apple
   targets, which keep the descriptors registered between waits, so idle ones cost the kernel nothing, and through
   `poll(2)` on other unix targets (`WSAPoll` on windows); a blocked write and `ev_proc_wait_for` use `poll`. A
-  descriptor leaves the ready set before it is closed; if the set refuses one, the loop polls from then on. The
+  slot's descriptors leave the ready set before the slot's source is closed (a pipe closed at its end leaves with the
+  close); if the set refuses one, the loop polls from then on. The
   user-space part of a wait is proportional to the slots up to the highest one in use. The readiness one poll found is
   reported one event per `ev_wait` before the next poll. `ev_read_into` / `ev_proc_read_into` with nothing queued reads
   the descriptor straight into `dst` (one `read`, no queue, no chunk allocation), and `ev_read` / `ev_proc_read` read at
@@ -6615,15 +6616,18 @@ whatever a descendant holds (R-6l-5).
   the poll while fewer than 64 connections are pending; `ev_accept` with none pending tries one non-blocking accept.
   Queued bytes are always read before the descriptor, so order, end of file (published only after queued bytes are
   drained), error codes 3, 6 and 7 and event kinds do not change. Code run between loop calls does not drain a socket:
-  its bytes wait in the kernel.
+  its bytes wait in the kernel. Ending a socket slot (`ev_remove`, `ev_close`, the drop of the loop) first reads and
+  discards what has already arrived, up to 1 MiB, because closing over unread bytes resets the connection and can cut off
+  a reply already written.
   Reader threads stay where there is no non-blocking pipe: process outputs off unix and on a unix target with no
   claimed `O_NONBLOCK` constant (below), a stream with a test hook (`read1` / `read2` / `proc_io`), and a process read
   outside a loop (`proc_read`, `proc_read_all`, `proc_write` start them on first use). What they queue ends a running
   poll with one loopback datagram; a loop with no descriptor waits on the condvar. The rest of a direct pipe when the
   slot ends is read and dropped on the caller thread until the reap deadline, then (still held by a descendant) by a
   discard thread, as R-6l-5 drained it. A blocking wait for a running child (`ev_proc_wait`) in a loop that reads other
-  descriptors hands the child's outputs to discard threads and goes on reading the others. The verifier contract does
-  not change; LLVM uses the same Rust runtime through the §6d shim.
+  descriptors hands the child's outputs to discard threads and goes on reading the others; the exit itself ends that
+  wait (a pidfd on Linux and Android, a kqueue watch on the 64-bit Apple targets, a waiting thread on windows; where
+  none is available the child is looked at again in steps of at most 10 ms). The verifier contract does not change; LLVM uses the same Rust runtime through the §6d shim.
   **Failures and empty reads.** A wait that fails (not `EINTR`) is not trusted: every descriptor is tried without
   blocking, at most once a millisecond, so values and order stay the same. A socket or listener that cannot be switched
   to non-blocking makes the add fail with loop error 2. A direct pipe that cannot be switched gets a reader thread, and
@@ -6637,7 +6641,7 @@ whatever a descendant holds (R-6l-5).
   `proc_write`, `proc_wait`), not at spawn: a child that is never read by its parent can be held at the pipe size until
   then, as documented in G10_PROC_SPEC. `nfds_t` is `unsigned long` on Linux, Android, Solaris and illumos and
   `unsigned int` elsewhere. Code: `pruv_ev_wait`, `pruv_ev_collect`, `pruv_ev_turn`, `pruv_ev_fill`, `pruv_ev_recv`,
-  `pruv_ev_pump`, `pruv_ev_set_wait`, `pruv_ev_forget`, `pruv_ev_read_queue`, `pruv_ev_send`, `pruv_ev_wait_for`, `pruv_ev_end`, `pruv_proc_start`,
+  `pruv_ev_pump`, `pruv_ev_set_wait`, `pruv_ev_forget`, `exit_watch`, `pruv_ev_discard_unread`, `pruv_ev_read_queue`, `pruv_ev_send`, `pruv_ev_wait_for`, `pruv_ev_end`, `pruv_proc_start`,
   `pruv_proc_drain`, `pruv_ev_sys`, `pruv_ev_win`. Tests: [values and order](tests/runtime/g10a_sdl24_direct_read.pruv)
   (end of file, a deadline with nothing more, a line written in two pieces 300 ms apart and a last line without a
   newline, the cap: 512 KiB per stream with stderr left unread arrives whole; 1.5 MiB holds stdout until stderr is read;

@@ -352,7 +352,7 @@ fn pruv_ev_send(l: &mut pruv_Loop, i: usize, data: &[u8]) -> i64 {
             Err(e) if e.kind()==::std::io::ErrorKind::WouldBlock=>{
                 let now=pruv_clock::Instant::now(); if until.is_none() { until=limit.map(|t| now+t); }
                 if until.map_or(false,|d| now>=d) { return 5; }
-                pruv_ev_pump(l,Some(fd),until);
+                pruv_ev_pump(l,Some((fd,pruv_ev_os::POLLOUT)),until);
             },
             Err(e)=>return if pruv_net_timed_out(&e) {5} else {4},
         }
@@ -429,6 +429,25 @@ mod pruv_ev_sys {
             true
         }
     }
+    // a descriptor that polls readable once the child exits (a pidfd on Linux, a kqueue watch on Apple); None (an older
+    // kernel, another system): the caller looks again in steps
+    #[cfg(all(any(target_os="linux",target_os="android"),any(target_arch="x86_64",target_arch="x86",target_arch="aarch64",target_arch="arm",target_arch="riscv64")))]
+    pub fn exit_watch(pid: u32) -> Option<::std::os::unix::io::OwnedFd> {
+        unsafe extern "C" { fn syscall(number: ::std::os::raw::c_long, ...) -> ::std::os::raw::c_long; }
+        let fd = unsafe { syscall(434, pid, 0u32) } as i32; // pidfd_open
+        if fd < 0 { return None; }
+        Some(unsafe { ::std::os::unix::io::FromRawFd::from_raw_fd(fd) })
+    }
+    #[cfg(all(any(target_os="macos",target_os="ios",target_os="tvos",target_os="watchos",target_os="visionos"),target_pointer_width="64"))]
+    pub fn exit_watch(pid: u32) -> Option<::std::os::unix::io::OwnedFd> {
+        let set = Set::new()?;
+        // EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT; the queue itself polls readable once the event is pending
+        let c = Kevent { ident: pid as usize, filter: -5, flags: 0x11, fflags: 0x80000000, data: 0, udata: 0 };
+        if unsafe { kevent(raw(&set.fd), &c, 1, ::std::ptr::null_mut(), 0, ::std::ptr::null()) } != 0 { return None; }
+        Some(set.fd)
+    }
+    #[cfg(not(any(all(any(target_os="linux",target_os="android"),any(target_arch="x86_64",target_arch="x86",target_arch="aarch64",target_arch="arm",target_arch="riscv64")),all(any(target_os="macos",target_os="ios",target_os="tvos",target_os="watchos",target_os="visionos"),target_pointer_width="64"))))]
+    pub fn exit_watch(_pid: u32) -> Option<::std::os::unix::io::OwnedFd> { None }
     #[cfg(any(target_os="linux",target_os="android"))]
     unsafe extern "C" { pub fn epoll_create1(flags: i32) -> i32; pub fn epoll_ctl(set: i32, op: i32, fd: i32, event: *mut EpollEvent) -> i32; pub fn epoll_wait(set: i32, events: *mut EpollEvent, n: i32, timeout: i32) -> i32; }
     // the same on the 64-bit Apple targets with kqueue: an end of file (EV_EOF) is the POLLHUP of poll
@@ -484,6 +503,7 @@ mod pruv_ev_os {
     pub const POLLIN: i16 = 1; pub const POLLOUT: i16 = 4; pub const POLLBAD: i16 = 0x38; pub const POLLFIN: i16 = 0;
     pub type Raw = i32;
     pub fn raw<T>(_x: &T) -> Raw { 0 }
+    pub fn exit_watch(_pid: u32) -> Option<()> { None }
     pub fn wait(_fds: &mut [PollFd], _ms: i32) -> bool { false }
     pub struct Set {}
     impl Set {
@@ -516,7 +536,7 @@ fn pruv_ev_write_direct(l: &mut pruv_Loop, s: &mut ::std::process::ChildStdin, d
             Err(e) if e.kind()==::std::io::ErrorKind::WouldBlock=>{
                 if deadline.map_or(false,|d| pruv_clock::Instant::now()>=d) { r=2; break; }
                 // the loop's sources are read while the write waits, so a child that answers as it reads is never stalled
-                pruv_ev_pump(l,Some(fd),deadline);
+                pruv_ev_pump(l,Some((fd,pruv_ev_os::POLLOUT)),deadline);
             },
             Err(_)=>r=1,
         }
@@ -563,8 +583,8 @@ fn pruv_ev_sources(l: &pruv_Loop) -> bool {
 }
 // every descriptor the loop reads, into its one poll array; `out` is the descriptor a blocked write waits for.
 // True when a process slot is also fed by reader threads, which the poll does not see.
-fn pruv_ev_collect(l: &mut pruv_Loop, q: &[PruvEvQueue], out: Option<pruv_ev_os::Raw>) -> bool {
-    use pruv_ev_os::{PollFd, POLLIN, POLLOUT, POLLFIN, raw};
+fn pruv_ev_collect(l: &mut pruv_Loop, q: &[PruvEvQueue], out: Option<(pruv_ev_os::Raw,i16)>) -> bool {
+    use pruv_ev_os::{PollFd, POLLIN, POLLFIN, raw};
     l.fds.clear(); l.who.clear();
     let mut fed=false;
     for (i,s) in l.slots[..l.top].iter().enumerate() {
@@ -584,7 +604,7 @@ fn pruv_ev_collect(l: &mut pruv_Loop, q: &[PruvEvQueue], out: Option<pruv_ev_os:
             _=>{}
         }
     }
-    if let Some(fd)=out { l.fds.push(PollFd { fd, events: POLLOUT, revents: 0 }); l.who.push((0,3)); }
+    if let Some((fd,events))=out { l.fds.push(PollFd { fd, events, revents: 0 }); l.who.push((0,3)); }
     fed
 }
 // a poll timeout for the time left until `until`, rounded up (-1: no limit)
@@ -654,9 +674,9 @@ fn pruv_ev_turn(l: &mut pruv_Loop, ms: i32, lazy: bool) {
         }
     }
 }
-// one round of a blocked call: wait until `out` takes bytes or a source is ready, at most until `until`, and read what
+// one round of a blocked call: wait until `out` is ready (takes bytes, or a child exited) or a source is ready, at most until `until`, and read what
 // the sources have into their queues
-fn pruv_ev_pump(l: &mut pruv_Loop, out: Option<pruv_ev_os::Raw>, until: Option<pruv_clock::Instant>) {
+fn pruv_ev_pump(l: &mut pruv_Loop, out: Option<(pruv_ev_os::Raw,i16)>, until: Option<pruv_clock::Instant>) {
     let sh=l.shared.clone();
     { let q=sh.state.lock().unwrap(); pruv_ev_collect(l,&q,out); }
     pruv_ev_turn(l,pruv_ev_ms(until),false);
@@ -726,6 +746,7 @@ mod pruv_ev_win {
         pub fn CancelIoEx(h: H, ov: *mut Overlapped) -> i32;
         pub fn GetOverlappedResult(h: H, ov: *mut Overlapped, done: *mut u32, wait: i32) -> i32;
         pub fn CloseHandle(h: H) -> i32;
+        pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> H;
         pub fn GetLastError() -> u32;
     }
     // WSAPoll is the Windows shape of poll(2)
@@ -735,6 +756,18 @@ mod pruv_ev_win {
     pub type Raw = usize;
     pub fn raw<T: ::std::os::windows::io::AsRawSocket>(x: &T) -> Raw { x.as_raw_socket() as usize }
     pub fn wait(fds: &mut [PollFd], ms: i32) -> bool { unsafe { WSAPoll(fds.as_mut_ptr(), fds.len() as u32, ms) >= 0 } }
+    // WSAPoll takes no process handle: a thread waits for the child and sends one datagram to a socket the poll takes
+    pub fn exit_watch(pid: u32) -> Option<::std::net::UdpSocket> {
+        let sock = ::std::net::UdpSocket::bind("127.0.0.1:0").ok()?;
+        sock.connect(sock.local_addr().ok()?).ok()?;
+        let send = sock.try_clone().ok()?;
+        let h = unsafe { OpenProcess(0x0010_0000, 0, pid) }; // SYNCHRONIZE
+        if h.is_null() { return None; }
+        let h = h as usize;
+        let waiter = move || { unsafe { WaitForSingleObject(h as H, INFINITE); CloseHandle(h as H); } let _ = send.send(&[1]); };
+        if ::std::thread::Builder::new().spawn(waiter).is_err() { unsafe { CloseHandle(h as H); } return None; }
+        Some(sock)
+    }
     // no ready set here: every wait is a WSAPoll
     pub struct Set {}
     impl Set {
@@ -848,12 +881,18 @@ fn pruv_ev_accept(mut l: pruv_Loop, slot: i64) -> pruv_Loop {
     if let Some(s)=s {return pruv_ev_socket(l,pruv_Socket{stream:Some(s),error:0,write_open:true,eof:false,buf:Vec::new()});}
     if err!=0{pruv_ev_mark(&mut l,i,err);} l
 }
+// closing over unread bytes resets the connection (and can cut off a reply already written): what has arrived is read
+// first, up to the cap
+fn pruv_ev_discard_unread(mut s: &::std::net::TcpStream, rbuf: &mut Vec<u8>) {
+    pruv_ev_room(rbuf); let mut left=PRUV_EV_READ_CAP;
+    while left>0 { match ::std::io::Read::read(&mut s,rbuf) { Ok(n) if n>0=>left=left.saturating_sub(n), Err(e) if e.kind()==::std::io::ErrorKind::Interrupted=>{}, _=>break } }
+}
 fn pruv_ev_end(l: &mut pruv_Loop, i: usize, wait: bool) {
     {let mut q=l.shared.state.lock().unwrap();q[i].closing=true;l.shared.cv.notify_all();}
     pruv_ev_forget(&mut l.set,i);
     let mut code=0;
     match ::std::mem::replace(&mut l.slots[i],PruvEvResource::Free) {
-        PruvEvResource::Socket(s,_)=>{let _=s.shutdown(::std::net::Shutdown::Both);},
+        PruvEvResource::Socket(s,_)=>{pruv_ev_discard_unread(&s,&mut l.rbuf);let _=s.shutdown(::std::net::Shutdown::Both);},
         PruvEvResource::Listener(x)=>drop(x),
         PruvEvResource::Process(mut p)=>{pruv_ev_writer_stop(l,i);let w=l.writers[i].take();let kill=!wait || l.public[i].failed;
             // a blocking wait for a running child goes on reading the loop's other sources; the child's own outputs are
@@ -862,8 +901,16 @@ fn pruv_ev_end(l: &mut pruv_Loop, i: usize, wait: bool) {
                 p.stdin=None; p.stdin_open=false;
                 for q in [&p.outq,&p.errq].into_iter().flatten() { pruv_proc_discard(q); }
                 pruv_proc_start_all(&mut p);
-                let mut step=1u64;
-                while !pruv_proc_poll(&mut p).unwrap_or(true) { pruv_ev_pump(l,None,Some(pruv_clock::Instant::now()+::std::time::Duration::from_millis(step))); step=(step*2).min(10); }
+                // the exit wakes the poll; without a watch (or if it fired and the child still counts as running) the
+                // child is looked at again in steps
+                let watch=pruv_ev_os::exit_watch(pruv_proc_pid(&p) as u32);
+                let mut watching=watch.is_some(); let mut step=1u64;
+                while !pruv_proc_poll(&mut p).unwrap_or(true) {
+                    let (out,ms)=match &watch { Some(w) if watching=>(Some((pruv_ev_os::raw(w),pruv_ev_os::POLLIN)),1000), _=>{ let ms=step; step=(step*2).min(10); (None,ms) } };
+                    let watched=out.is_some();
+                    pruv_ev_pump(l,out,Some(pruv_clock::Instant::now()+::std::time::Duration::from_millis(ms)));
+                    if watched && l.who.last()==Some(&(0,3)) && l.fds.last().map_or(false,|f| f.revents!=0) { watching=false; }
+                }
             }
             let r=pruv_proc_finish(p,kill);match r {Ok(n)=>if wait{l.exit=n;},Err(_)=>{code=8;if wait{l.exit=0;}}}
             // a writer still blocked on a pipe a descendant holds past the grace is left to end on its own

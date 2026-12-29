@@ -391,7 +391,7 @@ are the known limits of this slice:
   output queues are later work.
 - **`ev_proc_wait`, `ev_remove` of a process, and `ev_close` may block** while the child exits or is reaped,
   and while reader threads are joined; a blocking
-  wait goes on reading the loop's other descriptors. A grandchild that holds an output pipe delays the end by at most 50 ms:
+  wait goes on reading the loop's other descriptors and ends on the child's exit (SPEC R-6l-5e). A grandchild that holds an output pipe delays the end by at most 50 ms:
   after the reap the streams get a 50 ms grace, then a stream still open is left to its reader thread, which discards
   what it reads, and counts as ended (SPEC R-6l-5, `PRUV_PROC_GRACE_MS`; the hand `kill()` + `wait()` returns at the
   reap the same way). The stdin writer of `ev_proc_write_for` gets the same 50 ms grace, except a writer that already
@@ -403,14 +403,16 @@ are the known limits of this slice:
 - **Backpressure.** Each socket slot, and each output stream of a process slot, has a queue of at most 1 MiB. A
   full queue stops reading that stream until the program has read some of it. A peer or child that outpaces the
   program therefore stalls on its own side instead of growing memory. The pending queue of a listener holds at
-  most 64 connections; further ones wait in the OS backlog.
+  most 64 connections; further ones wait in the OS backlog. A socket slot that ends first reads and discards the
+  input that has already arrived (up to 1 MiB), so the close does not reset the connection (SPEC R-6l-5e).
   Output a child wrote **before** `ev_add_process` is kept in full (the proc runtime's queues are unbounded,
   G10_PROC_SPEC §2.5) and moves into the slot as is, so that one queue may start above 1 MiB. Nothing is
   dropped; the collector stays stopped until the program has read the queue below the bound. Programs that
   spawn a noisy child should add it to the loop at once.
 - **Threads.** Sockets and listeners, and on unix the output pipes of a process slot, use no thread: `ev_wait`
   polls them all on the caller thread. Off unix each output stream of a process slot has one reader thread
-  (SPEC R-6l-5e lists the other cases). A wake-up costs user-space time proportional to the slots up to the highest one
+  (SPEC R-6l-5e lists the other cases). On windows a blocking process wait that also reads other descriptors has one
+  thread that waits for the child. A wake-up costs user-space time proportional to the slots up to the highest one
   in use; in the kernel epoll (Linux) and kqueue (Apple) cost only the ready descriptors, `poll` and `WSAPoll` all.
 - **Timers** use the monotonic clock. A timer never fires before its deadline; it may be reported later,
   because the program only sees it at its next `ev_wait`. There is no ordering promise between timers and
