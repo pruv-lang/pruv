@@ -1,4 +1,4 @@
-use super::{handle_lost, must_kind, Ownership, Par, ParFor, Program, PruvError, Res, St, Stmt, V};
+use super::{handle_lost, must_kind, Ownership, Par, ParFor, Program, PruvError, St, Stmt, V};
 
 /// Native targets cannot link the Rust scoped-thread bridge.
 pub fn parallel_error((line, col): (i64, i64)) -> PruvError {
