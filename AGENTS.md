@@ -96,6 +96,20 @@ The full suite (both run_all backends, m3_all --quick, cargo test) runs in CI; w
 - Before committing: `tools/check_clean.sh` must report 0 findings (no personal paths, private addresses, e-mail
   addresses or internal links). Enable the hook once with `git config core.hooksPath .githooks`.
 
+## Versions and releases
+
+- The compiler, the language documents and the standard library share one version, `0.MINOR.PATCH`. Raise MINOR when
+  code that worked before is now rejected or behaves differently, PATCH when existing code is unaffected (fixes and
+  additions only). 1.0.0 is the point where compatibility is promised.
+- Each package under `pkgs/` has its own version under the same rule; raise only the packages whose contents changed.
+- Release once a week while changes are frequent (once a month when they slow down), and at once for an important fix
+  such as a proof soundness hole.
+- Between releases `pruvc --version` built from main names the next version and the commit, e.g. `0.2.0-dev+<commit>`.
+- The change log is the GitHub release description; there is no change log file. Each breaking change gets one "how to
+  fix" line. A commit that breaks code which worked carries `!` in its title (e.g. `lang!:`) so releases can list it.
+- Before 1.0 a proof soundness hole is closed at once, without a warning period, and the top of the release description
+  says up to which version the hole existed.
+
 ## Commits and documents
 
 - Commit messages, documents, CI and comments are in English.
