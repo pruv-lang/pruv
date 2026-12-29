@@ -44,6 +44,7 @@ pub struct Terminal {
   parser: crate::parser::Parser,
   act: crate::buffer::Buf,          // the buffer shown
   other: crate::buffer::Buf,
+  pool: [u8],                       // the text of the cells with more than one code point, of both buffers
   alt: bool,                        // `act` is the alternate screen
   cols: i64,
   rows: i64,
@@ -51,10 +52,10 @@ pub struct Terminal {
   modes: crate::term::Modes,
   charsets: [i64],                  // G0..G3
   gl: i64,
-  cs: i64,                          // the set in use
-  join: i64,                        // what REP and a combining mark need of the last printed character
-  need: i64,                        // UTF-8 decoder: bytes still wanted, the value so far, the next byte's range
-  acc: i64,
+  cs: u32,                          // the set in use
+  join: u32,                        // what REP and a combining mark need of the last printed character
+  need: u32,                        // UTF-8 decoder: bytes still wanted, the value so far, the next byte's range
+  acc: u32,
   lo: i64,
   hi: i64,
   reply: [u8],
@@ -83,9 +84,9 @@ pub pred fn ok(t: crate::term::Terminal) -> bool {
     && t.act.cap == (if t.alt { t.rows } else { t.rows + 1000 })
     && t.other.cap == (if t.alt { t.rows + 1000 } else { t.rows })
     && len(t.charsets) == 4 && (forall k in 0..len(t.charsets): 0 <= t.charsets[k] && t.charsets[k] <= 20)
-    && 0 <= t.gl && t.gl <= 3 && 0 <= t.cs && t.cs <= 20 && crate::screen::join_ok(t.join)
-    && 0 <= t.need && t.need <= 3 && 0 <= t.acc && t.acc <= 1114111 && 0 <= t.lo && t.lo <= 255 && 0 <= t.hi && t.hi <= 255
-    && len(t.reply) <= 1048576 && len(t.title) <= 600 && len(t.palette) == 19
+    && 0 <= t.gl && t.gl <= 3 && t.cs <= 20 && crate::screen::join_ok(t.join)
+    && t.need <= 3 && t.acc <= 1114111 && 0 <= t.lo && t.lo <= 255 && 0 <= t.hi && t.hi <= 255
+    && len(t.pool) <= 1048576 && len(t.reply) <= 1048576 && len(t.title) <= 600 && len(t.palette) == 19
     && 0 <= t.event && t.event <= 4;
 }
 
@@ -125,13 +126,14 @@ pub fn new_terminal(cols: i64, rows: i64, codex: bool) -> Terminal ! alloc
   let mut act: crate::buffer::Buf = crate::buffer::new_buf(c, r, cap);
   crate::buffer::fill_viewport(inout act, 0, 0);
   let other: crate::buffer::Buf = crate::buffer::new_buf(c, r, r);
+  let pool: [u8] = alloc(0, 0);
   let charsets: [i64] = alloc(4, 0);
   let reply: [u8] = alloc(0, 0);
   let title: [u8] = alloc(0, 0);
   let palette: [i64] = alloc(19, 0);
   let bytes: [u8] = alloc(0, 0);
   return Terminal {
-    parser: crate::parser::new_parser(), act: move act, other: move other, alt: false, cols: c, rows: r,
+    parser: crate::parser::new_parser(), act: move act, other: move other, pool: move pool, alt: false, cols: c, rows: r,
     pen: crate::sgr::new_pen(), modes: new_modes(), charsets: move charsets, gl: 0, cs: 0, join: 0,
     need: 0, acc: 0, lo: 0, hi: 0, reply: move reply, title: move title, event: 0, codex: codex,
     palette: move palette,
@@ -160,6 +162,7 @@ pub fn reset_buffers(inout t: Terminal) -> () ! alloc
   crate::buffer::fill_viewport(inout normal, 0, 0);
   t.act = move normal;
   t.other = crate::buffer::new_buf(c, r, r);
+  arr_truncate(inout t.pool, 0);
   t.alt = false;
 }
 
@@ -190,7 +193,7 @@ pub fn to_alt(inout t: Terminal) -> () ! alloc
   ensures crate::term::ok(t)
 {
   if t.alt { return; }
-  let e: i64 = crate::screen::erase_bg(t.pen.bg);
+  let e: u32 = crate::screen::erase_bg(t.pen.bg);
   crate::buffer::fill_viewport(inout t.other, 0, e);
   t.other.x = t.act.x;
   t.other.y = t.act.y;
@@ -263,7 +266,7 @@ pub fn line_count(t: Terminal) -> i64
   requires crate::term::ok(t)
   ensures 0 <= result && result <= 1500
 {
-  return t.act.count;
+  return len(t.act.lines);
 }
 
 // The line at the top of the screen.
@@ -300,42 +303,41 @@ pub fn line_text(t: Terminal, line: i64, inout out: [u8]) -> () ! alloc
   requires crate::term::ok(t) && len(out) <= 1073741824
   ensures len(out) <= len(old(out)) + 131072
 {
-  if line < 0 || line >= t.act.count { return; }
-  let off: i64 = crate::buffer::line_off(t.act, line);
-  let end: i64 = crate::buffer::imin(crate::buffer::trimmed_len(t.act, off), t.cols);
+  if line < 0 || line >= len(t.act.lines) { return; }
+  let held: i64 = crate::buffer::trimmed_len(vec_get::<crate::buffer::Line>(t.act.lines, line));
+  let end: i64 = crate::buffer::imin(held, t.cols);
   let mut x: i64 = 0;
   while x < end
-    invariant 0 <= x && x <= end + 1 && end <= t.cols && 0 <= off && off <= len(t.act.cells) - t.act.stride
+    invariant 0 <= x && x <= end + 1 && end <= t.cols
     invariant crate::term::ok(t) && len(out) <= len(old(out)) + 128 * x
     invariant len(old(out)) <= 1073741824
     decreases end - x
   {
-    let c: i64 = crate::buffer::content(t.act, off, x);
-    let w: i64 = c / 4194304;
-    put_cell_text(t.act, c, inout out);
-    x = x + (if w == 2 { 2 } else { 1 });
+    let c: u32 = crate::buffer::cell(t.act, line, x).content;
+    put_cell_text(t.pool, c, inout out);
+    x = x + (if c / crate::buffer::WIDTH_UNIT == 2 { 2 } else { 1 });
   }
 }
 
 // The characters of one cell content word, a space for an empty one.
-pub fn put_cell_text(b: crate::buffer::Buf, c: i64, inout out: [u8]) -> () ! alloc
-  requires crate::buffer::ok(b) && 0 <= c && c <= 4294967295 && len(out) <= 2147483648
+pub fn put_cell_text(pool: [u8], c: u32, inout out: [u8]) -> () ! alloc
+  requires len(out) <= 2147483648
   ensures len(out) <= len(old(out)) + 128
 {
-  let low: i64 = c % 4194304;
-  if low >= 2097152 {
-    let at: i64 = low - 2097152;
-    let n: i64 = crate::pool::cluster_len(b.pool, at);
+  let low: u32 = c % crate::buffer::WIDTH_UNIT;
+  if low >= crate::buffer::COMBINED {
+    let at: i64 = i64(low - crate::buffer::COMBINED);
+    let n: i64 = crate::pool::cluster_len(pool, at);
     let mut k: i64 = 0;
     while k < n
       invariant 0 <= k && k <= n && n <= 32 && len(out) <= len(old(out)) + 4 * k && len(old(out)) <= 2147483648
       decreases n - k
     {
-      put_code(inout out, crate::pool::cluster_cp(b.pool, at, k));
+      put_code(inout out, crate::pool::cluster_cp(pool, at, k));
       k = k + 1;
     }
   } else if low != 0 && low <= 1114111 {
-    put_code(inout out, low);
+    put_code(inout out, i64(low));
   } else {
     crate::out::byte(inout out, 32);
   }

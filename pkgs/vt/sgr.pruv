@@ -4,32 +4,32 @@
 // Foreground word: bits 0..23 colour, 24..25 colour mode, then inverse, bold, underline, blink, invisible, strike.
 // Background word: colour and mode, then italic, dim, extended, protected, overline.
 
-pub const COLOR_BITS: i64 = 67108863;        // colour and mode
-pub const CM_P16: i64 = 16777216;
-pub const CM_P256: i64 = 33554432;
-pub const CM_RGB: i64 = 50331648;
-pub const INVERSE: i64 = 67108864;
-pub const BOLD: i64 = 134217728;
-pub const UNDERLINE: i64 = 268435456;
-pub const BLINK: i64 = 536870912;
-pub const INVISIBLE: i64 = 1073741824;
-pub const STRIKE: i64 = 2147483648;
-pub const ITALIC: i64 = 67108864;
-pub const DIM: i64 = 134217728;
-pub const EXTENDED: i64 = 268435456;         // underline style or a link is set
-pub const HOLLOW: i64 = 2147483648;
-pub const PROTECTED: i64 = 536870912;
-pub const OVERLINE: i64 = 1073741824;
+pub const COLOR_BITS: u32 = 67108863;        // colour and mode
+pub const CM_P16: u32 = 16777216;
+pub const CM_P256: u32 = 33554432;
+pub const CM_RGB: u32 = 50331648;
+pub const INVERSE: u32 = 67108864;
+pub const BOLD: u32 = 134217728;
+pub const UNDERLINE: u32 = 268435456;
+pub const BLINK: u32 = 536870912;
+pub const INVISIBLE: u32 = 1073741824;
+pub const STRIKE: u32 = 2147483648;
+pub const ITALIC: u32 = 67108864;
+pub const DIM: u32 = 134217728;
+pub const EXTENDED: u32 = 268435456;         // underline style or a link is set
+pub const HOLLOW: u32 = 2147483648;
+pub const PROTECTED: u32 = 536870912;
+pub const OVERLINE: u32 = 1073741824;
 
 pub struct Pen {
-  fg: i64,
-  bg: i64,
-  ul: i64,        // underline style, 0 none
+  fg: u32,
+  bg: u32,
+  ul: u32,        // underline style, 0 none
   link: bool,     // inside an OSC 8 link
 }
 
 pub pred fn pen_ok(p: crate::sgr::Pen) -> bool {
-  return 0 <= p.fg && p.fg <= 4294967295 && 0 <= p.bg && p.bg <= 4294967295 && 0 <= p.ul && p.ul <= 5;
+  return p.ul <= 5;
 }
 
 pub fn new_pen() -> Pen
@@ -38,54 +38,38 @@ pub fn new_pen() -> Pen
   return Pen { fg: 0, bg: 0, ul: 0, link: false };
 }
 
-fn set_bits(v: i64, m: i64) -> i64
-  ensures 0 <= result && result <= 4294967295
-{
-  return (v | m) & 4294967295;
-}
-
 // The word of a cell or a restored pen that keeps xterm's "has extended attributes" flag with nothing in them: the style
 // is not the default one, but no underline comes from it.
-pub fn hollow(bg: i64) -> i64
-  ensures 0 <= result && result <= 4294967295
+pub fn hollow(bg: u32) -> u32
 {
-  if (bg & EXTENDED) == 0 { return bg & 4294967295; }
-  return set_bits(clear_bits(bg & 4294967295, EXTENDED), HOLLOW);
+  if (bg & EXTENDED) == 0 { return bg; }
+  return (bg & (4294967295 - EXTENDED)) | HOLLOW;
 }
 
 // A saved word put back over a pen that holds (`filled`) or does not hold extended attributes: the word says whether it
 // had the flag, the pen says whether anything is behind it.
-pub fn restored(bg: i64, filled: bool) -> i64
-  ensures 0 <= result && result <= 4294967295
+pub fn restored(bg: u32, filled: bool) -> u32
 {
-  let word: i64 = hollow(bg);
-  if filled && (word & HOLLOW) != 0 { return set_bits(clear_bits(word, HOLLOW), EXTENDED); }
+  let word: u32 = hollow(bg);
+  if filled && (word & HOLLOW) != 0 { return (word & (4294967295 - HOLLOW)) | EXTENDED; }
   return word;
 }
 
-fn clear_bits(v: i64, m: i64) -> i64
-  requires 0 <= m && m <= 4294967295
-  ensures 0 <= result && result <= 4294967295
-{
-  return v & (4294967295 - m);
-}
-
 // The colour part of a word replaced by `color`.
-fn with_color(v: i64, color: i64) -> i64
-  ensures 0 <= result && result <= 4294967295
+fn with_color(v: u32, color: u32) -> u32
 {
-  return set_bits(clear_bits(v, COLOR_BITS), color);
+  return (v & (4294967295 - COLOR_BITS)) | color;
 }
 
 fn update_extended(inout p: Pen) -> ()
   requires crate::sgr::pen_ok(p)
   ensures crate::sgr::pen_ok(p) && p.ul == old(p).ul && p.link == old(p).link
 {
-  p.bg = clear_bits(p.bg, HOLLOW);
+  p.bg = p.bg & (4294967295 - HOLLOW);
   if p.ul != 0 || p.link {
-    p.bg = set_bits(p.bg, EXTENDED);
+    p.bg = p.bg | EXTENDED;
   } else {
-    p.bg = clear_bits(p.bg, EXTENDED);
+    p.bg = p.bg & (4294967295 - EXTENDED);
   }
 }
 
@@ -95,9 +79,9 @@ fn underline(inout p: Pen, style: i64) -> ()
 {
   let mut s: i64 = style;
   if s < 0 || s > 5 { s = 1; }
-  p.ul = s;
-  p.fg = set_bits(p.fg, UNDERLINE);
-  if s == 0 { p.fg = clear_bits(p.fg, UNDERLINE); }
+  p.ul = u32(s);
+  p.fg = p.fg | UNDERLINE;
+  if s == 0 { p.fg = p.fg & (4294967295 - UNDERLINE); }
   update_extended(inout p);
 }
 
@@ -167,15 +151,18 @@ fn extended_color(inout p: Pen, q: crate::parser::Parser, at: i64) -> i64 ! allo
   }
   let kind: i64 = a[0];
   if kind == 38 || kind == 48 {
-    let mut color: i64 = -1;
-    let old_word: i64 = if kind == 38 { p.fg } else { p.bg };
+    let old_word: u32 = if kind == 38 { p.fg } else { p.bg };
+    let mut color: u32 = 0;
+    let mut set: bool = false;
     if a[1] == 2 {
       let rgb: i64 = (a[3] & 255) * 65536 + (a[4] & 255) * 256 + (a[5] & 255);
-      color = with_color(old_word, CM_RGB + rgb);
+      color = with_color(old_word, CM_RGB + u32(rgb));
+      set = true;
     } else if a[1] == 5 {
-      color = with_color(old_word, CM_P256 + (a[3] & 255));
+      color = with_color(old_word, CM_P256 + u32(a[3] & 255));
+      set = true;
     }
-    if color >= 0 && color <= 4294967295 {
+    if set {
       if kind == 38 { p.fg = color; } else { p.bg = color; }
     }
   }
@@ -199,62 +186,62 @@ pub fn sgr(inout p: Pen, q: crate::parser::Parser) -> () ! alloc
   {
     let v: i64 = crate::parser::param(q, i);
     if v >= 30 && v <= 37 {
-      p.fg = with_color(p.fg, CM_P16 + (v - 30));
+      p.fg = with_color(p.fg, CM_P16 + u32(v - 30));
     } else if v >= 40 && v <= 47 {
-      p.bg = with_color(p.bg, CM_P16 + (v - 40));
+      p.bg = with_color(p.bg, CM_P16 + u32(v - 40));
     } else if v >= 90 && v <= 97 {
-      p.fg = with_color(p.fg, CM_P16 + 8 + (v - 90));
+      p.fg = with_color(p.fg, CM_P16 + 8 + u32(v - 90));
     } else if v >= 100 && v <= 107 {
-      p.bg = with_color(p.bg, CM_P16 + 8 + (v - 100));
+      p.bg = with_color(p.bg, CM_P16 + 8 + u32(v - 100));
     } else if v == 0 {
       plain(inout p);
     } else if v == 1 {
-      p.fg = set_bits(p.fg, BOLD);
+      p.fg = p.fg | BOLD;
     } else if v == 3 {
-      p.bg = set_bits(p.bg, ITALIC);
+      p.bg = p.bg | ITALIC;
     } else if v == 4 {
-      p.fg = set_bits(p.fg, UNDERLINE);
+      p.fg = p.fg | UNDERLINE;
       let style: i64 = if crate::parser::sub_count(q, i) > 0 { crate::parser::sub(q, i, 0) } else { 1 };
       underline(inout p, style);
     } else if v == 5 {
-      p.fg = set_bits(p.fg, BLINK);
+      p.fg = p.fg | BLINK;
     } else if v == 7 {
-      p.fg = set_bits(p.fg, INVERSE);
+      p.fg = p.fg | INVERSE;
     } else if v == 8 {
-      p.fg = set_bits(p.fg, INVISIBLE);
+      p.fg = p.fg | INVISIBLE;
     } else if v == 9 {
-      p.fg = set_bits(p.fg, STRIKE);
+      p.fg = p.fg | STRIKE;
     } else if v == 2 {
-      p.bg = set_bits(p.bg, DIM);
+      p.bg = p.bg | DIM;
     } else if v == 21 {
       underline(inout p, 2);
     } else if v == 22 {
-      p.fg = clear_bits(p.fg, BOLD);
-      p.bg = clear_bits(p.bg, DIM);
+      p.fg = p.fg & (4294967295 - BOLD);
+      p.bg = p.bg & (4294967295 - DIM);
     } else if v == 23 {
-      p.bg = clear_bits(p.bg, ITALIC);
+      p.bg = p.bg & (4294967295 - ITALIC);
     } else if v == 24 {
-      p.fg = clear_bits(p.fg, UNDERLINE);
+      p.fg = p.fg & (4294967295 - UNDERLINE);
       underline(inout p, 0);
     } else if v == 25 {
-      p.fg = clear_bits(p.fg, BLINK);
+      p.fg = p.fg & (4294967295 - BLINK);
     } else if v == 27 {
-      p.fg = clear_bits(p.fg, INVERSE);
+      p.fg = p.fg & (4294967295 - INVERSE);
     } else if v == 28 {
-      p.fg = clear_bits(p.fg, INVISIBLE);
+      p.fg = p.fg & (4294967295 - INVISIBLE);
     } else if v == 29 {
-      p.fg = clear_bits(p.fg, STRIKE);
+      p.fg = p.fg & (4294967295 - STRIKE);
     } else if v == 39 {
-      p.fg = clear_bits(p.fg, COLOR_BITS);
+      p.fg = p.fg & (4294967295 - COLOR_BITS);
     } else if v == 49 {
-      p.bg = clear_bits(p.bg, COLOR_BITS);
+      p.bg = p.bg & (4294967295 - COLOR_BITS);
     } else if v == 38 || v == 48 || v == 58 {
       let used: i64 = extended_color(inout p, q, i);
       i = i + used;
     } else if v == 53 {
-      p.bg = set_bits(p.bg, OVERLINE);
+      p.bg = p.bg | OVERLINE;
     } else if v == 55 {
-      p.bg = clear_bits(p.bg, OVERLINE);
+      p.bg = p.bg & (4294967295 - OVERLINE);
     } else if v == 59 {
       update_extended(inout p);
     }
@@ -268,9 +255,9 @@ pub fn protect(inout p: Pen, mode: i64) -> ()
   ensures crate::sgr::pen_ok(p)
 {
   if mode == 1 {
-    p.bg = set_bits(p.bg, PROTECTED);
+    p.bg = p.bg | PROTECTED;
   } else if mode == 0 || mode == 2 {
-    p.bg = clear_bits(p.bg, PROTECTED);
+    p.bg = p.bg & (4294967295 - PROTECTED);
   }
 }
 

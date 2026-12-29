@@ -364,7 +364,7 @@ impl Terminal {
         let cols = b.cols;
         if joined && b.x > 0 {
             if self.pool.len() > (1 << 20) - 128 {
-                compact(&mut self.pool, b);
+                compact(&mut self.pool, b, &mut self.other);
             }
             let x = b.x;
             let line = b.cur();
@@ -1364,11 +1364,11 @@ fn combine(pool: &mut Vec<u8>, cell: &mut Cell, width: u32, cp: u32) {
     cell.content = width * UNIT + text;
 }
 
-// Keeps only the entries cells still point at.
+// Keeps only the entries cells of either buffer still point at.
 #[cold]
-fn compact(pool: &mut Vec<u8>, b: &mut Buf) {
+fn compact(pool: &mut Vec<u8>, act: &mut Buf, other: &mut Buf) {
     let mut kept = Vec::new();
-    for line in &mut b.lines {
+    for line in act.lines.iter_mut().chain(&mut other.lines) {
         for cell in &mut line.cells {
             let low = cell.content % UNIT;
             if low < COMBINED {

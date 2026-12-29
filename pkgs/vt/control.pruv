@@ -33,7 +33,7 @@ fn line_feed(inout t: crate::term::Terminal) -> () ! alloc
   requires crate::term::ok(t)
   ensures crate::term::ok(t)
 {
-  let g: i64 = t.pen.bg;
+  let g: u32 = t.pen.bg;
   crate::screen::line_feed(inout t.act, g);
 }
 
@@ -41,7 +41,7 @@ fn index(inout t: crate::term::Terminal) -> () ! alloc
   requires crate::term::ok(t)
   ensures crate::term::ok(t)
 {
-  let g: i64 = t.pen.bg;
+  let g: u32 = t.pen.bg;
   let origin: bool = t.modes.origin;
   crate::screen::index(inout t.act, g, origin);
 }
@@ -52,16 +52,16 @@ fn shift_to(inout t: crate::term::Terminal, n: i64) -> ()
   ensures crate::term::ok(t)
 {
   t.gl = n;
-  t.cs = t.charsets[n];
+  t.cs = u32(t.charsets[n]);
 }
 
 fn save(inout t: crate::term::Terminal) -> ()
   requires crate::term::ok(t)
   ensures crate::term::ok(t)
 {
-  let f: i64 = t.pen.fg;
-  let g: i64 = t.pen.bg;
-  let cs: i64 = t.cs;
+  let f: u32 = t.pen.fg;
+  let g: u32 = t.pen.bg;
+  let cs: u32 = t.cs;
   crate::screen::save_cursor(inout t.act, f, g, cs);
 }
 
@@ -73,7 +73,7 @@ fn restore(inout t: crate::term::Terminal) -> ()
   crate::screen::restore_cursor(inout t.act, origin);
   t.pen.fg = t.act.saved_fg;
   // xterm saves the two words only: the underline style and the link stay as they are now.
-  let bg: i64 = t.act.saved_bg;
+  let bg: u32 = t.act.saved_bg;
   let filled: bool = t.pen.ul != 0 || t.pen.link;
   t.pen.bg = crate::sgr::restored(bg, filled);
   t.cs = t.act.saved_cs;
@@ -112,7 +112,7 @@ fn csi_upper(inout t: crate::term::Terminal, c: i64) -> () ! alloc
 {
   let p0: i64 = crate::parser::param(t.parser, 0);
   let n: i64 = if p0 <= 0 { 1 } else { p0 };
-  let g: i64 = t.pen.bg;
+  let g: u32 = t.pen.bg;
   let origin: bool = t.modes.origin;
   if c == 64 {
     crate::screen::edit_chars(inout t.act, n, true, g, origin);
@@ -193,12 +193,12 @@ fn csi_lower(inout t: crate::term::Terminal, c: i64) -> () ! alloc
   } else if c == 97 {
     crate::screen::move_cursor(inout t.act, n, 0, origin);
   } else if c == 98 {
-    let join: i64 = t.join;
-    let f: i64 = t.pen.fg;
-    let g: i64 = t.pen.bg;
+    let join: u32 = t.join;
+    let f: u32 = t.pen.fg;
+    let g: u32 = t.pen.bg;
     let wrap: bool = t.modes.wrap;
     let insert: bool = t.modes.insert;
-    crate::screen::repeat(inout t.act, n, join, f, g, wrap, insert);
+    crate::screen::repeat(inout t.act, inout t.pool, inout t.other, n, join, f, g, wrap, insert);
   } else if c == 99 {
     if p0 <= 0 { crate::reply::attributes(inout t); }
   } else if c == 100 {
@@ -269,7 +269,7 @@ fn csi_other(inout t: crate::term::Terminal, key: i64) -> () ! alloc
 {
   let p0: i64 = crate::parser::param(t.parser, 0);
   let n: i64 = if p0 <= 0 { 1 } else { p0 };
-  let g: i64 = t.pen.bg;
+  let g: u32 = t.pen.bg;
   let origin: bool = t.modes.origin;
   if key == 16202 {                         // ? J
     crate::screen::erase_display(inout t.act, p0, true, g, origin);
@@ -464,9 +464,9 @@ pub fn esc(inout t: crate::term::Terminal, c: i64) -> () ! alloc
       t.cs = 0;
     }
   } else if collect == 35 && c == 56 {      // # 8
-    let f: i64 = t.pen.fg;
+    let f: u32 = t.pen.fg;
     // xterm's alignment cells carry no extended attributes: an underline that only a link gives is not copied.
-    let g: i64 = crate::sgr::hollow(t.pen.bg);
+    let g: u32 = crate::sgr::hollow(t.pen.bg);
     let origin: bool = t.modes.origin;
     crate::screen::align(inout t.act, f, g, origin);
   }
@@ -492,7 +492,7 @@ fn designate(inout t: crate::term::Terminal, collect: i64, c: i64) -> ()
   let id: i64 = crate::charset::charset_id(c);
   if id < 0 { return; }
   t.charsets[g] = id;
-  if t.gl == g { t.cs = id; }
+  if t.gl == g { t.cs = u32(id); }
 }
 
 fn esc_plain(inout t: crate::term::Terminal, c: i64) -> () ! alloc
@@ -511,7 +511,7 @@ fn esc_plain(inout t: crate::term::Terminal, c: i64) -> () ! alloc
   } else if c == 72 {
     crate::screen::set_tab(inout t.act);
   } else if c == 77 {
-    let g: i64 = t.pen.bg;
+    let g: u32 = t.pen.bg;
     let origin: bool = t.modes.origin;
     crate::screen::reverse_index(inout t.act, g, origin);
   } else if c == 61 {

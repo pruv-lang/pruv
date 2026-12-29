@@ -10,13 +10,13 @@ fn put(inout t: crate::term::Terminal, c: i64) -> () ! alloc
   ensures crate::term::ok(t)
 {
   let mut cp: i64 = c;
-  if c < 127 && t.cs != 0 { cp = crate::charset::translate(t.cs, c); }
-  let f: i64 = t.pen.fg;
-  let g: i64 = t.pen.bg;
-  let join: i64 = t.join;
+  if c < 127 && t.cs != 0 { cp = crate::charset::translate(i64(t.cs), c); }
+  let f: u32 = t.pen.fg;
+  let g: u32 = t.pen.bg;
+  let join: u32 = t.join;
   let wrap: bool = t.modes.wrap;
   let insert: bool = t.modes.insert;
-  let next: i64 = crate::screen::print_char(inout t.act, cp, join, f, g, wrap, insert);
+  let next: u32 = crate::screen::print_char(inout t.act, inout t.pool, inout t.other, cp, join, f, g, wrap, insert);
   t.join = next;
 }
 
@@ -55,13 +55,13 @@ pub fn step(inout t: crate::term::Terminal, data: [u8], at: i64) -> Step ! alloc
   t.event = 0;
   let n: i64 = len(data);
   let mut i: i64 = at;
-  let mut need: i64 = t.need;
-  let mut acc: i64 = t.acc;
+  let mut need: u32 = t.need;
+  let mut acc: u32 = t.acc;
   let mut lo: i64 = t.lo;
   let mut hi: i64 = t.hi;
   while i < n && t.event == 0
     invariant crate::term::ok(t) && at <= i && i <= n && n == len(data)
-    invariant 0 <= need && need <= 3 && 0 <= acc && acc <= 1114111 && 0 <= lo && lo <= 255 && 0 <= hi && hi <= 255
+    invariant need <= 3 && acc <= 1114111 && 0 <= lo && lo <= 255 && 0 <= hi && hi <= 255
     decreases (n - i) * 2 + (if need > 0 { 1 } else { 0 })
   {
     let b: i64 = data[i];
@@ -74,21 +74,21 @@ pub fn step(inout t: crate::term::Terminal, data: [u8], at: i64) -> Step ! alloc
           feed(inout t, b);
         }
       } else if b >= 194 && b <= 223 {
-        need = 1; acc = b - 192; lo = 128; hi = 191;
+        need = 1; acc = u32(b - 192); lo = 128; hi = 191;
       } else if b >= 224 && b <= 239 {
-        need = 2; acc = b - 224; lo = if b == 224 { 160 } else { 128 }; hi = if b == 237 { 159 } else { 191 };
+        need = 2; acc = u32(b - 224); lo = if b == 224 { 160 } else { 128 }; hi = if b == 237 { 159 } else { 191 };
       } else if b >= 240 && b <= 244 {
-        need = 3; acc = b - 240; lo = if b == 240 { 144 } else { 128 }; hi = if b == 244 { 143 } else { 191 };
+        need = 3; acc = u32(b - 240); lo = if b == 240 { 144 } else { 128 }; hi = if b == 244 { 143 } else { 191 };
       } else {
         feed(inout t, 65533);
       }
     } else if b >= lo && b <= hi {
       i = i + 1;
-      acc = crate::buffer::clamp(acc * 64 + b - 128, 0, 1114111);
+      acc = u32(crate::buffer::clamp(i64(acc) * 64 + b - 128, 0, 1114111));
       lo = 128;
       hi = 191;
       need = need - 1;
-      if need == 0 && acc != 65279 { feed(inout t, acc); }
+      if need == 0 && acc != 65279 { feed(inout t, i64(acc)); }
     } else {
       need = 0;
       feed(inout t, 65533);     // the byte is read again
