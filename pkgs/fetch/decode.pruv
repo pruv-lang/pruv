@@ -1,0 +1,265 @@
+// Undoes the content coding of a reply body (gzip, deflate, br) as it arrives, keeping the result within a
+// limit. Whatever the bytes, `body` never holds more than `max`.
+//
+// The caller starts each of its turns with sink_turn. Once a turn has decoded 64 KiB nothing more is decoded in
+// it, however the input is cut into pieces and gzip members, so that the caller can look at its deadline and
+// cancel flag in between: a few bytes may decode to gigabytes. What is left of the input is held, and sink_more
+// goes on with it in a later turn while sink_busy says so.
+
+pub struct Gunzip {
+  s: crate::flate::Inflate,
+  invariant crate::flate::inflate_ok(s)
+}
+
+// coding: 0 the bytes are kept as they are, 1 gzip, 2 deflate, 3 br.
+pub struct Sink {
+  coding: i64,
+  max: i64,
+  started: bool,   // a compressed stream has begun
+  done: bool,      // and has ended
+  ignore: bool,    // what follows it is dropped
+  gz: Option<Gunzip>,  // none until a gzip or deflate body begins
+  br: Option<crate::brotli::Decoder>,
+  scratch: [u8],
+  busy: bool,      // this turn stopped early: more may come without more input
+  decoded: i64,    // bytes decoded in this turn
+  held: [u8],      // coded bytes not yet decoded, held[held_at..]
+  held_at: i64,
+  invariant 0 <= held_at && held_at <= len(held)
+  invariant 0 <= coding && coding <= 3 && 0 <= max
+  invariant coding != 0 ==> len(scratch) == 65536
+  invariant coding == 3 ==> !is_some(gz)
+  invariant 0 <= decoded && decoded <= 131072
+}
+
+// What Sink keeps true. A loop that holds a Sink carries it as `invariant sink_ok(s)`.
+pub pred fn sink_ok(s: Sink) -> bool {
+  return 0 <= s.coding && s.coding <= 3 && 0 <= s.max && (s.coding != 0 ==> len(s.scratch) == 65536)
+    && 0 <= s.held_at && s.held_at <= len(s.held) && 0 <= s.decoded && s.decoded <= 131072
+    && (s.coding == 3 ==> !is_some(s.gz)) && (is_some(s.gz) ==> crate::flate::inflate_ok(some_val(s.gz).s));
+}
+
+pub fn sink_new(coding: i64, max: i64) -> Sink ! alloc
+  requires 0 <= coding && coding <= 3 && 0 <= max
+  ensures result.coding == coding && result.max == max
+{
+  let mut size: i64 = 0;
+  if coding != 0 { size = 65536; }
+  let scratch: [u8] = alloc(size, 0);
+  let held: [u8] = alloc(0, 0);
+  return Sink { coding: coding, max: max, started: false, done: false, ignore: false,
+    gz: None::<Gunzip>, br: None::<crate::brotli::Decoder>, scratch: move scratch, busy: false, decoded: 0, held: move held,
+    held_at: 0 };
+}
+
+pub fn sink_turn(inout s: Sink) -> ()
+  ensures s.max == old(s.max) && s.coding == old(s.coding)
+{
+  s.decoded = 0;
+}
+
+// Whether the body may end here: a compressed stream that began must have ended.
+pub fn sink_whole(s: Sink) -> bool {
+  return s.coding == 0 || !s.started || s.done;
+}
+
+// Takes data[lo..hi], the next piece of the coded body.
+pub fn sink_put(inout s: Sink, data: [u8], lo: i64, hi: i64, inout body: [u8]) -> crate::Failure ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(data)
+  requires len(body) <= s.max
+  ensures s.max == old(s.max) && len(body) <= s.max
+{
+  if s.coding == 0 {
+    if hi - lo > s.max - len(body) || len(body) > 1099511627776 - (hi - lo) { return crate::Failure::TooLarge; }
+    arr_append(inout body, data, lo, hi - lo);
+    return crate::Failure::No;
+  }
+  if s.ignore || lo == hi { return crate::Failure::No; }
+  // the pieces before this one have used up the turn
+  if !s.busy && s.decoded >= 65536 {
+    s.busy = true;
+    s.held_at = 0;
+    arr_truncate(inout s.held, 0);
+  }
+  if s.busy {
+    // behind what is already held, which is never more than one buffer of the transport
+    if len(s.held) > 1073741824 || hi - lo > 1073741824 { return crate::Failure::TooLarge; }
+    arr_append(inout s.held, data, lo, hi - lo);
+    return crate::Failure::No;
+  }
+  let mut at: i64 = lo;
+  let why: crate::Failure = turn(inout s, data, inout at, hi, inout body);
+  if why == (crate::Failure::No) && s.busy {
+    s.held_at = 0;
+    arr_truncate(inout s.held, 0);
+    if hi - at > 1073741824 { return crate::Failure::TooLarge; }
+    arr_append(inout s.held, data, at, hi - at);
+  }
+  return why;
+}
+
+pub fn sink_busy(s: Sink) -> bool
+  ensures result == s.busy
+{
+  return s.busy;
+}
+
+// Goes on with what is held. Call while sink_busy.
+pub fn sink_more(inout s: Sink, inout body: [u8]) -> crate::Failure ! alloc
+  requires len(body) <= s.max
+  ensures s.max == old(s.max) && len(body) <= s.max
+{
+  if s.coding == 0 || s.ignore {
+    s.busy = false;
+    return crate::Failure::No;
+  }
+  let mut at: i64 = s.held_at;
+  s.held_at = 0;
+  let held: [u8] = replace(inout s.held, alloc(0, 0));
+  let why: crate::Failure = turn(inout s, held, inout at, len(held), inout body);
+  if why == (crate::Failure::No) && s.busy {
+    s.held = move held;
+    s.held_at = at;
+  }
+  return why;
+}
+
+// Decodes from data[at..hi] until the input is used up or the scratch buffer is full (s.busy).
+fn turn(inout s: Sink, data: [u8], inout at: i64, hi: i64, inout body: [u8]) -> crate::Failure ! alloc
+  requires 0 <= at && at <= hi && hi <= len(data)
+  requires len(body) <= s.max && 1 <= s.coding && s.coding <= 3
+  ensures old(at) <= at && at <= hi && s.max == old(s.max) && len(body) <= s.max
+{
+  if s.coding == 3 { return put_br(inout s, data, inout at, hi, inout body); }
+  return put_inflate(inout s, data, inout at, hi, inout body);
+}
+
+// Moves the decoded bytes scratch[0..n] to the body unless that would pass the limit.
+fn keep(scratch: [u8], n: i64, max: i64, inout body: [u8]) -> bool ! alloc
+  requires 0 <= n && n <= len(scratch) && len(body) <= max
+  ensures len(body) <= max
+  ensures result ==> len(body) == old(len(body)) + n
+  ensures !result ==> len(body) == old(len(body))
+{
+  if n > max - len(body) || len(body) > 1099511627776 - n { return false; }
+  arr_append(inout body, scratch, 0, n);
+  return true;
+}
+
+fn put_br(inout s: Sink, data: [u8], inout at: i64, hi: i64, inout body: [u8]) -> crate::Failure ! alloc
+  requires 0 <= at && at <= hi && hi <= len(data)
+  requires len(body) <= s.max && s.coding == 3
+  ensures old(at) <= at && at <= hi && s.max == old(s.max) && len(body) <= s.max
+{
+  let mut fresh: bool = true;
+  if let Some(d) = inout s.br { fresh = false; }
+  if fresh {
+    s.br = Some(crate::brotli::new_decoder());
+    s.started = true;
+  }
+  s.busy = false;
+  let rest: ref [u8] = subview(data, at, hi);
+  let mut used: i64 = 0;
+  let mut made: i64 = 0;
+  let mut status: crate::brotli::Status = crate::brotli::Status::BadData;
+  if let Some(d) = inout s.br {
+    status = crate::brotli::decode(inout d, rest, inout used, inout s.scratch, inout made);
+  }
+  at = at + used;
+  if !keep(s.scratch, made, s.max, inout body) { return crate::Failure::TooLarge; }
+  if s.decoded < 65536 { s.decoded = s.decoded + made; }
+  match status {
+    crate::brotli::Status::NeedInput => {}
+    crate::brotli::Status::OutputFull => { s.busy = true; }
+    crate::brotli::Status::Done => {
+      s.done = true;
+      s.ignore = true;
+    }
+    crate::brotli::Status::BadData => { return crate::Failure::Encoding; }
+  }
+  return crate::Failure::No;
+}
+
+fn put_inflate(inout s: Sink, data: [u8], inout at: i64, hi: i64, inout body: [u8]) -> crate::Failure ! alloc
+  requires 0 <= at && at <= hi && hi <= len(data)
+  requires len(body) <= s.max && (s.coding == 1 || s.coding == 2)
+  ensures old(at) <= at && at <= hi && s.max == old(s.max) && len(body) <= s.max
+{
+  // the decoder is moved out while it works and put back afterwards
+  let taken: Option<Gunzip> = replace(inout s.gz, None::<Gunzip>);
+  match taken {
+    Some(v) => {
+      let mut g: Gunzip = move v;
+      let why: crate::Failure = inflate_piece(inout s, inout g, data, inout at, hi, inout body);
+      s.gz = Some(move g);
+      return why;
+    }
+    None => {
+      if at >= hi { return crate::Failure::No; }
+      // "deflate" is meant to be zlib, and some servers send the bare stream: tell by the first byte
+      let mut format: i64 = 2;
+      if s.coding == 2 {
+        format = 0;
+        if data[at] % 16 == 8 { format = 1; }
+      }
+      let mut g: Gunzip = Gunzip { s: crate::flate::inflate_new(format, s.max) };
+      s.started = true;
+      let why: crate::Failure = inflate_piece(inout s, inout g, data, inout at, hi, inout body);
+      s.gz = Some(move g);
+      return why;
+    }
+  }
+}
+
+fn inflate_piece(inout s: Sink, inout g: Gunzip, data: [u8], inout at: i64, hi: i64, inout body: [u8])
+  -> crate::Failure ! alloc
+  requires 0 <= at && at <= hi && hi <= len(data)
+  requires len(body) <= s.max && (s.coding == 1 || s.coding == 2)
+  ensures old(at) <= at && at <= hi && s.max == old(s.max) && len(body) <= s.max && s.coding == old(s.coding)
+{
+  // the decoder may still owe output when all input is taken
+  let mut owed: bool = s.busy;
+  s.busy = false;
+  while (at < hi || owed) && !s.busy && s.decoded < 65536
+    invariant old(at) <= at && at <= hi
+    invariant sink_ok(s) && (s.coding == 1 || s.coding == 2)
+    invariant len(body) <= s.max && s.max == old(s.max) && s.coding == old(s.coding)
+    invariant crate::flate::inflate_ok(g.s)
+    decreases 2 * ((s.max - len(body)) + (hi - at)) + if s.done { 0 } else { 1 }
+  {
+    let again: bool = s.done;
+    if again {
+      // another gzip member may follow; anything else is dropped
+      if at >= hi || s.coding != 1 || data[at] != 31 {
+        s.ignore = true;
+        break;
+      }
+      crate::flate::inflate_reset(inout g.s, 2, s.max);
+      s.done = false;
+    }
+    let rest: ref [u8] = subview(data, at, hi);
+    let status: crate::flate::Status = crate::flate::inflate(inout g.s, rest, inout s.scratch);
+    let used: i64 = g.s.io.used;
+    let made: i64 = g.s.io.made;
+    at = at + used;
+    if !keep(s.scratch, made, s.max, inout body) { return crate::Failure::TooLarge; }
+    if s.decoded < 65536 { s.decoded = s.decoded + made; }
+    owed = false;
+    match status {
+      crate::flate::Status::NeedInput => { break; }
+      crate::flate::Status::OutputFull => { s.busy = true; }
+      crate::flate::Status::Done => {
+        // a member that was just begun cannot end without taking or giving a byte
+        if again && used == 0 && made == 0 { return crate::Failure::Encoding; }
+        s.done = true;
+      }
+      crate::flate::Status::OverBudget => { return crate::Failure::TooLarge; }
+      crate::flate::Status::BadData => { return crate::Failure::Encoding; }
+      crate::flate::Status::BadChecksum => { return crate::Failure::Encoding; }
+      crate::flate::Status::BadLength => { return crate::Failure::Encoding; }
+    }
+  }
+  // small members may use up the turn without filling the scratch buffer
+  if at < hi && !s.ignore && s.decoded >= 65536 { s.busy = true; }
+  return crate::Failure::No;
+}

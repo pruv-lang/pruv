@@ -116,8 +116,8 @@ transport. It excludes account discovery,
 process lifecycle, cancellation, filesystem identity races, arbitrary project-folder
 discovery, Windows path rules and transactional copy/rollback. SQLite schema discovery is a host task.
 The directory fixture is a JSON envelope of small files. The single-file read
-path uses the bounded ranges described above. The shared parser limits a document
-to 32 MiB (33,554,432 bytes, and at most as many records) and nesting depth 128. OpenCode strips trailing JSON
+path uses the bounded ranges described above. The shared parser (`pkgs/json`) limits a
+document to 300 MiB and has no nesting limit; the OpenCode export keeps its own 32 MiB limit. OpenCode strips trailing JSON
 whitespace before parsing. Dates cover numeric timestamps and canonical UTC forms,
 not the full JavaScript Date.parse grammar. Trailing replacement characters at a
 byte cut can differ. Function-level Rust shape parity remains open.

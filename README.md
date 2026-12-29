@@ -219,6 +219,8 @@ in Rust on the first try.
 - [Reading and indexing documents](pkgs/documents/README.md): text, CSV, spreadsheets, Word, PDF, images
 - [Hashes and key derivation](pkgs/digest/README.md): SHA-1, SHA-2 (256, 384, 512), HMAC, HKDF and PBKDF2, written in Pruv
 - [Decryption of saved data](pkgs/cipher/README.md): AES-CBC, AES-GCM and 3DES-CBC decrypt, written in Pruv
+- [Constant-time compare](pkgs/ct/README.md) of secrets such as tags and tokens
+- [Facts about the running process](pkgs/sys/README.md): process ids, resident memory, environment, exit, UUID v4
 - [Ordering functions in a release library with `pruv-order`](docs/PRUV_ORDER.md): the tool places the functions a
   call uses next to each other, so the call loads fewer pages of code
 - [Contributing](CONTRIBUTING.md) · [Reporting a security problem](SECURITY.md)

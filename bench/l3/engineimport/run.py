@@ -42,7 +42,7 @@ def build(args):
     rust = [RUSTC, '--edition=2021', '-O', '-Awarnings']
     run(*rust, '--cfg', 'hand', 'harness.rs', '-o', 'work/hand')
     run(*rust, '--crate-name', 'pruv_str', '--crate-type', 'rlib',
-        PKG / 'adapter/src/lib.rs', '-o', 'work/libpruv_str.rlib')
+        PKG.parent / 'json/adapter/src/lib.rs', '-o', 'work/libpruv_str.rlib')
     lib = 'pruv_str=work/libpruv_str.rlib'
     flags = ['--rust-extern', lib, '--proof-cache', 'work/proofs', '--module-cache', 'work/modules']
     if not args.rust_only:

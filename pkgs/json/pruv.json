@@ -1,0 +1,31 @@
+{
+  "name": "pruvjson",
+  "version": "0.1.0",
+  "root": "root.pruv",
+  "dependencies": {
+    "json": {
+      "path": "lib/json",
+      "version": "0.1"
+    },
+    "jstr": {
+      "path": "lib/jstr",
+      "version": "0.1"
+    },
+    "lex": {
+      "path": "lib/lex",
+      "version": "0.1"
+    },
+    "parse": {
+      "path": "lib/parse",
+      "version": "0.1"
+    },
+    "access": {
+      "path": "lib/access",
+      "version": "0.1"
+    },
+    "write": {
+      "path": "lib/write",
+      "version": "0.1"
+    }
+  }
+}
