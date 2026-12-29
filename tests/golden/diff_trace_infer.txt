@@ -1469,6 +1469,8 @@ must_reject|tests/must_reject/lg16_inv_old.pruv	1 case: obl=0 1	--infer=023eb871
 must_reject|tests/must_reject/lg16_inv_quant_name.pruv	1 case: obl=1 1	--infer=5543bf7f86b4
 must_reject|tests/must_reject/lg16_inv_result_param.pruv	1 case: obl=0 1	--infer=07f31b88ba00
 must_reject|tests/must_reject/lg16_inv_return.pruv	1 case: obl=1 1	--infer=f9c40f1533ee
+must_reject|tests/must_reject/lg16_try_for_continue.pruv	1 case: obl=26 1	--infer=ac9a5f9e7cac
+must_reject|tests/must_reject/lg16_try_for_head.pruv	1 case: obl=0 1	--infer=5edda4e177ce
 must_reject|tests/must_reject/lg17_inv_legacy_inout.pruv	1 case: obl=0 1	--infer=5eb0efeaa011
 must_reject|tests/must_reject/lg17_inv_legacy_param.pruv	1 case: obl=0 1	--infer=7db5de37b43c
 must_reject|tests/must_reject/lg17_str_move_after.pruv	1 case: obl=0 1	--infer=7db99b714ab1
@@ -3309,6 +3311,7 @@ runtime|tests/runtime/lg15_try_short.pruv	1 case: obl=97 1	--infer=ebcf6c567013
 runtime|tests/runtime/lg16_inv_basic.pruv	1 case: obl=25 1	--infer=37d64fbf67f3
 runtime|tests/runtime/lg16_inv_store.pruv	1 case: obl=112 1	--infer=d7a670a3349e
 runtime|tests/runtime/lg16_resize_inplace.pruv	1 case: obl=26 1	--infer=19e33fc0cda3
+runtime|tests/runtime/lg16_try_for.pruv	1 case: obl=71 1	--infer=82ef585f252f
 runtime|tests/runtime/lg17_str_move.pruv	1 case: obl=22 1	--infer=49e17af7b49a
 runtime|tests/runtime/lg18_ok_val_agg.pruv	1 case: obl=31 1	--infer=5cf2039a0ec4
 runtime|tests/runtime/lg18_try_owned_temps.pruv	1 case: obl=59 1	--infer=6afb5293ec7e

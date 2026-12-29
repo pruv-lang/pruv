@@ -1,0 +1,17 @@
+fn small(x: i64) -> Result<i64> ensures is_ok(result) ==> x < 10 {
+  if x >= 0 && x < 10 { return Ok(x); }
+  return Err(x);
+}
+
+// the `?` after the `continue` guard is part of every other iteration, so x is not below 10 after the loop
+fn bounded(x: i64) -> Result<i64>
+  ensures is_ok(result) ==> x < 10
+{
+  for i in 0..5
+    invariant i > 0 ==> x < 10
+  {
+    if i == 0 { continue; }
+    let y: i64 = small(x)?;
+  }
+  return Ok(x);
+}

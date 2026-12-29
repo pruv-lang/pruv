@@ -1550,6 +1550,8 @@ must_reject|must_reject/lg16_inv_old.pruv	2 cases: exit 2	llvm=320093dd2a3e	rust
 must_reject|must_reject/lg16_inv_quant_name.pruv	2 cases: exit 2	llvm=e8e96692d4cb	rust=e8e96692d4cb
 must_reject|must_reject/lg16_inv_result_param.pruv	2 cases: exit 2	llvm=1e04d160cddf	rust=1e04d160cddf
 must_reject|must_reject/lg16_inv_return.pruv	2 cases: exit 2	llvm=d1c81f63b708	rust=d1c81f63b708
+must_reject|must_reject/lg16_try_for_continue.pruv	2 cases: exit 2	llvm=8bc406d2dc7b	rust=8bc406d2dc7b
+must_reject|must_reject/lg16_try_for_head.pruv	2 cases: exit 2	llvm=9b5202173a0e	rust=9b5202173a0e
 must_reject|must_reject/lg17_inv_legacy_inout.pruv	2 cases: exit 2	llvm=8b9745618e9c	rust=8b9745618e9c
 must_reject|must_reject/lg17_inv_legacy_param.pruv	2 cases: exit 2	llvm=7dba3a0a5cc7	rust=7dba3a0a5cc7
 must_reject|must_reject/lg17_str_move_after.pruv	2 cases: exit 2	llvm=239b09f76266	rust=239b09f76266
@@ -4163,6 +4165,9 @@ runtime|runtime/lg16_inv_store [--trust-callers]	2 cases: exit 2	llvm=ea975f7b8d
 runtime|runtime/lg16_inv_store [default]	2 cases: exit 2	llvm=700f55ae31d4	rust=cbbc3a32cd24
 runtime|runtime/lg16_resize_inplace [--no-verify]	2 cases: exit 2	llvm=02d4be00d86a	rust=8df8816117db
 runtime|runtime/lg16_resize_inplace [default]	2 cases: exit 2	llvm=d33fb7ceea08	rust=bf4e20e0b383
+runtime|runtime/lg16_try_for [--no-verify]	2 cases: exit 2	llvm=fef76d6aa3d7	rust=1d8b50b25b83
+runtime|runtime/lg16_try_for [--trust-callers]	2 cases: exit 2	llvm=51ac6d31cdd2	rust=b597fec03858
+runtime|runtime/lg16_try_for [default]	2 cases: exit 2	llvm=92599fe00b82	rust=3cfd8e74e806
 runtime|runtime/lg17_str_move [--no-verify]	2 cases: exit 2	llvm=90a86e6a2a63	rust=2e40dbe556e0
 runtime|runtime/lg17_str_move [--trust-callers]	2 cases: exit 2	llvm=85fca1915372	rust=ed84effc76d2
 runtime|runtime/lg17_str_move [default]	2 cases: exit 2	llvm=ab2fd9cca00f	rust=2640f9ec0710
