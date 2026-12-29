@@ -205,6 +205,9 @@ fn emission_target_error(
     g4: Option<&pruv_core::modules::G4>,
     g6_native: bool,
 ) -> Option<PruvError> {
+    if let Some(e) = pruv_core::foreign::runtime_missing_error(prog) {
+        return Some(e);
+    }
     if a.wasm_glue.is_some() || a.bindings.is_some() || g6_native {
         if let Some(e) = pruv_core::llvmgen::resource_target_error(prog) {
             return Some(e);
@@ -404,6 +407,10 @@ fn write_trust_report(
         None,
     ) {
         return Err(Fail::Lang(vec![e]));
+    }
+    // no report for a program that cannot be built; the proof errors and then the refusal come from the caller
+    if pruv_core::foreign::runtime_missing_error(cprog).is_some() {
+        return Ok(());
     }
     let data = pruv_core::codegen::gen_rust_trust_data(
         cprog,

@@ -1,0 +1,16 @@
+// spec: R-6n-3 accept
+// A program's own function of one of the new names is not the Loop operation
+fn ev_connect(x: i64) -> i64
+  ensures result == x
+{ return x; }
+
+fn ev_write_some(x: i64, inout n: i64) -> ()
+  ensures n == x
+{ n = x; }
+
+pub fn main() -> () {
+  let mut n: i64 = 0;
+  ev_write_some(ev_connect(3), inout n);
+  assert n == 3;
+  return;
+}

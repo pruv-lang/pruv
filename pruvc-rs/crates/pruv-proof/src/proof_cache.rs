@@ -493,6 +493,7 @@ pub fn module_plan(
         prog.g9.is_some(),
         &crate::model::decls_from_ast(&prog.types),
     ) as u8;
+    let loop_lines = pruv_core::foreign::proof_key_lines(prog);
     let mut key_texts = Vec::with_capacity(mods.len());
     for mi in 0..mods.len() {
         let mut seen = vec![false; mods.len()];
@@ -518,6 +519,7 @@ pub fn module_plan(
         if prog.has_ghost_handles() {
             t.push_str("ghost handles\n");
         }
+        t.push_str(&loop_lines);
         for (j, d) in mods.iter().enumerate() {
             if seen[j] {
                 t.push_str(&format!(

@@ -1,0 +1,6 @@
+// spec: R-6n-8 reject
+// a signal set is 1, 2 or 3
+fn add(take l: Loop) -> Loop ! async, proc, alloc
+  requires ev_ok(l)
+  requires ev_count(l) < ev_cap(l)
+{ return ev_add_signals(move l, 4); }

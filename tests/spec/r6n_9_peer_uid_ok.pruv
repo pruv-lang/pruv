@@ -1,0 +1,8 @@
+// spec: R-6n-9 accept
+// -1 is unknown, else a user id
+fn owner(l: Loop, s: i64) -> i64 ! async
+  requires ev_ok(l)
+  requires 0 <= s && s < ev_cap(l)
+  requires ev_kind(l, s) == 1
+  ensures -1 <= result && result <= 4294967295
+{ return ev_peer_uid(l, s); }

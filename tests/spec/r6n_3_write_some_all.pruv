@@ -1,0 +1,14 @@
+// spec: R-6n-3 reject
+// one call may write only a part, or nothing
+fn send(take l0: Loop, s: i64, data: [u8]) -> Loop ! async, net, alloc
+  requires ev_ok(l0)
+  requires 0 <= s && s < ev_cap(l0)
+  requires ev_kind(l0, s) == 1
+  requires ev_write_open(l0, s)
+{
+  let mut l: Loop = move l0;
+  let mut n: i64 = 0;
+  l = ev_write_some(move l, s, data, 0, inout n);
+  assert n == len(data);
+  return move l;
+}

@@ -718,7 +718,7 @@ the shared obligations in `P/obligation.rs`.
    ev_kind_: Int            -- the last wait's event kind
    exit: Int
    buf: (length: Int, bytes: Array Int Int)
-   kind: Array Int Int      -- slot -> 0..4
+   kind: Array Int Int      -- slot -> 0..4 (0..5, section 8c)
    eof: Array Int Bool      -- slot -> bool
    write_open: Array Int Bool
    ```
@@ -728,7 +728,8 @@ the shared obligations in `P/obligation.rs`.
 
 2. **Well-formedness.**
    - `0 <= error <= 2`; `1 <= cap <= 4096`; `0 <= count <= cap`; `-1 <= last < cap`; `-1 <= ev_slot < cap`;
-     `0 <= ev_kind_ <= 5`; `(ev_slot == -1) == (ev_kind_ == 0)`.
+     `0 <= ev_kind_ <= 5`; `(ev_slot == -1) == (ev_kind_ == 0)`. Section 8c widens the two code ranges for
+     programs that call an operation which can produce them.
    - Buffer length in `0..M`; bytes at valid indexes in `0..255`.
    - For slots in `0..cap-1`: `0 <= kind[i] <= 4`; `eof[i] ==> kind[i] == 1 || kind[i] == 3`;
      `write_open[i] ==> kind[i] == 1 || kind[i] == 3`. These facts are quantified over the slot range with the
@@ -1311,18 +1312,53 @@ Tests:
 | fault `f6_write_for_fails_slot` | a deadline marks the slot failed; caught by `g10a_r24_write_for` |
 | fault `f7_wait_for_frame` | the kept branch of the encoding drops `ev_exit` preservation; caught by `ev_proc_wait_for.pruv` |
 
+## 8c. Added Loop operations
+
+SPEC R-6n-3 to R-6n-10. Catalog signatures and effects:
+
+| Operation | Effects | Requires (besides `ev_ok(l)`) |
+|---|---|---|
+| `ev_write_some(take l: Loop, slot: i64, data: [u8], start: i64, inout n: i64) -> Loop` | async, net, alloc | kind 1, write-open, `0 <= start <= len(data)` |
+| `ev_proc_write_some(same) -> Loop` | async, proc, alloc | kind 3, write-open, the same range |
+| `ev_interest(take l: Loop, slot: i64, read: bool, write: bool) -> Loop` | async | kind 1..3; `write` implies not a listener and write-open |
+| `ev_watch_exit(take l: Loop, slot: i64) -> Loop` | async, proc | kind 3 |
+| `ev_add_stop(take l: Loop, flag: Stop) -> Loop` | async, alloc | `count < cap` |
+| `ev_resolve(take l: Loop, host: str) -> Loop` | async, net, alloc | `count < cap` |
+| `ev_connect(take l: Loop, ip: str, port: i64) -> Loop` | async, net, alloc | `count < cap`, `1 <= port <= 65535` |
+| `ev_add_signals(take l: Loop, set: i64) -> Loop` | async, proc, alloc | `count < cap`, `1 <= set <= 3` |
+| `ev_proc_resize(take l: Loop, slot: i64, cols: i64, rows: i64, inout ok: bool) -> Loop` | async, proc | kind 3 |
+| `ev_peer_uid(l: Loop, slot: i64) -> i64` | async | kind 1 |
+
+**Encoding** (`symbolic/loop_ops.rs`). The new loop keeps `cap`, `exit` and the clock reading, and when
+`error == 0` also the last event and the buffer.
+
+- An operation on an existing slot gives `error == 0`, `last == -1`, the same `count`, `kind` and `eof`, and the
+  same `write_open`. The exception is the two writes: `write_open` of the written slot is fresh, `n >= 0`,
+  `start + n <= len(data)`, and a closed write side means `n == 0`.
+- An add either leaves `last` at a slot that was free, adds one to `count`, sets its kind (5 for `ev_add_stop`,
+  1 for the others) with `eof` and `write_open` false, or it sets the loop error and changes no slot. With
+  `error == 0` it always adds (`last != -1`).
+- `ev_peer_uid` is a fresh integer in `-1..4294967295`; `ok` of `ev_proc_resize` is a fresh bool.
+
+**Wait.** A wait that reports an event other than 4, 5 or 6 keeps `eof` and `write_open`. Event 6 names a slot
+of kind 1 or 3, keeps `eof` and sets `write_open` of that slot. Event 7 names a slot of kind 5. Event 8 names a
+slot of kind 3.
+
+**Program-wide ranges.** Event codes up to 8 and slot kind 5 are assumed only when the program calls
+`ev_interest`, `ev_watch_exit`, `ev_add_stop` or `ev_connect`. The flag is part of the proof-cache and
+function-cache keys, so other programs are verified as before.
+
 ## 9. Later work
 
 - `async fn` / `await` syntax over the same runtime.
 - Taking handles back out of a loop (`ev_take_socket` and similar), so a program can hand a connection to a
   `net_*` routine.
-- Non-blocking writes with output queues, so `ev_write` never blocks, and write readiness events (process
-  slots have bounded writes since §8b; sockets do not).
+- Non-blocking writes with output queues, so `ev_write` never blocks (`ev_write_some`, §8c, is one write and
+  keeps no queue).
 - A per-slot cause observer that tells a deadline from a closed pipe after `ev_proc_write_for` (§8b rule 5).
 - UDP and TLS in loops.
 - Sharing a loop across `par` branches.
 - A ready list kept between waits, so a wait does no user-space work per idle slot.
-- Connect timeouts and a non-blocking connect that becomes a slot.
 - A per-slot error observer (the cause of a failed slot, today only visible in the `Err` of `ev_close`).
 - Per-slot socket options (a write timeout for accepted sockets, `TCP_NODELAY` control).
 - Waiting for one stream of a process, process groups and descendant trees (as in proc §9).

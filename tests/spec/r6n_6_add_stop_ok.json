@@ -1,0 +1,1 @@
+{"flags": ["--rust-extern", "pruv_fs=adapter"], "stage": "codegen", "code": "runtime_missing", "exit": 1}

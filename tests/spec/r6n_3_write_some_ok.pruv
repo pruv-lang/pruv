@@ -1,0 +1,32 @@
+// spec: R-6n-3 accept
+// A loop over ev_write_some keeps 0 <= at <= len(data)
+fn send(take l0: Loop, s: i64, data: [u8], start: i64) -> Loop ! async, net, proc, alloc
+  requires ev_ok(l0)
+  requires 0 <= s && s < ev_cap(l0)
+  requires ev_kind(l0, s) == 1
+  requires ev_write_open(l0, s)
+  requires 0 <= start && start <= len(data)
+  ensures ev_ok(result) && ev_cap(result) == ev_cap(l0) && ev_kind(result, s) == 1
+{
+  let mut l: Loop = move l0;
+  let mut at: i64 = start;
+  let mut n: i64 = 0;
+  l = ev_write_some(move l, s, data, at, inout n);
+  assert 0 <= n && at + n <= len(data);
+  assert !ev_write_open(l, s) ==> n == 0;
+  at = at + n;
+  if ev_write_open(l, s) {
+    l = ev_write_some(move l, s, data, at, inout n);
+    at = at + n;
+  }
+  assert at <= len(data);
+  return move l;
+}
+
+fn send_child(take l: Loop, s: i64, data: [u8], inout n: i64) -> Loop ! async, proc, alloc
+  requires ev_ok(l)
+  requires 0 <= s && s < ev_cap(l)
+  requires ev_kind(l, s) == 3
+  requires ev_write_open(l, s)
+  ensures 0 <= n && n <= len(data)
+{ return ev_proc_write_some(move l, s, data, 0, inout n); }

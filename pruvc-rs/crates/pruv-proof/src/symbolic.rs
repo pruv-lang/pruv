@@ -11,6 +11,7 @@
 mod exec;
 mod ghost;
 mod live;
+mod loop_ops;
 mod net;
 mod parallel;
 mod wf;
@@ -1504,6 +1505,8 @@ struct ProgramAnalysis<'p> {
     struct_len_changes: LenChanges,
     inv_decls: Arc<HashMap<String, &'p ast::TypeDecl>>,
     scc_id: HashMap<String, usize>,
+    loop_events: bool,
+    unix_listen: bool,
 }
 
 pub(crate) struct ProgramInput<'p> {
@@ -1582,6 +1585,8 @@ impl<'p> ProgramInput<'p> {
                 }
             });
         }
+        v.loop_events = pruv_core::foreign::loop_events_used(prog);
+        v.unix_listen = pruv_core::foreign::unix_listen_used(prog);
         v.resize_params = pruv_core::check::length_changing_params(prog);
         v.struct_len_changes = struct_len_changes(prog, &v.resize_params);
         // G9: function SCCs (Program.g9)
@@ -2874,9 +2879,10 @@ impl<'a> FnVerifier<'a> {
         z.and(&[
             l.error.ge_i(0),
             l.error.le_i(2),
-            l.error
-                .raw_eq(&z.int(0))
-                .implies(&z.and(&[l.port.ge_i(1), l.port.le_i(65535)])),
+            l.error.raw_eq(&z.int(0)).implies(&z.and(&[
+                l.port.ge_i(if self.program.unix_listen { 0 } else { 1 }),
+                l.port.le_i(65535),
+            ])),
             l.error.ne_i(0).implies(&l.port.raw_eq(&z.int(0))),
         ])
     }
@@ -8848,7 +8854,8 @@ impl<'a> FnVerifier<'a> {
             p.ev_slot.ge_i(-1),
             p.ev_slot.lt(&p.cap),
             p.ev_kind_.ge_i(0),
-            p.ev_kind_.le_i(5),
+            p.ev_kind_
+                .le_i(if self.program.loop_events { 8 } else { 5 }),
             p.ev_slot
                 .raw_eq(&z.int(-1))
                 .raw_eq(&p.ev_kind_.raw_eq(&z.int(0))),
@@ -8866,7 +8873,7 @@ impl<'a> FnVerifier<'a> {
         ];
         let guard = z.and(&[i.ge_i(0), i.lt(&p.cap)]);
         let k0 = p.kind.select(&i).ge_i(0);
-        let k4 = p.kind.select(&i).le_i(4);
+        let k4 = (p.kind.select(&i)).le_i(if self.program.loop_events { 5 } else { 4 });
         let open = z.or(&[p.eof.select(&i), p.write_open.select(&i)]);
         let k13 = z.or(&[
             p.kind.select(&i).raw_eq(&z.int(1)),
@@ -8877,36 +8884,6 @@ impl<'a> FnVerifier<'a> {
         let mut v: Vec<Ast> = head.to_vec();
         v.push(all);
         z.and(&v)
-    }
-
-    /// The inout [u8] argument `at` of a read into the caller's buffer: any bytes, same length.
-    fn havoc_u8_place(
-        &mut self,
-        e: &Expr,
-        at: usize,
-        args: &[Val],
-        st: &mut State,
-        g: &[Ast],
-    ) -> R<Arr> {
-        let var = inout_var(e, at)?;
-        let pre = args[at].try_arr()?;
-        let fresh = self.try_fresh(&var, &pre.array_ty())?;
-        let after = pre.like(fresh.try_arr()?.a.clone(), pre.n.clone(), &var);
-        self.assume(st, g, self.u8_dom(&after));
-        self.store(st, &var, Val::Arr(after.clone()), g)?;
-        Ok(after)
-    }
-
-    /// The inout i64 argument `at`: a fresh value of the type.
-    fn inout_count(&mut self, e: &Expr, at: usize, st: &mut State, g: &[Ast]) -> R<Ast> {
-        let var = inout_var(e, at)?;
-        let val = self.try_fresh(&var, &Ty::I64)?;
-        let after = val.try_ast()?.clone();
-        if let Some(w) = self.try_wf(&Ty::I64, &after)? {
-            self.assume(st, g, w);
-        }
-        self.store(st, &var, val, g)?;
-        Ok(after)
     }
 
     fn async_call(
@@ -9381,14 +9358,7 @@ impl<'a> FnVerifier<'a> {
                     ]),
                 ),
             );
-            self.assume(
-                st,
-                g,
-                (z.and(&[(k.clone()).ne_i(4), (k.clone()).ne_i(5)])).implies(&z.and(&[
-                    (r.eof.clone()).eq(&p.eof.clone()),
-                    (r.write_open.clone()).eq(&p.write_open.clone()),
-                ])),
-            );
+            self.loop_wait_facts(&p, &r, st, g);
         }
         if into
             || matches!(
@@ -9587,7 +9557,7 @@ impl<'a> FnVerifier<'a> {
             return self.proc_call(e, n, args, st, g, code, rty);
         }
         if n.starts_with("ev_") {
-            return self.async_call(e, n, args, st, g, code, rty);
+            return self.loop_call(e, n, args, st, g, code, rty);
         }
         if n.starts_with("net_") {
             return self.net_call(e, n, args, st, g, code, rty);

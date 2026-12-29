@@ -1,0 +1,14 @@
+// spec: R-6m-5 reject
+// A Unix listener has no port, so an ok Listener parameter promises none
+fn port_of(l: Listener) -> i64
+  requires net_listener_ok(l)
+  ensures result >= 1
+{
+  return net_listener_port(l);
+}
+
+fn serve(path: str) -> Result<i64> ! net, fs, alloc
+{
+  let x: Listener = net_listen_unix(path, 384);
+  return net_listener_close(move x);
+}

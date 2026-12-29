@@ -6,8 +6,13 @@
 
 mod capture;
 pub use capture::*;
+mod loop_ops;
 mod net;
 mod paths;
+pub use loop_ops::{
+    is_loop_op, loop_events_used, proof_key_lines, reserved_in_modules, runtime_missing_error,
+    unix_listen_used,
+};
 pub use net::{calls_any, uses_net_stop};
 use paths::path_ok;
 mod resources;
@@ -354,7 +359,7 @@ pub fn is_async_observer(name: &str) -> bool {
     ASYNC_OBSERVERS.contains(&name)
 }
 pub fn is_async_op(name: &str) -> bool {
-    ASYNC_OPS.contains(&name)
+    ASYNC_OPS.contains(&name) || is_loop_op(name)
 }
 
 pub fn is_net_observer(name: &str) -> bool {
@@ -362,7 +367,7 @@ pub fn is_net_observer(name: &str) -> bool {
 }
 
 pub fn is_net_op(name: &str) -> bool {
-    name.starts_with("net_") && CATALOG_NAMES.contains(&name)
+    name.starts_with("net_") && is_catalog(name)
 }
 
 pub fn shadowable_catalog(name: &str) -> bool {
@@ -380,7 +385,7 @@ pub fn is_vec_sort(name: &str) -> bool {
 }
 
 pub fn is_catalog(name: &str) -> bool {
-    CATALOG_NAMES.contains(&name)
+    CATALOG_NAMES.contains(&name) || loop_ops::is_added(name)
 }
 
 pub fn is_catalog_contract_only(name: &str) -> bool {
@@ -1617,7 +1622,7 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             effects: vec![],
             tparams: vec![],
         },
-        n if n.starts_with("net_") => net::catalog(n)?,
+        n if n.starts_with("net_") || is_loop_op(n) => loop_ops::split_catalog(n)?,
         // contract-only observers
         "map_lookup" => CatFn {
             requires: vec![],

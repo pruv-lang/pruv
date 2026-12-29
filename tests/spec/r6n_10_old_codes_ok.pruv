@@ -1,0 +1,6 @@
+// spec: R-6n-10 accept
+// Without the adding operations a wait reports codes 0 to 5 only
+fn wait(take l: Loop) -> Loop ! async, alloc
+  requires ev_ok(l)
+  ensures ev_event_kind(result) <= 5
+{ return ev_wait(move l, 0); }

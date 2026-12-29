@@ -1,0 +1,7 @@
+// spec: R-6m-5 reject
+// mode is a file permission, 0 to 0o777
+fn serve(path: str) -> Result<i64> ! net, fs, alloc
+{
+  let x: Listener = net_listen_unix(path, 512);
+  return net_listener_close(move x);
+}

@@ -1,0 +1,21 @@
+// spec: R-6n-6 accept
+// A stop flag is a wake slot of kind 5; event 7 names it
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+
+fn wake(take l0: Loop, stop: Stop) -> Loop ! async, net, proc, alloc
+  requires ev_ok(l0)
+  requires ev_count(l0) < ev_cap(l0)
+{
+  let mut l: Loop = move l0;
+  l = ev_add_stop(move l, stop);
+  if !ev_ok(l) || ev_last(l) < 0 { return move l; }
+  let s: i64 = ev_last(l);
+  assert ev_kind(l, s) == 5 && !ev_write_open(l, s);
+  l = ev_wait(move l, -1);
+  if ev_ok(l) && ev_event_kind(l) == 7 {
+    let e: i64 = ev_event_slot(l);
+    assert ev_kind(l, e) == 5;
+    l = ev_remove(move l, e);
+  }
+  return move l;
+}

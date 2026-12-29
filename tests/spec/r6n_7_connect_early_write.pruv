@@ -1,0 +1,13 @@
+// spec: R-6n-7 reject
+// writing before the connected event
+fn dial(take l0: Loop, data: [u8]) -> Loop ! async, net, alloc
+  requires ev_ok(l0)
+  requires ev_count(l0) < ev_cap(l0)
+{
+  let mut l: Loop = move l0;
+  l = ev_connect(move l, "127.0.0.1", 80);
+  if !ev_ok(l) || ev_last(l) < 0 { return move l; }
+  let mut n: i64 = 0;
+  let c: i64 = ev_last(l);
+  return ev_write_some(move l, c, data, 0, inout n);
+}

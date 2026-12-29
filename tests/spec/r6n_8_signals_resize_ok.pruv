@@ -1,0 +1,20 @@
+// spec: R-6n-8 accept
+// A signal slot is read-only; resize answers in ok
+fn add(take l0: Loop) -> Loop ! async, net, proc, alloc
+  requires ev_ok(l0)
+  requires ev_count(l0) < ev_cap(l0)
+{
+  let mut l: Loop = move l0;
+  l = ev_add_signals(move l, 3);
+  if !ev_ok(l) || ev_last(l) < 0 { return move l; }
+  let s: i64 = ev_last(l);
+  assert ev_kind(l, s) == 1 && !ev_write_open(l, s);
+  return ev_read(move l, s, 16);
+}
+
+fn fit(take l: Loop, s: i64, inout ok: bool) -> Loop ! async, proc
+  requires ev_ok(l)
+  requires 0 <= s && s < ev_cap(l)
+  requires ev_kind(l, s) == 3
+  ensures ev_ok(result) && ev_kind(result, s) == 3
+{ return ev_proc_resize(move l, s, 80, 24, inout ok); }

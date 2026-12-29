@@ -204,6 +204,8 @@ pub fn cancel_arg(name: &str) -> Option<usize> {
         Some(3)
     } else if name == "net_accept_for" {
         Some(2)
+    } else if name == "ev_add_stop" {
+        Some(1)
     } else {
         exec_shape(name).map(|s| s.flag)
     }

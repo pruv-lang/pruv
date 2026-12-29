@@ -8138,6 +8138,7 @@ impl Checker {
             if f.is_some()
                 || crate::foreign::is_capture(&call.name)
                 || array_grow_builtin(&call.name)
+                || crate::foreign::is_loop_op(&call.name)
                 || matches!(
                     call.name.as_str(),
                     "set_insert"

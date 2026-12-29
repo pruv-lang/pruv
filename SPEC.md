@@ -6840,6 +6840,8 @@ like `Process`: every handle, including a failed one, must end in `net_close` or
 | `net_connect(host: str, port: i64) -> Socket` | net, alloc | requires `1 <= port <= 65535`; ok and write-open, or error 1 or 2 |
 | `net_connect_for(host: str, port: i64, timeout_ms: i64, flag) -> Socket` | net, alloc | `net_connect` under a time limit and a stop flag (R-6m-2): requires `1 <= port <= 65535`, `-1 <= timeout_ms <= 86400000`; error 1, 2, 6 or 7 |
 | `net_accept_for(l: Listener, timeout_ms: i64, flag) -> Socket` | net, alloc | `net_accept` under a time limit and a stop flag (R-6m-2): borrows `l`; requires `net_listener_ok(l)`, `-1 <= timeout_ms <= 86400000`; error 5, 6 or 7 |
+| `net_listen_unix(path: str, mode: i64) -> Listener` | net, fs, alloc | a Unix socket server at `path` (R-6m-5): requires `0 <= mode <= 511`; ok and `net_listener_port` 0, or error 1 or 2 |
+| `net_connect_unix(path: str) -> Socket` | net, alloc | a connection to the Unix socket at `path` (R-6m-5): ok and write-open, or error 1 or 2 |
 | `net_write_str/write_bytes(take s, ...) -> Socket` | net, alloc | requires ok and write-open; writes everything |
 | `net_write_some(take s: Socket, data: [u8], inout n: i64) -> Socket` | net, alloc | requires ok and write-open; writes a prefix of `data` and sets `n` to its length (R-6m-3) |
 | `net_shutdown_write(take s) -> Socket` | net, alloc | requires ok and write-open; half-close, reading continues |
@@ -6890,6 +6892,13 @@ multiplexing are not part of this slice.
   as it does every trusted rust type. Tests: [accept](tests/spec/r6m_2_stop_ok.pruv),
   [accept Node](tests/spec/r6m_2_stop_napi.pruv), [reject limit](tests/spec/r6m_2_limit_range.pruv),
   [reject listener](tests/spec/r6m_2_listener_unchecked.pruv), [reject LLVM](tests/spec/r6m_2_llvm.pruv).
+- R-6m-5 **Unix sockets.** `net_listen_unix` and `net_connect_unix` give the same `Listener` and `Socket` types as
+  TCP, so every other operation, the must-consume rule and `ev_add_listener` / `ev_add_socket` work on them
+  unchanged. `mode` is the permission bits of the socket file. A path that already exists is error 2: removing a
+  stale socket file is the program's decision, and closing the listener does not remove the file. A Unix listener has no port: `net_listener_port` is 0. So in a program
+  that calls `net_listen_unix` anywhere, an ok `Listener` promises only `0 <= net_listener_port(l) <= 65535`; the
+  result of `net_listen` still promises a port of at least 1. Programs without the call keep `1 <=` for every ok
+  listener. Tests: [accept](tests/spec/r6m_5_unix_ok.pruv), [reject mode](tests/spec/r6m_5_unix_mode.pruv), [reject port](tests/spec/r6m_5_unix_port.pruv).
 
 ```
 pub fn ask(host: str, port: i64, q: [u8]) -> Result<i64> ! net, alloc
@@ -6916,7 +6925,8 @@ manual), over the loopback.
 ## 6n. Readiness loops: async (G10)
 
 `Loop` is an owned, fixed-capacity readiness multiplexer for sockets, listeners, child processes and one-shot
-timers. Declare `! async` for loop operations; `alloc` is also required (except `ev_refresh`, R-6r-4c). Socket operations additionally need
+timers. Declare `! async` for loop operations; `alloc` is also required (except `ev_refresh`, R-6r-4c, `ev_interest`,
+`ev_watch_exit`, `ev_proc_resize` and `ev_peer_uid`). Socket operations additionally need
 `net`, process operations need `proc`, and `ev_remove` / `ev_close` require both. `async` is forbidden in `par`.
 
 | Operations | Meaning |
@@ -6933,6 +6943,13 @@ timers. Declare `! async` for loop operations; `alloc` is also required (except 
 | `ev_write`, `ev_proc_write` | Write all bytes to a write-open slot; may block |
 | `ev_shutdown_write`, `ev_proc_close_stdin` | End writes while keeping reads available |
 | `ev_accept(l, slot)` | Nonblocking accept; `ev_last == -1` if nothing is pending |
+| `ev_write_some(take l, slot, data, start, inout n)`, `ev_proc_write_some(...)` | One write of a part of `data[start..]` without blocking; `n` is its length (R-6n-3) |
+| `ev_interest(take l, slot, read, write)` | Pause or resume reading; ask for the writable event (R-6n-4) |
+| `ev_watch_exit(take l, slot)` | Ask for one event when the child of a process slot has exited (R-6n-5) |
+| `ev_add_stop(take l, flag)` | A wake slot (kind 5) that reports a set stop flag (R-6n-6) |
+| `ev_resolve(take l, host)`, `ev_connect(take l, ip, port)` | Add a slot for a name lookup or for a connect in progress (R-6n-7) |
+| `ev_add_signals(take l, set)`, `ev_proc_resize(take l, slot, cols, rows, inout ok)` | A slot that reads signals; the window size of a terminal child (R-6n-8) |
+| `ev_peer_uid(l, slot)` | The user id at the other end of a socket slot, or -1 (R-6n-9) |
 | `ev_proc_wait(l, slot)` | Wait and reap (kill a failed slot), free the slot, publish `ev_exit` |
 | `ev_proc_wait_for(l, slot, timeout_ms)` | Wait at most 0..86400000 ms with stdin left as it is; if the child exited and its outputs ended, act as `ev_proc_wait` (kind becomes 0, stdin closed), else keep the slot (kind 3, `ev_write_open` and `ev_exit` unchanged). Stdin closes only on `ev_proc_close_stdin`, a failed `ev_proc_write_for`, or when the slot ends (R-6n-1) |
 | `ev_proc_write_for(l, slot, data, timeout_ms)` | Write with a deadline; on a deadline or a closed pipe stdin is half-closed (`ev_write_open` false) and the slot stays usable, not failed |
@@ -6940,8 +6957,8 @@ timers. Declare `! async` for loop operations; `alloc` is also required (except 
 | `ev_close(l)` | Consume the loop and end all slots; `Ok(number ended)` or `Err(code)` |
 | `ev_ok`, `ev_error`, `ev_cap`, `ev_count`, `ev_last`, `ev_exit` | Observe the last published state |
 | `ev_now_ms` | The stored monotonic ms reading (set by `ev_new`, refreshed by `ev_wait_until` and `ev_refresh`; R-6r-4a, R-6r-4c) |
-| `ev_kind`, `ev_eof`, `ev_write_open` | Observe an in-range slot: kind 0 free, 1 socket, 2 listener, 3 process, 4 timer |
-| `ev_event_slot`, `ev_event_kind` | Last event: 0 timeout, 1 data, 2 accept, 3 end, 4 timer, 5 slot error |
+| `ev_kind`, `ev_eof`, `ev_write_open` | Observe an in-range slot: kind 0 free, 1 socket, 2 listener, 3 process, 4 timer, 5 wake |
+| `ev_event_slot`, `ev_event_kind` | Last event: 0 timeout, 1 data, 2 accept, 3 end, 4 timer, 5 slot error, 6 connected or writable, 7 woken, 8 child exited |
 | `ev_size`, `ev_byte`, `ev_bytes` | Buffer size, in-range byte, and independent owned byte copy |
 
 All updates take `move l` and return the next loop. Except `ev_new`, `ev_close` and `ev_refresh` (R-6r-4c),
@@ -6991,6 +7008,48 @@ Wait scans round-robin, reports one event, and frees fired timers. End and error
   [reverse order](tests/runtime/g10a_sdl38_end_defer_rev.pruv) (stream 2 read first, so stream 1's own bit
   is checked),
   [must_reject](tests/must_reject/sdl37_end_defer_not_program.pruv).
+- R-6n-3 **One write without blocking.** `ev_write_some` (socket slot, `net`) and `ev_proc_write_some` (process slot,
+  `proc`) require `ev_ok(l)`, a slot of that kind with `ev_write_open`, and `0 <= start <= len(data)`. They write
+  some of `data[start..]`, possibly nothing, and set `n` with `0 <= n` and `start + n <= len(data)`. A failed write
+  closes the write side of the slot and sets `n` to 0. The loop error stays 0 and nothing else in the loop changes,
+  so a sender keeps its own position and asks for event 6 (R-6n-4) while bytes are left. A program may define its
+  own function with one of the names of R-6n-3 to R-6n-9; such a call is that function. Tests: [accept](tests/spec/r6n_3_write_some_ok.pruv), [accept own names](tests/spec/r6n_3_own_names.pruv), [reject range](tests/spec/r6n_3_write_some_range.pruv), [reject short write](tests/spec/r6n_3_write_some_all.pruv).
+- R-6n-4 **Interest and the writable event.** `ev_interest` requires `ev_ok(l)` and a slot of kind 1, 2 or 3; with
+  `write` true also a slot that is not a listener and has `ev_write_open`. A slot starts with `read` true and `write`
+  false. With `read` false the slot reports no data, accept or end event and nothing is read, so the peer is pushed
+  back; a hang-up is held until reading resumes. With `write` true a wait may report event 6 for the slot each time
+  it can take more bytes; `ev_shutdown_write` and `ev_proc_close_stdin` turn this off. Event 6 is reported only for a
+  socket or process slot whose write side is open afterwards: after it `ev_write_open` of that slot is true and the
+  other flags are unchanged. A wait that reports an event other than 4, 5 or 6 changes no `ev_eof` or
+  `ev_write_open`. `ev_interest` changes no slot kind or flag and does not set the loop error. A wait with limit -1
+  on a loop whose slots are all paused waits until something else is ready. Tests: [accept](tests/spec/r6n_4_interest_ok.pruv), [reject closed write side](tests/spec/r6n_4_interest_closed.pruv).
+- R-6n-5 **Child exit event.** `ev_watch_exit` requires `ev_ok(l)` and a process slot. After it a wait reports event 8
+  for that slot once when the child has exited, also while its outputs are still open (a grandchild may hold them).
+  The slot stays kind 3: reading and `ev_proc_wait_for` work as before, and the end event of R-6n-2 is separate. The
+  loop error stays 0. Tests: [accept](tests/spec/r6n_5_watch_exit_ok.pruv), [reject socket slot](tests/spec/r6n_5_watch_exit_socket.pruv).
+- R-6n-6 **Waking a wait.** `ev_add_stop(take l: Loop, flag)` takes the `::pruv_fs::Cancel` of R-6m-2 (so it needs
+  the Rust backend) and requires `ev_ok(l)` and `ev_count(l) < ev_cap(l)`. When ok, `ev_last` is a new slot of kind
+  5 with the write side closed; otherwise the loop error is set and nothing is added. When the flag is set, from any
+  thread and also before the call, a wait reports event 7 for the slot, once; `ev_remove` frees it. Event 7 names a
+  slot of kind 5. Tests: [accept](tests/spec/r6n_6_add_stop_ok.pruv), [reject full loop](tests/spec/r6n_6_add_stop_full.pruv).
+- R-6n-7 **Lookup and connect in the loop.** Both require `ev_ok(l)` and `ev_count(l) < ev_cap(l)` and add a socket
+  slot (kind 1) with the write side closed, or set the loop error and add nothing. `ev_resolve` looks the host name up
+  away from the calling thread; the slot then delivers one IP address per line as data and ends, and a failed lookup
+  is event 5. `ev_connect` requires `1 <= port <= 65535` and starts a connect to a literal IP address without
+  blocking: event 6 means connected (the write side is open), event 5 that it failed, and one of them is reported
+  whatever the interest of the slot. A write before event 6 cannot
+  be proved. Trying the addresses of a name one after another is program code. Tests: [accept](tests/spec/r6n_7_connect_ok.pruv), [reject early write](tests/spec/r6n_7_connect_early_write.pruv).
+- R-6n-8 **Signals and terminal size.** `ev_add_signals(take l, set)` requires `ev_ok(l)`, `ev_count(l) < ev_cap(l)`
+  and `1 <= set <= 3` (bit 1 interrupt, bit 2 terminate; on Windows Ctrl-C and console close) and adds a slot of kind
+  1 with the write side closed, or sets the loop error. Each received signal of the set is one byte, 1 or 2, read
+  with `ev_read` (which needs `net`). `ev_proc_resize(take l, slot, cols, rows, inout ok)` requires `ev_ok(l)` and a
+  process slot; `ok` is true when the child has a terminal and it took the size. The loop error stays 0. Tests: [accept](tests/spec/r6n_8_signals_resize_ok.pruv), [reject signal set](tests/spec/r6n_8_signals_set.pruv).
+- R-6n-9 **Peer user id.** `ev_peer_uid(l, slot)` borrows the loop, requires `ev_ok(l)` and a socket slot, and returns
+  the user id of the process at the other end of a Unix socket, or -1 when it is unknown:
+  `-1 <= result <= 4294967295`. Tests: [accept](tests/spec/r6n_9_peer_uid_ok.pruv), [reject assumed id](tests/spec/r6n_9_peer_uid_known.pruv).
+- R-6n-10 **The wider codes are program-wide.** Event codes 6 to 8 and slot kind 5 are possible only in a program that
+  calls `ev_interest`, `ev_watch_exit`, `ev_add_stop` or `ev_connect` somewhere; in that case every `Loop` of the
+  program may show them. In other programs the proof keeps codes 0 to 5 and kinds 0 to 4. Tests: [accept](tests/spec/r6n_10_old_codes_ok.pruv), [reject](tests/spec/r6n_10_new_codes.pruv).
 
 Error codes: 1 internal (including invalid input), 2 setup (worker spawn, descriptor clone, timeout reset), 3 read, 4 write, 5 write timeout, 6 accept, 7 process I/O, 8 reap.
 Slot failures leave the loop usable and require removing that slot; spawn failure makes the loop failed, so close it.
@@ -11345,6 +11404,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `verify/verify_timeout` | verify | the wall-clock safety timeout fired |
 | `verify/verify_unknown` | verify | the solver could not decide for another reason |
 | `codegen/foreign_target` | codegen | a program with foreign or file operations sent to native emission without the Rust host build |
+| `codegen/runtime_missing` | codegen | a program that calls an operation which this compiler checks and proves but cannot build yet (R-6n-3 to R-6n-9, R-6m-5) |
 | `codegen/tuple_host_unsupported` | codegen | a tuple with a component outside the value set (`char`, enum, `Option`, `Result`) in a host-facing signature sent to the LLVM backend (R-6p-7, R-6p-10) |
 | `codegen/small_int_unsupported` | codegen | an integer type other than `i64`, or `[u16]`, in a type-checked signature outside the host positions supported by LLVM or its Rust bindings under R-6p-9 and R-6p-14 through R-6p-17 (R-6p-6) |
 | `codegen/tuple_llvm_owned` | codegen | a tuple with a `String` or owned-collection component outside the supported LLVM positions (R-6s-3, R-6p-17) |

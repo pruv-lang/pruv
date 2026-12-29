@@ -1,0 +1,25 @@
+// spec: R-6n-7 accept
+// A connecting slot is not writable until event 6
+fn dial(take l0: Loop, host: str, data: [u8]) -> Loop ! async, net, alloc
+  requires ev_ok(l0)
+  requires ev_count(l0) + 2 <= ev_cap(l0)
+{
+  let mut l: Loop = move l0;
+  l = ev_resolve(move l, host);
+  if !ev_ok(l) || ev_last(l) < 0 { return move l; }
+  assert ev_kind(l, ev_last(l)) == 1 && !ev_write_open(l, ev_last(l));
+  l = ev_connect(move l, "127.0.0.1", 80);
+  if !ev_ok(l) || ev_last(l) < 0 { return move l; }
+  let c: i64 = ev_last(l);
+  assert ev_kind(l, c) == 1 && !ev_write_open(l, c);
+  l = ev_wait(move l, -1);
+  if ev_ok(l) && ev_event_kind(l) == 6 {
+    let w: i64 = ev_event_slot(l);
+    assert ev_write_open(l, w);
+    if ev_kind(l, w) == 1 {
+      let mut n: i64 = 0;
+      l = ev_write_some(move l, w, data, 0, inout n);
+    }
+  }
+  return move l;
+}

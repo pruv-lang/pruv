@@ -1,0 +1,12 @@
+// spec: R-6n-10 reject
+// With ev_interest anywhere in the program a wait may report 6
+fn wait(take l: Loop) -> Loop ! async, alloc
+  requires ev_ok(l)
+  ensures ev_event_kind(result) <= 5
+{ return ev_wait(move l, 0); }
+
+fn pause(take l: Loop, s: i64) -> Loop ! async
+  requires ev_ok(l)
+  requires 0 <= s && s < ev_cap(l)
+  requires ev_kind(l, s) == 1
+{ return ev_interest(move l, s, false, false); }
