@@ -1,4 +1,4 @@
-use super::{handle_lost, must_kind, Ownership, Par, ParFor, Program, PruvError, St, Stmt};
+use super::{handle_lost, must_kind, Ownership, Par, ParFor, Program, PruvError, Res, St, Stmt, V};
 
 /// Native targets cannot link the Rust scoped-thread bridge.
 pub fn parallel_error((line, col): (i64, i64)) -> PruvError {
@@ -43,6 +43,19 @@ pub fn g7_target_error(prog: &Program) -> Option<PruvError> {
 }
 
 impl Ownership<'_> {
+    /// G10: leaving the function at (line, col) must not lose a must-consume duty.
+    pub(super) fn no_live_handle(&self, st: &St, line: i64, col: i64, exit: &str) -> Res<()> {
+        for (n, v) in st.iter() {
+            if let Some(kind) = self.proc.get(n) {
+                if *v != V::Dead {
+                    let msg = format!("{} {} is not consumed before {}", kind, n, exit);
+                    return Err(handle_lost(kind, line, col, msg));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn parallel_for(
         &mut self,
         p: &ParFor,
