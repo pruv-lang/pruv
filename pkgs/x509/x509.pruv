@@ -1,0 +1,132 @@
+// X.509 v3 certificates and TLS server chain verification over borrowed bytes.
+// See README.md for the rules and what enforces each one.
+mod der;
+mod distrust;
+mod cert;
+mod names;
+mod sig;
+mod path;
+
+// One certificate as it arrived.
+pub struct Der {
+  bytes: [u8],
+}
+
+// What is trusted: a root's subject and SubjectPublicKeyInfo and its
+// NameConstraints (empty for none), each the contents of the DER element, as in
+// webpki-roots. Its own validity and extensions are not checked again.
+pub struct Anchor {
+  subject: [u8],
+  spki: [u8],
+  name_constraints: [u8],
+}
+
+pub enum NameKind {
+  Dns,  // the name is an ASCII host name
+  Ip,   // the name is the 4 or 16 bytes of an address
+}
+
+pub enum Verdict {
+  Ok,
+  BadEncoding,
+  UnsupportedVersion,
+  SignatureAlgorithmMismatch,
+  UnsupportedCriticalExtension,
+  NotYetValid,
+  Expired,
+  UnknownIssuer,
+  BadSignature,
+  UnsupportedSignatureAlgorithm,
+  CaUsedAsEndEntity,
+  EndEntityUsedAsCa,
+  PathLenExceeded,
+  NameConstraintViolation,
+  BadKeyUsage,
+  BadPurpose,
+  BudgetExceeded,
+  BadName,
+  NameMismatch,
+  Distrusted,
+}
+
+// A trust anchor from a root certificate. Only its subject, key and name
+// constraints are kept: a root may be version 1, expired or hold extensions that
+// no other certificate may. It still has to be read, so a root that is not DER
+// (other than its keyUsage bits) is refused.
+pub fn anchor_from_der(der: [u8]) -> Result<Anchor, Verdict> ! alloc
+{
+  match crate::cert::parse(der, true) {
+    Ok(c) => {
+      return Ok(Anchor { subject: copy(subview(der, c.subject.lo, c.subject.hi)),
+                         spki: copy(subview(der, c.spki.lo, c.spki.hi)),
+                         name_constraints: copy(subview(der, c.constraints.lo, c.constraints.hi)) });
+    }
+    Err(e) => { return Err(e); }
+  }
+}
+
+// The intermediates that parse, each once: one fixed-size record per certificate
+// offered is all a verification allocates.
+fn parse_offered(ders: Vec<Der>) -> Vec<crate::path::Node> ! alloc
+  ensures crate::path::nodes_ok(result, ders) && len(result) <= len(ders)
+{
+  let mut nodes: Vec<crate::path::Node> = vec_new::<crate::path::Node>();
+  for i in 0..len(ders)
+    invariant crate::path::nodes_ok(nodes, ders) && len(nodes) <= i
+  {
+    match crate::cert::parse(vec_get::<Der>(ders, i).bytes, false) {
+      Ok(c) => { nodes.push(crate::path::Node { from: i, cert: c }); }
+      Err(_) => {}
+    }
+  }
+  return move nodes;
+}
+
+fn name_usable(kind: NameKind, name: [u8]) -> bool {
+  match kind {
+    NameKind::Dns => { return crate::names::dns_id_ok(name, true, false, false) && !crate::names::hex_last_label(name); }
+    NameKind::Ip => { return len(name) == 4 || len(name) == 16; }
+  }
+}
+
+fn covers(san: [u8], kind: NameKind, name: [u8]) -> bool {
+  match kind {
+    NameKind::Dns => {
+      match crate::names::find_dns(san, name) {
+        Some(_) => { return true; }
+        None => { return false; }
+      }
+    }
+    NameKind::Ip => {
+      match crate::names::find_ip(san, name) {
+        Some(_) => { return true; }
+        None => { return false; }
+      }
+    }
+  }
+}
+
+// Whether a TLS client asking for `name` may accept `end_entity`, given the
+// other certificates the server sent, the roots it trusts and the time (seconds
+// since 1970-01-01T00:00:00Z).
+pub fn verify_server_cert(end_entity: [u8], intermediates: Vec<Der>, anchors: Vec<Anchor>, kind: NameKind,
+                          name: [u8], now: i64) -> Verdict ! alloc
+{
+  if !name_usable(kind, name) { return Verdict::BadName; }
+  match crate::cert::parse(end_entity, false) {
+    Ok(leaf) => {
+      let nodes: Vec<crate::path::Node> = parse_offered(intermediates);
+      let mut path: [i64; 6] = [0; 6];
+      let mut budget: crate::path::Budget = crate::path::Budget { signatures: 100, builds: 200000, comparisons: 250000 };
+      match crate::path::build(end_entity, leaf, end_entity, leaf, intermediates, nodes, anchors, now,
+                               inout path, 0, inout budget) {
+        Ok(_) => {
+          if !covers(subview(end_entity, leaf.san.lo, leaf.san.hi), kind, name) { return Verdict::NameMismatch; }
+          return Verdict::Ok;
+        }
+        Err(e) => { return e; }
+      }
+    }
+    Err(e) => { return e; }
+  }
+}

@@ -1,0 +1,293 @@
+// Building a path from the end entity to a trust anchor, and what every
+// certificate on it must satisfy. The search and its limits are webpki's:
+// anchors are tried before intermediates, depth first, with at most six
+// intermediates.
+
+pub const MAX_INTERMEDIATES: i64 = 6;
+
+// One intermediate that parsed, and which of the offered ones it is.
+pub struct Node {
+  from: i64,
+  cert: crate::cert::Cert,
+}
+
+// What a verification may still spend.
+pub struct Budget {
+  signatures: i64,
+  builds: i64,
+  comparisons: i64,
+}
+
+// Every node names one of `ders` and its positions lie inside it.
+pub pred fn nodes_ok(nodes: Vec<Node>, ders: Vec<crate::Der>) -> bool {
+  return forall i in 0..len(nodes): (0 <= nodes[i].from && nodes[i].from < len(ders)
+    && crate::cert::cert_in(nodes[i].cert, len(ders[nodes[i].from].bytes)));
+}
+
+// Valid at `now`, and no critical extension this package does not know.
+pub pred fn usable(c: crate::cert::Cert, now: i64) -> bool {
+  return c.not_before <= now && now <= c.not_after && !c.unknown_critical;
+}
+
+// May sign the certificate below it, with `below` intermediates further down.
+pub pred fn may_issue(c: crate::cert::Cert, now: i64, below: i64) -> bool {
+  return usable(c, now) && c.is_ca && (c.path_len == crate::cert::ABSENT || below <= i64(c.path_len))
+    && (c.key_usage == crate::cert::ABSENT || (c.key_usage / 4) % 2 == 1);  // keyCertSign
+}
+
+// May be a TLS server's own certificate.
+pub pred fn may_serve(c: crate::cert::Cert, now: i64) -> bool {
+  return usable(c, now) && !c.is_ca
+    && (c.key_usage == crate::cert::ABSENT
+        // digitalSignature, keyEncipherment or keyAgreement, and not keyCertSign
+        || (((c.key_usage / 128) % 2 == 1 || (c.key_usage / 32) % 2 == 1 || (c.key_usage / 8) % 2 == 1)
+            && (c.key_usage / 4) % 2 == 0));
+}
+
+// An absent extKeyUsage allows every purpose; a present one must name serverAuth.
+// anyExtendedKeyUsage does not count.
+fn allows_server(buf: [u8], eku: crate::der::Span) -> bool
+  requires crate::der::span_in(eku, len(buf))
+  ensures eku.lo == eku.hi ==> result
+{
+  if eku.lo == eku.hi { return true; }
+  let server: [u8; 8] = [43, 6, 1, 5, 5, 7, 3, 1];  // 1.3.6.1.5.5.7.3.1
+  let mut at: i64 = eku.lo;
+  while at < eku.hi
+    invariant eku.lo <= at && at <= eku.hi && eku.hi <= len(buf)
+    decreases eku.hi - at
+  {
+    match crate::der::expect(buf, at, eku.hi, 6) {
+      Ok(oid) => {
+        if crate::der::same(buf, oid.lo, oid.hi, server) { return true; }
+        at = oid.hi;
+      }
+      Err(_) => { return false; }
+    }
+  }
+  return false;
+}
+
+fn check_issuer(buf: [u8], c: crate::cert::Cert, now: i64, below: i64) -> Result<(), crate::Verdict>
+  requires crate::cert::cert_in(c, len(buf)) && 0 <= below
+  ensures is_ok(result) ==> may_issue(c, now, below)
+{
+  if crate::distrust::distrusted(buf, c.spki) { return Err(crate::Verdict::Distrusted); }
+  if now < c.not_before { return Err(crate::Verdict::NotYetValid); }
+  if now > c.not_after { return Err(crate::Verdict::Expired); }
+  if c.unknown_critical { return Err(crate::Verdict::UnsupportedCriticalExtension); }
+  if !c.is_ca { return Err(crate::Verdict::EndEntityUsedAsCa); }
+  if c.path_len != crate::cert::ABSENT && below > i64(c.path_len) { return Err(crate::Verdict::PathLenExceeded); }
+  if c.key_usage != crate::cert::ABSENT && (c.key_usage / 4) % 2 != 1 { return Err(crate::Verdict::BadKeyUsage); }
+  if !allows_server(buf, c.eku) { return Err(crate::Verdict::BadPurpose); }
+  return Ok(());
+}
+
+pub fn check_end_entity(buf: [u8], c: crate::cert::Cert, now: i64) -> Result<(), crate::Verdict>
+  requires crate::cert::cert_in(c, len(buf))
+  ensures is_ok(result) ==> may_serve(c, now)
+{
+  if crate::distrust::distrusted(buf, c.spki) { return Err(crate::Verdict::Distrusted); }
+  if now < c.not_before { return Err(crate::Verdict::NotYetValid); }
+  if now > c.not_after { return Err(crate::Verdict::Expired); }
+  if c.unknown_critical { return Err(crate::Verdict::UnsupportedCriticalExtension); }
+  if c.is_ca { return Err(crate::Verdict::CaUsedAsEndEntity); }
+  if c.key_usage != crate::cert::ABSENT {
+    let k: u16 = c.key_usage;
+    if (k / 4) % 2 == 1 || ((k / 128) % 2 != 1 && (k / 32) % 2 != 1 && (k / 8) % 2 != 1) {
+      return Err(crate::Verdict::BadKeyUsage);
+    }
+  }
+  if !allows_server(buf, c.eku) { return Err(crate::Verdict::BadPurpose); }
+  return Ok(());
+}
+
+// The signature of `c` (in `buf`) under the key issuer[spki.lo..spki.hi].
+fn check_signature(buf: [u8], c: crate::cert::Cert, issuer: [u8], spki: crate::der::Span, inout budget: Budget) -> Result<(), crate::Verdict>
+  requires crate::cert::cert_in(c, len(buf)) && crate::der::span_in(spki, len(issuer)) && 0 <= budget.signatures
+  ensures 0 <= budget.signatures && budget.builds == old(budget).builds && budget.comparisons == old(budget).comparisons
+{
+  if budget.signatures == 0 { return Err(crate::Verdict::BudgetExceeded); }
+  budget.signatures = budget.signatures - 1;
+  let outcome: crate::sig::Signature = crate::sig::verify_signature(
+    subview(buf, c.sig_alg.lo, c.sig_alg.hi), subview(issuer, spki.lo, spki.hi),
+    subview(buf, c.tbs.lo, c.tbs.hi), subview(buf, c.signature.lo, c.signature.hi));
+  match outcome {
+    crate::sig::Signature::Valid => { return Ok(()); }
+    crate::sig::Signature::Invalid => { return Err(crate::Verdict::BadSignature); }
+    crate::sig::Signature::Unsupported => { return Err(crate::Verdict::UnsupportedSignatureAlgorithm); }
+  }
+}
+
+// The signature of the certificate at `level` of the path (0 is the end entity,
+// level k is nodes[path[k - 1]]) under the one above it, or under the anchor.
+fn check_link(buf: [u8], c: crate::cert::Cert, level: i64, ders: Vec<crate::Der>, nodes: Vec<Node>,
+              path: [i64; 6], depth: i64, anchor_spki: [u8], inout budget: Budget) -> Result<(), crate::Verdict>
+  requires crate::cert::cert_in(c, len(buf)) && nodes_ok(nodes, ders)
+  requires 0 <= depth && depth <= 6 && (forall k in 0..depth: (0 <= path[k] && path[k] < len(nodes)))
+  requires 0 <= level && level <= depth && 0 <= budget.signatures
+  ensures 0 <= budget.signatures && budget.builds == old(budget).builds && budget.comparisons == old(budget).comparisons
+{
+  if level == depth {
+    return check_signature(buf, c, anchor_spki, crate::der::whole(anchor_spki), inout budget);
+  }
+  let up: Node = vec_get::<Node>(nodes, path[level]);
+  return check_signature(buf, c, vec_get::<crate::Der>(ders, up.from).bytes, up.cert.spki, inout budget);
+}
+
+// The NameConstraints issuer[nc.lo..nc.hi] against every certificate below level `levels`.
+fn check_below(issuer: [u8], nc: crate::der::Span, levels: i64, ee: [u8], leaf: crate::cert::Cert, ders: Vec<crate::Der>,
+               nodes: Vec<Node>, path: [i64; 6], depth: i64, inout budget: Budget) -> Result<(), crate::Verdict>
+  requires crate::der::span_in(nc, len(issuer)) && crate::cert::cert_in(leaf, len(ee)) && nodes_ok(nodes, ders)
+  requires 0 <= depth && depth <= 6 && (forall k in 0..depth: (0 <= path[k] && path[k] < len(nodes)))
+  requires 0 <= levels && levels <= depth + 1 && 0 <= budget.comparisons
+  ensures 0 <= budget.comparisons && budget.builds == old(budget).builds && budget.signatures == old(budget).signatures
+{
+  if nc.lo == nc.hi { return Ok(()); }
+  for k in 0..levels
+    invariant 0 <= budget.comparisons && budget.builds == old(budget).builds && budget.signatures == old(budget).signatures
+  {
+    let level: i64 = levels - 1 - k;
+    if level == 0 {
+      crate::names::constraints_allow(issuer, nc, ee, leaf.san, inout budget.comparisons)?;
+    } else {
+      let node: Node = vec_get::<Node>(nodes, path[level - 1]);
+      crate::names::constraints_allow(issuer, nc, vec_get::<crate::Der>(ders, node.from).bytes, node.cert.san, inout budget.comparisons)?;
+    }
+  }
+  return Ok(());
+}
+
+// A path that reached an anchor: signatures from the anchor down, then name
+// constraints from the anchor down.
+fn check_path(ee: [u8], leaf: crate::cert::Cert, ders: Vec<crate::Der>, nodes: Vec<Node>, path: [i64; 6], depth: i64,
+              anchor_spki: [u8], anchor_constraints: [u8], inout budget: Budget) -> Result<(), crate::Verdict>
+  requires crate::cert::cert_in(leaf, len(ee)) && nodes_ok(nodes, ders)
+  requires 0 <= depth && depth <= 6 && (forall k in 0..depth: (0 <= path[k] && path[k] < len(nodes)))
+  requires 0 <= budget.signatures && 0 <= budget.comparisons
+  ensures 0 <= budget.signatures && 0 <= budget.comparisons && budget.builds == old(budget).builds
+{
+  if crate::distrust::distrusted(anchor_spki, crate::der::whole(anchor_spki)) { return Err(crate::Verdict::Distrusted); }
+  for k in 0..depth + 1
+    invariant 0 <= budget.signatures && budget.builds == old(budget).builds && budget.comparisons == old(budget).comparisons
+  {
+    let level: i64 = depth - k;
+    if level == 0 {
+      check_link(ee, leaf, level, ders, nodes, path, depth, anchor_spki, inout budget)?;
+    } else {
+      let node: Node = vec_get::<Node>(nodes, path[level - 1]);
+      check_link(vec_get::<crate::Der>(ders, node.from).bytes, node.cert, level, ders, nodes, path, depth, anchor_spki, inout budget)?;
+    }
+  }
+  check_below(anchor_constraints, crate::der::whole(anchor_constraints), depth + 1, ee, leaf, ders, nodes, path, depth, inout budget)?;
+  for k in 0..depth
+    invariant 0 <= budget.signatures && 0 <= budget.comparisons && budget.builds == old(budget).builds
+  {
+    let level: i64 = depth - k;
+    let node: Node = vec_get::<Node>(nodes, path[level - 1]);
+    // Not `?`: the Rust back end drops a `?` statement that is directly in a `for` body.
+    match check_below(vec_get::<crate::Der>(ders, node.from).bytes, node.cert.constraints, level, ee, leaf, ders, nodes,
+                      path, depth, inout budget) {
+      Ok(_) => {}
+      Err(e) => { return Err(e); }
+    }
+  }
+  return Ok(());
+}
+
+// A certificate with this subject and key is already on the path.
+fn same_identity(buf: [u8], c: crate::cert::Cert, other: [u8], o: crate::cert::Cert) -> bool
+  requires crate::cert::cert_in(c, len(buf)) && crate::cert::cert_in(o, len(other))
+{
+  return crate::der::equal(buf, c.spki, other, o.spki) && crate::der::equal(buf, c.subject, other, o.subject);
+}
+
+fn on_path(buf: [u8], c: crate::cert::Cert, ee: [u8], leaf: crate::cert::Cert, ders: Vec<crate::Der>,
+           nodes: Vec<Node>, path: [i64; 6], depth: i64) -> bool
+  requires crate::cert::cert_in(c, len(buf)) && crate::cert::cert_in(leaf, len(ee)) && nodes_ok(nodes, ders)
+  requires 0 <= depth && depth <= 6 && (forall k in 0..depth: (0 <= path[k] && path[k] < len(nodes)))
+{
+  if same_identity(buf, c, ee, leaf) { return true; }
+  for k in 0..depth {
+    let node: Node = vec_get::<Node>(nodes, path[k]);
+    if same_identity(buf, c, vec_get::<crate::Der>(ders, node.from).bytes, node.cert) { return true; }
+  }
+  return false;
+}
+
+// The more telling of two reasons a path failed.
+fn reason(old_reason: crate::Verdict, new_reason: crate::Verdict) -> crate::Verdict {
+  if (old_reason == crate::Verdict::UnknownIssuer) { return new_reason; }
+  return old_reason;
+}
+
+fn issued_by(buf: [u8], c: crate::cert::Cert, issuer: [u8], subject: crate::der::Span) -> bool
+  requires crate::cert::cert_in(c, len(buf)) && crate::der::span_in(subject, len(issuer))
+{
+  return crate::der::equal(buf, c.issuer, issuer, subject);
+}
+
+// Extends the path whose highest certificate is `head` (in `head_der`), with
+// `depth` intermediates below and including it, until an anchor issued it.
+pub fn build(head_der: [u8], head: crate::cert::Cert, ee: [u8], leaf: crate::cert::Cert, ders: Vec<crate::Der>,
+             nodes: Vec<Node>, anchors: Vec<crate::Anchor>, now: i64, inout path: [i64; 6], depth: i64,
+             inout budget: Budget) -> Result<(), crate::Verdict>
+  requires crate::cert::cert_in(head, len(head_der)) && crate::cert::cert_in(leaf, len(ee))
+  requires nodes_ok(nodes, ders) && 0 <= depth && depth <= 6 && (forall k in 0..depth: (0 <= path[k] && path[k] < len(nodes)))
+  requires 0 <= budget.signatures && 0 <= budget.builds && 0 <= budget.comparisons
+  ensures 0 <= budget.signatures && 0 <= budget.comparisons && 0 <= budget.builds && budget.builds <= old(budget).builds
+  ensures forall k in 0..depth: path[k] == old(path)[k]
+  // The certificate being extended is one that may stand where it does.
+  ensures is_ok(result) && depth == 0 ==> may_serve(head, now)
+  ensures is_ok(result) && depth > 0 ==> may_issue(head, now, depth - 1)
+  decreases 6 - depth
+{
+  if depth == 0 {
+    check_end_entity(head_der, head, now)?;
+  } else {
+    check_issuer(head_der, head, now, depth - 1)?;
+  }
+  let mut why: crate::Verdict = crate::Verdict::UnknownIssuer;
+  for a in 0..len(anchors)
+    invariant forall k in 0..depth: path[k] == old(path)[k]
+    invariant 0 <= depth && depth <= 6 && (forall k in 0..depth: (0 <= path[k] && path[k] < len(nodes)))
+    invariant 0 <= budget.signatures && 0 <= budget.comparisons && budget.builds == old(budget).builds
+  {
+    if issued_by(head_der, head, vec_get::<crate::Anchor>(anchors, a).subject, crate::der::whole(vec_get::<crate::Anchor>(anchors, a).subject)) {
+      match check_path(ee, leaf, ders, nodes, path, depth, vec_get::<crate::Anchor>(anchors, a).spki,
+                       vec_get::<crate::Anchor>(anchors, a).name_constraints, inout budget) {
+        Ok(_) => { return Ok(()); }
+        Err(e) => {
+          if (e == crate::Verdict::BudgetExceeded) { return Err(e); }
+          why = reason(why, e);
+        }
+      }
+    }
+  }
+  for i in 0..len(nodes)
+    invariant forall k in 0..depth: path[k] == old(path)[k]
+    invariant 0 <= depth && depth <= 6 && (forall k in 0..depth: (0 <= path[k] && path[k] < len(nodes)))
+    invariant 0 <= budget.signatures && 0 <= budget.comparisons && 0 <= budget.builds && budget.builds <= old(budget).builds
+  {
+    let node: Node = vec_get::<Node>(nodes, i);
+    if issued_by(head_der, head, vec_get::<crate::Der>(ders, node.from).bytes, node.cert.subject)
+       && !on_path(vec_get::<crate::Der>(ders, node.from).bytes, node.cert, ee, leaf, ders, nodes, path, depth) {
+      if budget.builds == 0 { return Err(crate::Verdict::BudgetExceeded); }
+      budget.builds = budget.builds - 1;
+      if depth == MAX_INTERMEDIATES {
+        why = reason(why, crate::Verdict::PathLenExceeded);
+      } else {
+        path[depth] = i;
+        match build(vec_get::<crate::Der>(ders, node.from).bytes, node.cert, ee, leaf, ders, nodes, anchors, now,
+                    inout path, depth + 1, inout budget) {
+          Ok(_) => { return Ok(()); }
+          Err(e) => {
+            if (e == crate::Verdict::BudgetExceeded) { return Err(e); }
+            why = reason(why, e);
+          }
+        }
+      }
+    }
+  }
+  return Err(why);
+}

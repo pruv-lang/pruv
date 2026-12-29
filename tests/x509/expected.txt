@@ -1,0 +1,49 @@
+# Where pkgs/x509 answers differently from x509-limbo's expected result or from webpki.
+# pattern (fnmatch on the case id), verdict here, webpki's verdict (* any), reason.
+# A case accepted here and refused by webpki is never allowed by a row.
+
+# Revocation is not checked: there is no CRL or OCSP input.
+rfc5280::crl::* Ok Ok revocation is not checked
+webpki::crl::* Ok Ok revocation is not checked
+
+# Stricter than webpki, on purpose.
+rfc5280::leaf-ku-keycertsign BadKeyUsage Ok keyUsage is enforced: an end-entity certificate may not have keyCertSign
+rfc5280::nc::permitted-empty-sequence-excluded-nonempty UnknownIssuer Ok an empty subtree list is refused, so the intermediate does not parse
+rfc5280::nc::permitted-nonempty-excluded-empty-sequence UnknownIssuer Ok an empty subtree list is refused, so the intermediate does not parse
+webpki::nc::intermediate-permitted-excluded-subtrees-both-* UnknownIssuer Ok an empty or NULL subtree list is refused, so the intermediate does not parse
+
+# Algorithms and limits outside this package.
+rfc9881::ml-dsa-* UnsupportedSignatureAlgorithm UnsupportedSignatureAlgorithmContext ML-DSA is not supported (same as webpki with ring)
+pathlen::max-chain-depth-* Ok Ok the caller cannot set a depth limit; the limit is fixed at 6 intermediates, as in webpki
+
+# Same as webpki: self-issued intermediates count for pathLen and name constraints.
+# The reason reported is from the first path tried.
+pathlen::self-issued-certs-pathlen BadSignature InvalidSignatureForPublicKey self-issued intermediates count towards pathLen, as in webpki
+rfc5280::nc::permitted-self-issued BadSignature InvalidSignatureForPublicKey name constraints also bind self-issued intermediates, as in webpki
+# Same as webpki: a CA certificate is never an end-entity certificate.
+pathlen::validation-ignores-pathlen-in-leaf CaUsedAsEndEntity CaUsedAsEndEntity a CA certificate is refused as end entity, as in webpki
+rfc5280::ca-as-leaf CaUsedAsEndEntity CaUsedAsEndEntity a CA certificate is refused as end entity, as in webpki
+
+# Same as webpki: rules of the issuance profile (RFC 5280 or CA/Browser Forum) that
+# say how a CA must write a certificate, which a verifier is not required to check.
+rfc5280::aki::* Ok Ok authorityKeyIdentifier is not used
+webpki::aki::* Ok Ok authorityKeyIdentifier is not used
+rfc5280::ski::* Ok Ok subjectKeyIdentifier is not used
+rfc5280::serial::* Ok Ok the serial number is only checked to be a DER integer
+rfc5280::nc::permitted-dns-match-noncritical Ok Ok criticality of a known extension is not judged
+rfc5280::nc::invalid-dnsname-leading-period Ok Ok a leading period in a DNS constraint means subdomains only, as in webpki
+rfc5280::nc::not-allowed-in-ee-* Ok Ok name constraints in an end-entity certificate have no effect
+rfc5280::pc::ica-noncritical-pc Ok Ok certificate policies are not processed (a critical policy extension is refused)
+rfc5280::san::noncritical-with-empty-subject Ok Ok criticality of a known extension is not judged
+rfc5280::san::underscore-dns Ok Ok an underscore is accepted in a DNS name, as in webpki
+webpki::san::san-critical-with-nonempty-subject Ok Ok criticality of a known extension is not judged
+webpki::san::public-suffix-multi-label-wildcard-san Ok Ok there is no public suffix list
+webpki::cn::* Ok Ok the common name is never used for name matching
+webpki::eku::ee-* Ok Ok extendedKeyUsage is optional and only its serverAuth entry is looked for, as in webpki
+webpki::eku::root-has-eku Ok Ok a trust anchor is only a name, a key and name constraints
+rfc5280::validity::expired-root Ok Ok a trust anchor is only a name, a key and name constraints
+rfc5280::ca-empty-subject Ok Ok a trust anchor is only a name, a key and name constraints
+rfc5280::unknown-critical-extension-root Ok Ok a trust anchor is only a name, a key and name constraints
+rfc5280::root-* Ok Ok a trust anchor is only a name, a key and name constraints
+webpki::malformed-aia Ok Ok authorityInfoAccess is not used
+webpki::forbidden-* Ok Ok key type and size of the end entity are judged by the handshake that uses the key
