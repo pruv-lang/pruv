@@ -1,0 +1,40 @@
+// R-6i-1: `par for` workers that reach `proc` run their children side by side, on both backends.
+fn exit_code(file: str, i: i64) -> i64 ! proc, alloc
+  requires 0 <= i && i <= 100
+{
+  let digits: String = string_push_int(string_new(), i);
+  let code: str = string_into_str(move digits);
+  let args: ProcessArgs = proc_args_push(proc_args_push(proc_args_new(), "exit"), code);
+  let p: Process = proc_spawn(file, args, "");
+  let ended: Result<i64> = proc_wait(move p);
+  match ended {
+    Ok(v) => { return v; }
+    Err(e) => { return 600 + e; }
+  }
+}
+
+fn nap(file: str, i: i64) -> i64 ! proc, alloc {
+  let args: ProcessArgs = proc_args_push(proc_args_push(proc_args_new(), "nap"), "2000");
+  let p: Process = proc_spawn(file, args, "");
+  let ended: Result<i64> = proc_wait(move p);
+  match ended {
+    Ok(v) => { return v; }
+    Err(e) => { return 600 + e; }
+  }
+}
+
+pub fn naps(file: str) -> [i64] ! proc, alloc
+  ensures len(result) == 4
+{
+  let mut got: [i64] = alloc(4, 0);
+  par for i in 0..4 workers 4 { got[i] = nap(file, i); }
+  return got;
+}
+
+pub fn waited(file: str) -> [i64] ! proc, alloc
+  ensures len(result) == 32
+{
+  let mut got: [i64] = alloc(32, 0);
+  par for i in 0..32 workers 8 { got[i] = exit_code(file, i); }
+  return got;
+}

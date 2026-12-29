@@ -101,7 +101,17 @@ impl Checker {
         let ty = ty?;
         if let Expr::Call(call) = e {
             for arg in &call.args {
-                self.par_arg_type(arg)?;
+                // The handle is not `Sync`: two workers cannot read one Process.
+                if self.par_arg_type(arg)?.is_some_and(|t| t.name == "process") {
+                    return Err(terr(
+                        arg.line(),
+                        arg.col(),
+                        "parallel_argument",
+                        "a Process cannot be shared between workers",
+                        "spawn and wait for it inside the worker call",
+                    )
+                    .into());
+                }
             }
         }
         Ok(ty)
@@ -595,7 +605,7 @@ impl ParInfo {
         self.effects
             .iter()
             .map(String::as_str)
-            .find(|e| !is_for || *e != "fs")
+            .find(|e| !is_for || !matches!(*e, "fs" | "proc"))
     }
 }
 

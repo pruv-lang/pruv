@@ -11,3 +11,35 @@ pub fn scan_dir(flag: Stop, path: str) -> Scan ! fs, alloc {
   let entries: Vec<Entry> = readdir_cancel(path, flag, inout err);
   return Scan { count: len(entries), err: err };
 }
+
+// R-6i-1: `par for` workers run host tools side by side under the same flag.
+// 1 spawned, 8 cancelled, 4 timed out.
+fn held(flag: Stop, file: str, script: str, prefix: str, i: i64) -> i64 ! proc, fs, alloc
+  requires 0 <= i && i <= 9
+{
+  if len(prefix) > 1024 { return 0; }
+  let name: String = string_push_int(string_from(prefix), i);
+  let ready: str = string_into_str(move name);
+  let mut args: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  vec_push::<ref [u8]>(inout args, str_bytes("-e"));
+  vec_push::<ref [u8]>(inout args, str_bytes(script));
+  vec_push::<ref [u8]>(inout args, str_bytes(ready));
+  let input: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  let mut out: [u8] = alloc(0, 0);
+  let mut err: [u8] = alloc(0, 0);
+  let s: ExecStatus = proc_exec(file, args, "", proc_args_new(), proc_args_new(), true, input, -1,
+    inout out, 64, inout err, 64, false, 60000, 60000, 1000, flag);
+  let mut got: i64 = 0;
+  if s.spawned { got = got + 1; }
+  if s.timed_out { got = got + 4; }
+  if s.cancelled { got = got + 8; }
+  return got;
+}
+
+pub struct Held { a: i64, b: i64, c: i64, d: i64 }
+
+pub fn run_group(flag: Stop, file: str, script: str, prefix: str) -> Held ! proc, fs, alloc {
+  let mut got: [i64] = alloc(4, 0);
+  par for i in 0..4 workers 4 { got[i] = held(flag, file, script, prefix, i); }
+  return Held { a: got[0], b: got[1], c: got[2], d: got[3] };
+}

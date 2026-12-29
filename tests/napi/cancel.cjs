@@ -90,6 +90,24 @@ async function check(dir) {
     message: /pruv: invalid representation: (crate::)?readdir_cancel: result field length$/,
   });
   assert.equal(seen(), start + 2);
+
+  // R-6i-1: four children of one `par for` run at once, and one cancel ends all of them.
+  const prefix = path.join(dir, 'held');
+  const hold = `require('node:fs').writeFileSync(process.argv[1], ''); setTimeout(() => {}, 90000);`;
+  const shared = new m.PruvCancel();
+  const group = m.runGroup(shared, process.execPath, hold, prefix);
+  const started = () => [0, 1, 2, 3].filter(i => fs.existsSync(prefix + i)).length;
+  const limit = Date.now() + 30000;
+  let atOnce;
+  try {
+    while (started() < 4 && Date.now() < limit)
+      await new Promise(resolve => setTimeout(resolve, 5));
+    atOnce = started();
+  } finally {
+    shared.cancel();
+  }
+  assert.equal(atOnce, 4);
+  assert.deepEqual(await group, { a: 9, b: 9, c: 9, d: 9 });
 }
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pruv-cancel-'));

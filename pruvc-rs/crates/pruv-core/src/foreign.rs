@@ -2794,17 +2794,8 @@ impl<'a> Ownership<'a> {
                     None => {}
                 }
                 // every owned handle leaving the function must be dead (the value was consumed first)
-                for (n, v) in st.iter() {
-                    if let Some(kind) = self.proc.get(n) {
-                        if *v != V::Dead {
-                            return Err(handle_lost(
-                                kind,
-                                r.line,
-                                r.col,
-                                format!("{} {} is not consumed before return", kind, n),
-                            ));
-                        }
-                    }
+                if let Some(e) = self.live_handle(&st, r.line, r.col, "return") {
+                    return Err(e);
                 }
                 Ok(None)
             }

@@ -6114,10 +6114,32 @@ Arguments are the index, shared read-only names, literals and, in the item call
 only, `inout` scratch names. Shared values cannot be consumed or contain borrows.
 A worker participates only after claiming its first item. It then creates its
 own scratch in declaration order on its thread and drops it in reverse order there. A worker may process several items.
-Worker calls may reach allocation, filesystem operations and trusted Rust through
-ordinary Pruv functions. Direct trusted calls, nested parallel work, cost bounds
-on the enclosing function, and reachable io, proc, net or async effects are
-rejected. Filesystem effects may interleave and are not rolled back.
+Worker calls may reach allocation, filesystem operations, process operations and
+trusted Rust through ordinary Pruv functions. Direct trusted calls, nested
+parallel work, cost bounds on the enclosing function, and reachable io, net or
+async effects are rejected. Filesystem and process effects may interleave and are
+not rolled back.
+
+Workers that reach `proc` run their child processes side by side, up to the
+worker count at once, whatever the number of CPUs. No child inherits the pipes of
+another (R-6l-14). One `::pruv_fs::Cancel` shared by the workers ends every
+`proc_exec` (R-6l-11) that is waiting on it, and a call started after `cancel()`
+spawns nothing. A worker consumes each Process it creates inside its own call.
+Workers cannot share a Process (`type/parallel_argument`). Scratch cannot hold a
+handle that must be consumed, such as a Process, because no later statement
+could consume it (`type/proc_unconsumed` for a Process). `par` blocks still
+reject `proc`.
+
+The `?` of a `par for` leaves the function after the join, like a `return`: no
+handle that must be consumed may be live there
+([rejected](tests/must_reject/g10p_for_try_live.pruv)). Tests:
+[accept](tests/spec/r6i_1_par_proc.pruv),
+[runtime, both backends](tests/runtime/g10p_r27_par.pruv),
+[shared Cancel and inherited pipes](tests/runtime/g10p_r26_par.pruv),
+[Node](tests/napi/cancel.pruv),
+rejected: [Process scratch](tests/must_reject/g10p_for_proc_scratch.pruv),
+[shared Process](tests/must_reject/g10p_for_proc_shared.pruv),
+[another effect beside proc](tests/must_reject/g10p_for_proc_net.pruv).
 
 Prove `0 <= n`, `1 <= w <= 256`, and, for a destination, `n <= len(dst)`.
 With a budget, prove `limit >= 1` and `len(weights) >= n` for an i64 array.

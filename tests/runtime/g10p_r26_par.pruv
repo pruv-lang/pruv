@@ -1,0 +1,66 @@
+// R-6i-1: `par for` workers run child processes side by side through ordinary functions, with one stop flag.
+// A Cancel needs the Rust backend; g10p_r27_par covers the process operations of both backends.
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+
+// 1 spawned, 2 exited, 4 timed out, 8 cancelled, 16 exit code 0; plus 256 per stdout byte.
+fn run(flag: Stop, file: str, mode: str, value: str, deadline: i64) -> i64 ! proc, fs, alloc
+  requires 1 <= deadline && deadline <= 120000
+{
+  let mut args: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  vec_push::<ref [u8]>(inout args, str_bytes(mode));
+  vec_push::<ref [u8]>(inout args, str_bytes(value));
+  let input: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  let mut out: [u8] = alloc(0, 0);
+  let mut err: [u8] = alloc(0, 0);
+  // The grace equals the deadline: a stdout that stays open after the exit ends the call as timed out.
+  let s: ExecStatus = proc_exec(file, args, "", proc_args_new(), proc_args_new(), true, input, -1,
+    inout out, 64, inout err, 64, false, deadline, deadline, 1000, flag);
+  let mut got: i64 = 256 * len(out);
+  if s.spawned { got = got + 1; }
+  if s.exited { got = got + 2; }
+  if s.timed_out { got = got + 4; }
+  if s.cancelled { got = got + 8; }
+  if s.exited && s.code == 0 { got = got + 16; }
+  return got;
+}
+
+fn marked(flag: Stop, file: str, prefix: str, i: i64) -> i64 ! proc, fs, alloc
+  requires 0 <= i && i <= 9
+{
+  if len(prefix) > 1024 { return 0; }
+  let name: String = string_push_int(string_from(prefix), i);
+  let path: str = string_into_str(move name);
+  return run(flag, file, "mark", path, 90000);
+}
+
+// Every sixteenth child stays until its deadline while the others come and go beside it.
+fn mixed(flag: Stop, file: str, i: i64) -> i64 ! proc, fs, alloc
+  requires 0 <= i && i <= 1000
+{
+  if i % 16 == 0 { return run(flag, file, "sleep", "", 3000); }
+  return run(flag, file, "args", "x", 2000);
+}
+
+pub fn together(flag: Stop, file: str) -> [i64] ! proc, fs, alloc
+  ensures len(result) == 4
+{
+  let mut got: [i64] = alloc(4, 0);
+  par for i in 0..4 workers 4 { got[i] = run(flag, file, "nap", "2000", 30000); }
+  return got;
+}
+
+pub fn stopped(flag: Stop, file: str, prefix: str) -> [i64] ! proc, fs, alloc
+  ensures len(result) == 8
+{
+  let mut got: [i64] = alloc(8, 0);
+  par for i in 0..8 workers 4 { got[i] = marked(flag, file, prefix, i); }
+  return got;
+}
+
+pub fn apart(flag: Stop, file: str) -> [i64] ! proc, fs, alloc
+  ensures len(result) == 64
+{
+  let mut got: [i64] = alloc(64, 0);
+  par for i in 0..64 workers 8 { got[i] = mixed(flag, file, i); }
+  return got;
+}

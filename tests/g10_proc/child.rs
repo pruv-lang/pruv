@@ -19,6 +19,7 @@
 //   quick             exit 0 at once without reading stdin (a later stdin write hits a closed pipe)
 //   hold              print "ready" and LF on stdout, then sleep until killed (gives up after two minutes with exit 9)
 //   sleep             like hold without the output
+//   mark FILE         write FILE, then like sleep
 //   split_deadline    close outputs after 500 ms and exit after 500 ms more
 //   close_both        close both output streams before a delayed successful exit
 //   close_out         close stdout, sleep a little, exit 3 (stdout EOF arrives while the child still runs)
@@ -317,6 +318,14 @@ fn main() {
         "quick" => {}
         "hold" => {
             put(1, b"ready\n");
+            for _ in 0..1200 {
+                sleep_ms(100);
+            }
+            std::process::exit(9);
+        }
+        "mark" => {
+            // announce that this child runs, then stay like `sleep`
+            std::fs::write(args.get(2).cloned().unwrap_or_default(), b"x").unwrap();
             for _ in 0..1200 {
                 sleep_ms(100);
             }

@@ -1,0 +1,1 @@
+{"backends":["rust","llvm"],"flags_matrix":[[],["--no-verify"]],"g6_drop_balance":true,"exit":0,"stdout_contains":"par wait ok"}

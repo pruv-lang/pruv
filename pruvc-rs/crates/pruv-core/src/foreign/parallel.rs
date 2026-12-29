@@ -1,4 +1,4 @@
-use super::{Ownership, Par, ParFor, Program, PruvError, St, Stmt};
+use super::{handle_lost, must_kind, Ownership, Par, ParFor, Program, PruvError, St, Stmt, V};
 
 /// Native targets cannot link the Rust scoped-thread bridge.
 pub fn parallel_error((line, col): (i64, i64)) -> PruvError {
@@ -43,13 +43,45 @@ pub fn g7_target_error(prog: &Program) -> Option<PruvError> {
 }
 
 impl Ownership<'_> {
+    /// G10: leaving the function at (line, col) must not lose a must-consume duty.
+    pub(super) fn live_handle(
+        &self,
+        st: &St,
+        line: i64,
+        col: i64,
+        exit: &str,
+    ) -> Option<PruvError> {
+        for (n, v) in st.iter() {
+            if let Some(kind) = self.proc.get(n) {
+                if *v != V::Dead {
+                    let msg = format!("{} {} is not consumed before {}", kind, n, exit);
+                    return Some(handle_lost(kind, line, col, msg));
+                }
+            }
+        }
+        None
+    }
+
     pub(super) fn parallel_for(
         &mut self,
         p: &ParFor,
         mut st: St,
     ) -> Result<Option<St>, Box<PruvError>> {
+        // R-6i-1: nothing after the join can consume a worker's scratch, so it cannot carry that duty.
+        for s in &p.scratch {
+            if let Some(kind) = must_kind(&s.ty, &self.linear) {
+                let msg = format!("{} scratch {} is never consumed", kind, s.name);
+                return Err(handle_lost(kind, p.line, p.col, msg).into());
+            }
+        }
         for c in p.exprs() {
             self.expr(c, &mut st)?;
+        }
+        // R-6i-1: a `?` leaves the function after the join, like a `return`.
+        if let Some((line, col)) = p.try_pos {
+            if let Some(e) = self.live_handle(&st, line, col, "the `?` of a par for") {
+                return Err(e.into());
+            }
         }
         if let Some(name) = p.slot_name() {
             self.use_(name, p.line, p.col, &st)?;

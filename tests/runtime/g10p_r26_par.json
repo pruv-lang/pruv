@@ -1,0 +1,1 @@
+{"backends":["rust"],"flags_matrix":[[],["--no-verify"]],"pruv_fs":true,"g6_drop_balance":true,"exit":0,"stdout_contains":"par proc ok"}

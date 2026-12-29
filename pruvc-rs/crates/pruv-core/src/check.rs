@@ -22687,7 +22687,7 @@ mod tests {
                 "fn work(i: i64) -> () ! {effect} {{ return; }}
                 fn run() -> () ! {effect} {{ par for i in 0..4 workers 2 {{ work(i); }} }}"
             );
-            if effect == "fs" {
+            if effect == "fs" || effect == "proc" {
                 run(&src).unwrap();
                 let regular = src.replace(
                     "par for i in 0..4 workers 2 { work(i); }",

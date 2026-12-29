@@ -602,6 +602,10 @@ must_reject|tests/must_reject/g10p_env_quiet_unconsumed.pruv	1 case: obl=0 1	--i
 must_reject|tests/must_reject/g10p_env_unconsumed.pruv	1 case: obl=0 1	--infer=6adeb2c8e4ad
 must_reject|tests/must_reject/g10p_exec_alias.pruv	1 case: obl=0 1	--infer=a3e62cda136d
 must_reject|tests/must_reject/g10p_exec_tail_alias.pruv	1 case: obl=0 1	--infer=d765bee78997
+must_reject|tests/must_reject/g10p_for_proc_net.pruv	1 case: obl=0 1	--infer=00b4a3fa66dc
+must_reject|tests/must_reject/g10p_for_proc_scratch.pruv	1 case: obl=0 1	--infer=b304c659b1ef
+must_reject|tests/must_reject/g10p_for_proc_shared.pruv	1 case: obl=0 1	--infer=e42c99fa63d2
+must_reject|tests/must_reject/g10p_for_try_live.pruv	1 case: obl=0 1	--infer=495976a47038
 must_reject|tests/must_reject/g10p_forgotten_take.pruv	1 case: obl=0 1	--infer=a3f0f875ebee
 must_reject|tests/must_reject/g10p_host_entry.pruv	1 case: obl=0 1	--infer=89a6f18e258c
 must_reject|tests/must_reject/g10p_in_collection.pruv	1 case: obl=0 1	--infer=cb2c886ebbe7
@@ -2935,6 +2939,8 @@ runtime|tests/runtime/g10p_r22_env.pruv	1 case: obl=53 1	--infer=f94ec1000df1
 runtime|tests/runtime/g10p_r23_quiet.pruv	1 case: obl=68 1	--infer=24f641ebe4f7
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	1 case: obl=115 1	--infer=90678a311d5e
 runtime|tests/runtime/g10p_r25_isolation.pruv	1 case: obl=15 1	--infer=956ca8d5ab6e
+runtime|tests/runtime/g10p_r26_par.pruv	1 case: obl=0 1	--infer=ca8df2a9fbd7
+runtime|tests/runtime/g10p_r27_par.pruv	1 case: obl=14 1	--infer=41bd71f1d679
 runtime|tests/runtime/g10p_reuse.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/g10p_run.pruv	1 case: obl=41 1	--infer=32923281021a
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: obl=3 1	--infer=0e7e82077b5f
