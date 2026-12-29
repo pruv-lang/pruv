@@ -1620,7 +1620,7 @@ must_reject|tests/must_reject/lg16_inv_old.pruv	1 case: error type/invariant_dec
 must_reject|tests/must_reject/lg16_inv_quant_name.pruv	1 case: ok 1	check=3939e46a94c6
 must_reject|tests/must_reject/lg16_inv_result_param.pruv	1 case: error type/invariant_decl 1	check=733fab2b5939
 must_reject|tests/must_reject/lg16_inv_return.pruv	1 case: ok 1	check=929fba37b43d
-must_reject|tests/must_reject/lg16_try_for_continue.pruv	1 case: ok 1	check=d7c830d38051
+must_reject|tests/must_reject/lg16_try_for_continue.pruv	1 case: ok 1	check=7a19d00c87ef
 must_reject|tests/must_reject/lg16_try_for_head.pruv	1 case: error type/try_position 1	check=8527ee619031
 must_reject|tests/must_reject/lg17_inv_legacy_inout.pruv	1 case: error type/entry_signature 1	check=c976b143ff66
 must_reject|tests/must_reject/lg17_inv_legacy_param.pruv	1 case: error type/entry_signature 1	check=fea2321ddbdf
@@ -4435,7 +4435,7 @@ mutate|tests/must_reject/lg16_inv_old.pruv	6 cases: error parse/syntax 5, error 
 mutate|tests/must_reject/lg16_inv_quant_name.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 2	0/check=6fddcc0aad6d	1/check=f20ded618a87	2/check=7d5632a8b9aa	3/check=a60b3a177917	4/check=148649e7fa88	5/check=da96839f7fc7
 mutate|tests/must_reject/lg16_inv_result_param.pruv	6 cases: error type/invariant_decl 5, error parse/syntax 1	0/check=733fab2b5939	1/check=733fab2b5939	2/check=fc0ccffcb147	3/check=733fab2b5939	4/check=733fab2b5939	5/check=733fab2b5939
 mutate|tests/must_reject/lg16_inv_return.pruv	6 cases: ok 3, error parse/syntax 2, error type/unknown_name 1	0/check=3c9132e82854	1/check=d425d255a875	2/check=929fba37b43d	3/check=a64ce05382a8	4/check=929fba37b43d	5/check=fd914019f86a
-mutate|tests/must_reject/lg16_try_for_continue.pruv	6 cases: error parse/syntax 2, ok 2, error parse/bad_char 1, error type/unknown_	0/check=f0fc1c0c308c	1/check=dcab99eac762	2/check=4f7642abcd5b	3/check=3c7263591367	4/check=3c7263591367	5/check=18ed37fa664c
+mutate|tests/must_reject/lg16_try_for_continue.pruv	6 cases: error parse/syntax 3, ok 2, error type/unknown_type 1	0/check=77b38b441e0e	1/check=dcab99eac762	2/check=fc2e73845d55	3/check=b2038de3b6a4	4/check=b2038de3b6a4	5/check=809c704b2f40
 mutate|tests/must_reject/lg16_try_for_head.pruv	6 cases: error parse/syntax 2, error parse/bad_char 1, error parse/for_iterable 	0/check=982d857ca97c	1/check=c6173525e209	2/check=d97577e1757a	3/check=8527ee619031	4/check=f566de2a1dad	5/check=86e688c8fd99
 mutate|tests/must_reject/lg17_inv_legacy_inout.pruv	6 cases: error parse/syntax 5, error parse/bad_char 1	0/check=c08ba0674a65	1/check=e5e315a9a91c	2/check=f90c723adbc7	3/check=a950725c48f6	4/check=2253614617e7	5/check=4c79c1f6f9fa
 mutate|tests/must_reject/lg17_inv_legacy_param.pruv	6 cases: error parse/syntax 3, error type/entry_signature 2, ok 1	0/check=5d084d9ff0ea	1/check=fd914019f86a	2/check=661fbdbedf03	3/check=d7f7350233b0	4/check=fea2321ddbdf	5/check=fea2321ddbdf

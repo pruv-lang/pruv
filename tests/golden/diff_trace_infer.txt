@@ -1469,7 +1469,7 @@ must_reject|tests/must_reject/lg16_inv_old.pruv	1 case: obl=0 1	--infer=023eb871
 must_reject|tests/must_reject/lg16_inv_quant_name.pruv	1 case: obl=1 1	--infer=5543bf7f86b4
 must_reject|tests/must_reject/lg16_inv_result_param.pruv	1 case: obl=0 1	--infer=07f31b88ba00
 must_reject|tests/must_reject/lg16_inv_return.pruv	1 case: obl=1 1	--infer=f9c40f1533ee
-must_reject|tests/must_reject/lg16_try_for_continue.pruv	1 case: obl=26 1	--infer=ac9a5f9e7cac
+must_reject|tests/must_reject/lg16_try_for_continue.pruv	1 case: obl=28 1	--infer=1a1b204c1a13
 must_reject|tests/must_reject/lg16_try_for_head.pruv	1 case: obl=0 1	--infer=5edda4e177ce
 must_reject|tests/must_reject/lg17_inv_legacy_inout.pruv	1 case: obl=0 1	--infer=5eb0efeaa011
 must_reject|tests/must_reject/lg17_inv_legacy_param.pruv	1 case: obl=0 1	--infer=7db5de37b43c
