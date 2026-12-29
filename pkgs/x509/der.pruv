@@ -1,0 +1,220 @@
+// DER (X.690) over a borrowed slice: single-byte tags and definite, minimal
+// lengths of at most two bytes, which is what a TLS certificate message holds.
+// Nothing here copies or allocates; values are positions in the caller's bytes.
+
+pub struct Span {
+  lo: i64,
+  hi: i64,
+}
+
+// The positions are in order and inside a buffer of `n` bytes.
+pub pred fn span_in(s: Span, n: i64) -> bool {
+  return 0 <= s.lo && s.lo <= s.hi && s.hi <= n;
+}
+
+// One element: its identifier byte and its contents buf[lo..hi].
+pub struct Tlv {
+  tag: i64,
+  lo: i64,
+  hi: i64,
+}
+
+// The element that starts at buf[at] and ends at or before `end`.
+pub fn read_tlv(buf: [u8], at: i64, end: i64) -> Result<Tlv, crate::Verdict>
+  requires 0 <= at && at <= end && end <= len(buf)
+  ensures is_ok(result) ==> at + 2 <= ok_val(result).lo && ok_val(result).lo <= ok_val(result).hi && ok_val(result).hi <= end
+  ensures is_ok(result) ==> 0 <= ok_val(result).tag && ok_val(result).tag <= 255
+{
+  if end - at < 2 { return Err(crate::Verdict::BadEncoding); }
+  let tag: i64 = i64(buf[at]);
+  // Tag numbers above 30 take more bytes and no certificate field has one.
+  if tag % 32 == 31 { return Err(crate::Verdict::BadEncoding); }
+  let first: i64 = i64(buf[at + 1]);
+  let mut lo: i64 = at + 2;
+  let mut n: i64 = first;
+  if first == 129 {
+    if end - at < 3 { return Err(crate::Verdict::BadEncoding); }
+    n = i64(buf[at + 2]);
+    if n < 128 { return Err(crate::Verdict::BadEncoding); }
+    lo = at + 3;
+  } else if first == 130 {
+    if end - at < 4 { return Err(crate::Verdict::BadEncoding); }
+    n = i64(buf[at + 2]) * 256 + i64(buf[at + 3]);
+    if n < 256 { return Err(crate::Verdict::BadEncoding); }
+    lo = at + 4;
+  } else if first >= 128 {
+    return Err(crate::Verdict::BadEncoding);  // indefinite, or longer than 65535
+  }
+  if n > end - lo { return Err(crate::Verdict::BadEncoding); }
+  return Ok(Tlv { tag: tag, lo: lo, hi: lo + n });
+}
+
+// The same, for an element that must have this identifier byte.
+pub fn expect(buf: [u8], at: i64, end: i64, tag: i64) -> Result<Tlv, crate::Verdict>
+  requires 0 <= at && at <= end && end <= len(buf)
+  ensures is_ok(result) ==> at + 2 <= ok_val(result).lo && ok_val(result).lo <= ok_val(result).hi && ok_val(result).hi <= end
+  ensures is_ok(result) ==> ok_val(result).tag == tag
+{
+  let t: Tlv = read_tlv(buf, at, end)?;
+  if t.tag != tag { return Err(crate::Verdict::BadEncoding); }
+  return Ok(t);
+}
+
+// The same, for an element that must also end exactly at `end`.
+pub fn only(buf: [u8], at: i64, end: i64, tag: i64) -> Result<Tlv, crate::Verdict>
+  requires 0 <= at && at <= end && end <= len(buf)
+  ensures is_ok(result) ==> at + 2 <= ok_val(result).lo && ok_val(result).lo <= ok_val(result).hi && ok_val(result).hi == end
+  ensures is_ok(result) ==> ok_val(result).tag == tag
+{
+  let t: Tlv = expect(buf, at, end, tag)?;
+  if t.hi != end { return Err(crate::Verdict::BadEncoding); }
+  return Ok(t);
+}
+
+// Whether the next element, if there is one, has this identifier byte.
+pub fn next_is(buf: [u8], at: i64, end: i64, tag: i64) -> bool
+  requires 0 <= at && at <= end && end <= len(buf)
+  ensures result ==> at < end
+{
+  return at < end && i64(buf[at]) == tag;
+}
+
+// buf[lo..hi] holds exactly these bytes.
+pub fn same(buf: [u8], lo: i64, hi: i64, want: [u8]) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+  ensures result == (hi - lo == len(want) && forall k in 0..len(want): buf[lo + k] == want[k])
+{
+  if hi - lo != len(want) { return false; }
+  return eq_range(buf, lo, want, 0, len(want));
+}
+
+// a[s.lo..s.hi] and b[t.lo..t.hi] hold the same bytes.
+pub fn equal(a: [u8], s: Span, b: [u8], t: Span) -> bool
+  requires span_in(s, len(a)) && span_in(t, len(b))
+  ensures result == (s.hi - s.lo == t.hi - t.lo && forall k in 0..s.hi - s.lo: a[s.lo + k] == b[t.lo + k])
+{
+  if s.hi - s.lo != t.hi - t.lo { return false; }
+  return eq_range(a, s.lo, b, t.lo, s.hi - s.lo);
+}
+
+// All of `b`.
+pub fn whole(b: [u8]) -> Span
+  ensures result.lo == 0 && result.hi == len(b) && span_in(result, len(b))
+{
+  return Span { lo: 0, hi: len(b) };
+}
+
+// An INTEGER's contents in two's complement with no redundant leading byte.
+pub fn integer_ok(buf: [u8], lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+  ensures result ==> lo < hi
+{
+  if lo == hi { return false; }
+  if hi - lo == 1 { return true; }
+  if buf[lo] == 0 && buf[lo + 1] < 128 { return false; }
+  if buf[lo] == 255 && buf[lo + 1] >= 128 { return false; }
+  return true;
+}
+
+// An OBJECT IDENTIFIER's contents: each arc is complete and minimal.
+pub fn oid_ok(buf: [u8], lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+  ensures result ==> lo < hi
+{
+  if lo == hi || buf[hi - 1] >= 128 { return false; }
+  let mut start: bool = true;
+  for i in lo..hi {
+    if start && buf[i] == 128 { return false; }
+    start = buf[i] < 128;
+  }
+  return true;
+}
+
+fn two_digits(buf: [u8], at: i64) -> i64
+  requires 0 <= at && at <= len(buf) - 2
+  ensures -1 <= result && result <= 99
+{
+  let a: i64 = i64(buf[at]) - 48;
+  let b: i64 = i64(buf[at + 1]) - 48;
+  if a < 0 || a > 9 || b < 0 || b > 9 { return -1; }
+  return a * 10 + b;
+}
+
+fn days_in_month(month: i64, leap: bool) -> i64
+  requires 1 <= month && month <= 12
+  ensures 28 <= result && result <= 31
+{
+  if month == 2 {
+    if leap { return 29; }
+    return 28;
+  }
+  if month == 4 || month == 6 || month == 9 || month == 11 { return 30; }
+  return 31;
+}
+
+fn days_before_month(month: i64, leap: bool) -> i64
+  requires 1 <= month && month <= 12
+  ensures 0 <= result && result <= 335
+{
+  let lengths: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+  let mut days: i64 = 0;
+  if month == 1 { days = lengths[0]; }
+  else if month == 2 { days = lengths[1]; }
+  else if month == 3 { days = lengths[2]; }
+  else if month == 4 { days = lengths[3]; }
+  else if month == 5 { days = lengths[4]; }
+  else if month == 6 { days = lengths[5]; }
+  else if month == 7 { days = lengths[6]; }
+  else if month == 8 { days = lengths[7]; }
+  else if month == 9 { days = lengths[8]; }
+  else if month == 10 { days = lengths[9]; }
+  else if month == 11 { days = lengths[10]; }
+  else { days = lengths[11]; }
+  if leap && month > 2 { days = days + 1; }
+  return days;
+}
+
+pub const UTC_TIME: i64 = 23;
+pub const GENERALIZED_TIME: i64 = 24;
+
+// Seconds since 1970-01-01T00:00:00Z of a UTCTime YYMMDDHHMMSSZ (YY below 50 is
+// 20YY) or a GeneralizedTime YYYYMMDDHHMMSSZ. No other form is DER. Years
+// before 1970 are refused, as webpki does.
+pub fn time_value(buf: [u8], tag: i64, lo: i64, hi: i64) -> Result<i64, crate::Verdict>
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+  ensures is_ok(result) ==> 0 <= ok_val(result) && ok_val(result) <= 253500000000
+{
+  let mut year: i64 = 0;
+  let mut at: i64 = lo;
+  if tag == UTC_TIME && hi - lo == 13 {
+    let yy: i64 = two_digits(buf, lo);
+    if yy < 0 { return Err(crate::Verdict::BadEncoding); }
+    if yy >= 50 { year = 1900 + yy; } else { year = 2000 + yy; }
+    at = lo + 2;
+  } else if tag == GENERALIZED_TIME && hi - lo == 15 {
+    let century: i64 = two_digits(buf, lo);
+    let yy: i64 = two_digits(buf, lo + 2);
+    if century < 0 || yy < 0 { return Err(crate::Verdict::BadEncoding); }
+    year = century * 100 + yy;
+    at = lo + 4;
+  } else {
+    return Err(crate::Verdict::BadEncoding);
+  }
+  let month: i64 = two_digits(buf, at);
+  let day: i64 = two_digits(buf, at + 2);
+  let hour: i64 = two_digits(buf, at + 4);
+  let minute: i64 = two_digits(buf, at + 6);
+  let second: i64 = two_digits(buf, at + 8);
+  if i64(buf[at + 10]) != 90 || year < 1970 || month < 1 || month > 12 {
+    return Err(crate::Verdict::BadEncoding);
+  }
+  let leap: bool = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+  if day < 1 || day > days_in_month(month, leap) || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 {
+    return Err(crate::Verdict::BadEncoding);
+  }
+  // 477 leap days lie before 1970.
+  let before: i64 = year - 1;
+  let leaps: i64 = before / 4 - before / 100 + before / 400 - 477;
+  let days: i64 = (year - 1970) * 365 + leaps + days_before_month(month, leap) + day - 1;
+  return Ok(days * 86400 + hour * 3600 + minute * 60 + second);
+}

@@ -1,0 +1,426 @@
+// X.509 v3 certificates (RFC 5280) read in place. `parse` checks the encoding of
+// everything this package reads and returns positions into the caller's bytes.
+// No function here has the `alloc` effect.
+
+// A `path_len` or `key_usage` that the certificate does not give.
+pub const ABSENT: u16 = 65535;
+
+pub struct Cert {
+  tbs: crate::der::Span,          // the whole tbsCertificate element: the signed bytes
+  sig_alg: crate::der::Span,      // contents of signatureAlgorithm
+  signature: crate::der::Span,    // the signature bits
+  issuer: crate::der::Span,       // contents of the issuer Name
+  subject: crate::der::Span,      // contents of the subject Name
+  spki: crate::der::Span,         // contents of SubjectPublicKeyInfo
+  san: crate::der::Span,          // the GeneralNames of subjectAltName, empty when absent
+  eku: crate::der::Span,          // the purposes of extKeyUsage, empty when absent
+  constraints: crate::der::Span,  // contents of NameConstraints, empty when absent
+  not_before: i64,
+  not_after: i64,
+  path_len: u16,                  // pathLenConstraint
+  key_usage: u16,                 // first byte of the keyUsage bits
+  is_ca: bool,
+  unknown_critical: bool,         // a critical extension this package does not know
+}
+
+// Every position lies inside a buffer of `n` bytes.
+pub pred fn cert_in(c: Cert, n: i64) -> bool {
+  return crate::der::span_in(c.tbs, n) && crate::der::span_in(c.sig_alg, n) && crate::der::span_in(c.signature, n)
+    && crate::der::span_in(c.issuer, n) && crate::der::span_in(c.subject, n) && crate::der::span_in(c.spki, n)
+    && crate::der::span_in(c.san, n) && crate::der::span_in(c.eku, n) && crate::der::span_in(c.constraints, n);
+}
+
+// SET OF order: buf[a..a_end] is not above buf[b..b_end] as octet strings.
+fn set_ordered(buf: [u8], a: i64, a_end: i64, b: i64, b_end: i64) -> bool
+  requires 0 <= a && a <= a_end && a_end <= len(buf) && 0 <= b && b <= b_end && b_end <= len(buf)
+{
+  let mut i: i64 = a;
+  let mut j: i64 = b;
+  while i < a_end && j < b_end
+    invariant a <= i && i <= a_end && b <= j && j <= b_end
+    decreases a_end - i
+  {
+    if buf[i] != buf[j] { return buf[i] < buf[j]; }
+    i = i + 1;
+    j = j + 1;
+  }
+  while i < a_end
+    invariant a <= i && i <= a_end
+    decreases a_end - i
+  {
+    if buf[i] != 0 { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// One AttributeTypeAndValue: a type, and one value that is not a constructed
+// string (DER has only the primitive form).
+fn attribute_ok(buf: [u8], lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+{
+  match crate::der::expect(buf, lo, hi, 6) {
+    Ok(oid) => {
+      if !crate::der::oid_ok(buf, oid.lo, oid.hi) { return false; }
+      match crate::der::read_tlv(buf, oid.hi, hi) {
+        Ok(v) => { return v.hi == hi && (v.tag < 32 || v.tag >= 64 || v.tag == 48 || v.tag == 49); }
+        Err(_) => { return false; }
+      }
+    }
+    Err(_) => { return false; }
+  }
+}
+
+// The contents of a Name: a sequence of non-empty, ordered sets of attributes.
+fn name_ok(buf: [u8], lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+{
+  let mut at: i64 = lo;
+  while at < hi
+    invariant lo <= at && at <= hi
+    decreases hi - at
+  {
+    match crate::der::expect(buf, at, hi, 49) {
+      Ok(set) => {
+        if set.lo == set.hi { return false; }
+        let mut item: i64 = set.lo;
+        let mut previous: i64 = set.lo;
+        while item < set.hi
+          invariant set.lo <= previous && previous <= item && item <= set.hi
+          decreases set.hi - item
+        {
+          match crate::der::expect(buf, item, set.hi, 48) {
+            Ok(attribute) => {
+              if !attribute_ok(buf, attribute.lo, attribute.hi) { return false; }
+              if item > set.lo && !set_ordered(buf, previous, item, item, attribute.hi) { return false; }
+              previous = item;
+              item = attribute.hi;
+            }
+            Err(_) => { return false; }
+          }
+        }
+        at = set.hi;
+      }
+      Err(_) => { return false; }
+    }
+  }
+  return true;
+}
+
+// The identifier bytes a GeneralName can have (RFC 5280, 4.2.1.6).
+pub fn general_name_tag(tag: i64) -> bool {
+  return tag == 160 || tag == 129 || tag == 130 || tag == 163 || tag == 164 || tag == 165 || tag == 134 || tag == 135 || tag == 136;
+}
+
+fn general_names_ok(buf: [u8], lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+{
+  let mut at: i64 = lo;
+  while at < hi
+    invariant lo <= at && at <= hi
+    decreases hi - at
+  {
+    match crate::der::read_tlv(buf, at, hi) {
+      Ok(name) => {
+        if !general_name_tag(name.tag) { return false; }
+        at = name.hi;
+      }
+      Err(_) => { return false; }
+    }
+  }
+  return true;
+}
+
+// A non-empty list of GeneralSubtree, each with a base and no minimum or maximum.
+fn subtrees_ok(buf: [u8], lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+{
+  if lo == hi { return false; }
+  let mut at: i64 = lo;
+  while at < hi
+    invariant lo <= at && at <= hi
+    decreases hi - at
+  {
+    match crate::der::expect(buf, at, hi, 48) {
+      Ok(subtree) => {
+        match crate::der::read_tlv(buf, subtree.lo, subtree.hi) {
+          Ok(base) => {
+            if base.hi != subtree.hi || !general_name_tag(base.tag) { return false; }
+          }
+          Err(_) => { return false; }
+        }
+        at = subtree.hi;
+      }
+      Err(_) => { return false; }
+    }
+  }
+  return true;
+}
+
+// NameConstraints: permittedSubtrees [0], excludedSubtrees [1], at least one.
+fn constraints_ok(buf: [u8], lo: i64, hi: i64) -> Result<bool, crate::Verdict>
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+{
+  if lo == hi { return Ok(false); }
+  let mut at: i64 = lo;
+  if crate::der::next_is(buf, at, hi, 160) {
+    let permitted: crate::der::Tlv = crate::der::expect(buf, at, hi, 160)?;
+    if !subtrees_ok(buf, permitted.lo, permitted.hi) { return Ok(false); }
+    at = permitted.hi;
+  }
+  if crate::der::next_is(buf, at, hi, 161) {
+    let excluded: crate::der::Tlv = crate::der::expect(buf, at, hi, 161)?;
+    if !subtrees_ok(buf, excluded.lo, excluded.hi) { return Ok(false); }
+    at = excluded.hi;
+  }
+  return Ok(at == hi);
+}
+
+fn purposes_ok(buf: [u8], lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+{
+  if lo == hi { return false; }
+  let mut at: i64 = lo;
+  while at < hi
+    invariant lo <= at && at <= hi
+    decreases hi - at
+  {
+    match crate::der::expect(buf, at, hi, 6) {
+      Ok(oid) => {
+        if !crate::der::oid_ok(buf, oid.lo, oid.hi) { return false; }
+        at = oid.hi;
+      }
+      Err(_) => { return false; }
+    }
+  }
+  return true;
+}
+
+// The first byte of a named BIT STRING in DER: unused bits are zero and no
+// trailing zero bit is kept.
+fn key_usage_bits(buf: [u8], lo: i64, hi: i64) -> Result<i64, crate::Verdict>
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+  ensures is_ok(result) ==> 0 <= ok_val(result) && ok_val(result) <= 255
+{
+  if lo == hi { return Err(crate::Verdict::BadEncoding); }
+  let unused: i64 = i64(buf[lo]);
+  if unused > 7 { return Err(crate::Verdict::BadEncoding); }
+  if hi - lo == 1 {
+    if unused != 0 { return Err(crate::Verdict::BadEncoding); }
+    return Ok(0);
+  }
+  let mut step: i64 = 1;
+  for k in 0..unused
+    invariant 1 <= step && step <= 128
+  {
+    if step <= 64 { step = step * 2; }
+  }
+  let last: i64 = i64(buf[hi - 1]);
+  if last % step != 0 || last / step % 2 != 1 { return Err(crate::Verdict::BadEncoding); }
+  return Ok(i64(buf[lo + 1]));
+}
+
+// BasicConstraints ::= SEQUENCE { cA BOOLEAN DEFAULT FALSE, pathLenConstraint INTEGER OPTIONAL }
+// DER leaves a default out, so an encoded FALSE is refused.
+fn basic_constraints(buf: [u8], lo: i64, hi: i64, inout c: Cert) -> Result<bool, crate::Verdict>
+  requires 0 <= lo && lo <= hi && hi <= len(buf) && cert_in(c, len(buf))
+  ensures cert_in(c, len(buf))
+{
+  let mut at: i64 = lo;
+  if crate::der::next_is(buf, at, hi, 1) {
+    let flag: crate::der::Tlv = crate::der::expect(buf, at, hi, 1)?;
+    if flag.hi - flag.lo != 1 || buf[flag.lo] != 255 { return Ok(false); }
+    c.is_ca = true;
+    at = flag.hi;
+  }
+  if at < hi {
+    let number: crate::der::Tlv = crate::der::only(buf, at, hi, 2)?;
+    if !crate::der::integer_ok(buf, number.lo, number.hi) || buf[number.lo] >= 128 { return Ok(false); }
+    // webpki reads at most 255 here.
+    if number.hi - number.lo == 1 {
+      c.path_len = u16(buf[number.lo]);
+    } else if number.hi - number.lo == 2 && buf[number.lo] == 0 {
+      c.path_len = u16(buf[number.lo + 1]);
+    } else {
+      return Ok(false);
+    }
+  }
+  return Ok(true);
+}
+
+// Which extension an OID names: 1 keyUsage, 2 subjectAltName, 3 basicConstraints,
+// 4 nameConstraints, 5 cRLDistributionPoints, 6 extKeyUsage, 7 the SCT list,
+// 0 any other. These are the ones webpki knows.
+fn extension_kind(buf: [u8], lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+  ensures 0 <= result && result <= 7
+{
+  if hi - lo == 3 && buf[lo] == 85 && buf[lo + 1] == 29 {
+    if buf[lo + 2] == 15 { return 1; }
+    if buf[lo + 2] == 17 { return 2; }
+    if buf[lo + 2] == 19 { return 3; }
+    if buf[lo + 2] == 30 { return 4; }
+    if buf[lo + 2] == 31 { return 5; }
+    if buf[lo + 2] == 37 { return 6; }
+    return 0;
+  }
+  let sct: [u8; 10] = [43, 6, 1, 4, 1, 214, 121, 2, 4, 2];  // 1.3.6.1.4.1.11129.2.4.2
+  if crate::der::same(buf, lo, hi, sct) { return 7; }
+  return 0;
+}
+
+// The contents of one Extension into `c`. Ok(false): badly encoded.
+fn extension(buf: [u8], lo: i64, hi: i64, anchor: bool, inout c: Cert, inout seen: [bool; 8]) -> Result<bool, crate::Verdict>
+  requires 0 <= lo && lo <= hi && hi <= len(buf) && cert_in(c, len(buf))
+  ensures cert_in(c, len(buf))
+{
+  let oid: crate::der::Tlv = crate::der::expect(buf, lo, hi, 6)?;
+  if !crate::der::oid_ok(buf, oid.lo, oid.hi) { return Ok(false); }
+  let mut at: i64 = oid.hi;
+  let mut critical: bool = false;
+  if crate::der::next_is(buf, at, hi, 1) {
+    let flag: crate::der::Tlv = crate::der::expect(buf, at, hi, 1)?;
+    if flag.hi - flag.lo != 1 || buf[flag.lo] != 255 { return Ok(false); }
+    critical = true;
+    at = flag.hi;
+  }
+  let value: crate::der::Tlv = crate::der::only(buf, at, hi, 4)?;
+  let kind: i64 = extension_kind(buf, oid.lo, oid.hi);
+  if kind == 0 {
+    if critical { c.unknown_critical = true; }
+    return Ok(true);
+  }
+  if seen[kind] { return Ok(false); }
+  seen[kind] = true;
+  if kind == 5 {
+    // CRL distribution points and SCTs are not used, but webpki refuses a value of another shape.
+    let points: crate::der::Tlv = crate::der::only(buf, value.lo, value.hi, 48)?;
+  } else if kind == 7 {
+    let list: crate::der::Tlv = crate::der::only(buf, value.lo, value.hi, 4)?;
+  } else if kind == 1 {
+    let bits: crate::der::Tlv = crate::der::only(buf, value.lo, value.hi, 3)?;
+    // A trust anchor's key usage is never applied, and some public roots keep a
+    // trailing zero byte there (not DER), so those bits are not judged.
+    if !anchor {
+      let usage: i64 = key_usage_bits(buf, bits.lo, bits.hi)?;
+      c.key_usage = u16(usage);
+    }
+  } else if kind == 2 || kind == 3 || kind == 4 || kind == 6 {
+    let inner: crate::der::Tlv = crate::der::only(buf, value.lo, value.hi, 48)?;
+    if kind == 2 {
+      if inner.lo == inner.hi || !general_names_ok(buf, inner.lo, inner.hi) { return Ok(false); }
+      c.san = crate::der::Span { lo: inner.lo, hi: inner.hi };
+    } else if kind == 3 {
+      return basic_constraints(buf, inner.lo, inner.hi, inout c);
+    } else if kind == 4 {
+      let fine: bool = constraints_ok(buf, inner.lo, inner.hi)?;
+      if !fine { return Ok(false); }
+      c.constraints = crate::der::Span { lo: inner.lo, hi: inner.hi };
+    } else {
+      if !purposes_ok(buf, inner.lo, inner.hi) { return Ok(false); }
+      c.eku = crate::der::Span { lo: inner.lo, hi: inner.hi };
+    }
+  }
+  return Ok(true);
+}
+
+// AlgorithmIdentifier contents: an OID and at most one parameter element.
+fn algorithm_ok(buf: [u8], lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(buf)
+{
+  match crate::der::expect(buf, lo, hi, 6) {
+    Ok(oid) => {
+      if !crate::der::oid_ok(buf, oid.lo, oid.hi) { return false; }
+      if oid.hi == hi { return true; }
+      match crate::der::read_tlv(buf, oid.hi, hi) {
+        Ok(parameter) => { return parameter.hi == hi; }
+        Err(_) => { return false; }
+      }
+    }
+    Err(_) => { return false; }
+  }
+}
+
+// A certificate that fills `buf`. A version 1 certificate, which has no
+// extensions, is read only as a trust anchor (`anchor`), as webpki does.
+pub fn parse(buf: [u8], anchor: bool) -> Result<Cert, crate::Verdict>
+  ensures is_ok(result) ==> cert_in(ok_val(result), len(buf))
+{
+  let outer: crate::der::Tlv = crate::der::only(buf, 0, len(buf), 48)?;
+  let tbs: crate::der::Tlv = crate::der::expect(buf, outer.lo, outer.hi, 48)?;
+  let alg: crate::der::Tlv = crate::der::expect(buf, tbs.hi, outer.hi, 48)?;
+  let sig: crate::der::Tlv = crate::der::only(buf, alg.hi, outer.hi, 3)?;
+  if sig.lo == sig.hi || buf[sig.lo] != 0 { return Err(crate::Verdict::BadEncoding); }
+  if !algorithm_ok(buf, alg.lo, alg.hi) { return Err(crate::Verdict::BadEncoding); }
+
+  let mut at: i64 = tbs.lo;
+  let mut v1: bool = true;
+  if crate::der::next_is(buf, at, tbs.hi, 160) {
+    let wrap: crate::der::Tlv = crate::der::expect(buf, at, tbs.hi, 160)?;
+    let version: crate::der::Tlv = crate::der::only(buf, wrap.lo, wrap.hi, 2)?;
+    if version.hi - version.lo != 1 || buf[version.lo] != 2 { return Err(crate::Verdict::UnsupportedVersion); }
+    at = wrap.hi;
+    v1 = false;
+  }
+  if v1 && !anchor { return Err(crate::Verdict::UnsupportedVersion); }
+  let serial: crate::der::Tlv = crate::der::expect(buf, at, tbs.hi, 2)?;
+  if !crate::der::integer_ok(buf, serial.lo, serial.hi) { return Err(crate::Verdict::BadEncoding); }
+  let inner: crate::der::Tlv = crate::der::expect(buf, serial.hi, tbs.hi, 48)?;
+  if inner.hi - inner.lo != alg.hi - alg.lo || !eq_range(buf, inner.lo, buf, alg.lo, alg.hi - alg.lo) {
+    return Err(crate::Verdict::SignatureAlgorithmMismatch);
+  }
+  let issuer: crate::der::Tlv = crate::der::expect(buf, inner.hi, tbs.hi, 48)?;
+  if !name_ok(buf, issuer.lo, issuer.hi) { return Err(crate::Verdict::BadEncoding); }
+  let validity: crate::der::Tlv = crate::der::expect(buf, issuer.hi, tbs.hi, 48)?;
+  let from: crate::der::Tlv = crate::der::read_tlv(buf, validity.lo, validity.hi)?;
+  let until: crate::der::Tlv = crate::der::read_tlv(buf, from.hi, validity.hi)?;
+  if until.hi != validity.hi { return Err(crate::Verdict::BadEncoding); }
+  let not_before: i64 = crate::der::time_value(buf, from.tag, from.lo, from.hi)?;
+  let not_after: i64 = crate::der::time_value(buf, until.tag, until.lo, until.hi)?;
+  let subject: crate::der::Tlv = crate::der::expect(buf, validity.hi, tbs.hi, 48)?;
+  if !name_ok(buf, subject.lo, subject.hi) { return Err(crate::Verdict::BadEncoding); }
+  let spki: crate::der::Tlv = crate::der::expect(buf, subject.hi, tbs.hi, 48)?;
+  let key_alg: crate::der::Tlv = crate::der::expect(buf, spki.lo, spki.hi, 48)?;
+  if !algorithm_ok(buf, key_alg.lo, key_alg.hi) { return Err(crate::Verdict::BadEncoding); }
+  let key: crate::der::Tlv = crate::der::only(buf, key_alg.hi, spki.hi, 3)?;
+  if key.lo == key.hi || buf[key.lo] != 0 { return Err(crate::Verdict::BadEncoding); }
+
+  let none: crate::der::Span = crate::der::Span { lo: 0, hi: 0 };
+  let mut c: Cert = Cert {
+    tbs: crate::der::Span { lo: outer.lo, hi: tbs.hi },
+    sig_alg: crate::der::Span { lo: alg.lo, hi: alg.hi },
+    signature: crate::der::Span { lo: sig.lo + 1, hi: sig.hi },
+    issuer: crate::der::Span { lo: issuer.lo, hi: issuer.hi },
+    subject: crate::der::Span { lo: subject.lo, hi: subject.hi },
+    spki: crate::der::Span { lo: spki.lo, hi: spki.hi },
+    san: none,
+    eku: none,
+    constraints: none,
+    not_before: not_before,
+    not_after: not_after,
+    path_len: ABSENT,
+    key_usage: ABSENT,
+    is_ca: false,
+    unknown_critical: false,
+  };
+
+  if spki.hi < tbs.hi {
+    if v1 { return Err(crate::Verdict::BadEncoding); }
+    let wrap: crate::der::Tlv = crate::der::only(buf, spki.hi, tbs.hi, 163)?;
+    let list: crate::der::Tlv = crate::der::only(buf, wrap.lo, wrap.hi, 48)?;
+    if list.lo == list.hi { return Err(crate::Verdict::BadEncoding); }
+    let mut seen: [bool; 8] = [false; 8];
+    let mut item: i64 = list.lo;
+    while item < list.hi
+      invariant list.lo <= item && item <= list.hi
+      invariant cert_in(c, len(buf))
+      decreases list.hi - item
+    {
+      let one: crate::der::Tlv = crate::der::expect(buf, item, list.hi, 48)?;
+      let fine: bool = extension(buf, one.lo, one.hi, anchor, inout c, inout seen)?;
+      if !fine { return Err(crate::Verdict::BadEncoding); }
+      item = one.hi;
+    }
+  }
+  return Ok(c);
+}

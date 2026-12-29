@@ -8340,6 +8340,11 @@ impl Checker {
     /// Checks a loop body (a `for` loop keeps its binder read-only and its collection held).
     fn loop_body(&mut self, s: &mut While, scope: &mut Scope) -> Res<()> {
         let mut sc = scope.clone();
+        // A `?` folds what follows into its Ok arm; the back ends need the `for` step (a mutable counter) to stay last.
+        let mut inc = s.for_head.as_ref().and_then(|_| s.body.pop());
+        if let Some(x) = &mut inc {
+            self.stmt(x, &mut sc, None)?;
+        }
         match s.for_head.clone() {
             None => self.block(&mut s.body, &mut sc)?,
             Some(head) if head.slice => {
@@ -8403,6 +8408,7 @@ impl Checker {
                 r?;
             }
         }
+        s.body.extend(inc);
         Ok(())
     }
 
@@ -8452,16 +8458,7 @@ impl Checker {
                 "end the arm first, then break or continue after the match",
             ));
         }
-        // the synthesized step of the innermost `for` follows a jump at the end of its body
-        let step_next = match (next, self.loop_frames.last()) {
-            (Some(Stmt::Assign(a)), Some((_, _, _, Some((l, c, head))))) => {
-                a.line == *l && a.col == *c && a.name == head.counter
-            }
-            // R-6q-6c: the UTF-16 step is an `if` at the loop's position
-            (Some(Stmt::If(i)), Some((_, _, _, Some((l, c, _))))) => i.line == *l && i.col == *c,
-            _ => false,
-        };
-        if next.is_some() && !step_next {
+        if next.is_some() {
             return Err(terr(
                 j.line,
                 j.col,
@@ -8787,10 +8784,6 @@ impl Checker {
                     && !s.deref
                     && v.ty.owner.is_none()
                     && v.ty.to_key() == "string";
-                let for_step = self
-                    .for_steps
-                    .iter()
-                    .any(|(l, c, n)| (*l, *c) == (s.line, s.col) && *n == s.name);
                 if !(v.mutable
                     || scalar_binder
                     || record_binder
@@ -8799,8 +8792,7 @@ impl Checker {
                     || vec_inout
                     || self.inout_collection_move.is_some()
                     || struct_inout
-                    || string_inout
-                    || for_step)
+                    || string_inout)
                 {
                     if self.for_steps.iter().any(|(_, _, n)| *n == s.name) {
                         return Err(terr(
@@ -11842,6 +11834,11 @@ impl Checker {
     /// width of its non-literal bound (the end bound first); a slice binder takes the element type, and a `Vec<T>`
     /// element read becomes `vec_get::<T>(v, K)`.
     fn for_types(&mut self, s: &mut If, scope: &Scope) -> Res<()> {
+        // A `?` here would fold the loop itself into an Ok arm, and it would stop being a lowered `for`.
+        for stmt in &s.then {
+            let Stmt::Let(l) = stmt else { break };
+            Self::check_try_position(&l.value, l.line, l.col)?;
+        }
         let slice = for_loop_of(s).is_some_and(|w| w.for_head.as_ref().is_some_and(|h| h.slice));
         if !slice {
             let mut ty = None;

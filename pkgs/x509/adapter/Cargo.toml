@@ -1,0 +1,8 @@
+[package]
+name = "pruv_x509"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+ring = "=0.17.14"
