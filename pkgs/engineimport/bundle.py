@@ -4,7 +4,8 @@
     python3 bundle.py --out DIR --check PRUVC    # also unpack to a temp dir and build core (host + wasm32)
     python3 bundle.py --out DIR --check PRUVC --node   # and both Node-API addons
 
-The bundle holds the git-tracked files of this directory. FILES.sha256 inside it lists the
+The bundle holds the git-tracked files of this directory, and those of the shared JSON package under
+json/ (the manifests that depend on it are repointed there). FILES.sha256 inside it lists the
 SHA-256 of each file; the bundle checksum is the SHA-256 of that list, so it does not depend on the
 archive encoding. The .sha256 file records it with the version and the archive's own SHA-256.
 """
@@ -21,6 +22,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+JSON = HERE.parent / "json"
 NAME = json.loads((HERE / "pruv.json").read_text())["name"]
 VERSION = json.loads((HERE / "pruv.json").read_text())["version"]
 # Text that must not appear in the bundle: repository-internal and developer paths.
@@ -29,14 +31,29 @@ FORBIDDEN = [b"/".join(p) for p in ((b"bench", b""), (b"tests", b""), (b"", b"Us
                                      (b"", b"home", b""))] + [b"C:\\" + b"Users\\"]
 
 
-def files():
+def tracked(folder):
     # Only tracked files: build output, caches and local scratch files never enter the bundle.
-    out = subprocess.run(["git", "ls-files", "-z", "--", "."], cwd=HERE, check=True, capture_output=True).stdout
-    return sorted(n for n in out.decode().split("\0") if n and n != "FILES.sha256")
+    out = subprocess.run(["git", "ls-files", "-z", "--", "."], cwd=folder, check=True, capture_output=True).stdout
+    return [n for n in out.decode().split("\0") if n and n != "FILES.sha256"]
 
 
-def listing(base, names):
-    return "".join(f"{hashlib.sha256((base / n).read_bytes()).hexdigest()}  {n}\n" for n in names).encode()
+def repoint(name, data):
+    # Here the shared package is beside this one; in the bundle it is inside, one level less up.
+    if Path(name).name != "pruv.json":
+        return data
+    depth = name.count("/")
+    return data.replace(b'"' + b"../" * (depth + 1) + b"json/", b'"' + b"../" * depth + b"json/")
+
+
+def files():
+    """Bundle name to bytes, sorted by name."""
+    out = {n: repoint(n, (HERE / n).read_bytes()) for n in tracked(HERE)}
+    out.update({"json/" + n: (JSON / n).read_bytes() for n in tracked(JSON)})
+    return dict(sorted(out.items()))
+
+
+def listing(contents):
+    return "".join(f"{hashlib.sha256(data).hexdigest()}  {n}\n" for n, data in contents.items()).encode()
 
 
 def forbidden(name, data):
@@ -55,12 +72,12 @@ def self_test():
 
 def pack(out):
     self_test()
-    names = files()
-    for n in names:
-        hit = forbidden(n, (HERE / n).read_bytes())
+    contents = files()
+    for n, data in contents.items():
+        hit = forbidden(n, data)
         if hit:
             raise SystemExit(f"{n} contains {hit}")
-    index = listing(HERE, names)
+    index = listing(contents)
     prefix = f"{NAME}-{VERSION}"
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as tar:
@@ -68,8 +85,8 @@ def pack(out):
             info = tarfile.TarInfo(f"{prefix}/{name}")
             info.size, info.mode, info.mtime = len(data), mode, 0
             tar.addfile(info, io.BytesIO(data))
-        for n in names:
-            add(n, (HERE / n).read_bytes(), 0o755 if n.endswith(".py") else 0o644)
+        for n, data in contents.items():
+            add(n, data, 0o755 if n.endswith(".py") else 0o644)
         add("FILES.sha256", index, 0o644)
     archive = out / f"{prefix}.tar.gz"
     with open(archive, "wb") as f, gzip.GzipFile(fileobj=f, mode="wb", mtime=0, filename="") as z:
@@ -77,9 +94,9 @@ def pack(out):
     tree = hashlib.sha256(index).hexdigest()
     whole = hashlib.sha256(archive.read_bytes()).hexdigest()
     (out / f"{prefix}.sha256").write_text(
-        f"name {NAME}\nversion {VERSION}\nfiles {len(names) + 1}\ntree-sha256 {tree}\n"
+        f"name {NAME}\nversion {VERSION}\nfiles {len(contents) + 1}\ntree-sha256 {tree}\n"
         f"archive-sha256 {whole}  {archive.name}\n")
-    print(f"{archive} ({len(names) + 1} files)\ntree-sha256 {tree}\narchive-sha256 {whole}")
+    print(f"{archive} ({len(contents) + 1} files)\ntree-sha256 {tree}\narchive-sha256 {whole}")
     return archive, tree
 
 
@@ -95,7 +112,7 @@ def check(archive, tree, pruvc, node):
             members = sorted(m.name for m in tar.getmembers())
         assert members == sorted(f"{NAME}-{VERSION}/{n}" for n in [*names, "FILES.sha256"]), "archive members"
         assert hashlib.sha256(index).hexdigest() == tree, "tree checksum"
-        assert listing(base, names) == index, "file checksums"
+        assert listing({n: (base / n).read_bytes() for n in names}) == index, "file checksums"
         # The copy sees no repository: it builds in the temporary directory with only the compiler path.
         # The environment stays whole because the Windows linker is found through it.
         env = {k: v for k, v in os.environ.items() if k not in ("PRUVC", "CARGO_TARGET_DIR")}

@@ -478,3 +478,24 @@ pub fn string_append(doc: crate::json::JsonDocument, id: i64, inout out: [u8]) -
   crate::jstr::decode_append(inout out, doc.source, s.start, s.end, true);
   return 0;
 }
+
+// The text of a string value or of a key record `id` appended to `out` as WTF-8 (jstr::wtf8_append), so a
+// lone surrogate survives. 0 on success, -3 for a bad id, -2 for another kind; `out` is unchanged then.
+pub fn wtf8_append(doc: crate::json::JsonDocument, id: i64, inout out: [u8]) -> i64 ! alloc
+  requires len(out) <= crate::json::MAX_DECODED
+  ensures result <= 0
+  ensures result == 0 ==> (0 <= id && id < len(doc.tape) / 6 && len(out) <= old(len(out)) + 3 * (doc.tape[6 * id + 2] - doc.tape[6 * id + 1]))
+  ensures result != 0 ==> len(out) == old(len(out))
+{
+  if id < 0 || id >= len(doc.tape) / 6 { return -3; }
+  let k: i64 = doc.tape[6 * id];
+  if k != 4 && k != 7 { return -2; }
+  let rec: ref [i64] = record(doc, id);
+  let s: i64 = rec[1]; let e: i64 = rec[2];
+  if doc.tape[6 * id + 5] == 1 && e - s >= 2 {
+    arr_append(inout out, doc.source, s + 1, e - s - 2);
+    return 0;
+  }
+  crate::jstr::wtf8_append(inout out, doc.source, s, e);
+  return 0;
+}

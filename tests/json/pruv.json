@@ -1,0 +1,13 @@
+{
+  "name": "jsonprobe",
+  "version": "0.1.0",
+  "root": "harness.pruv",
+  "dependencies": {
+    "json": {"path": "../../pkgs/json/lib/json", "version": "0.1"},
+    "jstr": {"path": "../../pkgs/json/lib/jstr", "version": "0.1"},
+    "lex": {"path": "../../pkgs/json/lib/lex", "version": "0.1"},
+    "parse": {"path": "../../pkgs/json/lib/parse", "version": "0.1"},
+    "access": {"path": "../../pkgs/json/lib/access", "version": "0.1"},
+    "write": {"path": "../../pkgs/json/lib/write", "version": "0.1"}
+  }
+}

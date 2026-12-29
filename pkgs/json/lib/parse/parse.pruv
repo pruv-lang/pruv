@@ -1,7 +1,7 @@
 mod json;
 mod lex;
 
-// Owned tapes are built by recursive descent in one pass.
+// Owned tapes are built in one pass, without recursion: see "the iterative core".
 // A token's following byte belongs to the enclosing grammar: truex/1x
 // give TrailingData at root and ExpectedCommaOrEnd inside a container.
 // TrailingComma blames the closing delimiter, not the comma.
@@ -215,7 +215,7 @@ fn string_token_valid(input: [u8], start: i64, end: i64, inout pos: i64) -> Resu
   return Err::<bool, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 17 });
 }
 
-// Token packet for the reusable-scratch path `scan_into` only; the recursive path dispatches in `record`.
+// Token packet for the reusable-scratch path `scan_into` only; `scan_core` dispatches on the byte itself.
 fn token_at(input: [u8], start: i64, end: i64, key: bool, inout pos: i64) -> Lexed
   requires 0 <= start && start < end && end <= len(input) && pos == start
   ensures start <= pos && pos <= end
@@ -312,15 +312,6 @@ fn value_increment(key: bool) -> i64
   ensures 0 <= result && result <= 1
   ensures (key ==> result == 0) && (!key ==> result == 1)
 { if key { return 0; } return 1; }
-fn append_record(inout tape: [i64], r: i64, k: i64, s: i64, e: i64, parent: i64, count: i64) -> () ! alloc
-  requires 0 <= r && r < crate::json::MAX_RECORDS && len(tape) == 6 * r
-  ensures len(tape) == 6 * (r + 1)
-  ensures forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
-  ensures tape[6 * r] == k && tape[6 * r + 1] == s && tape[6 * r + 2] == e && tape[6 * r + 3] == r + 1 && tape[6 * r + 4] == parent && tape[6 * r + 5] == count
-{
-  arr_push(inout tape, k, s, e, r + 1, parent, count);
-}
-
 pred fn local_records(tape: [i64], lo: i64, hi: i64, end: i64) -> bool {
   return 0 <= lo && lo <= hi && 6 * hi <= len(tape) &&
     (forall t in lo..hi: (0 <= tape[6 * t] && tape[6 * t] <= 7 &&
@@ -344,16 +335,6 @@ pub opaque pred fn contained(tape: [i64], from: i64, hi: i64, floor: i64) -> boo
     t < tape[6 * tape[6 * t + 4] + 3] && tape[6 * t + 3] <= tape[6 * tape[6 * t + 4] + 3] &&
     tape[6 * tape[6 * t + 4] + 1] <= tape[6 * t + 1] && tape[6 * t + 2] <= tape[6 * tape[6 * t + 4] + 2]);
 }
-// The children run of an open container: a record links to the open container (whose skip and end are not stored
-// yet) or to a later enclosing record.
-opaque pred fn linked(tape: [i64], from: i64, hi: i64, open: i64) -> bool {
-  return 0 <= open && 0 <= from && hi <= len(tape) / 6 && forall t in from..hi: (tape[6 * t + 4] == open || (open < tape[6 * t + 4] && tape[6 * t + 4] < t &&
-    t < tape[6 * tape[6 * t + 4] + 3] && tape[6 * t + 3] <= tape[6 * tape[6 * t + 4] + 3] &&
-    tape[6 * tape[6 * t + 4] + 1] <= tape[6 * t + 1] && tape[6 * t + 2] <= tape[6 * tape[6 * t + 4] + 2]));
-}
-opaque pred fn starts_from(tape: [i64], lo: i64, hi: i64, p: i64) -> bool {
-  return 0 <= lo && hi <= len(tape) / 6 && forall t in lo..hi: p <= tape[6 * t + 1];
-}
 // Each completed subtree ends before all later records in the same run.
 pub opaque pred fn ordered(tape: [i64], lo: i64, hi: i64) -> bool {
   return 0 <= lo && hi <= len(tape) / 6 &&
@@ -368,19 +349,6 @@ pub opaque pred fn tree_ok(tape: [i64], lo: i64, hi: i64) -> bool {
     (forall t in lo..hi: (tape[6 * t] == 5 ==> (forall j in t + 1..tape[6 * t + 3]: (j < len(tape) / 6 && (tape[6 * j + 4] == t ==> tape[6 * j] != 7)))));
 }
 
-// The direct children of an object alternate key and value. During
-// construction pending is true only between a key and its value.
-opaque pred fn member_run(tape: [i64], id: i64, hi: i64, pending: bool) -> bool {
-  return 0 <= id && id < hi && hi <= len(tape) / 6 &&
-    (id + 1 < hi ==> tape[6 * (id + 1)] == 7) &&
-    (forall j in id + 1..hi: (tape[6 * j + 4] == id ==>
-      (j < tape[6 * j + 3] && tape[6 * j + 3] <= hi &&
-       (tape[6 * j] == 7 ==> tape[6 * j + 3] == j + 1) &&
-       (tape[6 * j + 3] == hi ==> ((tape[6 * j] == 7) == pending)) &&
-       (tape[6 * j + 3] < hi ==> (tape[6 * tape[6 * j + 3] + 4] == id &&
-         ((tape[6 * tape[6 * j + 3]] == 7) == (tape[6 * j] != 7)))))));
-}
-
 pub opaque pred fn object_members(tape: [i64], lo: i64, hi: i64) -> bool {
   return 0 <= lo && hi <= len(tape) / 6 &&
     (forall t in lo..hi: (tape[6 * t] == 6 && t + 1 < tape[6 * t + 3] ==>
@@ -391,17 +359,6 @@ pub opaque pred fn object_members(tape: [i64], lo: i64, hi: i64) -> bool {
        (tape[6 * tape[6 * t + 4]] == 6 && tape[6 * t] != 7 &&
         tape[6 * t + 3] < tape[6 * tape[6 * t + 4] + 3] ==>
         (t < tape[6 * t + 3] && tape[6 * t + 3] < hi && tape[6 * tape[6 * t + 3]] == 7)))));
-}
-
-lemma fn join_members(tape: [i64], lo: i64, cut: i64, hi: i64) -> ()
-  requires 0 <= lo && lo <= cut && cut < hi && hi <= len(tape) / 6
-  requires object_members(tape, lo, cut) && object_members(tape, cut, hi)
-  requires tape[6 * cut + 4] < lo
-  requires contained(tape, cut + 1, hi, cut)
-  ensures object_members(tape, lo, hi)
-{
-  reveal contained;
-  reveal object_members;
 }
 
 // Navigation on a completed preorder tape.
@@ -418,58 +375,6 @@ pub opaque pred fn first_child(tape: [i64]) -> bool {
       t + 1 < len(tape) / 6 && tape[6 * (t + 1) + 4] == t);
 }
 
-lemma fn descendant_bounds(tape: [i64], t: i64, j: i64) -> ()
-  requires tree_ok(tape, 0, len(tape) / 6)
-  requires 0 <= t && t < len(tape) / 6 && t < j && j < tape[6 * t + 3]
-  ensures j < len(tape) / 6 && t <= tape[6 * j + 4] && tape[6 * j + 3] <= tape[6 * t + 3]
-{ reveal tree_ok; }
-
-lemma fn parent_bounds(tape: [i64], t: i64) -> ()
-  requires contained(tape, 1, len(tape) / 6, 0)
-  requires 0 < t && t < len(tape) / 6
-  ensures 0 <= tape[6 * t + 4] && tape[6 * t + 4] < t && t < tape[6 * tape[6 * t + 4] + 3]
-{ reveal contained; }
-
-// At a subtree boundary the next parent cannot be inside the completed
-// subtree, nor can it enclose the subtree root more closely than its parent.
-lemma fn navigation(tape: [i64], end: i64) -> ()
-  requires len(tape) >= 6 && len(tape) <= crate::json::MAX_TAPE
-  requires local_records(tape, 0, len(tape) / 6, end)
-  requires contained(tape, 1, len(tape) / 6, 0)
-  requires tree_ok(tape, 0, len(tape) / 6)
-  ensures first_child(tape) && sibling_chain(tape)
-{
-  let n: i64 = len(tape) / 6;
-  let mut t: i64 = 0;
-  while t < n
-    invariant 0 <= t && t <= n
-    invariant forall j in 0..t: ((tape[6 * j] == 5 || tape[6 * j] == 6) && j + 1 < tape[6 * j + 3] ==> j + 1 < n && tape[6 * (j + 1) + 4] == j)
-    invariant forall j in 1..t: (0 <= tape[6 * j + 4] && tape[6 * j + 4] < j && (tape[6 * j + 3] < tape[6 * tape[6 * j + 4] + 3] ==> j < tape[6 * j + 3] && tape[6 * j + 3] < n && tape[6 * tape[6 * j + 3] + 4] == tape[6 * j + 4]))
-    decreases n - t
-  {
-    let next: i64 = tape[6 * t + 3];
-    if t + 1 < next {
-      descendant_bounds(tape, t, t + 1);
-      parent_bounds(tape, t + 1);
-    }
-    if t > 0 {
-      parent_bounds(tape, t);
-      let p: i64 = tape[6 * t + 4];
-      if next < tape[6 * p + 3] {
-        descendant_bounds(tape, p, next);
-        parent_bounds(tape, next);
-        let q: i64 = tape[6 * next + 4];
-        if q > t { descendant_bounds(tape, t, q); }
-        if q < t { descendant_bounds(tape, q, t); }
-        assert q == p;
-      }
-    }
-    t = t + 1;
-  }
-  reveal first_child;
-  reveal sibling_chain;
-}
-
 // The content of every string and key record (between its quotes) is valid UTF-8, proved from
 // `lex::scan_string`'s ensures. Consumers borrow a plain span as a `str` view with no run-time scan.
 pub pred fn strings_ok(input: [u8], tape: [i64], lo: i64, hi: i64) -> bool {
@@ -478,343 +383,540 @@ pub pred fn strings_ok(input: [u8], tape: [i64], lo: i64, hi: i64) -> bool {
       utf8_valid_span(input, tape[6 * t + 1] + 1, tape[6 * t + 2] - 1)));
 }
 
-// Hand `Parser::record` / `Parser::container`: one recursion, errors passed up with `?`.
-fn record(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, depth: i64, key: bool, max_records: i64, max_depth: i64) -> Result<(), crate::lex::Fault> ! alloc
-  requires 0 <= max_records && max_records <= crate::json::MAX_RECORDS
-  requires 1 <= max_depth && max_depth <= 128
-  requires 0 <= pos && pos <= len(input) && len(input) <= crate::json::MAX_INPUT
-  requires utf8_valid_span(input, 0, len(input))
-  requires 0 <= depth && depth <= max_depth && len(tape) % 6 == 0 && len(tape) <= 6 * max_records
-  requires len(tape) > 0 ==> (0 <= parent && 6 * parent < len(tape) && (tape[6 * parent] == 5 || tape[6 * parent] == 6) && tape[6 * parent + 1] < pos)
-  ensures is_ok(result) ==> len(tape) / 6 - len(old(tape)) / 6 <= pos - old(pos)
-  ensures old(pos) <= pos && pos <= len(input)
-  ensures len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= 6 * max_records
-  ensures is_ok(result) ==> (pos > old(pos) && len(tape) > len(old(tape)))
-  ensures forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
-  ensures is_ok(result) ==> local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos)
-  ensures is_ok(result) ==> parents_ok(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures !is_ok(result) ==> (0 <= err_val(result).position && err_val(result).position <= len(input))
-  ensures is_ok(result) ==> (tape[len(old(tape)) + 3] == len(tape) / 6 && tape[len(old(tape)) + 4] == parent && ((tape[len(old(tape))] == 7) == key))
-  ensures is_ok(result) ==> contained(tape, len(old(tape)) / 6 + 1, len(tape) / 6, len(old(tape)) / 6)
-  ensures is_ok(result) ==> tree_ok(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> ordered(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> object_members(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> crate::json::array_counts(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> starts_from(tape, len(old(tape)) / 6, len(tape) / 6, old(pos))
-  ensures (!key && depth < max_depth && len(old(tape)) < 6 * max_records && old(pos) + 2 == len(input) && input[old(pos)] == 123 && input[old(pos) + 1] == 125) ==> (is_ok(result) && pos == len(input))
-  ensures (str4(input, old(pos)) && len(old(tape)) < 6 * max_records) ==> (is_ok(result) && pos == old(pos) + 6 && len(tape) == len(old(tape)) + 6)
-  decreases 5 * (129 - depth) + 2
+// ---- the iterative core ----
+// The open containers are the stack: every record keeps its parent in slot 4, an open container has skip 0
+// (slot 3), and `cur` is the innermost open one. Closing it returns to its parent, so nesting costs no stack and
+// no memory beside the tape. `mark` is the end of the last token or delimiter that the tape records.
+
+trusted rust fn interrupted() -> bool ensures true = "::pruv_str::interrupted";
+
+// Record-local facts of a tape under construction.
+opaque pred fn it_local(input: [u8], tape: [i64], mark: i64) -> bool {
+  return 0 <= mark && mark <= len(input) && (forall t in 0..len(tape) / 6: (
+    0 <= tape[6 * t] && tape[6 * t] <= 7 &&
+    0 <= tape[6 * t + 1] && tape[6 * t + 1] < tape[6 * t + 2] && tape[6 * t + 2] <= mark &&
+    (tape[6 * t + 3] == 0 || (t < tape[6 * t + 3] && tape[6 * t + 3] <= len(tape) / 6)) &&
+    ((tape[6 * t] <= 4 || tape[6 * t] == 7) ==> (tape[6 * t + 3] == t + 1 && (tape[6 * t + 5] == 0 || (tape[6 * t + 5] == 1 && (tape[6 * t] == 4 || tape[6 * t] == 7))))) &&
+    ((tape[6 * t] == 5 || tape[6 * t] == 6) ==> (0 <= tape[6 * t + 5] && tape[6 * t + 5] <= len(tape) / 6)) &&
+    ((tape[6 * t] == 4 || tape[6 * t] == 7) ==> utf8_valid_span(input, tape[6 * t + 1] + 1, tape[6 * t + 2] - 1))));
+}
+// Parent links: an earlier container that starts first and, once closed, encloses the record.
+opaque pred fn it_parents(tape: [i64]) -> bool {
+  return (len(tape) >= 6 ==> (tape[4] == -1 && tape[0] != 7)) &&
+    (forall t in 1..len(tape) / 6: (0 <= tape[6 * t + 4] && tape[6 * t + 4] < t &&
+      (tape[6 * tape[6 * t + 4]] == 5 || tape[6 * tape[6 * t + 4]] == 6) &&
+      (tape[6 * t] == 7 ==> tape[6 * tape[6 * t + 4]] == 6) &&
+      tape[6 * tape[6 * t + 4] + 1] < tape[6 * t + 1] &&
+      (tape[6 * tape[6 * t + 4] + 3] != 0 ==> (tape[6 * t + 3] != 0 && t < tape[6 * tape[6 * t + 4] + 3] &&
+        tape[6 * t + 3] <= tape[6 * tape[6 * t + 4] + 3] && tape[6 * t + 2] <= tape[6 * tape[6 * t + 4] + 2]))));
+}
+// Open records: none after `cur`, every record after an open one descends from it, and no closed subtree
+// reaches past an open record that follows it.
+opaque pred fn it_open(tape: [i64], cur: i64) -> bool {
+  return -1 <= cur && cur < len(tape) / 6 && (cur >= 0 ==> tape[6 * cur + 3] == 0) &&
+    (forall o in 0..len(tape) / 6: (tape[6 * o + 3] == 0 ==> (o <= cur &&
+      (forall k in o + 1..len(tape) / 6: tape[6 * k + 4] >= o) &&
+      (forall t in 0..o: (tape[6 * t + 3] != 0 ==> tape[6 * t + 3] <= o)))));
+}
+opaque pred fn it_ordered(tape: [i64]) -> bool {
+  return forall t in 0..len(tape) / 6: (forall j in t + 1..len(tape) / 6:
+    ((tape[6 * t + 3] != 0 && tape[6 * t + 3] <= j) ==> tape[6 * t + 2] <= tape[6 * j + 1]));
+}
+opaque pred fn it_counts(tape: [i64]) -> bool {
+  return forall t in 0..len(tape) / 6: (tape[6 * t] == 5 ==> tape[6 * t + 5] == count(k in t + 1..len(tape) / 6: tape[6 * k + 4] == t));
+}
+// The record after a subtree that does not end its parent is the next sibling.
+opaque pred fn it_siblings(tape: [i64]) -> bool {
+  return forall t in 1..len(tape) / 6:
+    ((0 <= tape[6 * t + 4] && tape[6 * t + 4] < t && 0 < tape[6 * t + 3] && tape[6 * t + 3] < len(tape) / 6 &&
+      (tape[6 * tape[6 * t + 4] + 3] == 0 || tape[6 * t + 3] < tape[6 * tape[6 * t + 4] + 3])) ==>
+      tape[6 * tape[6 * t + 3] + 4] == tape[6 * t + 4]);
+}
+opaque pred fn it_first(tape: [i64]) -> bool {
+  return forall t in 0..len(tape) / 6:
+    (((tape[6 * t] == 5 || tape[6 * t] == 6) && t + 1 < len(tape) / 6 && (tape[6 * t + 3] == 0 || t + 1 < tape[6 * t + 3])) ==>
+      (tape[6 * (t + 1) + 4] == t && (tape[6 * t] == 6 ==> tape[6 * (t + 1)] == 7)));
+}
+// Object members alternate key and value; `pending`: the last record is a key whose value is not there yet.
+opaque pred fn it_pairs(tape: [i64], pending: bool) -> bool {
+  return (pending ==> (len(tape) >= 12 && tape[len(tape) - 6] == 7 &&
+      (forall t in 0..len(tape) / 6 - 1: tape[6 * t + 3] <= len(tape) / 6 - 1))) &&
+    (forall t in 1..len(tape) / 6:
+      ((tape[6 * t] == 7 && (!pending || t + 1 < len(tape) / 6)) ==>
+        (t + 1 < len(tape) / 6 && 0 <= tape[6 * t + 4] && tape[6 * t + 4] < t &&
+          (tape[6 * tape[6 * t + 4] + 3] == 0 || t + 1 < tape[6 * tape[6 * t + 4] + 3]) &&
+          tape[6 * (t + 1) + 4] == tape[6 * t + 4] && tape[6 * (t + 1)] != 7))) &&
+    (forall t in 1..len(tape) / 6:
+      ((0 <= tape[6 * t + 4] && tape[6 * t + 4] < t && tape[6 * tape[6 * t + 4]] == 6 && tape[6 * t] != 7 && 0 < tape[6 * t + 3] && tape[6 * t + 3] < len(tape) / 6 &&
+        (tape[6 * tape[6 * t + 4] + 3] == 0 || tape[6 * t + 3] < tape[6 * tape[6 * t + 4] + 3])) ==>
+        tape[6 * tape[6 * t + 3]] == 7));
+}
+
+// Append one record under the open container `cur` and count it there (a key is not counted). A container is
+// appended open (skip 0) and ends, for now, after its bracket.
+fn push(input: [u8], inout tape: [i64], cur: i64, mark: i64, kind: i64, s: i64, e: i64, plain: i64, pending: bool) -> () ! alloc
+  requires len(tape) % 6 == 0 && len(tape) / 6 < crate::json::MAX_RECORDS
+  requires -1 <= cur && cur < len(tape) / 6 && (cur == -1 ==> len(tape) == 0)
+  requires cur >= 0 ==> (tape[6 * cur] == 5 || tape[6 * cur] == 6)
+  requires cur >= 0 ==> tape[6 * cur + 3] == 0
+  requires 0 <= kind && kind <= 7 && 0 <= mark && mark <= s && s < e && e <= len(input)
+  requires plain == 0 || (plain == 1 && (kind == 4 || kind == 7))
+  requires (kind == 4 || kind == 7) ==> utf8_valid_span(input, s + 1, e - 1)
+  requires kind == 7 ==> (cur >= 0 && tape[6 * cur] == 6 && !pending)
+  requires (cur >= 0 && tape[6 * cur] == 6 && kind != 7) ==> pending
+  requires pending ==> (cur >= 0 && tape[6 * cur] == 6 && kind != 7)
+  requires it_local(input, tape, mark) && it_parents(tape) && it_open(tape, cur) && it_ordered(tape) && it_counts(tape)
+  requires it_siblings(tape) && it_first(tape) && it_pairs(tape, pending)
+  ensures len(tape) == len(old(tape)) + 6
+  ensures tape[len(old(tape))] == kind && tape[len(old(tape)) + 1] == s && tape[len(old(tape)) + 4] == cur
+  ensures (kind == 5 || kind == 6) ==> tape[len(old(tape)) + 3] == 0
+  ensures forall t in 0..len(old(tape)) / 6: (tape[6 * t] == old(tape)[6 * t] && tape[6 * t + 3] == old(tape)[6 * t + 3] && tape[6 * t + 4] == old(tape)[6 * t + 4])
+  ensures it_local(input, tape, e) && it_parents(tape) && it_ordered(tape) && it_counts(tape) && it_siblings(tape) && it_first(tape)
+  ensures (kind == 5 || kind == 6) ==> it_open(tape, len(old(tape)) / 6)
+  ensures !(kind == 5 || kind == 6) ==> it_open(tape, cur)
+  ensures it_pairs(tape, kind == 7)
 {
-  let end: i64 = len(input);
-  crate::lex::skip_whitespace(input, inout pos, end);
-  let start: i64 = pos;
-  if pos == end { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
-  let byte: i64 = input[pos];
-  if key && byte != 34 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 7 }); }
-  let mut kind: i64 = 0;
-  let mut plain: i64 = 0;
-  if byte == 34 {
-    let simple: bool = string_token_valid(input, start, end, inout pos)?;
-    if simple { plain = 1; }
-    kind = 4;
-    if key { kind = 7; }
-  } else if byte == 91 {
-    reveal starts_from;
-    return open_container(input, inout pos, inout tape, parent, depth, 5, max_records, max_depth);
-  } else if byte == 123 {
-    reveal starts_from;
-    return open_container(input, inout pos, inout tape, parent, depth, 6, max_records, max_depth);
-  } else if byte == 110 {
-    crate::lex::scan_literal(input, inout pos, end, "null")?;
-  } else if byte == 102 {
-    crate::lex::scan_literal(input, inout pos, end, "false")?;
-    kind = 1;
-  } else if byte == 116 {
-    crate::lex::scan_literal(input, inout pos, end, "true")?;
-    kind = 2;
-  } else if byte == 45 || (48 <= byte && byte <= 57) {
-    crate::lex::scan_number(input, inout pos, end)?;
-    kind = 3;
-  } else {
-    return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 6 });
+  let n: i64 = len(tape) / 6;
+  // Facts of the tape before the append, each proved with one predicate open, so that the proofs below
+  // do not need the others.
+  reveal it_parents in {
+    assert forall t in 1..n: (0 <= tape[6 * t + 4] && tape[6 * t + 4] < t);
+    assert forall t in 1..n: (tape[6 * tape[6 * t + 4] + 3] != 0 ==> t < tape[6 * tape[6 * t + 4] + 3]);
   }
-  let base: i64 = len(tape);
-  let id: i64 = base / 6;
-  if id == max_records { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }
-  append_record(inout tape, id, kind, start, pos, parent, plain);
-  reveal crate::json::array_counts;
-  reveal contained;
-  reveal tree_ok;
-  reveal ordered;
-  reveal object_members;
-  reveal starts_from;
-  return Ok::<(), crate::lex::Fault>(());
+  reveal it_local in {
+    assert forall t in 0..n: (tape[6 * t + 2] <= mark && (tape[6 * t + 3] == 0 || (t < tape[6 * t + 3] && tape[6 * t + 3] <= n)));
+    assert forall t in 0..n: ((tape[6 * t + 3] == 0) ==> (tape[6 * t] == 5 || tape[6 * t] == 6));
+    assert cur >= 0 ==> tape[6 * cur + 1] < tape[6 * cur + 2];
+  }
+  reveal it_open in {
+    assert cur >= 0 ==> (forall k in cur + 1..n: tape[6 * k + 4] >= cur);
+    assert cur >= 0 ==> (forall t in 0..cur: (tape[6 * t + 3] != 0 ==> tape[6 * t + 3] <= cur));
+    assert forall o in 0..n: (tape[6 * o + 3] == 0 ==> o <= cur);
+    // A subtree that ends at the append point under an open parent is a child of `cur`.
+    assert forall t in 1..n: ((tape[6 * t + 3] == n && tape[6 * tape[6 * t + 4] + 3] == 0) ==> tape[6 * t + 4] == cur);
+  }
+  reveal it_pairs in {
+    assert pending ==> (n >= 2 && tape[6 * (n - 1)] == 7 && (forall t in 0..n - 1: tape[6 * t + 3] <= n - 1));
+    assert forall t in 1..n: ((tape[6 * t] == 7 && (!pending || t + 1 < n)) ==>
+      (t + 1 < n && (tape[6 * tape[6 * t + 4] + 3] == 0 || t + 1 < tape[6 * tape[6 * t + 4] + 3]) &&
+        tape[6 * (t + 1) + 4] == tape[6 * t + 4] && tape[6 * (t + 1)] != 7));
+  }
+  // The pending key is a member of `cur`: no closed container can hold the last record.
+  assert pending ==> tape[6 * (n - 1) + 4] == cur;
+  let mut skip: i64 = n + 1;
+  if kind == 5 || kind == 6 { skip = 0; }
+  if cur >= 0 && kind != 7 {
+    reveal it_local in { assert 0 <= tape[6 * cur + 5] && tape[6 * cur + 5] <= n; }
+    tape[6 * cur + 5] = tape[6 * cur + 5] + 1;
+  }
+  arr_push(inout tape, kind, s, e, skip, cur, plain);
+  assert forall t in 0..n: (tape[6 * t] == old(tape)[6 * t] && tape[6 * t + 1] == old(tape)[6 * t + 1] && tape[6 * t + 2] == old(tape)[6 * t + 2] && tape[6 * t + 3] == old(tape)[6 * t + 3] && tape[6 * t + 4] == old(tape)[6 * t + 4]);
+  assert forall t in 0..n: (t != cur ==> tape[6 * t + 5] == old(tape)[6 * t + 5]);
+  reveal it_local in { assert it_local(input, tape, e); }
+  reveal it_parents in { assert it_parents(tape); }
+  reveal it_ordered in { assert it_ordered(tape); }
+  reveal it_counts in { assert it_counts(tape); }
+  reveal it_open in {
+    assert (kind == 5 || kind == 6) ==> it_open(tape, n);
+    assert !(kind == 5 || kind == 6) ==> it_open(tape, cur);
+  }
+  reveal it_siblings in { assert it_siblings(tape); }
+  reveal it_first in { assert it_first(tape); }
+  reveal it_pairs in {
+    assert kind == 7 ==> (forall t in 0..n: tape[6 * t + 3] <= n);
+    assert forall t in 1..n: ((tape[6 * t] == 7 && (!pending || t + 1 < n)) ==>
+      (t + 1 < n && (tape[6 * tape[6 * t + 4] + 3] == 0 || t + 1 < tape[6 * tape[6 * t + 4] + 3]) &&
+        tape[6 * (t + 1) + 4] == tape[6 * t + 4] && tape[6 * (t + 1)] != 7));
+    assert pending ==> (tape[6 * (n - 1) + 4] == cur && tape[6 * cur + 3] == 0 && tape[6 * n + 4] == cur && tape[6 * n] != 7);
+    assert it_pairs(tape, kind == 7);
+  }
 }
 
-// The container record at the open byte `[` or `{` (hand `object` after its `eat("{")`, and the
-// array arm of `value`). `record` reaches it from its byte dispatch; `scan_object_records` calls it for an object root
-// (hand `parse_line`: `parser.object(1)?`) after its own `{` test, so the root is not dispatched twice.
-fn open_container(input: [u8], inout pos: i64, inout tape: [i64], parent: i64, depth: i64, kind: i64, max_records: i64, max_depth: i64) -> Result<(), crate::lex::Fault> ! alloc
-  requires 0 <= max_records && max_records <= crate::json::MAX_RECORDS
-  requires 1 <= max_depth && max_depth <= 128
-  requires 0 <= pos && pos < len(input) && len(input) <= crate::json::MAX_INPUT
-  requires utf8_valid_span(input, 0, len(input))
-  requires 0 <= depth && depth <= max_depth && len(tape) % 6 == 0 && len(tape) <= 6 * max_records
-  requires kind == 5 || kind == 6
-  requires len(tape) > 0 ==> (0 <= parent && 6 * parent < len(tape) && (tape[6 * parent] == 5 || tape[6 * parent] == 6) && tape[6 * parent + 1] < pos)
-  ensures is_ok(result) ==> len(tape) / 6 - len(old(tape)) / 6 <= pos - old(pos)
-  ensures old(pos) <= pos && pos <= len(input)
-  ensures len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= 6 * max_records
-  ensures is_ok(result) ==> (pos > old(pos) && len(tape) > len(old(tape)))
-  ensures forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
-  ensures is_ok(result) ==> local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos)
-  ensures is_ok(result) ==> parents_ok(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures !is_ok(result) ==> (0 <= err_val(result).position && err_val(result).position <= len(input))
-  ensures is_ok(result) ==> (tape[len(old(tape)) + 3] == len(tape) / 6 && tape[len(old(tape)) + 4] == parent && tape[len(old(tape))] == kind)
-  ensures is_ok(result) ==> contained(tape, len(old(tape)) / 6 + 1, len(tape) / 6, len(old(tape)) / 6)
-  ensures is_ok(result) ==> tree_ok(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> ordered(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> object_members(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> crate::json::array_counts(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> starts_from(tape, len(old(tape)) / 6, len(tape) / 6, old(pos))
-  ensures (kind == 6 && depth < max_depth && len(old(tape)) < 6 * max_records && old(pos) + 2 == len(input) && input[old(pos) + 1] == 125) ==> (is_ok(result) && pos == len(input))
-  ensures (kind == 6 && depth < max_depth && len(old(tape)) < 6 * max_records - 18 && old(pos) + 15 == len(input) && member4(input, old(pos) + 1) && input[old(pos) + 14] == 125) ==> (is_ok(result) && pos == len(input))
-  decreases 5 * (129 - depth) + 1
-{
-  let start: i64 = pos;
-  pos = pos + 1;
-  let base: i64 = len(tape);
-  let id: i64 = base / 6;
-  if id == max_records { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }
-  if depth == max_depth { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 3 }); }
-  append_record(inout tape, id, kind, start, pos, parent, 0);
-  reveal crate::json::array_counts;
-  reveal linked;
-  reveal tree_ok;
-  reveal ordered;
-  reveal object_members;
-  reveal starts_from;
-  let children: i64 = container(input, inout pos, inout tape, id, depth + 1, kind == 6, max_records, max_depth)?;
-  set_header(inout tape, base, id, start, pos, children, kind == 6);
-  return Ok::<(), crate::lex::Fault>(());
-}
-
-// The three header fields of the container record id, written once its children are on the
-// tape. Only fields 2, 3 and 5 of record id change, so the children's subtree
-// facts carry over; the ensures restate them over the stored tape, so open_container reads no aggregate across a
-// store, and add the facts of record id itself (tree_ok(id), the parent facts of its children).
-fn set_header(inout tape: [i64], base: i64, id: i64, s: i64, e: i64, c: i64, object: bool) -> ()
-  requires base == 6 * id && 0 <= id && 6 * id + 6 <= len(tape) && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
-  requires tape[6 * id + 1] == s && s < e && ((tape[6 * id] == 6) == object) && (tape[6 * id] == 5 || tape[6 * id] == 6)
-  requires local_records(tape, id + 1, len(tape) / 6, e)
-  requires linked(tape, id + 1, len(tape) / 6, id)
-  requires tree_ok(tape, id + 1, len(tape) / 6)
-  requires ordered(tape, id + 1, len(tape) / 6)
-  requires object_members(tape, id + 1, len(tape) / 6)
-  requires crate::json::array_counts(tape, id + 1, len(tape) / 6)
-  requires starts_from(tape, id + 1, len(tape) / 6, s)
-  requires !object ==> c == count(k in id + 1..len(tape) / 6: tape[6 * k + 4] == id)
-  requires !object ==> (forall j in id + 1..len(tape) / 6: (tape[6 * j + 4] == id ==> tape[6 * j] != 7))
-  requires object ==> member_run(tape, id, len(tape) / 6, false)
+// Close the open container `cur` at `e` (after its closing bracket) and return its parent.
+fn close_open(input: [u8], inout tape: [i64], cur: i64, mark: i64, e: i64) -> i64
+  requires len(tape) % 6 == 0 && 0 <= cur && cur < len(tape) / 6 && len(tape) <= crate::json::MAX_TAPE
+  requires (tape[6 * cur] == 5 || tape[6 * cur] == 6) && tape[6 * cur + 3] == 0
+  requires 0 <= mark && mark < e && e <= len(input)
+  requires it_local(input, tape, mark) && it_parents(tape) && it_open(tape, cur) && it_ordered(tape) && it_counts(tape)
+  requires it_siblings(tape) && it_first(tape) && it_pairs(tape, false)
   ensures len(tape) == len(old(tape))
-  ensures forall i in 0..len(tape): ((i != 6 * id + 2 && i != 6 * id + 3 && i != 6 * id + 5) ==> tape[i] == old(tape)[i])
-  ensures tape[6 * id + 2] == e && tape[6 * id + 3] == len(tape) / 6 && tape[6 * id + 5] == c
-  ensures contained(tape, id + 1, len(tape) / 6, id)
-  ensures tree_ok(tape, id, len(tape) / 6)
-  ensures ordered(tape, id, len(tape) / 6)
-  ensures object_members(tape, id, len(tape) / 6)
-  ensures crate::json::array_counts(tape, id, len(tape) / 6)
+  ensures -1 <= result && result < cur && (result >= 0 ==> (tape[6 * result] == 5 || tape[6 * result] == 6))
+  ensures result >= 0 ==> tape[6 * result + 3] == 0
+  ensures result == -1 ==> cur == 0
+  ensures forall t in 0..len(tape) / 6: (tape[6 * t] == old(tape)[6 * t] && tape[6 * t + 4] == old(tape)[6 * t + 4])
+  ensures it_local(input, tape, e) && it_parents(tape) && it_open(tape, result) && it_ordered(tape) && it_counts(tape)
+  ensures it_siblings(tape) && it_first(tape) && it_pairs(tape, false)
 {
-  reveal contained;
-  reveal linked;
-  reveal tree_ok;
-  reveal ordered;
-  reveal object_members;
-  reveal member_run;
-  reveal starts_from;
-  let m: i64 = len(tape) / 6;
-  tape[base + 2] = e;
-  tape[base + 3] = m;
-  reveal crate::json::array_counts;
-  tape[base + 5] = c;
-  assert tree_ok(tape, id + 1, m);
-  assert ordered(tape, id + 1, m);
-  assert object_members(tape, id + 1, m);
-  assert forall j in id + 1..tape[base + 3]: (j < len(tape) / 6 && tape[6 * j + 1] >= tape[base + 1] && tape[6 * j + 2] <= tape[base + 2] && tape[6 * j + 3] <= tape[base + 3] && tape[6 * j + 4] >= id);
-  assert !object ==> (forall j in id + 1..tape[base + 3]: (j < len(tape) / 6 && (tape[6 * j + 4] == id ==> tape[6 * j] != 7)));
-  assert contained(tape, id + 1, len(tape) / 6, id);
-  assert forall t in id..m: (forall j in t + 1..tape[6 * t + 3]: (j < len(tape) / 6 && tape[6 * j + 1] >= tape[6 * t + 1] && tape[6 * j + 2] <= tape[6 * t + 2] && tape[6 * j + 3] <= tape[6 * t + 3] && tape[6 * j + 4] >= t));
-  assert forall t in id..m: (tape[6 * t] == 5 ==> (forall j in t + 1..tape[6 * t + 3]: (j < len(tape) / 6 && (tape[6 * j + 4] == t ==> tape[6 * j] != 7))));
-  assert tree_ok(tape, id, len(tape) / 6);
+  let n: i64 = len(tape) / 6;
+  let up: i64 = tape[6 * cur + 4];
+  reveal it_local in {
+    assert forall t in 0..n: (tape[6 * t + 2] <= mark && (tape[6 * t + 3] == 0 || (t < tape[6 * t + 3] && tape[6 * t + 3] <= n)));
+  }
+  reveal it_parents in {
+    assert forall t in 1..n: (0 <= tape[6 * t + 4] && tape[6 * t + 4] < t);
+    assert -1 <= up && up < cur && (up >= 0 ==> (tape[6 * up] == 5 || tape[6 * up] == 6));
+    assert up == -1 ==> cur == 0;
+    assert up >= 0 ==> tape[6 * up + 3] == 0;
+  }
+  reveal it_open in {
+    assert forall k in cur + 1..n: tape[6 * k + 3] != 0;
+    assert forall o in 0..cur: (tape[6 * o + 3] == 0 ==> o <= up);
+    assert forall o in 0..n: (tape[6 * o + 3] == 0 ==> o <= cur);
+  }
+  tape[6 * cur + 2] = e;
+  tape[6 * cur + 3] = n;
+  assert forall t in 0..n: (tape[6 * t] == old(tape)[6 * t] && tape[6 * t + 1] == old(tape)[6 * t + 1] && tape[6 * t + 4] == old(tape)[6 * t + 4] && tape[6 * t + 5] == old(tape)[6 * t + 5]);
+  assert forall t in 0..n: (t != cur ==> (tape[6 * t + 2] == old(tape)[6 * t + 2] && tape[6 * t + 3] == old(tape)[6 * t + 3]));
+  reveal it_local in { assert it_local(input, tape, e); }
+  reveal it_parents in { assert it_parents(tape); }
+  reveal it_ordered in { assert it_ordered(tape); }
+  reveal it_counts in { assert it_counts(tape); }
+  reveal it_open in { assert it_open(tape, up); }
+  reveal it_siblings in { assert it_siblings(tape); }
+  reveal it_first in { assert it_first(tape); }
+  reveal it_pairs in { assert it_pairs(tape, false); }
+  return up;
 }
 
-// Carry the child-run facts across each record in the container loop.
-fn container(input: [u8], inout pos: i64, inout tape: [i64], id: i64, depth: i64, object: bool, max_records: i64, max_depth: i64) -> Result<i64, crate::lex::Fault> ! alloc
-  requires 0 <= max_records && max_records <= crate::json::MAX_RECORDS
-  requires 1 <= max_depth && max_depth <= 128
-  requires 0 <= pos && pos <= len(input) && len(input) <= crate::json::MAX_INPUT
-  requires utf8_valid_span(input, 0, len(input))
-  requires 1 <= depth && depth <= max_depth && len(tape) % 6 == 0 && len(tape) <= 6 * max_records
-  requires 0 <= id && len(tape) == 6 * id + 6 && (tape[6 * id] == 5 || tape[6 * id] == 6) && tape[6 * id + 1] < pos
-  requires linked(tape, id + 1, len(tape) / 6, id) && tree_ok(tape, id + 1, len(tape) / 6) && starts_from(tape, id + 1, len(tape) / 6, pos)
-  requires ordered(tape, id + 1, len(tape) / 6)
-  requires object_members(tape, id + 1, len(tape) / 6)
-  requires crate::json::array_counts(tape, id + 1, len(tape) / 6)
-  ensures is_ok(result) ==> len(tape) / 6 - len(old(tape)) / 6 <= pos - old(pos)
-  ensures old(pos) <= pos && pos <= len(input)
-  ensures len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= 6 * max_records
-  ensures forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
-  ensures is_ok(result) ==> local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos)
-  ensures is_ok(result) ==> parents_ok(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures !is_ok(result) ==> (0 <= err_val(result).position && err_val(result).position <= len(input))
-  ensures is_ok(result) ==> linked(tape, id + 1, len(tape) / 6, id)
-  ensures is_ok(result) ==> tree_ok(tape, id + 1, len(tape) / 6)
-  ensures is_ok(result) ==> ordered(tape, id + 1, len(tape) / 6)
-  ensures is_ok(result) ==> object_members(tape, id + 1, len(tape) / 6)
-  ensures is_ok(result) ==> crate::json::array_counts(tape, id + 1, len(tape) / 6)
-  ensures is_ok(result) ==> starts_from(tape, id + 1, len(tape) / 6, old(pos))
-  ensures is_ok(result) ==> (!object ==> (forall j in id + 1..len(tape) / 6: (tape[6 * j + 4] == id ==> tape[6 * j] != 7)))
-  ensures (object && old(pos) + 1 == len(input) && input[old(pos)] == 125) ==> (is_ok(result) && pos == len(input))
-  ensures (object && old(pos) + 14 == len(input) && member4(input, old(pos)) && input[old(pos) + 13] == 125 && len(old(tape)) < 6 * max_records - 12) ==> (is_ok(result) && pos == len(input))
-  ensures (is_ok(result) && !object) ==> ok_val(result) == count(k in id + 1..len(tape) / 6: tape[6 * k + 4] == id)
-  ensures (is_ok(result) && object) ==> member_run(tape, id, len(tape) / 6, false)
-  decreases 5 * (129 - depth) + 5
+// In a preorder tape every record inside a subtree descends from its root; the sibling and first-child links
+// give it, from the last record to the first.
+lemma fn preorder(tape: [i64]) -> ()
+  requires len(tape) % 6 == 0
+  requires forall t in 0..len(tape) / 6: (t < tape[6 * t + 3] && tape[6 * t + 3] <= len(tape) / 6)
+  requires forall t in 0..len(tape) / 6: (!(tape[6 * t] == 5 || tape[6 * t] == 6) ==> tape[6 * t + 3] == t + 1)
+  requires forall t in 1..len(tape) / 6: (0 <= tape[6 * t + 4] && tape[6 * t + 4] < t && t < tape[6 * tape[6 * t + 4] + 3] && tape[6 * t + 3] <= tape[6 * tape[6 * t + 4] + 3])
+  requires it_siblings(tape) && it_first(tape)
+  ensures forall t in 0..len(tape) / 6: (forall k in t + 1..tape[6 * t + 3]: tape[6 * k + 4] >= t)
 {
-  reveal member_run in { assert member_run(tape, id, len(tape) / 6, false); }
-  let end: i64 = len(input);
-  let mut close: i64 = 93;
-  if object { close = 125; }
-  crate::lex::skip_whitespace(input, inout pos, end);
-  if pos < end && input[pos] == close {
-    pos = pos + 1;
-    return Ok::<i64, crate::lex::Fault>(0);
-  }
-  let mut children: i64 = 0;
-  loop
-    invariant len(tape) / 6 - len(old(tape)) / 6 <= pos - old(pos)
-    invariant old(pos) <= pos && pos <= end && end == len(input) && end <= crate::json::MAX_INPUT
-    invariant len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= 6 * max_records
-    invariant forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
-    invariant local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos)
-    invariant parents_ok(tape, len(old(tape)) / 6, len(tape) / 6)
-    invariant strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6)
-    invariant 0 <= id && len(old(tape)) == 6 * id + 6 && (tape[6 * id] == 5 || tape[6 * id] == 6) && tape[6 * id + 1] < old(pos)
-    invariant linked(tape, id + 1, len(tape) / 6, id)
-    invariant tree_ok(tape, id + 1, len(tape) / 6)
-    invariant ordered(tape, id + 1, len(tape) / 6)
-    invariant !object ==> children == count(k in id + 1..len(tape) / 6: tape[6 * k + 4] == id)
-    invariant object_members(tape, id + 1, len(tape) / 6)
-    invariant crate::json::array_counts(tape, id + 1, len(tape) / 6)
-    invariant starts_from(tape, id + 1, len(tape) / 6, old(pos))
-    invariant !object ==> (forall j in id + 1..len(tape) / 6: (tape[6 * j + 4] == id ==> tape[6 * j] != 7))
-    invariant object ==> member_run(tape, id, len(tape) / 6, false)
-    invariant 0 <= children && children <= pos
-    invariant (object && old(pos) + 14 == len(input) && member4(input, old(pos)) && input[old(pos) + 13] == 125 && len(old(tape)) < 6 * max_records - 12) ==> (pos == old(pos) && len(tape) == len(old(tape)))
-    decreases end - pos + 1
+  reveal it_siblings; reveal it_first;
+  let n: i64 = len(tape) / 6;
+  let mut t: i64 = n - 1;
+  while t >= 0
+    invariant -1 <= t && t < n
+    invariant forall x in t + 1..n: (forall k in x + 1..tape[6 * x + 3]: tape[6 * k + 4] >= x)
+    decreases t + 1
   {
-    if object {
-      ghost let key_start: i64 = len(tape) / 6;
-      record(input, inout pos, inout tape, id, depth, true, max_records, max_depth)?;
-      reveal contained, member_run in {
-        assert object ==> member_run(tape, id, len(tape) / 6, true);
+    let end: i64 = tape[6 * t + 3];
+    if t + 1 < end {
+      let mut c: i64 = t + 1;
+      while c < end
+        invariant t < c && c <= end
+        invariant c < end ==> tape[6 * c + 4] == t
+        invariant forall k in t + 1..c: tape[6 * k + 4] >= t
+        invariant forall x in t + 1..n: (forall k in x + 1..tape[6 * x + 3]: tape[6 * k + 4] >= x)
+        decreases end - c
+      {
+        let next: i64 = tape[6 * c + 3];
+        assert c < next && next <= end;
+        assert forall k in c + 1..next: tape[6 * k + 4] >= c;
+        assert forall k in t + 1..next: tape[6 * k + 4] >= t;
+        if next < end { assert tape[6 * next + 4] == t; }
+        c = next;
       }
-      assert parents_ok(tape, len(old(tape)) / 6, len(tape) / 6);
-      assert local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos);
-      assert strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6);
-      assert forall i in 0..len(old(tape)): tape[i] == old(tape)[i];
-      reveal contained, linked, tree_ok, ordered, starts_from in {
-        assert linked(tape, id + 1, len(tape) / 6, id);
-        assert tree_ok(tape, id + 1, len(tape) / 6);
-        assert ordered(tape, id + 1, len(tape) / 6);
-        assert starts_from(tape, id + 1, len(tape) / 6, old(pos));
-      }
-      reveal crate::json::array_counts in {
-        assert crate::json::array_counts(tape, id + 1, key_start);
-        assert crate::json::array_counts(tape, id + 1, len(tape) / 6);
-      }
-      reveal object_members in {
-        assert object_members(tape, id + 1, key_start);
-        assert object_members(tape, id + 1, len(tape) / 6);
+    }
+    t = t - 1;
+  }
+}
+
+// Every record of a subtree stays inside its root's source span and skip.
+lemma fn subtree_spans(tape: [i64]) -> ()
+  requires len(tape) % 6 == 0
+  requires forall t in 0..len(tape) / 6: (t < tape[6 * t + 3] && tape[6 * t + 3] <= len(tape) / 6)
+  requires forall t in 1..len(tape) / 6: (0 <= tape[6 * t + 4] && tape[6 * t + 4] < t && tape[6 * t + 3] <= tape[6 * tape[6 * t + 4] + 3] && tape[6 * tape[6 * t + 4] + 1] < tape[6 * t + 1] && tape[6 * t + 2] <= tape[6 * tape[6 * t + 4] + 2])
+  requires forall t in 0..len(tape) / 6: (forall k in t + 1..tape[6 * t + 3]: tape[6 * k + 4] >= t)
+  ensures forall t in 0..len(tape) / 6: (forall j in t + 1..tape[6 * t + 3]: (j < len(tape) / 6 && tape[6 * j + 1] >= tape[6 * t + 1] && tape[6 * j + 2] <= tape[6 * t + 2] && tape[6 * j + 3] <= tape[6 * t + 3] && tape[6 * j + 4] >= t))
+{
+  let n: i64 = len(tape) / 6;
+  let mut t: i64 = 0;
+  while t < n
+    invariant 0 <= t && t <= n
+    invariant forall x in 0..t: (forall j in x + 1..tape[6 * x + 3]: (j < len(tape) / 6 && tape[6 * j + 1] >= tape[6 * x + 1] && tape[6 * j + 2] <= tape[6 * x + 2] && tape[6 * j + 3] <= tape[6 * x + 3] && tape[6 * j + 4] >= x))
+    decreases n - t
+  {
+    let end: i64 = tape[6 * t + 3];
+    let mut j: i64 = t + 1;
+    while j < end
+      invariant t < j && j <= end
+      invariant forall x in 0..t: (forall y in x + 1..tape[6 * x + 3]: (y < len(tape) / 6 && tape[6 * y + 1] >= tape[6 * x + 1] && tape[6 * y + 2] <= tape[6 * x + 2] && tape[6 * y + 3] <= tape[6 * x + 3] && tape[6 * y + 4] >= x))
+      invariant forall y in t + 1..j: (tape[6 * y + 1] >= tape[6 * t + 1] && tape[6 * y + 2] <= tape[6 * t + 2] && tape[6 * y + 3] <= tape[6 * t + 3] && tape[6 * y + 4] >= t)
+      decreases end - j
+    {
+      let up: i64 = tape[6 * j + 4];
+      assert up >= t && up < j;
+      j = j + 1;
+    }
+    t = t + 1;
+  }
+}
+
+// The root's skip is the whole tape, and no record past a subtree has its root as parent.
+lemma fn tape_ends(tape: [i64]) -> ()
+  requires len(tape) % 6 == 0 && len(tape) >= 6
+  requires forall t in 0..len(tape) / 6: (t < tape[6 * t + 3] && tape[6 * t + 3] <= len(tape) / 6)
+  requires forall t in 1..len(tape) / 6: (0 <= tape[6 * t + 4] && tape[6 * t + 4] < t && t < tape[6 * tape[6 * t + 4] + 3] && tape[6 * t + 3] <= tape[6 * tape[6 * t + 4] + 3])
+  ensures tape[3] == len(tape) / 6
+  ensures forall t in 0..len(tape) / 6: count(z in t + 1..tape[6 * t + 3]: tape[6 * z + 4] == t) == count(z in t + 1..len(tape) / 6: tape[6 * z + 4] == t)
+{
+  let n: i64 = len(tape) / 6;
+  let mut k: i64 = 1;
+  while k < n
+    invariant 1 <= k && k <= n
+    invariant forall x in 1..k: (x < tape[3] && tape[6 * x + 3] <= tape[3])
+    decreases n - k
+  { k = k + 1; }
+  let mut t: i64 = 0;
+  while t < n
+    invariant 0 <= t && t <= n
+    invariant forall x in 0..t: count(z in x + 1..tape[6 * x + 3]: tape[6 * z + 4] == x) == count(z in x + 1..len(tape) / 6: tape[6 * z + 4] == x)
+    decreases n - t
+  {
+    let end: i64 = tape[6 * t + 3];
+    let mut j: i64 = end;
+    while j < n
+      invariant end <= j && j <= n && end == tape[6 * t + 3] && t < end
+      invariant count(z in t + 1..end: tape[6 * z + 4] == t) == count(z in t + 1..j: tape[6 * z + 4] == t)
+      decreases n - j
+    {
+      let up: i64 = tape[6 * j + 4];
+      assert up != t;
+      j = j + 1;
+    }
+    t = t + 1;
+  }
+}
+
+// A closed tape has every fact that the entry points publish.
+lemma fn completed(input: [u8], tape: [i64], mark: i64) -> ()
+  requires len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= crate::json::MAX_TAPE && mark <= len(input)
+  requires it_local(input, tape, mark) && it_parents(tape) && it_open(tape, -1) && it_ordered(tape) && it_counts(tape)
+  requires it_siblings(tape) && it_first(tape) && it_pairs(tape, false)
+  ensures local_records(tape, 0, len(tape) / 6, len(input))
+  ensures parents_ok(tape, 0, len(tape) / 6)
+  ensures strings_ok(input, tape, 0, len(tape) / 6)
+  ensures tape[4] == -1 && tape[3] == len(tape) / 6 && tape[0] != 7
+  ensures contained(tape, 1, len(tape) / 6, 0)
+  ensures tree_ok(tape, 0, len(tape) / 6)
+  ensures ordered(tape, 0, len(tape) / 6)
+  ensures object_members(tape, 0, len(tape) / 6)
+  ensures crate::json::array_counts(tape, 0, len(tape) / 6)
+  ensures first_child(tape)
+  ensures sibling_chain(tape)
+{
+  let n: i64 = len(tape) / 6;
+  reveal it_local; reveal it_parents; reveal it_open;
+  assert forall t in 0..n: (t < tape[6 * t + 3] && tape[6 * t + 3] <= n);
+  assert forall t in 1..n: (0 <= tape[6 * t + 4] && tape[6 * t + 4] < t && t < tape[6 * tape[6 * t + 4] + 3] && tape[6 * t + 3] <= tape[6 * tape[6 * t + 4] + 3] && tape[6 * tape[6 * t + 4] + 1] < tape[6 * t + 1] && tape[6 * t + 2] <= tape[6 * tape[6 * t + 4] + 2]);
+  preorder(tape);
+  subtree_spans(tape);
+  tape_ends(tape);
+  reveal contained in { assert contained(tape, 1, n, 0); }
+  reveal tree_ok in { assert tree_ok(tape, 0, n); }
+  reveal ordered, it_ordered in { assert ordered(tape, 0, n); }
+  reveal object_members, it_pairs, it_first in { assert object_members(tape, 0, n); }
+  reveal crate::json::array_counts, it_counts in { assert crate::json::array_counts(tape, 0, n); }
+  reveal first_child, it_first in { assert first_child(tape); }
+  reveal sibling_chain, it_siblings in { assert sibling_chain(tape); }
+}
+
+// Parse one root and its trailing whitespace into an empty tape. `checked`: strings validate their UTF-8 while
+// they are read (the caller did not). `poll`: ask the host every 16384 bytes whether to stop (error 18).
+// `object`: only an object root is accepted. The depth of a container is the number of containers around it.
+fn scan_core(input: [u8], inout tape: [i64], max_records: i64, max_depth: i64, object: bool, checked: bool, poll: bool) -> Result<(), crate::lex::Fault> ! alloc
+  requires 0 <= max_records && max_records <= crate::json::MAX_RECORDS
+  requires 1 <= max_depth && max_depth <= crate::json::MAX_INPUT
+  requires len(input) <= crate::json::MAX_INPUT && len(tape) == 0
+  requires !checked ==> utf8_valid_span(input, 0, len(input))
+  ensures !is_ok(result) ==> (0 <= err_val(result).position && err_val(result).position <= len(input))
+  ensures is_ok(result) ==> (len(input) >= 1 && len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= 6 * max_records)
+  ensures is_ok(result) ==> len(tape) / 6 <= len(input)
+  ensures is_ok(result) ==> local_records(tape, 0, len(tape) / 6, len(input))
+  ensures is_ok(result) ==> parents_ok(tape, 0, len(tape) / 6)
+  ensures is_ok(result) ==> strings_ok(input, tape, 0, len(tape) / 6)
+  ensures is_ok(result) ==> (tape[4] == -1 && tape[3] == len(tape) / 6 && tape[0] != 7)
+  ensures is_ok(result) ==> contained(tape, 1, len(tape) / 6, 0)
+  ensures is_ok(result) ==> tree_ok(tape, 0, len(tape) / 6)
+  ensures is_ok(result) ==> ordered(tape, 0, len(tape) / 6)
+  ensures is_ok(result) ==> object_members(tape, 0, len(tape) / 6)
+  ensures is_ok(result) ==> crate::json::array_counts(tape, 0, len(tape) / 6)
+  ensures is_ok(result) ==> first_child(tape)
+  ensures is_ok(result) ==> sibling_chain(tape)
+  ensures (is_ok(result) && object) ==> tape[0] == 6
+  ensures (max_records > 0 && len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_ok(result)
+  ensures (!checked && max_records > 2 && len(input) == 15 && input[0] == 123 && member4(input, 1) && input[14] == 125) ==> is_ok(result)
+{
+  let end: i64 = len(input);
+  let mut pos: i64 = 0;
+  let mut mark: i64 = 0;
+  let mut cur: i64 = -1;
+  let mut depth: i64 = 0;
+  let mut poll_at: i64 = 16384;
+  reveal it_local, it_parents, it_open, it_ordered, it_counts, it_siblings, it_first, it_pairs in {
+    assert it_local(input, tape, mark) && it_parents(tape) && it_open(tape, cur) && it_ordered(tape) && it_counts(tape);
+    assert it_siblings(tape) && it_first(tape) && it_pairs(tape, false);
+  }
+  loop
+    invariant 0 <= mark && mark <= pos && pos <= end && end == len(input)
+    invariant len(tape) % 6 == 0 && len(tape) <= 6 * max_records && len(tape) / 6 <= mark
+    invariant -1 <= cur && cur < len(tape) / 6 && (cur == -1 ==> len(tape) == 0)
+    invariant cur >= 0 ==> (tape[6 * cur] == 5 || tape[6 * cur] == 6)
+    invariant cur >= 0 ==> tape[6 * cur + 3] == 0
+    invariant 0 <= depth && depth <= len(tape) / 6 && (len(tape) == 0 ==> depth == 0)
+    invariant it_local(input, tape, mark) && it_parents(tape) && it_open(tape, cur) && it_ordered(tape) && it_counts(tape)
+    invariant it_siblings(tape) && it_first(tape) && it_pairs(tape, false)
+    invariant poll_at >= 16384
+    invariant (object && len(tape) > 0) ==> tape[0] == 6
+    invariant (max_records > 0 && len(input) == 2 && input[0] == 123 && input[1] == 125) ==> (pos == 0 && len(tape) == 0)
+    invariant (!checked && max_records > 2 && len(input) == 15 && input[0] == 123 && member4(input, 1) && input[14] == 125) ==> ((pos == 0 && len(tape) == 0) || (pos == 1 && len(tape) == 6 && cur == 0 && tape[0] == 6))
+    decreases end - pos
+  {
+    let mut pending: bool = false;
+    if cur >= 0 && tape[6 * cur] == 6 {
+      if poll && pos >= poll_at && pos + 2 < end {
+        if interrupted() { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 18 }); }
+        poll_at = pos + 16384;
       }
       crate::lex::skip_whitespace(input, inout pos, end);
-      if pos == end { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
-      if input[pos] != 58 { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 8 }); }
+      let start: i64 = pos;
+      if pos == end { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
+      if input[pos] != 34 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 7 }); }
+      let mut simple: bool = false;
+      if checked { simple = string_token(input, start, end, inout pos)?; }
+      else { simple = string_token_valid(input, start, end, inout pos)?; }
+      if len(tape) / 6 == max_records { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }
+      let mut flag: i64 = 0;
+      if simple { flag = 1; }
+      push(input, inout tape, cur, mark, 7, start, pos, flag, false);
+      mark = pos;
+      pending = true;
+      crate::lex::skip_whitespace(input, inout pos, end);
+      if pos == end { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
+      if input[pos] != 58 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 8 }); }
       pos = pos + 1;
     }
-    ghost let value_start: i64 = len(tape) / 6;
-    assert linked(tape, id + 1, value_start, id);
-    assert object_members(tape, id + 1, value_start);
-    assert object ==> member_run(tape, id, value_start, true);
-    record(input, inout pos, inout tape, id, depth, false, max_records, max_depth)?;
-    reveal contained, member_run in {
-      assert object ==> member_run(tape, id, len(tape) / 6, false);
+    if poll && pos >= poll_at && pos + 2 < end {
+      if interrupted() { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 18 }); }
+      poll_at = pos + 16384;
     }
-    assert parents_ok(tape, len(old(tape)) / 6, len(tape) / 6);
-    assert local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos);
-    assert strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6);
-    assert forall i in 0..len(old(tape)): tape[i] == old(tape)[i];
-    reveal contained, linked in {
-      assert linked(tape, id + 1, value_start, id);
-      assert linked(tape, id + 1, len(tape) / 6, id);
-    }
-    reveal contained, tree_ok, ordered, starts_from in {
-      assert tree_ok(tape, id + 1, len(tape) / 6);
-      assert ordered(tape, id + 1, len(tape) / 6);
-      assert starts_from(tape, id + 1, len(tape) / 6, old(pos));
-      assert !object ==> (forall j in id + 1..len(tape) / 6: (tape[6 * j + 4] == id ==> tape[6 * j] != 7));
-    }
-    reveal crate::json::array_counts in {
-      assert crate::json::array_counts(tape, id + 1, value_start);
-      assert crate::json::array_counts(tape, id + 1, len(tape) / 6);
-    }
-    reveal object_members in { assert object_members(tape, id + 1, value_start); }
-    join_members(tape, id + 1, value_start, len(tape) / 6);
-    reveal contained in {
-      crate::json::count_subtree(tape, id, value_start, len(tape) / 6);
-    }
-    // The back-edge `parents_ok` invariant can run out of solver resources after the
-    // lemma calls above. Pin the fact here, before `skip_whitespace` (which only moves `pos`), and once more at the
-    // back edge, so the invariant check is a lookup rather than a re-derivation through the lemmas.
-    assert parents_ok(tape, len(old(tape)) / 6, len(tape) / 6);
-    children = children + 1;
     crate::lex::skip_whitespace(input, inout pos, end);
-    if pos == end { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
+    let start: i64 = pos;
+    if pos == end { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
     let byte: i64 = input[pos];
-    if byte == close {
+    if object && cur == -1 && byte != 123 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 6 }); }
+    if byte == 91 || byte == 123 {
+      let mut kind: i64 = 5;
+      let mut close: i64 = 93;
+      if byte == 123 { kind = 6; close = 125; }
       pos = pos + 1;
-      assert parents_ok(tape, len(old(tape)) / 6, len(tape) / 6);
-      return Ok::<i64, crate::lex::Fault>(children);
+      let id: i64 = len(tape) / 6;
+      if id == max_records { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }
+      if depth == max_depth { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 3 }); }
+      push(input, inout tape, cur, mark, kind, start, pos, 0, pending);
+      mark = pos;
+      crate::lex::skip_whitespace(input, inout pos, end);
+      if pos < end && input[pos] == close {
+        pos = pos + 1;
+        cur = close_open(input, inout tape, id, mark, pos);
+        mark = pos;
+      } else {
+        cur = id;
+        depth = depth + 1;
+        continue;
+      }
+    } else {
+      let mut kind: i64 = 0;
+      let mut plain: i64 = 0;
+      if byte == 34 {
+        let mut simple: bool = false;
+        if checked { simple = string_token(input, start, end, inout pos)?; }
+        else { simple = string_token_valid(input, start, end, inout pos)?; }
+        if simple { plain = 1; }
+        kind = 4;
+      } else if byte == 110 {
+        crate::lex::scan_literal(input, inout pos, end, "null")?;
+      } else if byte == 102 {
+        crate::lex::scan_literal(input, inout pos, end, "false")?;
+        kind = 1;
+      } else if byte == 116 {
+        crate::lex::scan_literal(input, inout pos, end, "true")?;
+        kind = 2;
+      } else if byte == 45 || (48 <= byte && byte <= 57) {
+        crate::lex::scan_number(input, inout pos, end)?;
+        kind = 3;
+      } else {
+        return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 6 });
+      }
+      if len(tape) / 6 == max_records { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }
+      push(input, inout tape, cur, mark, kind, start, pos, plain, pending);
+      mark = pos;
     }
-    if byte != 44 { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 9 }); }
-    pos = pos + 1;
-    crate::lex::skip_whitespace(input, inout pos, end);
-    if pos < end && input[pos] == close { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 10 }); }
-    assert parents_ok(tape, len(old(tape)) / 6, len(tape) / 6);
+    // A value is complete: close every container that ends here, then take the comma.
+    loop
+      invariant 0 <= mark && mark <= pos && pos <= end && end == len(input) && start < pos
+      invariant len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= 6 * max_records && len(tape) / 6 <= mark
+      invariant -1 <= cur && cur < len(tape) / 6
+      invariant cur >= 0 ==> (tape[6 * cur] == 5 || tape[6 * cur] == 6)
+      invariant cur >= 0 ==> tape[6 * cur + 3] == 0
+      invariant 0 <= depth && depth <= len(tape) / 6
+      invariant it_local(input, tape, mark) && it_parents(tape) && it_open(tape, cur) && it_ordered(tape) && it_counts(tape)
+      invariant it_siblings(tape) && it_first(tape) && it_pairs(tape, false)
+      invariant object ==> tape[0] == 6
+      invariant poll_at >= 16384
+      invariant (max_records > 0 && len(input) == 2 && input[0] == 123 && input[1] == 125) ==> (cur == -1 && pos == 2)
+      invariant (!checked && max_records > 2 && len(input) == 15 && input[0] == 123 && member4(input, 1) && input[14] == 125) ==> ((pos == 14 && len(tape) == 18 && cur == 0 && tape[0] == 6) || (pos == 15 && cur == -1))
+      decreases cur + 1
+    {
+      if cur == -1 { break; }
+      if poll && pos >= poll_at && pos + 2 < end {
+        if interrupted() { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 18 }); }
+        poll_at = pos + 16384;
+      }
+      crate::lex::skip_whitespace(input, inout pos, end);
+      if pos == end { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
+      let mut close: i64 = 93;
+      if tape[6 * cur] == 6 { close = 125; }
+      let delimiter: i64 = input[pos];
+      if delimiter == close {
+        pos = pos + 1;
+        cur = close_open(input, inout tape, cur, mark, pos);
+        mark = pos;
+        if depth > 0 { depth = depth - 1; }
+        continue;
+      }
+      if delimiter != 44 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 9 }); }
+      pos = pos + 1;
+      crate::lex::skip_whitespace(input, inout pos, end);
+      if pos < end && input[pos] == close { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 10 }); }
+      break;
+    }
+    if cur == -1 { break; }
   }
+  crate::lex::skip_whitespace(input, inout pos, end);
+  if pos != end { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 11 }); }
+  completed(input, tape, mark);
+  return Ok::<(), crate::lex::Fault>(());
 }
+
 // A large tape is reserved once: a tape that grows by doubling leaves the outgrown blocks in the allocator (macOS
 // keeps hundreds of MB after repeated parses of a few MB). A complete document has at most one record per two
 // bytes, so this covers it; pages the parse never writes use no physical memory. Small inputs keep the doubling growth.
+// Above 32 MiB the reserve stops at the 32 MiB size: the full 144 bytes per input byte pair would be refused by the
+// allocator for a few hundred MiB on a small machine, whatever the document holds, and the tape doubles from there.
 fn reserve_tape(input: [u8], inout tape: [i64]) -> () ! alloc
   requires len(input) <= crate::json::MAX_INPUT && len(tape) == 0
   ensures len(tape) == 0
 {
-  if len(input) < 65536 { arr_reserve(inout tape, 192); } else { arr_reserve(inout tape, 3 * len(input) + 3); }
+  if len(input) < 65536 { arr_reserve(inout tape, 192); }
+  else if len(input) <= 32 * 1024 * 1024 { arr_reserve(inout tape, 3 * len(input) + 3); }
+  else { arr_reserve(inout tape, 3 * (32 * 1024 * 1024) + 3); }
 }
 
-// Parse one root and consume its trailing whitespace (hand `parse`).
-// A small input reserves 32 records (192 words) up front, as the json hand `parse`, then grows inside the append.
-// Without the reserve a short JSONL line grows from an empty tape through about five reallocations.
+// Parse one root and consume its trailing whitespace (hand `parse`), on input the caller validated as UTF-8.
 fn scan_records(input: [u8], inout tape: [i64], max_records: i64, max_depth: i64) -> Result<(), crate::lex::Fault> ! alloc
   requires 0 <= max_records && max_records <= crate::json::MAX_RECORDS
-  requires 1 <= max_depth && max_depth <= 128
+  requires 1 <= max_depth && max_depth <= crate::json::MAX_INPUT
   requires len(input) <= crate::json::MAX_INPUT && len(tape) == 0
   requires utf8_valid_span(input, 0, len(input))
   ensures !is_ok(result) ==> (0 <= err_val(result).position && err_val(result).position <= len(input))
-  ensures is_ok(result) ==> len(tape) / 6 <= len(input)
   ensures is_ok(result) ==> (len(input) >= 1 && len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= 6 * max_records)
   ensures is_ok(result) ==> local_records(tape, 0, len(tape) / 6, len(input))
   ensures is_ok(result) ==> parents_ok(tape, 0, len(tape) / 6)
@@ -825,267 +927,16 @@ fn scan_records(input: [u8], inout tape: [i64], max_records: i64, max_depth: i64
   ensures is_ok(result) ==> ordered(tape, 0, len(tape) / 6)
   ensures is_ok(result) ==> object_members(tape, 0, len(tape) / 6)
   ensures is_ok(result) ==> crate::json::array_counts(tape, 0, len(tape) / 6)
-  ensures (max_records > 0 && len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_ok(result)
   ensures is_ok(result) ==> first_child(tape)
   ensures is_ok(result) ==> sibling_chain(tape)
+  ensures is_ok(result) ==> len(tape) / 6 <= len(input)
+  ensures (max_records > 0 && len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_ok(result)
 {
   reserve_tape(input, inout tape);
-  let n: i64 = len(input);
-  let mut pos: i64 = 0;
-  record(input, inout pos, inout tape, -1, 0, false, max_records, max_depth)?;
-  crate::lex::skip_whitespace(input, inout pos, n);
-  if pos != n { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 11 }); }
-  navigation(tape, pos);
-  return Ok::<(), crate::lex::Fault>(());
+  return scan_core(input, inout tape, max_records, max_depth, false, false, false);
 }
 
-// JSON entry checks UTF-8 while scanning each string.
-trusted rust fn interrupted() -> bool ensures true = "::pruv_str::interrupted";
-fn record_json(input: [u8], inout pos: i64, inout poll_at: i64, inout tape: [i64], parent: i64, depth: i64, key: bool) -> Result<(), crate::lex::Fault> ! alloc
-  requires 0 <= pos && pos <= len(input) && len(input) <= crate::json::MAX_INPUT
-  requires 0 <= depth && depth <= 128 && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
-  requires len(tape) > 0 ==> (0 <= parent && 6 * parent < len(tape) && (tape[6 * parent] == 5 || tape[6 * parent] == 6) && tape[6 * parent + 1] < pos)
-  ensures old(pos) <= pos && pos <= len(input)
-  ensures len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
-  ensures is_ok(result) ==> (pos > old(pos) && len(tape) > len(old(tape)))
-  ensures forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
-  ensures is_ok(result) ==> local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos)
-  ensures is_ok(result) ==> parents_ok(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures !is_ok(result) ==> (0 <= err_val(result).position && err_val(result).position <= len(input))
-  ensures is_ok(result) ==> (tape[len(old(tape)) + 3] == len(tape) / 6 && tape[len(old(tape)) + 4] == parent && ((tape[len(old(tape))] == 7) == key))
-  ensures is_ok(result) ==> contained(tape, len(old(tape)) / 6 + 1, len(tape) / 6, len(old(tape)) / 6)
-  ensures is_ok(result) ==> tree_ok(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> ordered(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> object_members(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> crate::json::array_counts(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> starts_from(tape, len(old(tape)) / 6, len(tape) / 6, old(pos))
-  ensures (!key && depth < 128 && len(old(tape)) < crate::json::MAX_TAPE && old(pos) + 2 == len(input) && input[old(pos)] == 123 && input[old(pos) + 1] == 125) ==> (is_ok(result) && pos == len(input))
-  decreases 5 * (129 - depth) + 2
-{
-  if pos >= poll_at && pos+2 < len(input) {
-    if interrupted() { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 18 }); }
-    poll_at = pos+16384;
-  }
-  let end: i64 = len(input);
-  crate::lex::skip_whitespace(input, inout pos, end);
-  let start: i64 = pos;
-  if pos == end { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
-  let byte: i64 = input[pos];
-  if key && byte != 34 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 7 }); }
-  let mut kind: i64 = 0;
-  let mut plain: i64 = 0;
-  if byte == 34 {
-    let simple: bool = string_token(input, start, end, inout pos)?;
-    if simple { plain = 1; }
-    kind = 4;
-    if key { kind = 7; }
-  } else if byte == 91 {
-    reveal starts_from;
-    return open_container_json(input, inout pos, inout poll_at, inout tape, parent, depth, 5);
-  } else if byte == 123 {
-    reveal starts_from;
-    return open_container_json(input, inout pos, inout poll_at, inout tape, parent, depth, 6);
-  } else if byte == 110 {
-    crate::lex::scan_literal(input, inout pos, end, "null")?;
-  } else if byte == 102 {
-    crate::lex::scan_literal(input, inout pos, end, "false")?;
-    kind = 1;
-  } else if byte == 116 {
-    crate::lex::scan_literal(input, inout pos, end, "true")?;
-    kind = 2;
-  } else if byte == 45 || (48 <= byte && byte <= 57) {
-    crate::lex::scan_number(input, inout pos, end)?;
-    kind = 3;
-  } else {
-    return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 6 });
-  }
-  let base: i64 = len(tape);
-  let id: i64 = base / 6;
-  if id == crate::json::MAX_RECORDS { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }
-  append_record(inout tape, id, kind, start, pos, parent, plain);
-  reveal crate::json::array_counts;
-  reveal contained;
-  reveal tree_ok;
-  reveal ordered;
-  reveal object_members;
-  reveal starts_from;
-  return Ok::<(), crate::lex::Fault>(());
-}
-
-fn open_container_json(input: [u8], inout pos: i64, inout poll_at: i64, inout tape: [i64], parent: i64, depth: i64, kind: i64) -> Result<(), crate::lex::Fault> ! alloc
-  requires 0 <= pos && pos < len(input) && len(input) <= crate::json::MAX_INPUT
-  requires 0 <= depth && depth <= 128 && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
-  requires kind == 5 || kind == 6
-  requires len(tape) > 0 ==> (0 <= parent && 6 * parent < len(tape) && (tape[6 * parent] == 5 || tape[6 * parent] == 6) && tape[6 * parent + 1] < pos)
-  ensures old(pos) <= pos && pos <= len(input)
-  ensures len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
-  ensures is_ok(result) ==> (pos > old(pos) && len(tape) > len(old(tape)))
-  ensures forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
-  ensures is_ok(result) ==> local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos)
-  ensures is_ok(result) ==> parents_ok(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures !is_ok(result) ==> (0 <= err_val(result).position && err_val(result).position <= len(input))
-  ensures is_ok(result) ==> (tape[len(old(tape)) + 3] == len(tape) / 6 && tape[len(old(tape)) + 4] == parent && tape[len(old(tape))] == kind)
-  ensures is_ok(result) ==> contained(tape, len(old(tape)) / 6 + 1, len(tape) / 6, len(old(tape)) / 6)
-  ensures is_ok(result) ==> tree_ok(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> ordered(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> object_members(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> crate::json::array_counts(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> starts_from(tape, len(old(tape)) / 6, len(tape) / 6, old(pos))
-  ensures (kind == 6 && depth < 128 && len(old(tape)) < crate::json::MAX_TAPE && old(pos) + 2 == len(input) && input[old(pos) + 1] == 125) ==> (is_ok(result) && pos == len(input))
-  decreases 5 * (129 - depth) + 1
-{
-  let start: i64 = pos;
-  pos = pos + 1;
-  let base: i64 = len(tape);
-  let id: i64 = base / 6;
-  if id == crate::json::MAX_RECORDS { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 2 }); }
-  if depth == 128 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: start, kind: 3 }); }
-  append_record(inout tape, id, kind, start, pos, parent, 0);
-  reveal crate::json::array_counts;
-  reveal linked;
-  reveal tree_ok;
-  reveal ordered;
-  reveal object_members;
-  reveal starts_from;
-  let children: i64 = container_json(input, inout pos, inout poll_at, inout tape, id, depth + 1, kind == 6)?;
-  set_header(inout tape, base, id, start, pos, children, kind == 6);
-  return Ok::<(), crate::lex::Fault>(());
-}
-
-fn container_json(input: [u8], inout pos: i64, inout poll_at: i64, inout tape: [i64], id: i64, depth: i64, object: bool) -> Result<i64, crate::lex::Fault> ! alloc
-  requires 0 <= pos && pos <= len(input) && len(input) <= crate::json::MAX_INPUT
-  requires 1 <= depth && depth <= 128 && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
-  requires 0 <= id && len(tape) == 6 * id + 6 && (tape[6 * id] == 5 || tape[6 * id] == 6) && tape[6 * id + 1] < pos
-  requires linked(tape, id + 1, len(tape) / 6, id) && tree_ok(tape, id + 1, len(tape) / 6) && starts_from(tape, id + 1, len(tape) / 6, pos)
-  requires ordered(tape, id + 1, len(tape) / 6)
-  requires object_members(tape, id + 1, len(tape) / 6)
-  requires crate::json::array_counts(tape, id + 1, len(tape) / 6)
-  ensures old(pos) <= pos && pos <= len(input)
-  ensures len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
-  ensures forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
-  ensures is_ok(result) ==> local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos)
-  ensures is_ok(result) ==> parents_ok(tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures is_ok(result) ==> strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6)
-  ensures !is_ok(result) ==> (0 <= err_val(result).position && err_val(result).position <= len(input))
-  ensures is_ok(result) ==> linked(tape, id + 1, len(tape) / 6, id)
-  ensures is_ok(result) ==> tree_ok(tape, id + 1, len(tape) / 6)
-  ensures is_ok(result) ==> ordered(tape, id + 1, len(tape) / 6)
-  ensures is_ok(result) ==> object_members(tape, id + 1, len(tape) / 6)
-  ensures is_ok(result) ==> crate::json::array_counts(tape, id + 1, len(tape) / 6)
-  ensures is_ok(result) ==> starts_from(tape, id + 1, len(tape) / 6, old(pos))
-  ensures is_ok(result) ==> (!object ==> (forall j in id + 1..len(tape) / 6: (tape[6 * j + 4] == id ==> tape[6 * j] != 7)))
-  ensures (object && old(pos) + 1 == len(input) && input[old(pos)] == 125) ==> (is_ok(result) && pos == len(input))
-  ensures (is_ok(result) && !object) ==> ok_val(result) == count(k in id + 1..len(tape) / 6: tape[6 * k + 4] == id)
-  ensures (is_ok(result) && object) ==> member_run(tape, id, len(tape) / 6, false)
-  decreases 5 * (129 - depth) + 5
-{
-  reveal member_run in { assert member_run(tape, id, len(tape) / 6, false); }
-  let end: i64 = len(input);
-  let mut close: i64 = 93;
-  if object { close = 125; }
-  crate::lex::skip_whitespace(input, inout pos, end);
-  if pos < end && input[pos] == close {
-    pos = pos + 1;
-    return Ok::<i64, crate::lex::Fault>(0);
-  }
-  let mut children: i64 = 0;
-  loop
-    invariant old(pos) <= pos && pos <= end && end == len(input) && end <= crate::json::MAX_INPUT
-    invariant len(tape) >= len(old(tape)) && len(tape) % 6 == 0 && len(tape) <= crate::json::MAX_TAPE
-    invariant forall i in 0..len(old(tape)): tape[i] == old(tape)[i]
-    invariant local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos)
-    invariant parents_ok(tape, len(old(tape)) / 6, len(tape) / 6)
-    invariant strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6)
-    invariant 0 <= id && len(old(tape)) == 6 * id + 6 && (tape[6 * id] == 5 || tape[6 * id] == 6) && tape[6 * id + 1] < old(pos)
-    invariant linked(tape, id + 1, len(tape) / 6, id)
-    invariant tree_ok(tape, id + 1, len(tape) / 6)
-    invariant ordered(tape, id + 1, len(tape) / 6)
-    invariant !object ==> children == count(k in id + 1..len(tape) / 6: tape[6 * k + 4] == id)
-    invariant object_members(tape, id + 1, len(tape) / 6)
-    invariant crate::json::array_counts(tape, id + 1, len(tape) / 6)
-    invariant starts_from(tape, id + 1, len(tape) / 6, old(pos))
-    invariant !object ==> (forall j in id + 1..len(tape) / 6: (tape[6 * j + 4] == id ==> tape[6 * j] != 7))
-    invariant object ==> member_run(tape, id, len(tape) / 6, false)
-    invariant 0 <= children && children <= pos
-    decreases end - pos + 1
-  {
-    if object {
-      ghost let key_start: i64 = len(tape) / 6;
-      record_json(input, inout pos, inout poll_at, inout tape, id, depth, true)?;
-      reveal contained, member_run in {
-        assert object ==> member_run(tape, id, len(tape) / 6, true);
-      }
-      assert parents_ok(tape, len(old(tape)) / 6, len(tape) / 6);
-      assert local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos);
-      assert strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6);
-      assert forall i in 0..len(old(tape)): tape[i] == old(tape)[i];
-      reveal contained, linked, tree_ok, ordered, starts_from in {
-        assert linked(tape, id + 1, len(tape) / 6, id);
-        assert tree_ok(tape, id + 1, len(tape) / 6);
-        assert ordered(tape, id + 1, len(tape) / 6);
-        assert starts_from(tape, id + 1, len(tape) / 6, old(pos));
-      }
-      reveal crate::json::array_counts in {
-        assert crate::json::array_counts(tape, id + 1, key_start);
-        assert crate::json::array_counts(tape, id + 1, len(tape) / 6);
-      }
-      reveal object_members in {
-        assert object_members(tape, id + 1, key_start);
-        assert object_members(tape, id + 1, len(tape) / 6);
-      }
-      crate::lex::skip_whitespace(input, inout pos, end);
-      if pos == end { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
-      if input[pos] != 58 { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 8 }); }
-      pos = pos + 1;
-    }
-    ghost let value_start: i64 = len(tape) / 6;
-    assert linked(tape, id + 1, value_start, id);
-    assert object_members(tape, id + 1, value_start);
-    assert object ==> member_run(tape, id, value_start, true);
-    record_json(input, inout pos, inout poll_at, inout tape, id, depth, false)?;
-    reveal contained, member_run in {
-      assert object ==> member_run(tape, id, len(tape) / 6, false);
-    }
-    assert parents_ok(tape, len(old(tape)) / 6, len(tape) / 6);
-    assert local_records(tape, len(old(tape)) / 6, len(tape) / 6, pos);
-    assert strings_ok(input, tape, len(old(tape)) / 6, len(tape) / 6);
-    assert forall i in 0..len(old(tape)): tape[i] == old(tape)[i];
-    reveal contained, linked in {
-      assert linked(tape, id + 1, value_start, id);
-      assert linked(tape, id + 1, len(tape) / 6, id);
-    }
-    reveal contained, tree_ok, ordered, starts_from in {
-      assert tree_ok(tape, id + 1, len(tape) / 6);
-      assert ordered(tape, id + 1, len(tape) / 6);
-      assert starts_from(tape, id + 1, len(tape) / 6, old(pos));
-      assert !object ==> (forall j in id + 1..len(tape) / 6: (tape[6 * j + 4] == id ==> tape[6 * j] != 7));
-    }
-    reveal crate::json::array_counts in {
-      assert crate::json::array_counts(tape, id + 1, value_start);
-      assert crate::json::array_counts(tape, id + 1, len(tape) / 6);
-    }
-    reveal object_members in { assert object_members(tape, id + 1, value_start); }
-    join_members(tape, id + 1, value_start, len(tape) / 6);
-    reveal contained in {
-      crate::json::count_subtree(tape, id, value_start, len(tape) / 6);
-    }
-    children = children + 1;
-    crate::lex::skip_whitespace(input, inout pos, end);
-    if pos == end { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
-    let byte: i64 = input[pos];
-    if byte == close {
-      pos = pos + 1;
-      return Ok::<i64, crate::lex::Fault>(children);
-    }
-    if byte != 44 { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 9 }); }
-    pos = pos + 1;
-    crate::lex::skip_whitespace(input, inout pos, end);
-    if pos < end && input[pos] == close { return Err::<i64, crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 10 }); }
-  }
-}
-
+// JSON entry checks UTF-8 while scanning each string and asks the host whether to stop. No nesting limit.
 fn scan_records_json(input: [u8], inout tape: [i64]) -> Result<(), crate::lex::Fault> ! alloc
   requires len(input) <= crate::json::MAX_INPUT && len(tape) == 0
   ensures !is_ok(result) ==> (0 <= err_val(result).position && err_val(result).position <= len(input))
@@ -1099,23 +950,17 @@ fn scan_records_json(input: [u8], inout tape: [i64]) -> Result<(), crate::lex::F
   ensures is_ok(result) ==> ordered(tape, 0, len(tape) / 6)
   ensures is_ok(result) ==> object_members(tape, 0, len(tape) / 6)
   ensures is_ok(result) ==> crate::json::array_counts(tape, 0, len(tape) / 6)
-  ensures (len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_ok(result)
   ensures is_ok(result) ==> first_child(tape)
   ensures is_ok(result) ==> sibling_chain(tape)
+  ensures (len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_ok(result)
 {
   reserve_tape(input, inout tape);
-  let n: i64 = len(input);
-  let mut pos: i64 = 0;
-  let mut poll_at: i64 = 16384;
-  record_json(input, inout pos, inout poll_at, inout tape, -1, 0, false)?;
-  crate::lex::skip_whitespace(input, inout pos, n);
-  if pos != n { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 11 }); }
-  navigation(tape, pos);
-  return Ok::<(), crate::lex::Fault>(());
+  return scan_core(input, inout tape, crate::json::MAX_RECORDS, crate::json::MAX_INPUT, false, true, true);
 }
 
 // Object-line entry rejects a non-object before appending any record.
-fn scan_object_records(input: [u8], inout tape: [i64]) -> Result<(), crate::lex::Fault> ! alloc
+fn scan_object_records(input: [u8], inout tape: [i64], max_depth: i64) -> Result<(), crate::lex::Fault> ! alloc
+  requires 1 <= max_depth && max_depth <= crate::json::MAX_INPUT
   requires len(input) <= crate::json::MAX_INPUT && len(tape) == 0 && utf8_valid_span(input, 0, len(input))
   ensures !is_ok(result) ==> (0 <= err_val(result).position && err_val(result).position <= len(input))
   ensures is_ok(result) ==> (len(input) >= 1 && len(tape) % 6 == 0 && len(tape) >= 6 && len(tape) <= crate::json::MAX_TAPE)
@@ -1127,30 +972,22 @@ fn scan_object_records(input: [u8], inout tape: [i64]) -> Result<(), crate::lex:
   ensures is_ok(result) ==> tree_ok(tape, 0, len(tape) / 6)
   ensures is_ok(result) ==> ordered(tape, 0, len(tape) / 6)
   ensures is_ok(result) ==> object_members(tape, 0, len(tape) / 6)
+  ensures is_ok(result) ==> crate::json::array_counts(tape, 0, len(tape) / 6)
+  ensures is_ok(result) ==> first_child(tape)
+  ensures is_ok(result) ==> sibling_chain(tape)
   ensures is_ok(result) ==> tape[0] == 6
   ensures (len(input) == 2 && input[0] == 123 && input[1] == 125) ==> is_ok(result)
   ensures (len(input) == 15 && input[0] == 123 && member4(input, 1) && input[14] == 125) ==> is_ok(result)
-  ensures is_ok(result) ==> first_child(tape)
-  ensures is_ok(result) ==> sibling_chain(tape)
 {
   reserve_tape(input, inout tape);
-  let n: i64 = len(input);
-  let mut pos: i64 = 0;
-  crate::lex::skip_whitespace(input, inout pos, n);
-  if pos == n { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 5 }); }
-  if input[pos] != 123 { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 6 }); }
-  open_container(input, inout pos, inout tape, -1, 0, 6, crate::json::MAX_RECORDS, 128)?;
-  crate::lex::skip_whitespace(input, inout pos, n);
-  if pos != n { return Err::<(), crate::lex::Fault>(crate::lex::Fault { position: pos, kind: 11 }); }
-  navigation(tape, pos);
-  return Ok::<(), crate::lex::Fault>(());
+  return scan_core(input, inout tape, crate::json::MAX_RECORDS, max_depth, true, false, false);
 }
 
 // The scan outcome owns its tape so callers can move it into a document.
 pub enum Checked { Tape(tape: [i64]), Rejected(position: i64, kind: i64) }
 pub fn scan(input: [u8], max_records: i64, max_depth: i64) -> Checked ! alloc
   requires 0 <= max_records && max_records <= crate::json::MAX_RECORDS
-  requires 1 <= max_depth && max_depth <= 128
+  requires 1 <= max_depth && max_depth <= crate::json::MAX_INPUT
   requires len(input) <= crate::json::MAX_INPUT && utf8_valid_span(input, 0, len(input))
   ensures is_variant(result, Checked::Rejected) ==> (0 <= variant_field(result, Checked::Rejected, position) && variant_field(result, Checked::Rejected, position) <= len(input))
   ensures is_variant(result, Checked::Tape) ==> strings_ok(input, variant_field(result, Checked::Tape, tape), 0, len(variant_field(result, Checked::Tape, tape)) / 6)
@@ -1185,7 +1022,8 @@ pub fn scan(input: [u8], max_records: i64, max_depth: i64) -> Checked ! alloc
 }
 
 // Publish the completed tape; the document borrows the input (hand `Document { source: input, tape }`).
-fn scan_document(input: [u8], object: bool) -> crate::json::JsonParse from(input) ! alloc
+fn scan_document(input: [u8], object: bool, max_depth: i64) -> crate::json::JsonParse from(input) ! alloc
+  requires 1 <= max_depth && max_depth <= crate::json::MAX_INPUT
   requires len(input) <= crate::json::MAX_INPUT && utf8_valid_span(input, 0, len(input))
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_strings(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Failed) ==> (0 <= variant_field(result, crate::json::JsonParse::Failed, error).position && variant_field(result, crate::json::JsonParse::Failed, error).position <= len(input))
@@ -1212,8 +1050,8 @@ fn scan_document(input: [u8], object: bool) -> crate::json::JsonParse from(input
 {
   let mut tape: [i64] = alloc(0, 0);
   let mut root: Result<(), crate::lex::Fault> = Ok::<(), crate::lex::Fault>(());
-  if object { root = scan_object_records(input, inout tape); }
-  else { root = scan_records(input, inout tape, crate::json::MAX_RECORDS, 128); }
+  if object { root = scan_object_records(input, inout tape, max_depth); }
+  else { root = scan_records(input, inout tape, crate::json::MAX_RECORDS, max_depth); }
   match root {
     Err(fault) => { return crate::json::JsonParse::Failed(crate::json::JsonError { position: fault.position, kind: fault.kind }); }
     Ok(()) => {
@@ -1289,7 +1127,7 @@ pub fn parse(input: [u8], object: bool) -> crate::json::JsonParse from(input) ! 
   // invalid UTF-8 (kind 4, at its first byte) ahead of any grammar error; the scan then skips raw non-ASCII bytes.
   let invalid: i64 = crate::lex::validate_utf8(input, 0, n);
   if invalid >= 0 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: invalid, kind: 4 }); }
-  let wrapped: crate::json::JsonParse = scan_document(input, object);
+  let wrapped: crate::json::JsonParse = scan_document(input, object, crate::json::MAX_INPUT);
   // The scanner proves parent containment, the subtree spans and the array
   // no-key fact, so the tape is published with no run-time pass, as the hand trusts its parser (parse_counted keeps
   // the count pass).
@@ -1381,7 +1219,7 @@ pub fn parse_object_line(input: [u8]) -> crate::json::JsonParse from(input) ! al
 {
   if len(input) > crate::json::MAX_INPUT { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 1 }); }
   if !utf8_valid(input) { return crate::json::JsonParse::Failed(crate::json::JsonError { position: 0, kind: 4 }); }
-  let wrapped: crate::json::JsonParse = scan_document(input, true);
+  let wrapped: crate::json::JsonParse = scan_document(input, true, crate::json::MAX_INPUT);
   // Publish the scanner's parent order (doc_parents) so consumers walk the tape
   // with no per-element parent re-check.
   reveal contained;
@@ -1391,7 +1229,8 @@ pub fn parse_object_line(input: [u8]) -> crate::json::JsonParse from(input) ! al
 }
 
 // `parse` plus the run-time json::check_subtrees pass, for a caller that needs the child-count
-// and key-parity facts (json b_root `array_length`); the scanner proves the containment facts only.
+// and key-parity facts (json b_root `array_length`); the scanner proves the containment facts only. The pass costs
+// records x depth, so this entry alone keeps the nesting limit of 128 (error 3).
 pub fn parse_counted(input: [u8], object: bool) -> crate::json::JsonParse from(input) ! alloc
   ensures is_variant(result, crate::json::JsonParse::Parsed) ==> crate::json::doc_strings(variant_field(result, crate::json::JsonParse::Parsed, document))
   ensures is_variant(result, crate::json::JsonParse::Failed) ==> (0 <= variant_field(result, crate::json::JsonParse::Failed, error).position && variant_field(result, crate::json::JsonParse::Failed, error).position <= len(input))
@@ -1418,7 +1257,7 @@ pub fn parse_counted(input: [u8], object: bool) -> crate::json::JsonParse from(i
   // invalid UTF-8 (kind 4, at its first byte) ahead of any grammar error; the scan then skips raw non-ASCII bytes.
   let invalid: i64 = crate::lex::validate_utf8(input, 0, n);
   if invalid >= 0 { return crate::json::JsonParse::Failed(crate::json::JsonError { position: invalid, kind: 4 }); }
-  let wrapped: crate::json::JsonParse = scan_document(input, object);
+  let wrapped: crate::json::JsonParse = scan_document(input, object, 128);
   if publication_ok(wrapped, n) { return wrapped; }
   match wrapped {
     crate::json::JsonParse::Failed(error) => { return crate::json::JsonParse::Failed(error); }

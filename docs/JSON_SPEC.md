@@ -1,6 +1,8 @@
 # JSON parser design
 
-Status: implemented. The library form of the code is `bench/l3/pkgs/json/` and `bench/l3/lib/json.pruv`.
+Status: implemented in the shared package `pkgs/json` (modules `json`, `jstr`, `lex`, `parse`, `access`, `write`,
+and the string adapter in `pkgs/json/adapter`). `tests/json/check.py` compares it with Node's `JSON` and with the hand
+parser in `bench/l3/json/hand/`. `bench/l3/pkgs/json/` is an older, smaller fixture used only by the L3 benchmarks.
 
 ## Goal
 
@@ -41,7 +43,7 @@ The number accessor returns:
 
 Thus `1` gives `Some(1)`, while `1.0`, `1e0` and `9007199254740992` give `None`. This is a lexical fast path, not a claim that those other numbers are nonintegral.
 
-`-0` gives `Some(0)` and `negative_zero = true`. Other tokens retain sign information in their raw text; no binary64 conversion occurs in Pruv.
+`-0` gives `Some(0)` and `negative_zero = true`. Other tokens retain sign information in their raw text; the parser does no binary64 conversion.
 
 ### Strings and key identity
 
@@ -49,12 +51,20 @@ Recognize all JSON escapes: `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, and 
 
 Decode adjacent escaped high/low surrogate pairs into their supplementary Unicode scalar. Accept lone escaped surrogates, as `JSON.parse` does.
 
-Provide two views:
+Provide three views:
 
 - **Text view:** valid UTF-8 `str`; each unmatched surrogate becomes U+FFFD.
-- **Lossless view:** decoded UTF-16 units as `[i64]`, each in `0..65535`.
+- **Byte view:** WTF-8 `[u8]` (`access::wtf8_append`, `jstr::wtf8_append`). A surrogate pair is one four-byte scalar
+  and a lone surrogate keeps its own three bytes (`ED A0..BF xx`), so the bytes are UTF-8 whenever the text has no
+  lone surrogate and no information is lost.
+- **Units view:** decoded UTF-16 units as `[i64]`, each in `0..65535`.
 
-The lossless view is also the basis of key equality. Do not normalize keys to replacement text before comparing them: `"\uD800"` and `"�"` are different keys.
+`str` cannot hold a lone surrogate, so a lossless decoded string needs another type. WTF-8 is what a hand Rust parser
+gives for a byte string (`serde_json` deserializing a string as bytes): one copy for an escape-free run, at most three
+bytes per input byte, and no conversion for ordinary text. UTF-16 units cost eight bytes per unit and are kept for key
+comparison.
+
+The units view is also the basis of key equality. Do not normalize keys to replacement text before comparing them: `"\uD800"` and `"�"` are different keys.
 
 A `str` lookup key is compared using its UTF-16 units. A separate units-based lookup supports keys containing lone surrogates. No Unicode normalization or case folding occurs.
 
@@ -72,7 +82,10 @@ Byte-to-string conversion is a small G6b trusted adapter, described below. It pe
 
 Preserve every member in source order on the tape. Field lookup scans direct members and returns the **last** value whose decoded UTF-16 key equals the requested key.
 
-This also covers escape-equivalent keys such as `"a"` and `"a"`.
+This also covers escape-equivalent keys such as `"a"` and `"\u0061"`. The same two rules give both behaviours a
+`JSON.parse` user needs: lookup is last-one-wins, and `member_next` / `members_end` visit every member, duplicates
+included. An application that needs JavaScript's property order (integer-like keys first, a duplicate keeping its first
+position) applies it itself.
 
 Treat `__proto__`, `constructor` and similar names as ordinary keys. There is no prototype lookup or host-object assignment in the parser.
 
@@ -90,13 +103,19 @@ Default limits:
 
 | Resource | Limit |
 |---|---:|
-| Input bytes per document or JSON Lines record | 33,554,432 |
-| Tape records, including object-key records | 33,554,432 |
-| Simultaneously open arrays and objects | 128 |
+| Input bytes per document or JSON Lines record | 314,572,800 (300 MiB) |
+| Tape records, including object-key records | 314,572,800 |
+| Simultaneously open arrays and objects, `parse`, `parse_json`, `parse_object_line` | no limit |
+| Simultaneously open arrays and objects, `parse_counted`, `scan_into` | 128 |
 
-A scalar has container depth zero; a root array or object has depth one. Reject the opening delimiter that would create depth 129.
+Each record starts on a distinct byte, so the record limit accepts every document within the byte limit. The tape holds
+at most 1,887,436,800 words (48 bytes per record). Callers of bounded range parsing may select a smaller record limit,
+and an application with its own bounds (such as `pkgs/engineimport`) checks them after parsing.
 
-The input limit matches the OpenCode export limit. Each record starts on a distinct byte, so the default record limit accepts every document within the byte limit. The tape holds at most 201,326,592 words. Callers of bounded range parsing may select a smaller record limit. The depth limit bounds stack storage.
+The parser does not recurse: an open container is a tape record whose skip slot is still 0, and its parent slot is the
+stack. So no nesting depth can overflow the call stack and depth costs no memory beyond the records themselves. The two
+bounded-depth entries keep 128: `scan_into` works in caller-owned scratch of a fixed size, and the count check of
+`parse_counted` is quadratic in the depth.
 
 ### Errors
 
@@ -197,12 +216,14 @@ The library is a normal child module, for example `json.pruv`, loaded through G4
 | `field_units(document, id, key: [i64])` | Same lookup with exact UTF-16 units |
 | `string_text(document, id)` | Decoded UTF-8 text, replacing lone surrogates |
 | `string_units(document, id)` | Exact decoded UTF-16 units |
+| `wtf8_append(document, id, inout out)` | Appends the string or key as WTF-8 |
+| `members_end(document, id)`, `member_next(document, id, j, stop)` | Every direct member in source order |
 | `number(document, id)` | Raw span, optional safe integer and lexical negative-zero flag |
 | `boolean(document, id)` | Boolean or wrong-kind error |
 
 Use scalar `Result<i64>` or small value enums where sufficient. String/array-bearing results use dedicated non-generic enums. Missing fields, JSON null and wrong-kind errors remain distinct.
 
-`parse_range` requires valid caller-provided range bounds. It has no precondition that the selected bytes are valid JSON or UTF-8. The 32 MiB limit applies to the range, not the enclosing file.
+`parse_range` requires valid caller-provided range bounds. It has no precondition that the selected bytes are valid JSON or UTF-8. The 300 MiB limit applies to the range, not the enclosing file.
 
 Accessor IDs and requested indexes are checked before use. Document integrity is a Pruv contract established by parsing, not an opaque-type guarantee: G4 does not provide private fields on a public type.
 
@@ -247,6 +268,24 @@ The import caller maintains the one-based physical line number and file base off
 
 Chunk buffering, file reads and import recovery policy remain outside this helper. An incomplete nonfinal tail must be retained rather than prematurely rejected.
 
+## Writer
+
+`pkgs/json/lib/write` appends compact JSON to a `[u8]`, with the same text as `JSON.stringify`.
+
+| Operation | Result and behavior |
+|---|---|
+| `push_wtf8(inout out, s: [u8])` | Quoted string; a lone surrogate (WTF-8) is written as `\udxxx` |
+| `push_string(inout out, s: str)` | The same for a `str` |
+| `push_key(inout out, key: [u8])` | `push_wtf8` and `:` |
+| `push_separator(inout out)` | `,` unless `out` is empty or ends with `[`, `{` or `:` |
+| `push_number(inout out, x: f64)` | The text of `js_number_to_string`, written in place (`pruv_text::js_number_write`), so no allocation per number; a non-finite value is `null` |
+| `push_null(inout out)`, `push_bool(inout out, b)` | The literal |
+
+Arrays and objects are written with `arr_push` of the bracket bytes around `push_separator` calls. The writer keeps no
+stack, so it has no nesting limit, and it enforces no schema: member order, duplicate keys and balanced brackets are
+the application's. `push_string` and `push_wtf8` are proved to add quotes, to append no byte below 32 and to keep
+`out` UTF-8 when `out` and the string are UTF-8.
+
 ## Proof goals
 
 All claims in this section are implementation acceptance goals.
@@ -271,7 +310,7 @@ No arbitrary fuel exhaustion may become successful parsing or truncated output.
 
 Prove success implies:
 
-- Tape length is exactly `6*m`, with `1 <= m <= 33554432`.
+- Tape length is exactly `6*m`, with `1 <= m <= 314572800`.
 - Every kind is admitted.
 - Every span satisfies `0 <= start < end <= input_length`.
 - Every record satisfies `r < skip[r] <= m`.
@@ -298,6 +337,7 @@ The structural checker's postconditions are mandatory. A solver timeout blocks t
 ### Trusted boundary
 
 Compiler correctness, z3, allocation/runtime support, G6 catalog operations and the byte-to-String adapter remain trusted.
+The writer also trusts `pruv_text::js_number_write` (`ryu-js`) for the text of a number.
 
 UTF-8 scalar semantics are not automatically supplied by Pruv's string model. Decoder correctness and adapter behavior need explicit tests; `str` validity alone is not a proof of the intended decoded text.
 
@@ -350,7 +390,7 @@ Q runs at least 20,000 deterministic generated cases plus fixed edges on all fou
 Include:
 
 - Every scalar kind, empty containers and mixed nesting.
-- Depths 127, 128 and 129; much deeper hostile inputs.
+- Depths 127, 128 and 129; millions of open containers on a small stack.
 - Long plain/escaped strings and every escape form.
 - Surrogate pairs, lone halves, reversed halves, repeated halves and U+FFFD key collisions.
 - UTF-8 boundary values and malformed/truncated sequences.
@@ -385,7 +425,7 @@ If a required proof fails, fix the relevant implementation or invariants in that
 
 - Binary64 conversion/arithmetic in Pruv and general exact-decimal arithmetic.
 - Hash-indexed objects, constant-time array indexing and mutable JSON values.
-- Serialization, revivers, JSON5, comments and relaxed grammar.
+- Pretty printing, revivers, JSON5, comments and relaxed grammar.
 - Streaming partial-token parsing, file I/O, IPC and host integration.
 - Promotion into the bundled `std`; G8 currently contains twelve verified numeric/array functions, not JSON or Unicode facilities.
 - Recoverable allocation failure and formal peak-memory/complexity bounds.

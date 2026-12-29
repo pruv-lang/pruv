@@ -97,7 +97,7 @@ def calls(fn):
 
 
 def engineimport_flags():
-    return ["--manifest", str(ENGINEIMPORT / "pruv.json"), "--rust-extern", "pruv_str=" + str(ENGINEIMPORT / "adapter"),
+    return ["--manifest", str(ENGINEIMPORT / "pruv.json"), "--rust-extern", "pruv_str=" + str(ENGINEIMPORT.parent / "json" / "adapter"),
             "--emit", "rs"]
 
 

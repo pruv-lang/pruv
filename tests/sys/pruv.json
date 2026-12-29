@@ -1,0 +1,1 @@
+{"name": "sys_probe", "version": "0.1.0", "root": "harness.pruv", "dependencies": {"sys": {"path": "../../pkgs/sys", "version": "0.1"}, "ct": {"path": "../../pkgs/ct", "version": "0.1"}}}
