@@ -1,0 +1,569 @@
+// The escape sequence state machine of xterm.js 6.0.0 (EscapeSequenceParser, Params, OscParser, DcsParser), fed
+// one code point at a time. It decides what each code point does; the terminal acts on the answer.
+//
+// Proved: every buffer it fills has a fixed size (32 parameters, 32 sub parameters, OSC_MAX payload bytes), so
+// input cannot make it grow.
+
+pub const NONE: i64 = 0;        // nothing to do
+pub const PRINT: i64 = 1;       // print the code point
+pub const EXEC: i64 = 2;        // run the control code
+pub const CSI: i64 = 3;         // the code point ends a control sequence
+pub const ESC: i64 = 4;         // the code point ends an escape sequence
+pub const OSC: i64 = 5;         // an operating system command ended
+pub const DCS: i64 = 6;         // a device control string ended
+
+pub const GROUND: i64 = 0;
+pub const ESCAPE: i64 = 1;
+pub const ESC_INT: i64 = 2;
+pub const CSI_ENTRY: i64 = 3;
+pub const CSI_PARAM: i64 = 4;
+pub const CSI_INT: i64 = 5;
+pub const CSI_IGNORE: i64 = 6;
+pub const SOS_STRING: i64 = 7;
+pub const OSC_STRING: i64 = 8;
+pub const DCS_ENTRY: i64 = 9;
+pub const DCS_PARAM: i64 = 10;
+pub const DCS_IGNORE: i64 = 11;
+pub const DCS_INT: i64 = 12;
+pub const DCS_PASS: i64 = 13;
+
+pub const OSC_MAX: i64 = 65536;         // payload bytes of one command; a longer one is ignored
+pub const DCS_LIMIT: i64 = 10000000;    // xterm's payload limit
+pub const PARAM_MAX: i64 = 2147483647;
+
+pub struct Parser {
+  state: i64,
+  collect: i64,       // prefix and intermediate bytes, 256 apart
+  n: i64,             // parameters held
+  nsub: i64,
+  reject: bool,
+  reject_sub: bool,
+  in_sub: bool,
+  params: [i64],
+  subs: [i64],
+  from: [i64],        // the sub parameters of parameter i are subs[from[i]..to[i]]
+  to: [i64],
+  osc_at: i64,        // 0 no command, 1 reading the number, 2 reading the payload, 3 malformed
+  osc_id: i64,
+  osc_len: i64,
+  osc_over: bool,
+  osc_ok: bool,       // the command that just ended is to be run
+  osc: [u8],          // its payload, UTF-8
+  dcs_ident: i64,
+  dcs_len: i64,
+  dcs_count: i64,     // code points of the payload, up to 4
+  dcs_word: i64,      // the first three of them, 2097152 apart
+  dcs_ok: bool,
+}
+
+pub pred fn ok(p: crate::parser::Parser) -> bool {
+  return 0 <= p.state && p.state <= 13 && 0 <= p.collect && p.collect <= 4294967296
+    && 0 <= p.n && p.n <= 32 && 0 <= p.nsub && p.nsub <= 32
+    && len(p.params) == 32 && len(p.subs) == 32 && len(p.from) == 32 && len(p.to) == 32
+    && 0 <= p.osc_len && p.osc_len <= len(p.osc) && len(p.osc) == 65536
+    && -1 <= p.osc_id && p.osc_id <= 1000000000
+    && 0 <= p.dcs_len && p.dcs_len <= 10000002 && 0 <= p.dcs_count && p.dcs_count <= 4
+    && 0 <= p.dcs_word && p.dcs_word <= 9223372036854775807;
+}
+
+pub fn new_parser() -> Parser ! alloc
+  ensures crate::parser::ok(result) && result.state == 0
+{
+  let params: [i64] = alloc(32, 0);
+  let subs: [i64] = alloc(32, 0);
+  let from: [i64] = alloc(32, 0);
+  let to: [i64] = alloc(32, 0);
+  let osc: [u8] = alloc(OSC_MAX, 0);
+  let mut p: Parser = Parser {
+    state: 0, collect: 0, n: 0, nsub: 0, reject: false, reject_sub: false, in_sub: false,
+    params: move params, subs: move subs, from: move from, to: move to,
+    osc_at: 0, osc_id: -1, osc_len: 0, osc_over: false, osc_ok: false, osc: move osc,
+    dcs_ident: 0, dcs_len: 0, dcs_count: 0, dcs_word: 0, dcs_ok: false,
+  };
+  add_param(inout p, 0);
+  return p;
+}
+
+// Back to the ground state (RIS).
+pub fn reset(inout p: Parser) -> ()
+  requires crate::parser::ok(p)
+  ensures crate::parser::ok(p) && p.state == 0
+{
+  clear(inout p);
+  p.state = GROUND;
+  p.osc_at = 0;
+  p.osc_id = -1;
+}
+
+// ---------------------------------------------------------------- parameters
+
+// Parameter i, 0 when there is none.
+pub fn param(p: Parser, i: i64) -> i64
+  requires crate::parser::ok(p)
+  ensures -1 <= result && result <= 2147483647
+{
+  if i < 0 || i >= p.n { return 0; }
+  let v: i64 = p.params[i];
+  if v < -1 { return -1; }
+  if v > PARAM_MAX { return PARAM_MAX; }
+  return v;
+}
+
+// How many sub parameters parameter i has.
+pub fn sub_count(p: Parser, i: i64) -> i64
+  requires crate::parser::ok(p)
+  ensures 0 <= result && result <= 32
+{
+  if i < 0 || i >= p.n { return 0; }
+  let a: i64 = p.from[i];
+  let b: i64 = p.to[i];
+  if a < 0 || b > p.nsub || b <= a { return 0; }
+  return b - a;
+}
+
+pub fn sub(p: Parser, i: i64, k: i64) -> i64
+  requires crate::parser::ok(p)
+  ensures -1 <= result && result <= 2147483647
+{
+  if i < 0 || i >= p.n { return 0; }
+  if k < 0 || k >= sub_count(p, i) { return 0; }
+  let at: i64 = p.from[i];
+  if at < 0 || at > 31 || k > 31 - at { return 0; }
+  let v: i64 = p.subs[at + k];
+  if v < -1 { return -1; }
+  if v > PARAM_MAX { return PARAM_MAX; }
+  return v;
+}
+
+fn add_param(inout p: Parser, v: i64) -> ()
+  requires crate::parser::ok(p)
+  ensures crate::parser::ok(p) && p.state == old(p).state && p.collect == old(p).collect
+{
+  p.in_sub = false;
+  if p.n >= 32 {
+    p.reject = true;
+    return;
+  }
+  let i: i64 = p.n;
+  p.from[i] = p.nsub;
+  p.to[i] = p.nsub;
+  p.params[i] = v;
+  p.n = i + 1;
+}
+
+fn add_sub(inout p: Parser) -> ()
+  requires crate::parser::ok(p)
+  ensures crate::parser::ok(p) && p.state == old(p).state && p.collect == old(p).collect
+{
+  p.in_sub = true;
+  if p.n == 0 { return; }
+  if p.reject || p.nsub >= 32 {
+    p.reject_sub = true;
+    return;
+  }
+  let k: i64 = p.nsub;
+  p.subs[k] = -1;
+  p.nsub = k + 1;
+  let i: i64 = p.n - 1;
+  p.to[i] = k + 1;
+}
+
+fn digit_into(cur: i64, d: i64) -> i64
+  requires 0 <= d && d <= 9
+  ensures 0 <= result && result <= 2147483647
+{
+  if cur < 0 { return d; }
+  if cur > 214748364 { return PARAM_MAX; }
+  let v: i64 = cur * 10 + d;
+  if v > PARAM_MAX { return PARAM_MAX; }
+  return v;
+}
+
+fn add_digit(inout p: Parser, d: i64) -> ()
+  requires crate::parser::ok(p) && 0 <= d && d <= 9
+  ensures crate::parser::ok(p) && p.state == old(p).state && p.collect == old(p).collect
+{
+  if p.reject { return; }
+  if p.in_sub {
+    if p.nsub == 0 || p.reject_sub { return; }
+    let k: i64 = p.nsub - 1;
+    let v: i64 = digit_into(p.subs[k], d);
+    p.subs[k] = v;
+  } else {
+    if p.n == 0 { return; }
+    let i: i64 = p.n - 1;
+    let v: i64 = digit_into(p.params[i], d);
+    p.params[i] = v;
+  }
+}
+
+fn param_char(inout p: Parser, c: i64) -> ()
+  requires crate::parser::ok(p) && 48 <= c && c <= 59
+  ensures crate::parser::ok(p) && p.state == old(p).state && p.collect == old(p).collect
+{
+  if c == 59 {
+    add_param(inout p, 0);
+  } else if c == 58 {
+    add_sub(inout p);
+  } else {
+    add_digit(inout p, c - 48);
+  }
+}
+
+fn collect_char(inout p: Parser, c: i64) -> ()
+  requires crate::parser::ok(p) && 32 <= c && c <= 63
+  ensures crate::parser::ok(p) && p.state == old(p).state
+{
+  // more than the handlers ever look at matches none of them
+  if p.collect >= 16777216 { p.collect = 4294967296; return; }
+  p.collect = p.collect * 256 + c;
+}
+
+fn clear(inout p: Parser) -> ()
+  requires crate::parser::ok(p)
+  ensures crate::parser::ok(p) && p.state == old(p).state && p.collect == 0
+{
+  p.n = 0;
+  p.nsub = 0;
+  p.reject = false;
+  p.reject_sub = false;
+  p.in_sub = false;
+  p.collect = 0;
+  add_param(inout p, 0);
+}
+
+// ---------------------------------------------------------------- strings
+
+pub fn utf8_len(c: i64) -> i64
+  ensures 1 <= result && result <= 4
+{
+  if c < 128 { return 1; }
+  if c < 2048 { return 2; }
+  if c < 65536 { return 3; }
+  return 4;
+}
+
+// Writes the UTF-8 bytes of code point c at buf[at..] and returns the position after them; nothing when they do
+// not fit.
+pub fn put_utf8(inout buf: [u8], at: i64, c: i64) -> i64
+  requires 0 <= at && at <= len(buf) && 0 <= c && c <= 1114111
+  ensures len(buf) == len(old(buf))
+  ensures result == (if utf8_len(c) <= len(buf) - at { at + utf8_len(c) } else { at })
+{
+  let n: i64 = utf8_len(c);
+  if n > len(buf) - at { return at; }
+  if n == 1 {
+    buf[at] = c;
+  } else if n == 2 {
+    buf[at] = 192 + c / 64;
+    buf[at + 1] = 128 + c % 64;
+  } else if n == 3 {
+    buf[at] = 224 + c / 4096;
+    buf[at + 1] = 128 + c / 64 % 64;
+    buf[at + 2] = 128 + c % 64;
+  } else {
+    buf[at] = 240 + c / 262144;
+    buf[at + 1] = 128 + c / 4096 % 64;
+    buf[at + 2] = 128 + c / 64 % 64;
+    buf[at + 3] = 128 + c % 64;
+  }
+  return at + n;
+}
+
+fn osc_start(inout p: Parser) -> ()
+  requires crate::parser::ok(p)
+  ensures crate::parser::ok(p) && p.state == old(p).state
+{
+  p.osc_at = 1;
+  p.osc_id = -1;
+  p.osc_len = 0;
+  p.osc_over = false;
+  p.osc_ok = false;
+}
+
+fn osc_put(inout p: Parser, c: i64) -> ()
+  requires crate::parser::ok(p) && 0 <= c && c <= 1114111
+  ensures crate::parser::ok(p) && p.state == old(p).state
+{
+  if p.osc_at == 1 {
+    if c == 59 {
+      p.osc_at = 2;
+    } else if c < 48 || c > 57 {
+      p.osc_at = 3;
+    } else {
+      let id: i64 = if p.osc_id < 0 { 0 } else { p.osc_id };
+      if id >= 100000000 { p.osc_id = 1000000000; } else { p.osc_id = id * 10 + c - 48; }
+    }
+  } else if p.osc_at == 2 {
+    if p.osc_over { return; }
+    let at: i64 = p.osc_len;
+    if utf8_len(c) > 65536 - at { p.osc_over = true; return; }
+    let end: i64 = put_utf8(inout p.osc, at, c);
+    p.osc_len = end;
+  }
+}
+
+// `good` is false for a command cancelled by CAN or SUB.
+fn osc_end(inout p: Parser, good: bool) -> ()
+  requires crate::parser::ok(p)
+  ensures crate::parser::ok(p) && p.state == old(p).state && p.collect == old(p).collect
+{
+  p.osc_ok = good && (p.osc_at == 1 || p.osc_at == 2) && !p.osc_over;
+  p.osc_at = 0;
+}
+
+fn dcs_hook(inout p: Parser, last: i64) -> ()
+  requires crate::parser::ok(p) && 0 <= last && last <= 127
+  ensures crate::parser::ok(p) && p.state == old(p).state
+{
+  p.dcs_ident = p.collect * 256 + last;
+  p.dcs_len = 0;
+  p.dcs_count = 0;
+  p.dcs_word = 0;
+  p.dcs_ok = false;
+}
+
+fn dcs_put(inout p: Parser, c: i64) -> ()
+  requires crate::parser::ok(p) && 0 <= c && c <= 1114111
+  ensures crate::parser::ok(p) && p.state == old(p).state
+{
+  if p.dcs_len <= DCS_LIMIT { p.dcs_len = p.dcs_len + (if c >= 65536 { 2 } else { 1 }); }
+  if p.dcs_count < 3 {
+    if p.dcs_word < 4398046511104 { p.dcs_word = p.dcs_word * 2097152 + c; }
+  }
+  if p.dcs_count < 4 { p.dcs_count = p.dcs_count + 1; }
+}
+
+// ---------------------------------------------------------------- states
+
+// C0 codes that run inside sequences.
+fn is_executable(c: i64) -> bool
+  ensures result == (c < 24 || c == 25 || (c >= 28 && c < 32))
+{
+  return c < 24 || c == 25 || (c >= 28 && c < 32);
+}
+
+fn enter_escape(inout p: Parser) -> ()
+  requires crate::parser::ok(p)
+  ensures crate::parser::ok(p)
+{
+  clear(inout p);
+  p.state = ESCAPE;
+}
+
+// The rules that hold in every state, for codes the state does not handle itself.
+fn anywhere(inout p: Parser, c: i64) -> i64
+  requires crate::parser::ok(p) && 0 <= c && c <= 159
+  ensures crate::parser::ok(p) && 0 <= result && result <= 6 && result != 1
+{
+  if c == 27 {
+    enter_escape(inout p);
+    return NONE;
+  }
+  if c == 157 {
+    osc_start(inout p);
+    p.state = OSC_STRING;
+    return NONE;
+  }
+  if c == 152 || c == 158 || c == 159 {
+    p.state = SOS_STRING;
+    return NONE;
+  }
+  if c == 155 {
+    clear(inout p);
+    p.state = CSI_ENTRY;
+    return NONE;
+  }
+  if c == 144 {
+    clear(inout p);
+    p.state = DCS_ENTRY;
+    return NONE;
+  }
+  if c == 156 {
+    p.state = GROUND;
+    return NONE;
+  }
+  p.state = GROUND;
+  return EXEC;
+}
+
+fn is_anywhere(c: i64) -> bool
+  ensures result == (c == 24 || c == 26 || c == 27 || (c >= 128 && c < 160))
+{
+  return c == 24 || c == 26 || c == 27 || (c >= 128 && c < 160);
+}
+
+fn escape_state(inout p: Parser, c: i64) -> i64
+  requires crate::parser::ok(p) && 0 <= c && c <= 1114111
+  ensures crate::parser::ok(p) && 0 <= result && result <= 6 && result != 1
+{
+  if c >= 160 { p.state = GROUND; return NONE; }
+  if is_executable(c) { return EXEC; }
+  if c == 127 { return NONE; }
+  if c >= 32 && c < 48 {
+    collect_char(inout p, c);
+    p.state = ESC_INT;
+    return NONE;
+  }
+  if c == 80 {
+    clear(inout p);
+    p.state = DCS_ENTRY;
+  } else if c == 91 {
+    clear(inout p);
+    p.state = CSI_ENTRY;
+  } else if c == 93 {
+    osc_start(inout p);
+    p.state = OSC_STRING;
+  } else if c == 88 || c == 94 || c == 95 {
+    p.state = SOS_STRING;
+  } else {
+    p.state = GROUND;
+    return ESC;
+  }
+  return NONE;
+}
+
+fn esc_int_state(inout p: Parser, c: i64) -> i64
+  requires crate::parser::ok(p) && 0 <= c && c <= 1114111
+  ensures crate::parser::ok(p) && 0 <= result && result <= 6 && result != 1
+{
+  if c >= 160 { p.state = GROUND; return NONE; }
+  if is_executable(c) { return EXEC; }
+  if c == 127 { return NONE; }
+  if c >= 32 && c < 48 {
+    collect_char(inout p, c);
+    return NONE;
+  }
+  p.state = GROUND;
+  return ESC;
+}
+
+fn csi_state(inout p: Parser, c: i64) -> i64
+  requires crate::parser::ok(p) && 0 <= c && c <= 1114111 && 3 <= p.state && p.state <= 6
+  requires c != 24 && c != 26 && c != 27
+  ensures crate::parser::ok(p) && 0 <= result && result <= 6 && result != 1
+{
+  if p.state == CSI_IGNORE {
+    if c >= 160 || c == 127 || (c >= 32 && c < 64) { return NONE; }
+    if is_executable(c) { return EXEC; }
+    p.state = GROUND;
+    return NONE;
+  }
+  if c >= 160 { p.state = GROUND; return NONE; }
+  if is_executable(c) { return EXEC; }
+  if c == 127 { return NONE; }
+  if c >= 64 {
+    p.state = GROUND;
+    return CSI;
+  }
+  if c < 48 {
+    collect_char(inout p, c);
+    p.state = CSI_INT;
+    return NONE;
+  }
+  if p.state == CSI_INT {
+    p.state = CSI_IGNORE;
+    return NONE;
+  }
+  if c < 60 {
+    param_char(inout p, c);
+    p.state = CSI_PARAM;
+    return NONE;
+  }
+  if p.state == CSI_ENTRY {
+    collect_char(inout p, c);
+    p.state = CSI_PARAM;
+    return NONE;
+  }
+  p.state = CSI_IGNORE;
+  return NONE;
+}
+
+fn dcs_state(inout p: Parser, c: i64) -> i64
+  requires crate::parser::ok(p) && 0 <= c && c <= 1114111 && 9 <= p.state && p.state <= 12
+  requires c != 24 && c != 26 && c != 27 && (c < 128 || c >= 160)
+  ensures crate::parser::ok(p) && 0 <= result && result <= 6 && result != 1
+{
+  if p.state == DCS_IGNORE {
+    if c >= 160 || (c >= 32 && c < 128) || is_executable(c) { return NONE; }
+    p.state = GROUND;
+    return NONE;
+  }
+  if c >= 160 { p.state = GROUND; return NONE; }
+  if is_executable(c) || c == 127 { return NONE; }
+  if c >= 64 {
+    dcs_hook(inout p, c);
+    p.state = DCS_PASS;
+    return NONE;
+  }
+  if c < 48 {
+    collect_char(inout p, c);
+    p.state = DCS_INT;
+    return NONE;
+  }
+  if p.state == DCS_INT {
+    p.state = DCS_IGNORE;
+    return NONE;
+  }
+  if c < 60 {
+    param_char(inout p, c);
+    p.state = DCS_PARAM;
+    return NONE;
+  }
+  if p.state == DCS_ENTRY {
+    collect_char(inout p, c);
+    p.state = DCS_PARAM;
+    return NONE;
+  }
+  p.state = DCS_IGNORE;
+  return NONE;
+}
+
+// Takes one code point and returns what it did.
+pub fn advance(inout p: Parser, c: i64) -> i64
+  requires crate::parser::ok(p) && 0 <= c && c <= 1114111
+  ensures crate::parser::ok(p) && 0 <= result && result <= 6
+  ensures result == 1 ==> c >= 32
+{
+  if p.state == GROUND {
+    if (c >= 32 && c < 127) || c >= 160 { return PRINT; }
+    if c == 127 { return NONE; }
+    if c < 32 && is_executable(c) { return EXEC; }
+    return anywhere(inout p, c);
+  }
+  if p.state == OSC_STRING {
+    if (c >= 32 && c < 128) || c >= 160 {
+      osc_put(inout p, c);
+      return NONE;
+    }
+    if c == 24 || c == 26 || c == 27 || c == 156 || c == 7 {
+      osc_end(inout p, c != 24 && c != 26);
+      if c == 27 { enter_escape(inout p); } else { clear(inout p); p.state = GROUND; }
+      return OSC;
+    }
+    if c < 32 { return NONE; }
+    return anywhere(inout p, c);
+  }
+  if p.state == DCS_PASS {
+    if c == 27 || c == 156 || c == 24 || c == 26 {
+      p.dcs_ok = c != 24 && c != 26 && p.dcs_len <= DCS_LIMIT;
+      if c == 27 { enter_escape(inout p); } else { clear(inout p); p.state = GROUND; }
+      return DCS;
+    }
+    if is_anywhere(c) { return anywhere(inout p, c); }
+    if c != 127 { dcs_put(inout p, c); }
+    return NONE;
+  }
+  if is_anywhere(c) { return anywhere(inout p, c); }
+  if p.state == ESCAPE { return escape_state(inout p, c); }
+  if p.state == ESC_INT { return esc_int_state(inout p, c); }
+  if p.state >= CSI_ENTRY && p.state <= CSI_IGNORE { return csi_state(inout p, c); }
+  if p.state == SOS_STRING {
+    if c < 160 && (c >= 32 || is_executable(c)) { return NONE; }
+    p.state = GROUND;
+    return NONE;
+  }
+  if p.state >= DCS_ENTRY && p.state <= DCS_INT { return dcs_state(inout p, c); }
+  p.state = GROUND;
+  return NONE;
+}

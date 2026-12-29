@@ -1,0 +1,533 @@
+// The screen as text a fresh terminal reads back: what @xterm/addon-serialize 0.14.0 writes, followed by what Lair
+// adds to it (the scroll region, the mouse encoding, a hidden cursor and the cursor shape). The output is at most
+// `cap` bytes and ends in a reset style.
+
+pub const CAP_MAX: i64 = 67108864;
+
+// The handler's state while it walks one buffer.
+pub struct Walk {
+  nulls: i64,         // empty cells not written yet
+  fg: i64,            // the style the reader has
+  bg: i64,
+  style_line: i64,    // the cell that style came from
+  style_col: i64,
+  back_bg: i64,       // the background an erase past the screen would use
+  row: i64,           // where the reader's cursor is
+  col: i64,
+  content_row: i64,   // the same after the last content
+  content_col: i64,
+  mark: i64,          // len(out) after the last row with content
+}
+
+pred fn walk_ok(w: crate::serialize::Walk) -> bool {
+  return 0 <= w.nulls && w.nulls <= 4000 && 0 <= w.fg && w.fg <= 4294967295 && 0 <= w.bg && w.bg <= 4294967295
+    && 0 <= w.style_line && w.style_line <= 1500 && 0 <= w.style_col && w.style_col <= 1000
+    && 0 <= w.back_bg && w.back_bg <= 4294967295 && 0 <= w.row && w.row <= 1501 && 0 <= w.col && w.col <= 2002
+    && 0 <= w.content_row && w.content_row <= 1501 && 0 <= w.content_col && w.content_col <= 2002
+    && 0 <= w.mark;
+}
+
+// The colour a style word stands for: mode and value, 0 for the default.
+fn color_key(v: i64) -> i64
+  requires 0 <= v
+  ensures 0 <= result && result <= 67108863
+{
+  let mode: i64 = v & 50331648;
+  if mode == 0 { return 0; }
+  if mode == 50331648 { return v & 67108863; }
+  return mode | (v & 255);
+}
+
+// The nine attributes the addon writes, one bit each, in the order it writes them. Bit 512 marks an underline that only
+// the foreground word holds (alignment cells): the addon counts it as a different underline and writes SGR 4 again.
+fn flag_bits(fg: i64, bg: i64) -> i64
+  requires 0 <= fg && 0 <= bg
+  ensures 0 <= result && result <= 1023
+{
+  let mut f: i64 = 0;
+  if (fg & crate::sgr::INVERSE) != 0 { f = f + 1; }
+  if (fg & crate::sgr::BOLD) != 0 { f = f + 2; }
+  if (fg & crate::sgr::UNDERLINE) != 0 || (bg & crate::sgr::EXTENDED) != 0 { f = f + 4; }
+  if (bg & crate::sgr::OVERLINE) != 0 { f = f + 8; }
+  if (fg & crate::sgr::BLINK) != 0 { f = f + 16; }
+  if (fg & crate::sgr::INVISIBLE) != 0 { f = f + 32; }
+  if (bg & crate::sgr::ITALIC) != 0 { f = f + 64; }
+  if (bg & crate::sgr::DIM) != 0 { f = f + 128; }
+  if (fg & crate::sgr::STRIKE) != 0 { f = f + 256; }
+  if (fg & crate::sgr::UNDERLINE) != 0 && (bg & crate::sgr::EXTENDED) == 0 { f = f + 512; }
+  return f;
+}
+
+fn style_differs(fg: i64, bg: i64, old_fg: i64, old_bg: i64) -> bool
+  requires 0 <= fg && 0 <= bg && 0 <= old_fg && 0 <= old_bg
+{
+  return color_key(fg) != color_key(old_fg) || color_key(bg) != color_key(old_bg)
+    || flag_bits(fg, bg) != flag_bits(old_fg, old_bg);
+}
+
+// One SGR parameter, with the `;` it needs.
+fn param(inout out: [u8], first: bool, v: i64) -> () ! alloc
+  requires 0 <= v && len(out) <= 1099511000000
+  ensures len(old(out)) < len(out) && len(out) <= len(old(out)) + 21
+{
+  if !first { crate::out::byte(inout out, 59); }
+  crate::out::num(inout out, v);
+}
+
+// The parameters of a foreground (`base` 30) or background (`base` 40) colour.
+fn color_params(inout out: [u8], first: bool, key: i64, base: i64) -> () ! alloc
+  requires 0 <= key && key <= 67108863 && (base == 30 || base == 40) && len(out) <= 1099510000000
+  ensures len(old(out)) < len(out) && len(out) <= len(old(out)) + 105
+{
+  let mode: i64 = key & 50331648;
+  if mode == 50331648 {
+    param(inout out, first, base + 8);
+    param(inout out, false, 2);
+    param(inout out, false, key / 65536 % 256);
+    param(inout out, false, key / 256 % 256);
+    param(inout out, false, key % 256);
+  } else if mode != 0 {
+    let c: i64 = key % 256;
+    if c >= 16 {
+      param(inout out, first, base + 8);
+      param(inout out, false, 5);
+      param(inout out, false, c);
+    } else if c >= 8 {
+      param(inout out, first, base + 60 + c - 8);
+    } else {
+      param(inout out, first, base + c);
+    }
+  } else {
+    param(inout out, first, base + 9);
+  }
+}
+
+fn flag_code(i: i64, on: bool) -> i64
+  requires 0 <= i && i < 9
+  ensures 0 <= result && result <= 55
+{
+  if i == 0 { return if on { 7 } else { 27 }; }
+  if i == 1 { return if on { 1 } else { 22 }; }
+  if i == 2 { return if on { 4 } else { 24 }; }
+  if i == 3 { return if on { 53 } else { 55 }; }
+  if i == 4 { return if on { 5 } else { 25 }; }
+  if i == 5 { return if on { 8 } else { 28 }; }
+  if i == 6 { return if on { 3 } else { 23 }; }
+  if i == 7 { return if on { 2 } else { 22 }; }
+  return if on { 9 } else { 29 };
+}
+
+// The SGR that turns the style (old_fg, old_bg) into (fg, bg), nothing when the two look the same.
+pub fn sgr_diff(inout out: [u8], fg: i64, bg: i64, old_fg: i64, old_bg: i64) -> () ! alloc
+  requires 0 <= fg && 0 <= bg && 0 <= old_fg && 0 <= old_bg && len(out) <= 1099500000000
+  ensures len(old(out)) <= len(out) && len(out) <= len(old(out)) + 512
+{
+  if !style_differs(fg, bg, old_fg, old_bg) { return; }
+  crate::out::csi(inout out);
+  if fg == 0 && bg == 0 {
+    if old_fg != 0 || old_bg != 0 { crate::out::byte(inout out, 48); }
+  } else {
+    let mut first: bool = true;
+    let key_fg: i64 = color_key(fg);
+    if key_fg != color_key(old_fg) {
+      color_params(inout out, first, key_fg, 30);
+      first = false;
+    }
+    let key_bg: i64 = color_key(bg);
+    if key_bg != color_key(old_bg) {
+      color_params(inout out, first, key_bg, 40);
+      first = false;
+    }
+    let now: i64 = flag_bits(fg, bg);
+    let before: i64 = flag_bits(old_fg, old_bg);
+    let mut i: i64 = 0;
+    let mut bit: i64 = 1;
+    while i < 9
+      invariant 0 <= i && i <= 9 && 1 <= bit && bit <= 512
+      invariant len(old(out)) <= len(out) && len(out) <= len(old(out)) + 212 + 21 * i
+      invariant len(old(out)) <= 1099500000000
+      decreases 9 - i
+    {
+      let on: bool = (now & bit) != 0;
+      if on != ((before & bit) != 0) || (i == 2 && (now & 512) != (before & 512)) {
+        param(inout out, first, flag_code(i, on));
+        first = false;
+      }
+      i = i + 1;
+      bit = if bit <= 256 { bit * 2 } else { 512 };
+    }
+  }
+  crate::out::byte(inout out, 109);
+}
+
+// CSI n final.
+fn csi_n(inout out: [u8], n: i64, last: i64) -> () ! alloc
+  requires 0 <= n && 0 <= last && last <= 255 && len(out) <= 1099511000000
+  ensures len(old(out)) < len(out) && len(out) <= len(old(out)) + 23
+{
+  crate::out::csi(inout out);
+  crate::out::num(inout out, n);
+  crate::out::byte(inout out, last);
+}
+
+// Writes the empty cells passed over: an erase when their background differs from what an erase would use, then a
+// cursor move over them.
+fn flush(inout w: Walk, inout out: [u8]) -> () ! alloc
+  requires crate::serialize::walk_ok(w) && len(out) <= 1099000000000
+  ensures crate::serialize::walk_ok(w) && len(out) <= len(old(out)) + 48
+  ensures w.mark == old(w).mark && w.fg == old(w).fg && w.bg == old(w).bg && w.back_bg == old(w).back_bg
+{
+  if w.nulls <= 0 { return; }
+  if color_key(w.bg) != color_key(w.back_bg) { csi_n(inout out, w.nulls, 88); }
+  csi_n(inout out, w.nulls, 67);
+  w.nulls = 0;
+}
+
+// The style of the cell at (line, x), written when the reader's differs.
+fn restyle(inout w: Walk, inout out: [u8], line: i64, x: i64, empty: bool, fg: i64, bg: i64) -> () ! alloc
+  requires crate::serialize::walk_ok(w) && 0 <= line && line <= 1500 && 0 <= x && x < 1000
+  requires 0 <= fg && fg <= 4294967295 && 0 <= bg && bg <= 4294967295 && len(out) <= 1099000000000
+  ensures crate::serialize::walk_ok(w) && len(out) <= len(old(out)) + 640
+  ensures w.mark == old(w).mark
+{
+  let changed: bool = if empty { color_key(w.bg) != color_key(bg) } else { style_differs(fg, bg, w.fg, w.bg) };
+  if !changed { return; }
+  flush(inout w, inout out);
+  w.row = line;
+  w.col = x;
+  w.content_row = line;
+  w.content_col = x;
+  let old_fg: i64 = w.fg;
+  let old_bg: i64 = w.bg;
+  sgr_diff(inout out, fg, bg, old_fg, old_bg);
+  w.fg = fg;
+  w.bg = bg;
+  w.style_line = line;
+  w.style_col = x;
+}
+
+// One cell of the walk (`_nextCell`).
+fn cell(inout w: Walk, inout out: [u8], b: crate::buffer::Buf, line: i64, off: i64, x: i64) -> () ! alloc
+  requires crate::buffer::ok(b) && crate::serialize::walk_ok(w) && 0 <= line && line <= 1500
+  requires 0 <= off && off <= len(b.cells) - b.stride && 0 <= x && x < b.cols && len(out) <= 1000000000
+  ensures crate::serialize::walk_ok(w) && len(out) <= len(old(out)) + 1024
+  ensures w.mark == old(w).mark
+{
+  let c: i64 = crate::buffer::content(b, off, x);
+  let width: i64 = c / 4194304;
+  if width <= 0 || width > 2 { return; }
+  let empty: bool = c % 4194304 == 0;
+  let fg: i64 = crate::buffer::fg(b, off, x);
+  let bg: i64 = crate::buffer::bg(b, off, x);
+  restyle(inout w, inout out, line, x, empty, fg, bg);
+  if empty {
+    w.nulls = crate::buffer::imin(w.nulls + width, 4000);
+  } else {
+    flush(inout w, inout out);
+    crate::term::put_cell_text(b, c, inout out);
+    w.row = line;
+    w.col = x + width;
+    w.content_row = line;
+    w.content_col = x + width;
+  }
+}
+
+fn has_chars(c: i64) -> bool
+  requires 0 <= c
+{
+  return c % 4194304 != 0;
+}
+
+// What joins a row to a soft-wrapped next one (`_rowEnd`): nothing when printing the next row's first character
+// wraps by itself, else characters that force the wrap and are then erased.
+fn wrap_joint(inout w: Walk, inout out: [u8], b: crate::buffer::Buf, line: i64) -> () ! alloc
+  requires crate::buffer::ok(b) && crate::serialize::walk_ok(w) && 0 <= line && line < 1500
+  requires line + 1 < b.count && len(out) <= 1099000000000
+  ensures crate::serialize::walk_ok(w) && len(out) <= len(old(out)) + 8192
+  ensures w.mark == old(w).mark
+{
+  let cols: i64 = b.cols;
+  let off: i64 = crate::buffer::line_off(b, line);
+  let next: i64 = crate::buffer::line_off(b, line + 1);
+  let last: i64 = crate::buffer::content(b, off, cols - 1);
+  let second: i64 = crate::buffer::content(b, off, cols - 2);
+  let first: i64 = crate::buffer::content(b, next, 0);
+  let wide: bool = first / 4194304 > 1;
+  let room: bool = if has_chars(first) && wide { w.nulls <= 1 } else { w.nulls <= 0 };
+  let mut valid: bool = false;
+  if room {
+    let last_bg: i64 = color_key(crate::buffer::bg(b, off, cols - 1));
+    let first_bg: i64 = color_key(crate::buffer::bg(b, next, 0));
+    if (has_chars(last) || last / 4194304 == 0) && last_bg == first_bg { valid = true; }
+    if wide && (has_chars(second) || second / 4194304 == 0) && last_bg == first_bg
+      && color_key(crate::buffer::bg(b, off, cols - 2)) == first_bg { valid = true; }
+  }
+  if valid { return; }
+  let dashes: i64 = w.nulls + 1;
+  let mut i: i64 = 0;
+  while i < dashes
+    invariant 0 <= i && i <= dashes && dashes <= 4001 && len(out) == len(old(out)) + i
+    invariant len(old(out)) <= 1099000000000
+    decreases dashes - i
+  {
+    crate::out::byte(inout out, 45);
+    i = i + 1;
+  }
+  csi_n(inout out, 1, 68);
+  csi_n(inout out, 1, 88);
+  if w.nulls > 0 {
+    let skip: i64 = crate::buffer::imax(cols - w.nulls, 0);
+    crate::out::csi(inout out);
+    crate::out::byte(inout out, 65);
+    csi_n(inout out, skip, 67);
+    csi_n(inout out, w.nulls, 88);
+    csi_n(inout out, skip, 68);
+    crate::out::csi(inout out);
+    crate::out::byte(inout out, 66);
+  }
+  w.content_row = line + 1;
+  w.content_col = 0;
+  w.row = line + 1;
+  w.col = 0;
+}
+
+fn relative(inout out: [u8], delta: i64, forward: i64, back: i64) -> () ! alloc
+  requires -4096 <= delta && delta <= 4096 && 0 <= forward && forward <= 255 && 0 <= back && back <= 255
+  requires len(out) <= 1099000000000
+  ensures len(out) <= len(old(out)) + 23
+{
+  if delta > 0 {
+    csi_n(inout out, delta, forward);
+  } else if delta < 0 {
+    let n: i64 = -delta;
+    csi_n(inout out, n, back);
+  }
+}
+
+// The lines of `b` from `start` to the end, then the cursor. Stops early, returning false, once `out` is longer
+// than `limit`.
+fn lines(inout out: [u8], b: crate::buffer::Buf, start: i64, limit: i64) -> bool ! alloc
+  requires crate::buffer::ok(b) && 0 <= start && start <= b.count && 0 <= limit && limit <= 67108864
+  requires len(out) <= 67108864
+  ensures len(out) <= 67174400
+  ensures result ==> len(out) <= limit
+{
+  let end: i64 = b.count;
+  let cols: i64 = b.cols;
+  let rows: i64 = b.rows;
+  if len(out) > limit { return false; }
+  let mut w: Walk = Walk {
+    nulls: 0, fg: 0, bg: 0, style_line: 0, style_col: 0, back_bg: 0, row: start, col: 0, content_row: start,
+    content_col: 0, mark: len(out),
+  };
+  let mut line: i64 = start;
+  while line < end
+    invariant crate::buffer::ok(b) && end == b.count && cols == b.cols && rows == b.rows && start <= line && line <= end
+    invariant crate::serialize::walk_ok(w) && len(out) <= 67109888 && limit <= 67108864 && 0 <= limit
+    decreases end - line
+  {
+    let off: i64 = crate::buffer::line_off(b, line);
+    let mut x: i64 = 0;
+    while x < cols
+      invariant crate::buffer::ok(b) && end == b.count && cols == b.cols && 0 <= x && x <= cols && 0 <= line && line < end
+      invariant 0 <= off && off <= len(b.cells) - b.stride
+      invariant crate::serialize::walk_ok(w) && len(out) <= 67109888 && limit <= 67108864
+      decreases cols - x
+    {
+      cell(inout w, inout out, b, line, off, x);
+      if len(out) > limit { return false; }
+      x = x + 1;
+    }
+    if w.nulls > 0 && color_key(w.bg) != color_key(w.back_bg) { csi_n(inout out, w.nulls, 88); }
+    if w.content_row >= line { w.mark = len(out); }
+    if line + 1 < end {
+      if line - start >= rows && w.style_line < b.count && w.style_col < cols {
+        let at: i64 = crate::buffer::line_off(b, w.style_line);
+        w.back_bg = crate::buffer::bg(b, at, w.style_col);
+      }
+      if crate::buffer::wrapped(b, line + 1) {
+        wrap_joint(inout w, inout out, b, line);
+      } else {
+        crate::out::byte(inout out, 13);
+        crate::out::byte(inout out, 10);
+        w.row = line + 1;
+        w.col = 0;
+      }
+    }
+    w.nulls = 0;
+    if len(out) > limit { return false; }
+    line = line + 1;
+  }
+  // Without history above the screen the trailing empty rows are not written.
+  let mut row: i64 = w.row;
+  let mut col: i64 = w.col;
+  if end - start <= rows {
+    if w.mark <= len(out) { arr_truncate(inout out, w.mark); }
+    row = w.content_row;
+    col = w.content_col;
+  }
+  let down: i64 = b.ybase + b.y - row;
+  let right: i64 = b.x - col;
+  relative(inout out, down, 66, 65);
+  relative(inout out, right, 67, 68);
+  return len(out) <= limit;
+}
+
+fn mode_on(inout out: [u8], on: bool, text: str) -> () ! alloc
+  requires len(text) <= 16 && len(out) <= 1099000000000
+  ensures len(out) <= len(old(out)) + 18
+{
+  if !on { return; }
+  crate::out::csi(inout out);
+  crate::out::text(inout out, text);
+}
+
+// A number that may be negative, as JavaScript writes it.
+fn signed(inout out: [u8], v: i64) -> () ! alloc
+  requires -1000000 <= v && v <= 1000000 && len(out) <= 1099000000000
+  ensures len(out) <= len(old(out)) + 21
+{
+  if v < 0 {
+    crate::out::byte(inout out, 45);
+    let n: i64 = -v;
+    crate::out::num(inout out, n);
+  } else {
+    crate::out::num(inout out, v);
+  }
+}
+
+// The modes the addon writes, then Lair's additions.
+fn modes(inout out: [u8], t: crate::term::Terminal) -> () ! alloc
+  requires crate::term::ok(t) && len(out) <= 100000000
+  ensures len(out) <= len(old(out)) + 512
+{
+  mode_on(inout out, t.modes.app_cursor, "?1h");
+  mode_on(inout out, t.modes.app_keypad, "?66h");
+  mode_on(inout out, t.modes.bracketed, "?2004h");
+  mode_on(inout out, t.modes.insert, "4h");
+  mode_on(inout out, t.modes.origin, "?6h");
+  mode_on(inout out, t.modes.reverse_wrap, "?45h");
+  mode_on(inout out, t.modes.send_focus, "?1004h");
+  mode_on(inout out, !t.modes.wrap, "?7l");
+  mode_on(inout out, t.modes.mouse == 9, "?9h");
+  mode_on(inout out, t.modes.mouse == 1000, "?1000h");
+  mode_on(inout out, t.modes.mouse == 1002, "?1002h");
+  mode_on(inout out, t.modes.mouse == 1003, "?1003h");
+  if t.act.top != 0 || t.act.bot != t.rows - 1 {
+    let top: i64 = crate::buffer::clamp(t.act.top, 0, 500);
+    let bot: i64 = crate::buffer::clamp(t.act.bot, 0, 500);
+    let origin: i64 = if t.modes.origin { top } else { 0 };
+    let y: i64 = t.act.y - origin + 1;
+    let x: i64 = t.act.x + 1;
+    crate::out::csi(inout out);
+    crate::out::num(inout out, top + 1);
+    crate::out::byte(inout out, 59);
+    crate::out::num(inout out, bot + 1);
+    crate::out::byte(inout out, 114);
+    crate::out::csi(inout out);
+    signed(inout out, y);
+    crate::out::byte(inout out, 59);
+    crate::out::num(inout out, x);
+    crate::out::byte(inout out, 72);
+  }
+  mode_on(inout out, t.modes.mouse_enc == 1006, "?1006h");
+  mode_on(inout out, t.modes.mouse_enc == 1016, "?1016h");
+  mode_on(inout out, t.modes.cursor_hidden, "?25l");
+  if t.modes.cursor_style != 0 {
+    let steady: i64 = if t.modes.cursor_blink == 2 { 1 } else { 0 };
+    let shape: i64 = t.modes.cursor_style + steady;
+    crate::out::csi(inout out);
+    crate::out::num(inout out, shape);
+    crate::out::text(inout out, " q");
+  }
+}
+
+// The whole text with `history` lines above the normal screen. False when it is longer than `limit`.
+fn body(inout out: [u8], t: crate::term::Terminal, history: i64, limit: i64) -> bool ! alloc
+  requires crate::term::ok(t) && 0 <= history && history <= 1500 && 0 <= limit && limit <= 67108864
+  ensures result ==> len(out) <= limit
+{
+  arr_truncate(inout out, 0);
+  let mut fits: bool = false;
+  if t.alt {
+    let count: i64 = t.other.count;
+    let start: i64 = count - crate::buffer::imin(history + t.rows, count);
+    fits = lines(inout out, t.other, start, limit);
+    if !fits { return false; }
+    crate::out::csi(inout out);
+    crate::out::text(inout out, "?1049h");
+    crate::out::csi(inout out);
+    crate::out::byte(inout out, 72);
+    if len(out) > limit { return false; }
+    fits = lines(inout out, t.act, 0, limit);
+  } else {
+    let count: i64 = t.act.count;
+    let start: i64 = count - crate::buffer::imin(history + t.rows, count);
+    fits = lines(inout out, t.act, start, limit);
+  }
+  if !fits { return false; }
+  modes(inout out, t);
+  return len(out) <= limit;
+}
+
+// What a running session also needs after the reset: the current style and the unfinished sequence.
+fn resume(inout out: [u8], t: crate::term::Terminal) -> () ! alloc
+  requires crate::term::ok(t) && len(out) == 0
+  ensures len(out) <= 200000
+{
+  sgr_diff(inout out, t.pen.fg, t.pen.bg, 0, 0);
+  if t.tail.on {
+    let n: i64 = crate::buffer::imin(len(t.tail.bytes), crate::term::TAIL_BYTES);
+    arr_append(inout out, t.tail.bytes, 0, n);
+  }
+}
+
+// Writes the screen into the empty `out`: at most `cap` bytes. When everything does not fit, the oldest history is
+// left out; returns the number of history lines written, -1 when not even the screen fits (then only the reset is
+// written). Without `live` the text ends in `ESC[0m`; with it the current style and the unfinished sequence follow
+// that reset when they fit, which is what a session that goes on reading output needs.
+pub fn serialize(t: crate::term::Terminal, cap: i64, live: bool, inout out: [u8]) -> i64 ! alloc
+  requires crate::term::ok(t) && 4 <= cap && cap <= 67108864 && len(out) == 0
+  ensures len(out) <= cap && -1 <= result && result <= 1500
+  ensures !live ==> len(out) >= 4 && out[len(out) - 4] == 27 && out[len(out) - 3] == 91
+    && out[len(out) - 2] == 48 && out[len(out) - 1] == 109
+{
+  let mut after: [u8] = alloc(0, 0);
+  if live { resume(inout after, t); }
+  if len(after) > cap - 4 { arr_truncate(inout after, 0); }
+  assert !live ==> len(after) == 0;
+  let limit: i64 = cap - 4 - len(after);
+  let normal_count: i64 = if t.alt { t.other.count } else { t.act.count };
+  let history: i64 = crate::buffer::imax(normal_count - t.rows, 0);
+  let mut used: i64 = history;
+  let mut fits: bool = body(inout out, t, history, limit);
+  if !fits && history > 0 {
+    let mut low: i64 = 0;          // fits, once checked
+    let mut high: i64 = history;   // does not
+    while high - low > 1
+      invariant crate::term::ok(t) && 0 <= low && low < high && high <= history && history <= 1500
+      invariant 0 <= limit && limit <= 67108864
+      decreases high - low
+    {
+      let mid: i64 = (low + high) / 2;
+      if body(inout out, t, mid, limit) { low = mid; } else { high = mid; }
+    }
+    used = low;
+    fits = body(inout out, t, low, limit);
+  }
+  if !fits {
+    arr_truncate(inout out, 0);
+    used = -1;
+  }
+  assert len(out) <= limit;
+  arr_push(inout out, 27);
+  arr_push(inout out, 91);
+  arr_push(inout out, 48);
+  arr_push(inout out, 109);
+  if len(after) > 0 {
+    assert live;
+    let n: i64 = len(after);
+    arr_append(inout out, after, 0, n);
+  }
+  return used;
+}

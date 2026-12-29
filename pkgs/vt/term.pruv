@@ -1,0 +1,362 @@
+// The terminal state, its modes, mode queries and resize: what xterm.js 6.0.0 keeps outside the two buffers.
+
+pub const REPLY_MAX: i64 = 1048576;     // bytes of answers one step holds; further queries go unanswered
+pub const TITLE_MAX: i64 = 600;         // bytes: 200 UTF-16 units
+pub const TAIL_MAX: i64 = 65536;        // UTF-16 units of an unfinished sequence kept for a snapshot
+pub const TAIL_BYTES: i64 = 196612;
+
+// What a step stopped for.
+pub const DONE: i64 = 0;                // the input is used up
+pub const REPLY: i64 = 1;               // `reply` holds bytes for the program
+pub const TITLE: i64 = 2;               // `title` holds the new title
+pub const NOTIFY_DONE: i64 = 3;         // codex: a turn ended
+pub const NOTIFY_ASKING: i64 = 4;       // codex: an approval is wanted
+
+pub struct Modes {
+  app_cursor: bool,
+  app_keypad: bool,
+  bracketed: bool,
+  origin: bool,
+  wrap: bool,
+  reverse_wrap: bool,
+  send_focus: bool,
+  insert: bool,
+  sync_output: bool,
+  cursor_hidden: bool,
+  convert_eol: bool,
+  blink_option: bool,     // DECSET 12
+  cursor_style: i64,      // DECSCUSR: 0 not set, 1 block, 3 underline, 5 bar
+  cursor_blink: i64,      // DECSCUSR: 0 not set, 1 blinking, 2 steady
+  mouse: i64,             // 0 off, 9, 1000, 1002 or 1003
+  mouse_enc: i64,         // 0 default, 1006 or 1016
+}
+
+pub struct Tail {
+  on: bool,               // an unfinished sequence is being collected
+  c1: bool,               // it began with an 8-bit introducer
+  kind: i64,              // the introducer's second character
+  chars: i64,             // code points so far
+  units: i64,             // UTF-16 units so far
+  bytes: [u8],            // the text, UTF-8
+}
+
+pub struct Terminal {
+  parser: crate::parser::Parser,
+  act: crate::buffer::Buf,          // the buffer shown
+  other: crate::buffer::Buf,
+  alt: bool,                        // `act` is the alternate screen
+  cols: i64,
+  rows: i64,
+  pen: crate::sgr::Pen,
+  modes: crate::term::Modes,
+  charsets: [i64],                  // G0..G3
+  gl: i64,
+  cs: i64,                          // the set in use
+  join: i64,                        // what REP and a combining mark need of the last printed character
+  need: i64,                        // UTF-8 decoder: bytes still wanted, the value so far, the next byte's range
+  acc: i64,
+  lo: i64,
+  hi: i64,
+  reply: [u8],
+  title: [u8],
+  event: i64,
+  codex: bool,
+  palette: [i64],                   // foreground, background, cursor, 16 colours; 0xRRGGBB
+  tail: crate::term::Tail,
+}
+
+pub pred fn modes_ok(m: crate::term::Modes) -> bool {
+  return 0 <= m.cursor_style && m.cursor_style <= 5 && 0 <= m.cursor_blink && m.cursor_blink <= 2
+    && 0 <= m.mouse && m.mouse <= 1003 && 0 <= m.mouse_enc && m.mouse_enc <= 1016;
+}
+
+pub pred fn tail_ok(t: crate::term::Tail) -> bool {
+  return 0 <= t.chars && t.chars <= t.units && 0 <= t.units && t.units <= 65536 && len(t.bytes) <= 4 * t.units
+    && 0 <= t.kind && t.kind <= 1114111;
+}
+
+pub pred fn ok(t: crate::term::Terminal) -> bool {
+  return crate::parser::ok(t.parser) && crate::buffer::ok(t.act) && crate::buffer::ok(t.other)
+    && crate::sgr::pen_ok(t.pen) && crate::term::modes_ok(t.modes) && crate::term::tail_ok(t.tail)
+    && 2 <= t.cols && t.cols <= 1000 && 1 <= t.rows && t.rows <= 500
+    && t.act.cols == t.cols && t.act.rows == t.rows && t.other.cols == t.cols && t.other.rows == t.rows
+    && t.act.cap == (if t.alt { t.rows } else { t.rows + 1000 })
+    && t.other.cap == (if t.alt { t.rows + 1000 } else { t.rows })
+    && len(t.charsets) == 4 && (forall k in 0..len(t.charsets): 0 <= t.charsets[k] && t.charsets[k] <= 20)
+    && 0 <= t.gl && t.gl <= 3 && 0 <= t.cs && t.cs <= 20 && crate::screen::join_ok(t.join)
+    && 0 <= t.need && t.need <= 3 && 0 <= t.acc && t.acc <= 1114111 && 0 <= t.lo && t.lo <= 255 && 0 <= t.hi && t.hi <= 255
+    && len(t.reply) <= 1048576 && len(t.title) <= 600 && len(t.palette) == 19
+    && 0 <= t.event && t.event <= 4;
+}
+
+pub fn new_modes() -> Modes
+  ensures crate::term::modes_ok(result)
+{
+  return Modes {
+    app_cursor: false, app_keypad: false, bracketed: false, origin: false, wrap: true, reverse_wrap: false,
+    send_focus: false, insert: false, sync_output: false, cursor_hidden: false, convert_eol: false,
+    blink_option: false, cursor_style: 0, cursor_blink: 0, mouse: 0, mouse_enc: 0,
+  };
+}
+
+fn clamp_cols(cols: i64) -> i64
+  ensures 2 <= result && result <= 1000
+  ensures 2 <= cols && cols <= 1000 ==> result == cols
+{
+  return crate::buffer::clamp(cols, 2, 1000);
+}
+
+fn clamp_rows(rows: i64) -> i64
+  ensures 1 <= result && result <= 500
+  ensures 1 <= rows && rows <= 500 ==> result == rows
+{
+  return crate::buffer::clamp(rows, 1, 500);
+}
+
+// A screen of cols by rows; sizes outside 2..1000 and 1..500 are clamped. `codex` turns on the OSC 9 signals.
+pub fn new_terminal(cols: i64, rows: i64, codex: bool) -> Terminal ! alloc
+  ensures crate::term::ok(result)
+  ensures 2 <= cols && cols <= 1000 ==> result.cols == cols
+  ensures 1 <= rows && rows <= 500 ==> result.rows == rows
+{
+  let c: i64 = clamp_cols(cols);
+  let r: i64 = clamp_rows(rows);
+  let cap: i64 = r + 1000;
+  let mut act: crate::buffer::Buf = crate::buffer::new_buf(c, r, cap);
+  crate::buffer::fill_viewport(inout act, 0, 0);
+  let other: crate::buffer::Buf = crate::buffer::new_buf(c, r, r);
+  let charsets: [i64] = alloc(4, 0);
+  let reply: [u8] = alloc(0, 0);
+  let title: [u8] = alloc(0, 0);
+  let palette: [i64] = alloc(19, 0);
+  let bytes: [u8] = alloc(0, 0);
+  return Terminal {
+    parser: crate::parser::new_parser(), act: move act, other: move other, alt: false, cols: c, rows: r,
+    pen: crate::sgr::new_pen(), modes: new_modes(), charsets: move charsets, gl: 0, cs: 0, join: 0,
+    need: 0, acc: 0, lo: 0, hi: 0, reply: move reply, title: move title, event: 0, codex: codex,
+    palette: move palette,
+    tail: Tail { on: false, c1: false, kind: 0, chars: 0, units: 0, bytes: move bytes },
+  };
+}
+
+// The colours OSC 4, 10, 11 and 12 report.
+pub fn set_color(inout t: Terminal, slot: i64, rgb: i64) -> ()
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if slot < 0 || slot >= 19 { return; }
+  t.palette[slot] = rgb;
+}
+
+// Both buffers as new ones: what RIS does.
+pub fn reset_buffers(inout t: Terminal) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let c: i64 = t.cols;
+  let r: i64 = t.rows;
+  let cap: i64 = r + 1000;
+  let mut normal: crate::buffer::Buf = crate::buffer::new_buf(c, r, cap);
+  crate::buffer::fill_viewport(inout normal, 0, 0);
+  t.act = move normal;
+  t.other = crate::buffer::new_buf(c, r, r);
+  t.alt = false;
+}
+
+// Lines move with their text: the normal screen reflows. A size outside the limits is clamped.
+pub fn set_size(inout t: Terminal, cols: i64, rows: i64) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+  ensures 2 <= cols && cols <= 1000 ==> t.cols == cols
+  ensures 1 <= rows && rows <= 500 ==> t.rows == rows
+{
+  let c: i64 = clamp_cols(cols);
+  let r: i64 = clamp_rows(rows);
+  if c == t.cols && r == t.rows { return; }
+  let normal: bool = !t.alt;
+  let alternate: bool = t.alt;
+  crate::buffer::resize_buf(inout t.act, c, r, normal);
+  crate::buffer::resize_buf(inout t.other, c, r, alternate);
+  crate::buffer::setup_tabs(inout t.act, c);
+  crate::buffer::setup_tabs(inout t.other, c);
+  t.cols = c;
+  t.rows = r;
+}
+
+pub fn to_alt(inout t: Terminal) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if t.alt { return; }
+  let e: i64 = crate::screen::erase_bg(t.pen.bg);
+  crate::buffer::fill_viewport(inout t.other, 0, e);
+  t.other.x = t.act.x;
+  t.other.y = t.act.y;
+  swap(inout t.act, inout t.other);
+  t.alt = true;
+}
+
+pub fn to_normal(inout t: Terminal) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if !t.alt { return; }
+  t.other.x = t.act.x;
+  t.other.y = t.act.y;
+  swap(inout t.act, inout t.other);
+  crate::buffer::clear_all(inout t.other);
+  t.alt = false;
+}
+
+// DECSET/DECRST state as DECRQM reports it: 1 set, 2 reset, 3 always set, 4 always reset, 0 unknown.
+// `private`: a DEC mode (CSI ? m), else an ANSI mode.
+pub fn mode_value(t: Terminal, private: bool, m: i64) -> i64
+  requires crate::term::ok(t)
+  ensures 0 <= result && result <= 4
+{
+  if !private {
+    if m == 2 { return 4; }
+    if m == 4 { return flag(t.modes.insert); }
+    if m == 12 { return 3; }
+    if m == 20 { return flag(t.modes.convert_eol); }
+    return 0;
+  }
+  if m == 1 { return flag(t.modes.app_cursor); }
+  if m == 3 { return 0; }
+  if m == 6 { return flag(t.modes.origin); }
+  if m == 7 { return flag(t.modes.wrap); }
+  if m == 8 { return 3; }
+  if m == 9 { return flag(t.modes.mouse == 9); }
+  if m == 12 { return flag(t.modes.blink_option); }
+  if m == 25 { return flag(!t.modes.cursor_hidden); }
+  if m == 45 { return flag(t.modes.reverse_wrap); }
+  if m == 66 { return flag(t.modes.app_keypad); }
+  if m == 67 { return 4; }
+  if m == 1000 { return flag(t.modes.mouse == 1000); }
+  if m == 1002 { return flag(t.modes.mouse == 1002); }
+  if m == 1003 { return flag(t.modes.mouse == 1003); }
+  if m == 1004 { return flag(t.modes.send_focus); }
+  if m == 1005 { return 4; }
+  if m == 1006 { return flag(t.modes.mouse_enc == 1006); }
+  if m == 1015 { return 4; }
+  if m == 1016 { return flag(t.modes.mouse_enc == 1016); }
+  if m == 1048 { return 1; }
+  if m == 47 || m == 1047 || m == 1049 { return flag(t.alt); }
+  if m == 2004 { return flag(t.modes.bracketed); }
+  if m == 2026 { return flag(t.modes.sync_output); }
+  return 0;
+}
+
+fn flag(v: bool) -> i64
+  ensures 1 <= result && result <= 2
+{
+  if v { return 1; }
+  return 2;
+}
+
+// ---------------------------------------------------------------- queries
+
+// Lines held: the scrollback and the screen.
+pub fn line_count(t: Terminal) -> i64
+  requires crate::term::ok(t)
+  ensures 0 <= result && result <= 1500
+{
+  return t.act.count;
+}
+
+// The line at the top of the screen.
+pub fn base_line(t: Terminal) -> i64
+  requires crate::term::ok(t)
+  ensures 0 <= result && result <= 1500
+{
+  return t.act.ybase;
+}
+
+pub fn cursor_x(t: Terminal) -> i64
+  requires crate::term::ok(t)
+  ensures 0 <= result && result <= t.cols
+{
+  return t.act.x;
+}
+
+pub fn cursor_y(t: Terminal) -> i64
+  requires crate::term::ok(t)
+  ensures 0 <= result && result < t.rows
+{
+  return t.act.y;
+}
+
+pub fn line_is_wrapped(t: Terminal, line: i64) -> bool
+  requires crate::term::ok(t)
+{
+  return crate::buffer::wrapped(t.act, line);
+}
+
+// The text of a line as xterm's translateToString(true) gives it: cells without content up to the last one with
+// content read as spaces. Appends UTF-8 to `out`.
+pub fn line_text(t: Terminal, line: i64, inout out: [u8]) -> () ! alloc
+  requires crate::term::ok(t) && len(out) <= 1073741824
+  ensures len(out) <= len(old(out)) + 131072
+{
+  if line < 0 || line >= t.act.count { return; }
+  let off: i64 = crate::buffer::line_off(t.act, line);
+  let end: i64 = crate::buffer::imin(crate::buffer::trimmed_len(t.act, off), t.cols);
+  let mut x: i64 = 0;
+  while x < end
+    invariant 0 <= x && x <= end + 1 && end <= t.cols && 0 <= off && off <= len(t.act.cells) - t.act.stride
+    invariant crate::term::ok(t) && len(out) <= len(old(out)) + 128 * x
+    invariant len(old(out)) <= 1073741824
+    decreases end - x
+  {
+    let c: i64 = crate::buffer::content(t.act, off, x);
+    let w: i64 = c / 4194304;
+    put_cell_text(t.act, c, inout out);
+    x = x + (if w == 2 { 2 } else { 1 });
+  }
+}
+
+// The characters of one cell content word, a space for an empty one.
+pub fn put_cell_text(b: crate::buffer::Buf, c: i64, inout out: [u8]) -> () ! alloc
+  requires crate::buffer::ok(b) && 0 <= c && c <= 4294967295 && len(out) <= 2147483648
+  ensures len(out) <= len(old(out)) + 128
+{
+  let low: i64 = c % 4194304;
+  if low >= 2097152 {
+    let at: i64 = low - 2097152;
+    let n: i64 = crate::pool::cluster_len(b.pool, at);
+    let mut k: i64 = 0;
+    while k < n
+      invariant 0 <= k && k <= n && n <= 32 && len(out) <= len(old(out)) + 4 * k && len(old(out)) <= 2147483648
+      decreases n - k
+    {
+      put_code(inout out, crate::pool::cluster_cp(b.pool, at, k));
+      k = k + 1;
+    }
+  } else if low != 0 && low <= 1114111 {
+    put_code(inout out, low);
+  } else {
+    crate::out::byte(inout out, 32);
+  }
+}
+
+// Appends the UTF-8 bytes of a code point.
+pub fn put_code(inout out: [u8], c: i64) -> () ! alloc
+  requires 0 <= c && c <= 1114111 && len(out) <= 1099511000000
+  ensures len(old(out)) < len(out) && len(out) <= len(old(out)) + 4
+{
+  if c < 128 {
+    crate::out::byte(inout out, c);
+  } else if c < 2048 {
+    crate::out::byte(inout out, 192 + c / 64);
+    crate::out::byte(inout out, 128 + c % 64);
+  } else if c < 65536 {
+    crate::out::byte(inout out, 224 + c / 4096);
+    crate::out::byte(inout out, 128 + c / 64 % 64);
+    crate::out::byte(inout out, 128 + c % 64);
+  } else {
+    crate::out::byte(inout out, 240 + c / 262144);
+    crate::out::byte(inout out, 128 + c / 4096 % 64);
+    crate::out::byte(inout out, 128 + c / 64 % 64);
+    crate::out::byte(inout out, 128 + c % 64);
+  }
+}

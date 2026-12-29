@@ -1,0 +1,68 @@
+// The unfinished escape sequence at the end of the output, kept so that a snapshot can end with it and the next
+// output still completes it (Lair's nextTail, one code point at a time).
+
+pub fn drop_tail(inout t: crate::term::Tail) -> ()
+  requires crate::term::tail_ok(t)
+  ensures crate::term::tail_ok(t) && !t.on
+{
+  arr_truncate(inout t.bytes, 0);
+  t.on = false;
+  t.chars = 0;
+  t.units = 0;
+}
+
+// What follows the introducer: ESC takes the next character, an 8-bit introducer stands for one.
+fn kind_of(cp: i64) -> i64
+  ensures 0 <= result && result <= 1114111
+{
+  if cp == 155 { return 91; }
+  if cp == 157 { return 93; }
+  if cp == 144 { return 80; }
+  if cp == 159 { return 95; }
+  if cp == 158 { return 94; }
+  if cp == 152 { return 88; }
+  return 0;
+}
+
+fn takes_one_more(k: i64) -> bool
+{
+  return k == 40 || k == 41 || k == 42 || k == 43 || k == 45 || k == 46 || k == 47 || k == 35 || k == 37 || k == 32;
+}
+
+fn finished(kind: i64, index: i64, body: i64, cp: i64) -> bool
+  requires 0 <= index && index <= 65536
+{
+  if kind == 91 { return index >= body && cp >= 64 && cp <= 126; }
+  if kind == 93 { return index >= body && (cp == 7 || cp == 156); }
+  if kind == 80 || kind == 95 || kind == 94 || kind == 88 { return index >= body && cp == 156; }
+  if takes_one_more(kind) { return index >= 2; }
+  return true;
+}
+
+pub fn track(inout t: crate::term::Tail, cp: i64) -> () ! alloc
+  requires crate::term::tail_ok(t) && 0 <= cp && cp <= 1114111
+  ensures crate::term::tail_ok(t)
+{
+  if cp == 27 || cp == 155 || cp == 157 || cp == 144 || cp == 159 || cp == 158 || cp == 152 {
+    drop_tail(inout t);
+    t.on = true;
+    t.c1 = cp != 27;
+    t.kind = kind_of(cp);
+  }
+  if !t.on { return; }
+  let units: i64 = if cp > 65535 { 2 } else { 1 };
+  if units > 65536 - t.units {
+    drop_tail(inout t);
+    return;
+  }
+  crate::term::put_code(inout t.bytes, cp);
+  t.units = t.units + units;
+  t.chars = t.chars + 1;
+  if !t.c1 {
+    if t.chars < 2 { return; }
+    if t.chars == 2 { t.kind = cp; }
+  }
+  let index: i64 = t.chars - 1;
+  let body: i64 = if t.c1 { 1 } else { 2 };
+  if finished(t.kind, index, body, cp) { drop_tail(inout t); }
+}

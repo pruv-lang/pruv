@@ -1,0 +1,348 @@
+// Operating system commands and device control strings: the title, links, colour queries, the codex notifications
+// and DECRQSS.
+
+pub fn osc(inout t: crate::term::Terminal) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if !t.parser.osc_ok { return; }
+  let id: i64 = t.parser.osc_id;
+  if id == 0 || id == 2 {
+    title(inout t);
+  } else if id == 8 {
+    link(inout t);
+  } else if id == 9 {
+    notification(inout t);
+  } else if id >= 10 && id <= 12 {
+    special_colors(inout t, id);
+  } else if id == 4 {
+    indexed_colors(inout t);
+  }
+}
+
+// The first 200 UTF-16 units of the payload, in whole code points.
+fn title(inout t: crate::term::Terminal) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  arr_truncate(inout t.title, 0);
+  let n: i64 = t.parser.osc_len;
+  let mut at: i64 = 0;
+  let mut units: i64 = 0;
+  while at < n
+    invariant crate::term::ok(t) && n == t.parser.osc_len && 0 <= at && at <= n
+    invariant 0 <= units && units <= 200 && len(t.title) <= 3 * units
+    decreases n - at
+  {
+    let b: i64 = t.parser.osc[at];
+    let size: i64 = if b < 192 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 };
+    let width: i64 = if size == 4 { 2 } else { 1 };
+    if size > n - at || width > 200 - units { break; }
+    let mut k: i64 = 0;
+    while k < size
+      invariant crate::term::ok(t) && n == t.parser.osc_len && 0 <= at && 0 <= k && k <= size && size <= 4
+      invariant size <= n - at && 0 <= units && units <= 200 && len(t.title) <= 3 * units + k
+      invariant width == (if size == 4 { 2 } else { 1 }) && width <= 200 - units
+      decreases size - k
+    {
+      let v: i64 = t.parser.osc[at + k];
+      if size == 4 || k < 3 { arr_push(inout t.title, v); }
+      k = k + 1;
+    }
+    at = at + size;
+    units = units + width;
+  }
+  t.event = 2;
+}
+
+fn blank(c: i64) -> bool
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+// The index of the first `;` of the payload from `from`, or its length.
+fn field_end(t: crate::term::Terminal, from: i64) -> i64
+  requires crate::term::ok(t) && 0 <= from && from <= t.parser.osc_len
+  ensures from <= result && result <= t.parser.osc_len
+{
+  let n: i64 = t.parser.osc_len;
+  let mut i: i64 = from;
+  while i < n
+    invariant from <= i && i <= n && n == t.parser.osc_len && crate::term::ok(t)
+    decreases n - i
+  {
+    if t.parser.osc[i] == 59 { return i; }
+    i = i + 1;
+  }
+  return n;
+}
+
+// OSC 8: `params ; uri` opens a link, `;` closes it.
+fn link(inout t: crate::term::Terminal) -> ()
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let n: i64 = t.parser.osc_len;
+  let semi: i64 = field_end(t, 0);
+  if semi >= n { return; }
+  if n - semi > 1 {
+    crate::sgr::set_link(inout t.pen, true);
+    return;
+  }
+  let mut i: i64 = 0;
+  while i < semi
+    invariant 0 <= i && i <= semi && semi < n && n == t.parser.osc_len && crate::term::ok(t)
+    decreases semi - i
+  {
+    if !blank(t.parser.osc[i]) { return; }
+    i = i + 1;
+  }
+  crate::sgr::set_link(inout t.pen, false);
+}
+
+fn lower(c: i64) -> i64
+  requires 0 <= c && c <= 255
+  ensures 0 <= result && result <= 255
+{
+  if c >= 65 && c <= 90 { return c + 32; }
+  return c;
+}
+
+// Whether the payload holds `word` (lower case) at `at`, ignoring ASCII case.
+fn holds(t: crate::term::Terminal, at: i64, word: str) -> bool
+  requires crate::term::ok(t) && 0 <= at && at <= t.parser.osc_len && len(word) <= 16
+{
+  if len(word) > t.parser.osc_len - at { return false; }
+  let mut k: i64 = 0;
+  while k < len(word)
+    invariant 0 <= k && k <= len(word) && len(word) <= t.parser.osc_len - at && crate::term::ok(t) && 0 <= at
+    decreases len(word) - k
+  {
+    if lower(t.parser.osc[at + k]) != word[k] { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// OSC 9 of codex: a message means a turn ended, or that an approval is wanted when it says so. Numbered
+// subcommands (`9;4;...` progress) are not messages.
+fn notification(inout t: crate::term::Terminal) -> ()
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if !t.codex { return; }
+  let n: i64 = t.parser.osc_len;
+  let mut d: i64 = 0;
+  while d < n && t.parser.osc[d] >= 48 && t.parser.osc[d] <= 57
+    invariant 0 <= d && d <= n && n == t.parser.osc_len && crate::term::ok(t)
+    decreases n - d
+  {
+    d = d + 1;
+  }
+  if d > 0 && d < n && t.parser.osc[d] == 59 { return; }
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && n == t.parser.osc_len && crate::term::ok(t)
+    decreases n - i
+  {
+    if holds(t, i, "approv") || holds(t, i, "permission") || holds(t, i, "승인") {
+      t.event = 4;
+      return;
+    }
+    i = i + 1;
+  }
+  t.event = 3;
+}
+
+// Whether payload[from..to] is a single `?`.
+fn is_query(t: crate::term::Terminal, from: i64, to: i64) -> bool
+  requires crate::term::ok(t) && 0 <= from && from <= to && to <= t.parser.osc_len
+{
+  return to - from == 1 && t.parser.osc[from] == 63;
+}
+
+// Number(payload[from..to]) when it is an integer 0..255 written in decimal digits (or empty), else -1.
+fn color_number(t: crate::term::Terminal, from: i64, to: i64) -> i64
+  requires crate::term::ok(t) && 0 <= from && from <= to && to <= t.parser.osc_len
+  ensures -1 <= result && result <= 255
+{
+  let mut a: i64 = from;
+  let mut b: i64 = to;
+  while a < b && blank(t.parser.osc[a])
+    invariant from <= a && a <= b && b == to && to <= t.parser.osc_len && crate::term::ok(t)
+    decreases b - a
+  {
+    a = a + 1;
+  }
+  while b > a && blank(t.parser.osc[b - 1])
+    invariant from <= a && a <= b && b <= to && to <= t.parser.osc_len && crate::term::ok(t)
+    decreases b - a
+  {
+    b = b - 1;
+  }
+  let mut v: i64 = 0;
+  while a < b
+    invariant from <= a && a <= b && b <= to && to <= t.parser.osc_len && crate::term::ok(t)
+    invariant 0 <= v && v <= 255
+    decreases b - a
+  {
+    let c: i64 = t.parser.osc[a];
+    if c < 48 || c > 57 { return -1; }
+    v = v * 10 + c - 48;
+    if v > 255 { return -1; }
+    a = a + 1;
+  }
+  return v;
+}
+
+// The colour a query about palette slot `n` (0..255) reports.
+fn indexed_color(t: crate::term::Terminal, n: i64) -> i64
+  requires crate::term::ok(t) && 0 <= n && n <= 255
+{
+  if n < 16 { return t.palette[3 + n]; }
+  if n < 232 {
+    let v: i64 = n - 16;
+    return cube(v / 36 % 6) * 65536 + cube(v / 6 % 6) * 256 + cube(v % 6);
+  }
+  let grey: i64 = 8 + (n - 232) * 10;
+  return grey * 65536 + grey * 256 + grey;
+}
+
+fn cube(step: i64) -> i64
+  ensures 0 <= result && result <= 255
+{
+  if step <= 0 { return 0; }
+  if step == 1 { return 95; }
+  if step == 2 { return 135; }
+  if step == 3 { return 175; }
+  if step == 4 { return 215; }
+  return 255;
+}
+
+// `rgb:rrrr/gggg/bbbb`
+fn color_text(inout out: [u8], rgb: i64) -> () ! alloc
+  requires len(out) <= 2000000
+  ensures len(out) == len(old(out)) + 18
+{
+  let v: i64 = rgb & 16777215;
+  let r: i64 = v / 65536;
+  let g: i64 = v / 256 % 256;
+  let b: i64 = v % 256;
+  crate::out::text(inout out, "rgb:");
+  crate::out::hex2(inout out, r);
+  crate::out::hex2(inout out, r);
+  crate::out::byte(inout out, 47);
+  crate::out::hex2(inout out, g);
+  crate::out::hex2(inout out, g);
+  crate::out::byte(inout out, 47);
+  crate::out::hex2(inout out, b);
+  crate::out::hex2(inout out, b);
+}
+
+// ESC ] head ; [slot ;] colour ESC \
+fn color_reply(inout t: crate::term::Terminal, head: i64, slot: i64, rgb: i64) -> () ! alloc
+  requires crate::term::ok(t) && 0 <= head && head <= 12 && -1 <= slot && slot <= 255
+  ensures crate::term::ok(t) && t.parser.osc_len == old(t).parser.osc_len
+{
+  if len(t.reply) > 1048320 { return; }
+  crate::out::esc(inout t.reply);
+  crate::out::byte(inout t.reply, 93);
+  crate::out::num(inout t.reply, head);
+  crate::out::byte(inout t.reply, 59);
+  if slot >= 0 {
+    crate::out::num(inout t.reply, slot);
+    crate::out::byte(inout t.reply, 59);
+  }
+  color_text(inout t.reply, rgb);
+  crate::out::esc(inout t.reply);
+  crate::out::byte(inout t.reply, 92);
+  t.event = 1;
+}
+
+// OSC 10, 11 and 12: each `?` asks for the next of foreground, background and cursor.
+fn special_colors(inout t: crate::term::Terminal, id: i64) -> () ! alloc
+  requires crate::term::ok(t) && 10 <= id && id <= 12
+  ensures crate::term::ok(t)
+{
+  let n: i64 = t.parser.osc_len;
+  let mut from: i64 = 0;
+  let mut slot: i64 = id;
+  while from <= n && slot <= 12
+    invariant crate::term::ok(t) && n == t.parser.osc_len && 0 <= from && from <= n + 1 && 10 <= slot && slot <= 13
+    decreases n + 1 - from
+  {
+    let to: i64 = field_end(t, from);
+    if is_query(t, from, to) {
+      let rgb: i64 = t.palette[slot - 10];
+      color_reply(inout t, slot, -1, rgb);
+    }
+    slot = slot + 1;
+    from = to + 1;
+  }
+}
+
+// OSC 4: pairs of `slot ; ?`.
+fn indexed_colors(inout t: crate::term::Terminal) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let n: i64 = t.parser.osc_len;
+  let mut from: i64 = 0;
+  while from <= n
+    invariant crate::term::ok(t) && n == t.parser.osc_len && 0 <= from && from <= n + 1
+    decreases n + 1 - from
+  {
+    let to: i64 = field_end(t, from);
+    if to >= n { return; }
+    let next: i64 = field_end(t, to + 1);
+    if is_query(t, to + 1, next) {
+      let slot: i64 = color_number(t, from, to);
+      if slot >= 0 {
+        let rgb: i64 = indexed_color(t, slot);
+        color_reply(inout t, 4, slot, rgb);
+      }
+    }
+    from = next + 1;
+  }
+}
+
+// ---------------------------------------------------------------- DECRQSS
+
+pub fn dcs(inout t: crate::term::Terminal) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if !t.parser.dcs_ok || t.parser.dcs_ident != 9329 { return; }    // $ q
+  if len(t.reply) > 1048320 { return; }
+  let count: i64 = t.parser.dcs_count;
+  let word: i64 = t.parser.dcs_word;
+  crate::out::esc(inout t.reply);
+  if count == 2 && word == 71303281 {               // " q
+    let p: i64 = if (t.pen.bg & crate::sgr::PROTECTED) != 0 { 1 } else { 0 };
+    crate::out::text(inout t.reply, "P1$r");
+    crate::out::num(inout t.reply, p);
+    crate::out::text(inout t.reply, "\"q");
+  } else if count == 2 && word == 71303280 {        // " p
+    crate::out::text(inout t.reply, "P1$r61;1\"p");
+  } else if count == 1 && word == 114 {             // r
+    let top: i64 = t.act.top + 1;
+    let bot: i64 = t.act.bot + 1;
+    crate::out::text(inout t.reply, "P1$r");
+    crate::out::num(inout t.reply, top);
+    crate::out::byte(inout t.reply, 59);
+    crate::out::num(inout t.reply, bot);
+    crate::out::byte(inout t.reply, 114);
+  } else if count == 1 && word == 109 {             // m
+    crate::out::text(inout t.reply, "P1$r0m");
+  } else if count == 2 && word == 67108977 {        // space q
+    let style: i64 = if t.modes.blink_option { 1 } else { 2 };
+    crate::out::text(inout t.reply, "P1$r");
+    crate::out::num(inout t.reply, style);
+    crate::out::text(inout t.reply, " q");
+  } else {
+    crate::out::text(inout t.reply, "P0$r");
+  }
+  crate::out::esc(inout t.reply);
+  crate::out::byte(inout t.reply, 92);
+  t.event = 1;
+}

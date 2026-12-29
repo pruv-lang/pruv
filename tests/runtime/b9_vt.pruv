@@ -1,0 +1,152 @@
+// Host entries over pkgs/vt for tests/runtime/b9_vt.rs and tests/vt. The record encoding is a test encoding only.
+//
+// `ops` is a sequence of records [op, u32 length, payload]: 1 program output; 2 resize (u16 cols, u16 rows);
+// 3 palette (slot, red, green, blue); 4 snapshot (live, u32 cap); 5 state. The result holds records
+// [kind, u32 length, payload]: 1 reply; 2 title; 3 and 4 codex signals; 5 snapshot; 6 state; 7 history lines + 1.
+mod vt;
+
+pred fn roomy(out: [u8]) -> bool {
+  return len(out) <= 1099000000000;
+}
+
+fn put_u32(inout out: [u8], v: i64) -> () ! alloc
+  requires crate::roomy(out)
+  ensures len(out) == len(old(out)) + 4
+{
+  arr_push(inout out, v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >> 24) & 255);
+}
+
+fn record(inout out: [u8], kind: i64, data: [u8]) -> () ! alloc
+  requires 0 <= kind && kind <= 255 && len(data) <= 134217728
+{
+  if len(out) > 1073741824 { return; }
+  arr_push(inout out, kind);
+  put_u32(inout out, len(data));
+  arr_append(inout out, data, 0, len(data));
+}
+
+fn feed(inout t: crate::vt::term::Terminal, data: [u8], chunk: i64, inout out: [u8]) -> () ! alloc
+  requires crate::vt::term::ok(t) && 1 <= chunk && chunk <= 1073741824 && len(data) <= 134217728
+  ensures crate::vt::term::ok(t)
+{
+  let n: i64 = len(data);
+  let mut from: i64 = 0;
+  while from < n
+    invariant crate::vt::term::ok(t) && n == len(data) && 0 <= from && from <= n
+    decreases n - from
+  {
+    let size: i64 = crate::vt::buffer::imin(chunk, n - from);
+    let mut part: [u8] = alloc(0, 0);
+    arr_append(inout part, data, from, size);
+    let mut at: i64 = 0;
+    while at < size
+      invariant crate::vt::term::ok(t) && size == len(part) && 0 <= at && at <= size && size <= n - from
+      decreases size - at
+    {
+      let s: crate::vt::input::Step = crate::vt::input::step(inout t, part, at);
+      if s.at <= at { return; }
+      at = s.at;
+      if s.event == 1 {
+        record(inout out, 1, t.reply);
+      } else if s.event == 2 {
+        record(inout out, 2, t.title);
+      } else if s.event == 3 || s.event == 4 {
+        let none: [u8] = alloc(0, 0);
+        record(inout out, s.event, none);
+      }
+    }
+    from = from + size;
+  }
+}
+
+fn state(t: crate::vt::term::Terminal, inout out: [u8]) -> () ! alloc
+  requires crate::vt::term::ok(t)
+{
+  let mut s: [u8] = alloc(0, 0);
+  put_u32(inout s, t.cols);
+  put_u32(inout s, t.rows);
+  put_u32(inout s, if t.alt { 1 } else { 0 });
+  put_u32(inout s, crate::vt::term::cursor_x(t));
+  put_u32(inout s, crate::vt::term::cursor_y(t));
+  put_u32(inout s, crate::vt::term::base_line(t));
+  let count: i64 = crate::vt::term::line_count(t);
+  put_u32(inout s, count);
+  let mut i: i64 = 0;
+  while i < count
+    invariant crate::vt::term::ok(t) && 0 <= i && i <= count && count <= 1500
+    invariant len(s) <= 32 + 132000 * i
+    decreases count - i
+  {
+    let mut text: [u8] = alloc(0, 0);
+    crate::vt::term::line_text(t, i, inout text);
+    arr_push(inout s, if crate::vt::term::line_is_wrapped(t, i) { 1 } else { 0 });
+    put_u32(inout s, len(text));
+    arr_append(inout s, text, 0, len(text));
+    i = i + 1;
+  }
+  if len(s) <= 134217728 { record(inout out, 6, s); }
+}
+
+// Runs the script `ops` on a new terminal, the output arriving `chunk` bytes at a time.
+pub fn run(cols: i64, rows: i64, codex: bool, ops: [u8], chunk: i64) -> [u8] ! alloc
+  requires -100000 <= cols && cols <= 100000 && -100000 <= rows && rows <= 100000
+  requires len(ops) <= 134217728 && 1 <= chunk && chunk <= 1073741824
+{
+  let mut t: crate::vt::term::Terminal = crate::vt::term::new_terminal(cols, rows, codex);
+  let mut out: [u8] = alloc(0, 0);
+  let n: i64 = len(ops);
+  let mut at: i64 = 0;
+  while n - at >= 5
+    invariant crate::vt::term::ok(t) && n == len(ops) && 0 <= at && at <= n
+    decreases n - at
+  {
+    let op: i64 = ops[at];
+    let size: i64 = load_le(ops, at + 1, 4);
+    at = at + 5;
+    if size < 0 || size > n - at { break; }
+    let mut data: [u8] = alloc(0, 0);
+    arr_append(inout data, ops, at, size);
+    at = at + size;
+    if op == 1 {
+      feed(inout t, data, chunk, inout out);
+    } else if op == 2 && size == 4 {
+      let c: i64 = load_le(data, 0, 2);
+      let r: i64 = load_le(data, 2, 2);
+      crate::vt::term::set_size(inout t, c, r);
+    } else if op == 3 && size == 4 {
+      let slot: i64 = data[0];
+      let rgb: i64 = data[1] * 65536 + data[2] * 256 + data[3];
+      crate::vt::term::set_color(inout t, slot, rgb);
+    } else if op == 4 && size == 5 {
+      let live: bool = data[0] != 0;
+      let cap: i64 = load_le(data, 1, 4);
+      if cap >= 4 && cap <= 67108864 {
+        let mut text: [u8] = alloc(0, 0);
+        let used: i64 = crate::vt::serialize::serialize(t, cap, live, inout text);
+        record(inout out, 5, text);
+        let mut u: [u8] = alloc(0, 0);
+        put_u32(inout u, used + 1);
+        record(inout out, 7, u);
+      }
+    } else if op == 5 {
+      state(t, inout out);
+    }
+  }
+  return out;
+}
+
+// The widths of the code points from `from` up to `to`.
+pub fn widths(from: i64, to: i64) -> [u8] ! alloc
+  requires 0 <= from && from <= to && to <= 1114112
+{
+  let mut out: [u8] = alloc(to - from, 0);
+  let mut c: i64 = from;
+  while c < to
+    invariant from <= c && c <= to && len(out) == to - from
+    decreases to - c
+  {
+    out[c - from] = crate::vt::width::width(c);
+    c = c + 1;
+  }
+  return out;
+}

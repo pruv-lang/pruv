@@ -1,0 +1,530 @@
+// Control codes, control sequences and escape sequences.
+
+pub fn exec(inout t: crate::term::Terminal, c: i64) -> () ! alloc
+  requires crate::term::ok(t) && 0 <= c && c <= 1114111
+  ensures crate::term::ok(t)
+{
+  let origin: bool = t.modes.origin;
+  if c == 10 || c == 11 || c == 12 {
+    if t.modes.convert_eol { t.act.x = 0; }
+    line_feed(inout t);
+  } else if c == 13 {
+    t.act.x = 0;
+  } else if c == 8 {
+    let reverse_wrap: bool = t.modes.reverse_wrap;
+    crate::screen::backspace(inout t.act, reverse_wrap, origin);
+  } else if c == 9 {
+    crate::screen::tab_forward(inout t.act, 1);
+  } else if c == 14 {
+    shift_to(inout t, 1);
+  } else if c == 15 {
+    shift_to(inout t, 0);
+  } else if c == 132 {
+    index(inout t);
+  } else if c == 133 {
+    t.act.x = 0;
+    index(inout t);
+  } else if c == 136 {
+    crate::screen::set_tab(inout t.act);
+  }
+}
+
+fn line_feed(inout t: crate::term::Terminal) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let g: i64 = t.pen.bg;
+  crate::screen::line_feed(inout t.act, g);
+}
+
+fn index(inout t: crate::term::Terminal) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let g: i64 = t.pen.bg;
+  let origin: bool = t.modes.origin;
+  crate::screen::index(inout t.act, g, origin);
+}
+
+// Uses the character set designated as G`n`.
+fn shift_to(inout t: crate::term::Terminal, n: i64) -> ()
+  requires crate::term::ok(t) && 0 <= n && n <= 3
+  ensures crate::term::ok(t)
+{
+  t.gl = n;
+  t.cs = t.charsets[n];
+}
+
+fn save(inout t: crate::term::Terminal) -> ()
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let f: i64 = t.pen.fg;
+  let g: i64 = t.pen.bg;
+  let cs: i64 = t.cs;
+  crate::screen::save_cursor(inout t.act, f, g, cs);
+}
+
+fn restore(inout t: crate::term::Terminal) -> ()
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let origin: bool = t.modes.origin;
+  crate::screen::restore_cursor(inout t.act, origin);
+  t.pen.fg = t.act.saved_fg;
+  // xterm saves the two words only: the underline style and the link stay as they are now.
+  let bg: i64 = t.act.saved_bg;
+  t.pen.bg = if t.pen.ul == 0 && !t.pen.link { crate::sgr::hollow(bg) } else { bg };
+  t.cs = t.act.saved_cs;
+}
+
+fn home(inout t: crate::term::Terminal) -> ()
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let origin: bool = t.modes.origin;
+  crate::screen::set_cursor(inout t.act, 0, 0, origin);
+}
+
+// ---------------------------------------------------------------- control sequences
+
+pub fn csi(inout t: crate::term::Terminal, c: i64) -> () ! alloc
+  requires crate::term::ok(t) && 0 <= c && c <= 1114111
+  ensures crate::term::ok(t)
+{
+  if t.parser.collect == 0 {
+    if c >= 64 && c <= 90 {
+      csi_upper(inout t, c);
+    } else {
+      csi_lower(inout t, c);
+    }
+  } else {
+    let key: i64 = t.parser.collect * 256 + c;
+    csi_other(inout t, key);
+  }
+}
+
+// CSI @ to CSI Z.
+fn csi_upper(inout t: crate::term::Terminal, c: i64) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let p0: i64 = crate::parser::param(t.parser, 0);
+  let n: i64 = if p0 <= 0 { 1 } else { p0 };
+  let g: i64 = t.pen.bg;
+  let origin: bool = t.modes.origin;
+  if c == 64 {
+    crate::screen::edit_chars(inout t.act, n, true, g, origin);
+  } else if c == 65 {
+    crate::screen::cursor_up(inout t.act, n, origin);
+  } else if c == 66 {
+    crate::screen::cursor_down(inout t.act, n, origin);
+  } else if c == 67 {
+    crate::screen::move_cursor(inout t.act, n, 0, origin);
+  } else if c == 68 {
+    let back: i64 = -n;
+    crate::screen::move_cursor(inout t.act, back, 0, origin);
+  } else if c == 69 {
+    crate::screen::cursor_down(inout t.act, n, origin);
+    t.act.x = 0;
+  } else if c == 70 {
+    crate::screen::cursor_up(inout t.act, n, origin);
+    t.act.x = 0;
+  } else if c == 71 {
+    let x: i64 = n - 1;
+    let y: i64 = t.act.y;
+    crate::screen::set_cursor(inout t.act, x, y, origin);
+  } else if c == 72 {
+    position(inout t);
+  } else if c == 73 {
+    crate::screen::tab_forward(inout t.act, n);
+  } else if c == 74 {
+    crate::screen::erase_display(inout t.act, p0, false, g, origin);
+  } else if c == 75 {
+    crate::screen::erase_line(inout t.act, p0, false, g, origin);
+  } else if c == 76 {
+    crate::screen::edit_lines(inout t.act, n, true, g, origin);
+  } else if c == 77 {
+    crate::screen::edit_lines(inout t.act, n, false, g, origin);
+  } else if c == 80 {
+    crate::screen::edit_chars(inout t.act, n, false, g, origin);
+  } else if c == 83 {
+    crate::screen::scroll_region(inout t.act, n, true, g);
+  } else if c == 84 {
+    crate::screen::scroll_region(inout t.act, n, false, g);
+  } else if c == 88 {
+    crate::screen::erase_chars(inout t.act, n, g, origin);
+  } else if c == 90 {
+    crate::screen::tab_back(inout t.act, n);
+  }
+}
+
+// CUP and HVP.
+fn position(inout t: crate::term::Terminal) -> ()
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let p0: i64 = crate::parser::param(t.parser, 0);
+  let row: i64 = if p0 <= 0 { 1 } else { p0 };
+  let mut col: i64 = 1;
+  if t.parser.n >= 2 {
+    let p1: i64 = crate::parser::param(t.parser, 1);
+    if p1 > 0 { col = p1; }
+  }
+  let x: i64 = col - 1;
+  let y: i64 = row - 1;
+  let origin: bool = t.modes.origin;
+  crate::screen::set_cursor(inout t.act, x, y, origin);
+}
+
+// CSI ` to CSI u.
+fn csi_lower(inout t: crate::term::Terminal, c: i64) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let p0: i64 = crate::parser::param(t.parser, 0);
+  let n: i64 = if p0 <= 0 { 1 } else { p0 };
+  let origin: bool = t.modes.origin;
+  if c == 96 {
+    let x: i64 = n - 1;
+    let y: i64 = t.act.y;
+    crate::screen::set_cursor(inout t.act, x, y, origin);
+  } else if c == 97 {
+    crate::screen::move_cursor(inout t.act, n, 0, origin);
+  } else if c == 98 {
+    let join: i64 = t.join;
+    let f: i64 = t.pen.fg;
+    let g: i64 = t.pen.bg;
+    let wrap: bool = t.modes.wrap;
+    let insert: bool = t.modes.insert;
+    crate::screen::repeat(inout t.act, n, join, f, g, wrap, insert);
+  } else if c == 99 {
+    if p0 <= 0 { crate::reply::attributes(inout t); }
+  } else if c == 100 {
+    let x: i64 = t.act.x;
+    let y: i64 = n - 1;
+    crate::screen::set_cursor(inout t.act, x, y, origin);
+  } else if c == 101 {
+    crate::screen::move_cursor(inout t.act, 0, n, origin);
+  } else if c == 102 {
+    position(inout t);
+  } else if c == 103 {
+    crate::screen::clear_tabs(inout t.act, p0);
+  } else if c == 104 {
+    ansi_modes(inout t, true);
+  } else if c == 108 {
+    ansi_modes(inout t, false);
+  } else if c == 109 {
+    crate::sgr::sgr(inout t.pen, t.parser);
+  } else if c == 110 {
+    crate::reply::status(inout t, p0);
+  } else if c == 114 {
+    margins(inout t);
+  } else if c == 115 {
+    save(inout t);
+  } else if c == 117 {
+    restore(inout t);
+  }
+}
+
+// SM and RM: 4 insert, 20 line feed also returns.
+fn ansi_modes(inout t: crate::term::Terminal, on: bool) -> ()
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let n: i64 = t.parser.n;
+  let mut i: i64 = 0;
+  while i < n
+    invariant crate::term::ok(t) && 0 <= i && i <= n && n <= 32
+    decreases n - i
+  {
+    let m: i64 = crate::parser::param(t.parser, i);
+    if m == 4 { t.modes.insert = on; }
+    if m == 20 { t.modes.convert_eol = on; }
+    i = i + 1;
+  }
+}
+
+// DECSTBM.
+fn margins(inout t: crate::term::Terminal) -> ()
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let p0: i64 = crate::parser::param(t.parser, 0);
+  let p1: i64 = crate::parser::param(t.parser, 1);
+  let top: i64 = if p0 <= 0 { 1 } else { p0 };
+  let bottom: i64 = if t.parser.n < 2 || p1 > t.rows || p1 <= 0 { t.rows } else { p1 };
+  if bottom > top {
+    t.act.top = top - 1;
+    t.act.bot = bottom - 1;
+    home(inout t);
+  }
+}
+
+// Sequences with a prefix or an intermediate character; `key` is those and the final character.
+fn csi_other(inout t: crate::term::Terminal, key: i64) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let p0: i64 = crate::parser::param(t.parser, 0);
+  let n: i64 = if p0 <= 0 { 1 } else { p0 };
+  let g: i64 = t.pen.bg;
+  let origin: bool = t.modes.origin;
+  if key == 16202 {                         // ? J
+    crate::screen::erase_display(inout t.act, p0, true, g, origin);
+  } else if key == 16203 {                  // ? K
+    crate::screen::erase_line(inout t.act, p0, true, g, origin);
+  } else if key == 16232 {                  // ? h
+    private_modes(inout t, true);
+  } else if key == 16236 {                  // ? l
+    private_modes(inout t, false);
+  } else if key == 16238 {                  // ? n
+    if p0 == 6 { crate::reply::position(inout t, true); }
+  } else if key == 15971 {                  // > c
+    if p0 <= 0 { crate::reply::secondary(inout t); }
+  } else if key == 8560 {                   // ! p
+    soft_reset(inout t);
+  } else if key == 8305 {                   // space q
+    cursor_style(inout t, p0);
+  } else if key == 8256 {                   // space @
+    crate::screen::shift_columns(inout t.act, n, false, false, g);
+  } else if key == 8257 {                   // space A
+    crate::screen::shift_columns(inout t.act, n, true, false, g);
+  } else if key == 10109 {                  // ' }
+    crate::screen::shift_columns(inout t.act, n, true, true, g);
+  } else if key == 10110 {                  // ' ~
+    crate::screen::shift_columns(inout t.act, n, false, true, g);
+  } else if key == 8817 {                   // " q
+    crate::sgr::protect(inout t.pen, p0);
+  } else if key == 9328 {                   // $ p
+    crate::reply::mode(inout t, false, p0);
+  } else if key == 4138096 {                // ? $ p
+    crate::reply::mode(inout t, true, p0);
+  }
+}
+
+fn cursor_style(inout t: crate::term::Terminal, p: i64) -> ()
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if p == 0 {
+    t.modes.cursor_style = 0;
+    t.modes.cursor_blink = 0;
+    return;
+  }
+  if p == 1 || p == 2 { t.modes.cursor_style = 1; }
+  if p == 3 || p == 4 { t.modes.cursor_style = 3; }
+  if p == 5 || p == 6 { t.modes.cursor_style = 5; }
+  t.modes.cursor_blink = if p % 2 == 1 { 1 } else { 2 };
+}
+
+fn reset_charsets(inout t: crate::term::Terminal) -> ()
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  t.charsets[0] = 0;
+  t.charsets[1] = 0;
+  t.charsets[2] = 0;
+  t.charsets[3] = 0;
+}
+
+// The modes DECSTR and RIS set back. Mouse reporting, the line feed mode, the blink option and a hidden cursor's
+// state are handled by the callers.
+fn default_modes(inout t: crate::term::Terminal) -> ()
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  t.modes.app_cursor = false;
+  t.modes.app_keypad = false;
+  t.modes.bracketed = false;
+  t.modes.cursor_blink = 0;
+  t.modes.cursor_style = 0;
+  t.modes.origin = false;
+  t.modes.reverse_wrap = false;
+  t.modes.send_focus = false;
+  t.modes.sync_output = false;
+  t.modes.wrap = true;
+  t.modes.insert = false;
+  reset_charsets(inout t);
+  t.gl = 0;
+  t.cs = 0;
+}
+
+// DECSTR.
+fn soft_reset(inout t: crate::term::Terminal) -> ()
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  t.modes.cursor_hidden = false;
+  t.act.top = 0;
+  t.act.bot = t.rows - 1;
+  t.pen = crate::sgr::new_pen();
+  default_modes(inout t);
+  t.act.saved_x = 0;
+  t.act.saved_y = t.act.ybase;
+  t.act.saved_fg = 0;
+  t.act.saved_bg = 0;
+  t.act.saved_cs = 0;
+}
+
+// RIS. The title, the palette and a hidden cursor survive, as in xterm.
+fn full_reset(inout t: crate::term::Terminal) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  crate::parser::reset(inout t.parser);
+  t.pen = crate::sgr::new_pen();
+  default_modes(inout t);
+  t.modes.mouse = 0;
+  t.modes.mouse_enc = 0;
+  t.join = 0;
+  crate::term::reset_buffers(inout t);
+}
+
+fn private_modes(inout t: crate::term::Terminal, on: bool) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  let n: i64 = t.parser.n;
+  let mut i: i64 = 0;
+  while i < n
+    invariant crate::term::ok(t) && 0 <= i && n <= 32
+    decreases n - i
+  {
+    let m: i64 = crate::parser::param(t.parser, i);
+    private_mode(inout t, m, on);
+    i = i + 1;
+  }
+}
+
+// DECSET (`on`) and DECRST of one mode.
+fn private_mode(inout t: crate::term::Terminal, m: i64, on: bool) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if m == 1 {
+    t.modes.app_cursor = on;
+  } else if m == 2 {
+    if on {
+      reset_charsets(inout t);
+      t.cs = 0;
+    }
+  } else if m == 6 {
+    t.modes.origin = on;
+    home(inout t);
+  } else if m == 7 {
+    t.modes.wrap = on;
+  } else if m == 12 {
+    t.modes.blink_option = on;
+  } else if m == 45 {
+    t.modes.reverse_wrap = on;
+  } else if m == 66 {
+    t.modes.app_keypad = on;
+  } else if m == 9 || m == 1000 || m == 1002 || m == 1003 {
+    t.modes.mouse = if on { crate::buffer::clamp(m, 0, 1003) } else { 0 };
+  } else if m == 1004 {
+    t.modes.send_focus = on;
+  } else if m == 1006 || m == 1016 {
+    t.modes.mouse_enc = if on { crate::buffer::clamp(m, 0, 1016) } else { 0 };
+  } else if m == 25 {
+    t.modes.cursor_hidden = !on;
+  } else if m == 1048 {
+    if on { save(inout t); } else { restore(inout t); }
+  } else if m == 47 || m == 1047 || m == 1049 {
+    if on {
+      if m == 1049 { save(inout t); }
+      crate::term::to_alt(inout t);
+    } else {
+      crate::term::to_normal(inout t);
+      if m == 1049 { restore(inout t); }
+    }
+  } else if m == 2004 {
+    t.modes.bracketed = on;
+  } else if m == 2026 {
+    t.modes.sync_output = on;
+  }
+}
+
+// ---------------------------------------------------------------- escape sequences
+
+pub fn esc(inout t: crate::term::Terminal, c: i64) -> () ! alloc
+  requires crate::term::ok(t) && 0 <= c && c <= 1114111
+  ensures crate::term::ok(t)
+{
+  let collect: i64 = t.parser.collect;
+  if collect == 0 {
+    esc_plain(inout t, c);
+  } else if collect >= 40 && collect <= 47 {
+    designate(inout t, collect, c);
+  } else if collect == 37 {                 // % @ and % G: back to the default set
+    if c == 64 || c == 71 {
+      t.charsets[0] = 0;
+      t.gl = 0;
+      t.cs = 0;
+    }
+  } else if collect == 35 && c == 56 {      // # 8
+    let f: i64 = t.pen.fg;
+    // xterm's alignment cells carry no extended attributes: an underline that only a link gives is not copied.
+    let g: i64 = crate::sgr::hollow(t.pen.bg);
+    let origin: bool = t.modes.origin;
+    crate::screen::align(inout t.act, f, g, origin);
+  }
+}
+
+// SCS: `ESC ( c` and its relatives designate G0..G3.
+fn designate(inout t: crate::term::Terminal, collect: i64, c: i64) -> ()
+  requires crate::term::ok(t) && 0 <= c && c <= 1114111
+  ensures crate::term::ok(t)
+{
+  let mut g: i64 = 0;
+  if collect == 40 {
+    g = 0;
+  } else if collect == 41 || collect == 45 {
+    g = 1;
+  } else if collect == 42 || collect == 46 {
+    g = 2;
+  } else if collect == 43 {
+    g = 3;
+  } else {
+    return;
+  }
+  let id: i64 = crate::charset::charset_id(c);
+  t.charsets[g] = id;
+  if t.gl == g { t.cs = id; }
+}
+
+fn esc_plain(inout t: crate::term::Terminal, c: i64) -> () ! alloc
+  requires crate::term::ok(t)
+  ensures crate::term::ok(t)
+{
+  if c == 55 {
+    save(inout t);
+  } else if c == 56 {
+    restore(inout t);
+  } else if c == 68 {
+    index(inout t);
+  } else if c == 69 {
+    t.act.x = 0;
+    index(inout t);
+  } else if c == 72 {
+    crate::screen::set_tab(inout t.act);
+  } else if c == 77 {
+    let g: i64 = t.pen.bg;
+    let origin: bool = t.modes.origin;
+    crate::screen::reverse_index(inout t.act, g, origin);
+  } else if c == 61 {
+    t.modes.app_keypad = true;
+  } else if c == 62 {
+    t.modes.app_keypad = false;
+  } else if c == 99 {
+    full_reset(inout t);
+  } else if c == 110 {
+    shift_to(inout t, 2);
+  } else if c == 111 || c == 124 {
+    shift_to(inout t, 3);
+  } else if c == 125 {
+    shift_to(inout t, 2);
+  } else if c == 126 {
+    shift_to(inout t, 1);
+  }
+}
