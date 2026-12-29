@@ -581,16 +581,15 @@ pub fn restride(inout b: Buf, cols: i64) -> () ! alloc
   {
     let src: i64 = line_off(b, i);
     cells[off] = b.cells[src];
-    let mut x: i64 = 0;
+    let n: i64 = imin(cols, b.cols);
+    copy_range(inout cells, off + HDR, b.cells, src + HDR, CELL * n);
+    // columns past the old width are blank cells, as reading them there gives
+    let mut x: i64 = n;
     while x < cols
-      invariant 0 <= x && x <= cols && crate::buffer::ok(b) && 0 <= src && src <= len(b.cells) - b.stride
-      invariant ns == 4 + 12 * cols && ns <= off && off <= size - ns && len(cells) == size
+      invariant 0 <= x && x <= cols && ns == 4 + 12 * cols && ns <= off && off <= size - ns && len(cells) == size
       decreases cols - x
     {
-      let at: i64 = off + HDR + CELL * x;
-      store_le(inout cells, at, content(b, src, x), 4);
-      store_le(inout cells, at + 4, fg(b, src, x), 4);
-      store_le(inout cells, at + 8, bg(b, src, x), 4);
+      store_le(inout cells, off + HDR + CELL * x, NULL_CONTENT, 4);
       x = x + 1;
     }
     tab[ring(b.head, i)] = off;

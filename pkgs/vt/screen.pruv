@@ -324,16 +324,17 @@ pub fn print_char(inout b: crate::buffer::Buf, cp: i64, join: i64, f: i64, g: i6
   let w: i64 = state / 2;
   let joined: bool = state % 2 == 1;
   let old_w: i64 = if joined { w } else { 0 };
-  let here: i64 = cursor_off(b);
+  let mut off: i64 = cursor_off(b);
   // xterm does this once per run of characters: within a run the cursor is only left inside a wide character by the
   // skip below, which must not erase it.
-  if join < 8 && b.x > 0 && crate::buffer::width_at(b, here, b.x - 1) == 2 {
+  if join < 8 && b.x > 0 && crate::buffer::width_at(b, off, b.x - 1) == 2 {
     let before: i64 = b.x - 1;
-    crate::buffer::put(inout b, here, before, crate::buffer::NULL_CONTENT, f, g);
+    crate::buffer::put(inout b, off, before, crate::buffer::NULL_CONTENT, f, g);
   }
   if b.x + w - old_w > b.cols {
     if wrap {
       wrap_line(inout b, old_w, f, g);
+      off = cursor_off(b);
     } else {
       b.x = b.cols - 1;
       if w == 2 {
@@ -346,7 +347,6 @@ pub fn print_char(inout b: crate::buffer::Buf, cp: i64, join: i64, f: i64, g: i6
       }
     }
   }
-  let off: i64 = cursor_off(b);
   if joined && b.x > 0 {
     let back: i64 = if crate::buffer::width_at(b, off, b.x - 1) != 0 { 1 } else { 2 };
     let at: i64 = b.x - back;
@@ -402,7 +402,7 @@ pub fn repeat(inout b: crate::buffer::Buf, n: i64, join: i64, f: i64, g: i64, wr
   let low: i64 = c % 4194304;
   if low == 0 { return; }
   // the text is taken now: printing may move the pool and the line
-  let mut text: [i64] = alloc(32, 0);
+  let mut text: [i64; 32] = [0; 32];
   let mut m: i64 = 1;
   if low >= 2097152 {
     let at: i64 = low - 2097152;
