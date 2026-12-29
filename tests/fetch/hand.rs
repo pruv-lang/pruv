@@ -59,7 +59,7 @@ struct Reader<'a> {
     conn: &'a mut Conn,
     deadline: Instant,
     cancel: &'a AtomicBool,
-    buf: Vec<u8>,
+    buf: &'a mut [u8],
     at: usize,
     have: usize,
 }
@@ -75,7 +75,7 @@ impl Reader<'_> {
         }
         self.conn.socket().set_read_timeout(Some(left))?;
         self.at = 0;
-        self.have = self.conn.read(&mut self.buf)?;
+        self.have = self.conn.read(self.buf)?;
         Ok(self.have)
     }
 
@@ -130,8 +130,39 @@ pub struct Call<'a> {
     pub max_body: usize,
 }
 
+/// A connection kept from one request to the next, with its read buffer. `bench/fetch` compares it with
+/// `conn_fetch`.
+pub struct Kept {
+    conn: Conn,
+    buf: Vec<u8>,
+}
+
 pub fn fetch(call: &Call, timeout: Duration, cancel: &AtomicBool) -> io::Result<Got> {
     let deadline = Instant::now() + timeout;
+    let mut kept = open(call, timeout)?;
+    Ok(exchange(&mut kept, call, false, deadline, cancel)?.0)
+}
+
+/// `fetch` on the connection in `slot`, opened here if there is none, and left there if the reply allows it.
+pub fn fetch_kept(
+    slot: &mut Option<Kept>,
+    call: &Call,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> io::Result<Got> {
+    let deadline = Instant::now() + timeout;
+    let mut kept = match slot.take() {
+        Some(kept) => kept,
+        None => open(call, timeout)?,
+    };
+    let (got, again) = exchange(&mut kept, call, true, deadline, cancel)?;
+    if again {
+        *slot = Some(kept);
+    }
+    Ok(got)
+}
+
+fn open(call: &Call, timeout: Duration) -> io::Result<Kept> {
     let address: SocketAddr = (call.host, call.port)
         .to_socket_addrs()?
         .find(|a| a.is_ipv4())
@@ -139,7 +170,7 @@ pub fn fetch(call: &Call, timeout: Duration, cancel: &AtomicBool) -> io::Result<
     let socket = TcpStream::connect_timeout(&address, timeout)?;
     socket.set_nodelay(true)?;
     socket.set_write_timeout(Some(timeout))?;
-    let mut conn = if call.secure {
+    let conn = if call.secure {
         let mut roots = RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
@@ -160,7 +191,20 @@ pub fn fetch(call: &Call, timeout: Duration, cancel: &AtomicBool) -> io::Result<
     } else {
         Conn::Plain(socket)
     };
+    Ok(Kept {
+        conn,
+        buf: vec![0; 65536],
+    })
+}
 
+/// One request and its reply; true if the connection may carry another.
+fn exchange(
+    kept: &mut Kept,
+    call: &Call,
+    keep: bool,
+    deadline: Instant,
+    cancel: &AtomicBool,
+) -> io::Result<(Got, bool)> {
     let mut head = format!(
         "GET {} HTTP/1.1\r\nhost: {}:{}\r\n",
         call.target, call.host, call.port
@@ -171,21 +215,25 @@ pub fn fetch(call: &Call, timeout: Duration, cancel: &AtomicBool) -> io::Result<
         )),
         None => head.push_str("accept-encoding: gzip, deflate, br\r\n"),
     }
-    head.push_str("connection: close\r\n\r\n");
-    conn.write_all(head.as_bytes())?;
-    conn.flush()?;
+    if !keep {
+        head.push_str("connection: close\r\n");
+    }
+    head.push_str("\r\n");
+    kept.conn.write_all(head.as_bytes())?;
+    kept.conn.flush()?;
 
     let mut reader = Reader {
-        conn: &mut conn,
+        conn: &mut kept.conn,
         deadline,
         cancel,
-        buf: vec![0; 65536],
+        buf: &mut kept.buf,
         at: 0,
         have: 0,
     };
     let mut line = Vec::new();
-    let (status, length, chunked) = loop {
+    let (status, length, chunked, stays) = loop {
         reader.line(&mut line)?;
+        let mut stays = line.starts_with(b"HTTP/1.1");
         let status: u16 = std::str::from_utf8(line.get(9..12).ok_or_else(|| bad("status"))?)
             .ok()
             .and_then(|s| s.parse().ok())
@@ -209,15 +257,19 @@ pub fn fetch(call: &Call, timeout: Duration, cancel: &AtomicBool) -> io::Result<
                     .and_then(|v| v.parse::<usize>().ok());
             } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
                 chunked = value.eq_ignore_ascii_case(b"chunked");
+            } else if name.eq_ignore_ascii_case(b"connection") {
+                stays = value.eq_ignore_ascii_case(b"keep-alive");
             }
         }
         if status >= 200 {
-            break (status, length, chunked);
+            break (status, length, chunked, stays);
         }
     };
 
     let mut body = Vec::new();
     let max = call.max_body;
+    // a reply that ends with the connection leaves none to keep
+    let framed = status == 204 || status == 304 || chunked || length.is_some();
     if status == 204 || status == 304 {
     } else if chunked {
         loop {
@@ -255,5 +307,6 @@ pub fn fetch(call: &Call, timeout: Duration, cancel: &AtomicBool) -> io::Result<
             reader.at = reader.have;
         }
     }
-    Ok(Got { status, body })
+    let again = stays && framed && reader.at == reader.have;
+    Ok((Got { status, body }, again))
 }

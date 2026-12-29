@@ -1,5 +1,5 @@
-// A blocking HTTP and HTTPS client: one request per connection, one deadline over connect, TLS handshake, send
-// and receive, and a cancel flag. `fetch` returns the whole reply; `stream_open` and `stream_read` hand out the
+// A blocking HTTP and HTTPS client: one request per connection (conn.pruv keeps one for more), one deadline over
+// connect, TLS handshake, send and receive, and a cancel flag. `fetch` returns the whole reply; `stream_open` and `stream_read` hand out the
 // body as it arrives. Redirects are returned, never followed. Proxy and extra CA certificates are
 // arguments of the call; no environment variable is read. The exchange itself is in call.pruv and the loop that
 // drives it over a socket in link.pruv; stream.pruv is the other caller of that loop.
@@ -20,6 +20,7 @@ mod decode;
 mod call;
 mod link;
 mod stream;
+mod conn;
 
 pub struct Header { name: String, value: String }
 

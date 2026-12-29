@@ -2,6 +2,12 @@
 // and stream.pruv drive their calls with it.
 
 trusted rust fn cancelled(flag: crate::tls::Stop) -> bool ! fs ensures true = "::pruv_fs::cancelled";
+trusted rust fn cancel_id(flag: crate::tls::Stop) -> i64 ! fs ensures true = "::pruv_fs::cancel_id";
+
+// The same number for every handle of one stop flag, while one of them lives.
+pub fn flag_of(stop: crate::tls::Stop) -> i64 ! fs {
+  return cancel_id(stop);
+}
 
 fn dial(host: str, port: i64, timeout_ms: i64, stop: crate::tls::Stop) -> Socket ! net, alloc
   requires 1 <= port && port <= 65535 && 1 <= timeout_ms && timeout_ms <= 86400000

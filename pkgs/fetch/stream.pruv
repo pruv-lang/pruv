@@ -31,14 +31,16 @@ pub struct Stream {
   reply: crate::Reply,            // the head, then how it ended; its body stays empty
   call: crate::call::Call,
   link: crate::link::Link,
+  ended_ns: i64,                  // when the exchange last did work, on the clock of its deadlines
 }
 
 pub fn stream_new() -> Stream ! alloc
   ensures result.call.phase == 3 && result.call.taken == 0
+  ensures stream_ok(result)
 {
   let mut c: crate::call::Call = crate::call::call_idle();
   let reply: crate::Reply = crate::call::call_head(inout c);
-  return Stream { reply: move reply, call: move c, link: crate::link::link_new(0) };
+  return Stream { reply: move reply, call: move c, link: crate::link::link_new(0), ended_ns: 0 };
 }
 
 // ---- what a caller's contracts and code ask a Stream ----
@@ -161,7 +163,10 @@ pub fn stream_read(take input_socket: Socket, inout st: Stream, stop: crate::tls
     }
   }
   let net: i64 = crate::link::net_fault(s, inout st.call);
-  if live { st.reply.net = net; }
+  if live {
+    st.reply.net = net;
+    st.ended_ns = crate::tls::now_ns();
+  }
   // only a loop that ran out of rounds is still live with nothing to give
   if len(st.call.body) == 0 { crate::call::call_abort(inout st.call, crate::Failure::Timeout); }
   crate::call::call_take(inout st.call, inout piece);

@@ -1,11 +1,16 @@
 // The program the host tests of pkgs/fetch call (host.rs): `whole`, which is `fetch`, and `follow`, which reads a reply with
-// the stream API and hands the head and every piece to the host as they arrive.
+// the stream API and hands the head and every piece to the host as they arrive, and `session`, which sends
+// several requests on one kept connection.
 
 mod tls;
 mod fetch;
 
 trusted rust fn on_head(status: i64, encoding: i64) -> () ! fs ensures true = "::probe_host::on_head";
 trusted rust fn on_piece(piece: [u8]) -> () ! fs ensures true = "::probe_host::on_piece";
+trusted rust fn on_reply(error: i64, status: i64, body: [u8]) -> () ! fs ensures true = "::probe_host::on_reply";
+// a second stop flag: a host entry takes only one handle, its first parameter
+trusted rust fn other_stop() -> crate::tls::Stop ! fs ensures true = "::probe_host::other_stop";
+trusted rust fn drop_stop(take stop: crate::tls::Stop) -> () ! fs ensures true = "::probe_host::drop_stop";
 
 fn code(why: crate::fetch::Failure) -> i64 {
   match why {
@@ -58,4 +63,77 @@ pub fn follow(stop: crate::tls::Stop, request: crate::fetch::Request, open_ms: i
   assert 0 <= request.max_body ==> total <= request.max_body;
   let closed: Result<i64> = net_close(move s);
   return code(st.reply.error);
+}
+
+// One request on the kept connection. With `how / 2 % 2 == 1` the body is read piece by piece, and with
+// `how / 4 % 2 == 1` it is then left unread.
+fn step(take input_socket: Socket, inout conn: crate::fetch::conn::Conn, stop: crate::tls::Stop,
+        request: crate::fetch::Request, how: i64, timeout_ms: i64) -> Socket ! net, alloc, fs
+  requires net_ok(input_socket) ==> net_write_open(input_socket)
+  requires crate::fetch::conn::conn_ok(conn) && 0 <= how
+  ensures net_ok(result) ==> net_write_open(result)
+  ensures crate::fetch::conn::conn_ok(conn)
+{
+  let mut s: Socket = move input_socket;
+  if how / 2 % 2 == 0 {
+    s = crate::fetch::conn::conn_fetch(move s, inout conn, stop, request, timeout_ms);
+    on_reply(code(conn.st.reply.error), conn.st.reply.status, conn.st.reply.body);
+    return move s;
+  }
+  s = crate::fetch::conn::conn_open(move s, inout conn, stop, request, timeout_ms);
+  let mut body: [u8] = alloc(0, 0);
+  if how / 4 % 2 == 0 {
+    let mut piece: [u8] = alloc(0, 0);
+    let mut fuel: i64 = 1000000000;
+    while fuel > 0
+      invariant net_ok(s) ==> net_write_open(s)
+      invariant crate::fetch::conn::conn_ok(conn)
+      invariant 0 <= fuel
+      invariant len(body) <= 100000000
+      decreases fuel
+    {
+      fuel = fuel - 1;
+      s = crate::fetch::stream::stream_read(move s, inout conn.st, stop, inout piece, timeout_ms);
+      if len(piece) == 0 || len(piece) > 100000000 - len(body) { break; }
+      arr_append(inout body, piece, 0, len(piece));
+    }
+  }
+  on_reply(code(conn.st.reply.error), conn.st.reply.status, body);
+  return move s;
+}
+
+// Sends one request a step on one kept connection. Bits of a step: 1 takes `second` instead of `first`, 2 and 4 are
+// those of `step`, 8 passes another stop flag than `stop`.
+pub fn session(stop: crate::tls::Stop, first: crate::fetch::Request, second: crate::fetch::Request,
+               steps: [u8], idle_ms: i64, timeout_ms: i64) -> () ! net, alloc, fs
+{
+  if idle_ms < 1 || idle_ms > 86400000 { return; }
+  let mut conn: crate::fetch::conn::Conn = crate::fetch::conn::conn_new(idle_ms);
+  let mut s: Socket = crate::fetch::conn::no_socket(stop);
+  let other: crate::tls::Stop = other_stop();
+  let mut i: i64 = 0;
+  while i < len(steps)
+    invariant 0 <= i && i <= len(steps)
+    invariant net_ok(s) ==> net_write_open(s)
+    invariant crate::fetch::conn::conn_ok(conn)
+    decreases len(steps) - i
+  {
+    let how: i64 = steps[i];
+    if how / 8 % 2 == 0 {
+      if how % 2 == 0 {
+        s = step(move s, inout conn, stop, first, how, timeout_ms);
+      } else {
+        s = step(move s, inout conn, stop, second, how, timeout_ms);
+      }
+    } else {
+      if how % 2 == 0 {
+        s = step(move s, inout conn, other, first, how, timeout_ms);
+      } else {
+        s = step(move s, inout conn, other, second, how, timeout_ms);
+      }
+    }
+    i = i + 1;
+  }
+  let closed: Result<i64> = net_close(move s);
+  drop_stop(move other);
 }

@@ -73,6 +73,7 @@ def main(work):
     shutil.copy(HERE / "host.rs", work / "main.rs")
     shutil.copy(HERE / "hand.rs", work / "hand.rs")
     shutil.copy(HERE / "stream_host.rs", work / "stream_host.rs")
+    shutil.copy(HERE / "conn_host.rs", work / "conn_host.rs")
     shutil.copy(ROOT / "bridge/tls/tests/common/mod.rs", work / "pki.rs")
     # The crate's lock file keeps the probe on the same dependency versions.
     shutil.copy(ROOT / "bridge/tls/Cargo.lock", work / "Cargo.lock")

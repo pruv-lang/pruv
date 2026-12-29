@@ -1,0 +1,32 @@
+// The kept-connection side of bench/fetch: `count` requests one after another on one Conn.
+
+mod tls;
+mod fetch;
+
+// The body bytes received, or -1 once a request failed.
+pub fn many(stop: crate::tls::Stop, request: crate::fetch::Request, count: i64) -> i64 ! net, alloc, fs
+{
+  let mut conn: crate::fetch::conn::Conn = crate::fetch::conn::conn_new(4000);
+  let mut s: Socket = crate::fetch::conn::no_socket(stop);
+  let mut total: i64 = 0;
+  let mut failed: bool = false;
+  let mut i: i64 = 0;
+  while i < count && !failed
+    invariant 0 <= i
+    invariant net_ok(s) ==> net_write_open(s)
+    invariant crate::fetch::conn::conn_ok(conn)
+    invariant 0 <= total && total <= 2000000000000000
+    decreases count - i
+  {
+    s = crate::fetch::conn::conn_fetch(move s, inout conn, stop, request, 600000);
+    if conn.st.reply.error != (crate::fetch::Failure::No) || total > 1000000000000000 {
+      failed = true;
+    } else {
+      total = total + len(conn.st.reply.body);
+    }
+    i = i + 1;
+  }
+  let closed: Result<i64> = net_close(move s);
+  if failed { return -1; }
+  return total;
+}

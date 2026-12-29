@@ -44,7 +44,7 @@ struct Followed {
     seen: Seen,
 }
 
-fn failure(code: i64) -> Failure {
+pub(super) fn failure(code: i64) -> Failure {
     use Failure::*;
     [
         No, BadRequest, Net, Timeout, Cancelled, Tls, Proxy, BadResponse, Truncated, TooLarge,

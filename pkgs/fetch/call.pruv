@@ -44,6 +44,10 @@ pub struct Call {
   head: [u8],        // the reply head
   body: [u8],        // the reply body, decoded, that the caller has not taken
   taken: i64,        // body bytes handed out by call_take; sink.max is what may still follow them
+  kept: bool,        // the request did not ask the server to close the connection after its reply
+  body_len: i64,     // the length of the request body
+  heard: bool,       // some byte of the server's reply arrived
+  extra: bool,       // bytes followed the end of the reply
   invariant len(body) <= sink.max && sink.max <= 1000000000000
   invariant 0 <= taken && taken + sink.max <= 1000000000000
   invariant 0 <= phase && phase <= 3
@@ -169,7 +173,7 @@ fn connect_head(request: crate::Request, inout wire: [u8]) -> bool ! alloc
 }
 
 // false: the request cannot be written safely (a CR or LF, a reserved field, a bad method or target).
-fn request_head(request: crate::Request, inout wire: [u8]) -> bool ! alloc
+fn request_head(request: crate::Request, kept: bool, inout wire: [u8]) -> bool ! alloc
   requires len(request.host) <= 255 && 1 <= request.port && request.port <= 65535 && len(wire) == 0
   requires -1 <= request.range_from
   ensures result ==> crate::http1::token_text(request.method) && crate::http1::target_text(request.target)
@@ -228,7 +232,9 @@ fn request_head(request: crate::Request, inout wire: [u8]) -> bool ! alloc
       || string_eq(request.method, "PATCH") {
     if !crate::http1::push_content_length(inout wire, len(request.body)) { return false; }
   }
-  if !crate::http1::push_header(inout wire, "connection", "close") { return false; }
+  if !kept {
+    if !crate::http1::push_header(inout wire, "connection", "close") { return false; }
+  }
   return crate::http1::push_head_end(inout wire);
 }
 
@@ -276,36 +282,75 @@ fn blank(secure: bool, range_from: i64, max: i64) -> Call ! alloc
     have_head: false, proxy_status: 0, res: crate::http1::new_response(),
     frame: crate::http1::body_start(crate::http1::Framing::Empty, 0, 0), carry: move carry,
     sink: crate::decode::sink_new(0, max), encoding: 0, range_lo: -1, range_hi: -1, range_size: -1,
-    head: move head, body: move body, taken: 0,
+    head: move head, body: move body, taken: 0, kept: false, body_len: 0, heard: false, extra: false,
   };
 }
 
-// Checks the request and writes its head.
+// Checks the request and writes its head. The request asks the server to close the connection after its reply.
 pub fn call_start(request: crate::Request) -> Call ! alloc, fs
   ensures 0 <= request.max_body ==> result.sink.max <= request.max_body
   ensures result.range_from == request.range_from && result.taken == 0
   ensures result.phase < 2 ==> request_clean(request)
 {
+  return start(request, false, false, None::<crate::tls::handle::Tls>);
+}
+
+// call_start for a new connection that is to carry further requests.
+pub fn call_start_kept(request: crate::Request) -> Call ! alloc, fs
+  ensures 0 <= request.max_body ==> result.sink.max <= request.max_body
+  ensures result.range_from == request.range_from && result.taken == 0
+  ensures result.phase < 2 ==> request_clean(request)
+{
+  return start(request, true, false, None::<crate::tls::handle::Tls>);
+}
+
+// call_start on a connection that carried a request before: the proxy has been asked already, and `tls` is the
+// TLS connection of an https one. The caller sees to it that the connection leads where `request` says.
+pub fn call_start_on(request: crate::Request, take tls: Option<crate::tls::handle::Tls>) -> Call ! alloc, fs
+  ensures 0 <= request.max_body ==> result.sink.max <= request.max_body
+  ensures result.range_from == request.range_from && result.taken == 0
+  ensures result.phase < 2 ==> request_clean(request)
+{
+  return start(request, true, true, move tls);
+}
+
+fn start(request: crate::Request, kept: bool, reused: bool, take tls: Option<crate::tls::handle::Tls>) -> Call ! alloc, fs
+  ensures 0 <= request.max_body ==> result.sink.max <= request.max_body
+  ensures result.range_from == request.range_from && result.taken == 0
+  ensures result.phase < 2 ==> request_clean(request)
+{
   let mut c: Call = blank(request.secure, request.range_from, body_limit(request));
+  c.kept = kept;
+  c.body_len = len(request.body);
   if !request_ok(request) { return move c; }
   c.failure = crate::Failure::No;
   c.phase = 1;
   c.head_only = string_eq(request.method, "HEAD");
   // the request head is composed even behind a proxy, so a bad request is refused before anything is sent
-  let mut ok: bool = request_head(request, inout c.wire);
+  let mut ok: bool = request_head(request, kept, inout c.wire);
   if ok && len(request.proxy_host) > 0 {
-    c.phase = 0;
-    arr_truncate(inout c.wire, 0);
-    ok = connect_head(request, inout c.wire);
+    // behind a proxy the CONNECT head goes first; a reused connection has had it, and composing it again is what
+    // checks the credentials
+    let mut connect: [u8] = alloc(0, 0);
+    ok = connect_head(request, inout connect);
+    if ok && !reused {
+      c.phase = 0;
+      c.wire = move connect;
+    }
   }
   if !ok {
     fail(inout c, crate::Failure::BadRequest);
     return move c;
   }
+  assert request_clean(request);
   if request.secure {
     let mut err: i64 = 0;
-    let made: Option<crate::tls::handle::Tls> = crate::tls::handle::open(request.host, request.extra_ca, inout err);
-    c.tls = move made;
+    if reused {
+      c.tls = move tls;
+    } else {
+      let made: Option<crate::tls::handle::Tls> = crate::tls::handle::open(request.host, request.extra_ca, inout err);
+      c.tls = move made;
+    }
     let mut opened: bool = false;
     if let Some(t) = inout c.tls { opened = true; }
     if !opened {
@@ -315,6 +360,17 @@ pub fn call_start(request: crate::Request) -> Call ! alloc, fs
     }
   }
   return move c;
+}
+
+// Whether the exchange left its connection ready for another request: the whole request went, the reply ended by
+// its own framing with nothing after it, and neither side asked to close (an HTTP/1.0 reply keeps the connection
+// only if it says keep-alive).
+pub fn call_clean(c: Call) -> bool
+  ensures result ==> c.phase == 2 && c.kept && c.res.keep_alive && !c.eof && !c.extra
+    && c.wire_at == len(c.wire) && c.body_at >= c.body_len
+{
+  return c.phase == 2 && c.kept && c.res.keep_alive && !c.eof && !c.extra && c.wire_at == len(c.wire)
+    && c.body_at >= c.body_len;
 }
 
 // ---- ending ----
@@ -629,7 +685,10 @@ fn take_body(inout c: Call, data: [u8], at: i64, end: i64) -> Want ! alloc
           }
           i = end;
         }
-        crate::http1::Step::Done => { break; }
+        crate::http1::Step::Done => {
+          i = i + used;
+          break;
+        }
         crate::http1::Step::Data(lo, hi) => {
           let why: crate::Failure = crate::decode::sink_put(inout c.sink, data, i + lo, i + hi, inout c.body);
           if why != (crate::Failure::No) { return failed(inout c, why); }
@@ -639,6 +698,7 @@ fn take_body(inout c: Call, data: [u8], at: i64, end: i64) -> Want ! alloc
       }
     }
   }
+  if i < end { c.extra = true; }
   if complete(c.frame) && !crate::decode::sink_busy(c.sink) { return finish(inout c); }
   return Want::Again;
 }
@@ -668,6 +728,7 @@ fn consume(inout c: Call, data: [u8], end: i64) -> Want ! alloc
   ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
 {
   let mut at: i64 = 0;
+  if end > 0 { c.heard = true; }
   while !c.have_head
     invariant call_ok(c)
     invariant 0 <= at && at <= end
@@ -779,7 +840,7 @@ fn proxy_step(inout c: Call, request: crate::Request, input: [u8], inout used: i
       if len(request.host) > 255 || request.port < 1 || request.port > 65535 || request.range_from < -1 {
         return failed(inout c, crate::Failure::BadRequest);
       }
-      if !request_head(request, inout c.wire) { return failed(inout c, crate::Failure::BadRequest); }
+      if !request_head(request, c.kept, inout c.wire) { return failed(inout c, crate::Failure::BadRequest); }
       return Want::Again;
     }
   }

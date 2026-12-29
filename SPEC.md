@@ -6925,6 +6925,40 @@ the §6d shim emitted with `--rust-bindings`. `--emit exe|obj` rejects net progr
 are proved, never checked at run time. Run on macOS and Linux (CI) and on Windows (`tests/g10_net/windows.py`,
 manual), over the loopback.
 
+### Kept HTTP connections (`pkgs/fetch`)
+
+`conn_fetch` and `conn_open` (`pkgs/fetch/conn.pruv`) send requests one after another on a connection the caller
+keeps: a `Conn` value from `conn_new(idle_ms)` and the `Socket` that goes with it. There is no hidden pool. The
+`Socket` cannot be a struct field, so each call takes it and returns the one to pass next; that the two belong
+together is the caller's duty and is not proved. `fetch` and `stream_open` still send `connection: close`.
+
+A request goes on the kept connection only if none of the following holds; otherwise a new connection is made. The
+items marked *proved* are postconditions of `may_carry` and `call_clean`; the rest are run-time checks covered by
+`tests/fetch/conn_host.rs`.
+
+| The connection is not used again when | |
+|---|---|
+| the last exchange failed (timeout, cancel, network, TLS, framing fault, over `max_body`, refused request) or a body was left unread | proved |
+| the reply ended with the connection (close-delimited), said `connection: close`, or was HTTP/1.0 without `connection: keep-alive` | proved |
+| bytes read with the reply followed its end | checked |
+| part of the request was never sent | proved |
+| the socket failed, reached its end, or closed its write side | proved |
+| scheme, host, port, proxy, proxy credentials or extra CA certificates differ | proved |
+| the stop flag is not the one the socket was connected with | checked |
+| the connection has been idle for `idle_ms` | checked |
+| the TLS connection holds more data or a close from the server | checked |
+
+A server can close a kept connection just before a request reaches it. If the request is GET, HEAD, OPTIONS, TRACE,
+PUT or DELETE, ran on a kept connection, ended with `Net` or `Truncated`, and no byte of a reply arrived, it is sent
+once more on a new connection within the same deadline. Any other request (POST, PATCH) is never sent twice; its
+failure is returned.
+
+**Limit:** nothing can look at an idle socket. A close that arrives between two requests is seen only by the next
+one, which fails if it may not be sent again. Bytes that arrive between two requests (a `408` sent before closing,
+or anything after a reply that came in a later segment) **are returned as the reply to the next request**. Set
+`idle_ms` below the server's own idle limit, and do not keep a connection to a server that is not trusted to send
+one reply per request. For `conn_open`, idle time counts from when the caller reads the end of the body.
+
 ## 6n. Readiness loops: async (G10)
 
 `Loop` is an owned, fixed-capacity readiness multiplexer for sockets, listeners, child processes and one-shot

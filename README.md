@@ -220,7 +220,7 @@ in Rust on the first try.
 - [Hashes and key derivation](pkgs/digest/README.md): SHA-1, SHA-2 (256, 384, 512), HMAC, HKDF and PBKDF2, written in Pruv
 - [Decryption of saved data](pkgs/cipher/README.md): AES-CBC, AES-GCM and 3DES-CBC decrypt, written in Pruv
 - [Constant-time compare](pkgs/ct/README.md) of secrets such as tags and tokens
-- [HTTP and HTTPS client](pkgs/fetch/fetch.pruv), written in Pruv: a whole reply, or a body read piece by piece
+- [HTTP and HTTPS client](pkgs/fetch/fetch.pruv), written in Pruv: a whole reply, or a body read piece by piece, on a new connection or one the caller keeps
   (server-sent events), with a deadline, a cancel flag, gzip, deflate and br, and a CONNECT proxy
 - [Facts about the running process](pkgs/sys/README.md): process ids, resident memory, environment, exit, UUID v4
 - [Ordering functions in a release library with `pruv-order`](docs/PRUV_ORDER.md): the tool places the functions a

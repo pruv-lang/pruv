@@ -2,11 +2,19 @@
 // probe.pruv calls back into this crate by that name
 extern crate self as probe_host;
 
+mod conn_host;
 mod hand;
 mod pki;
 mod probe;
 mod stream_host;
 
+pub use conn_host::on_reply;
+
+pub fn other_stop() -> Cancel {
+    new_cancel(-1)
+}
+
+pub fn drop_stop(_stop: Cancel) {}
 pub use stream_host::{on_head, on_piece};
 
 use probe::{
@@ -1141,6 +1149,7 @@ fn main() {
         ("timeouts and cancel", timeouts_and_cancels),
         ("damaged replies", damaged_replies),
         ("streaming", stream_host::tests),
+        ("kept connections", conn_host::tests),
     ] {
         println!("{name}");
         test();
