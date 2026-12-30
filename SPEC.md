@@ -8328,10 +8328,12 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `Option<usize>`. A present index is strictly below `len(P)`. `all` returns true when every
   element passes, including an empty input. `any` returns true when at least one element passes.
   Each consumer stops as soon as its answer is known. The inline predicate reads the current
-  element and may read captures. String elements reach the predicate as borrowed `str`.
+  element and may read captures. A capture whose type holds a struct invariant, or a `Vec` / `VecDeque` capture whose
+  elements have one, is `type/callback_contract`. String elements reach the predicate as borrowed `str`.
   [Bounds and runtime](tests/spec/lang39_consumers.pruv), [wrong result type](tests/must_reject/lang39_consumer_callback.pruv),
   [escaping predicate](tests/must_reject/lang39_consumer_escape.pruv),
-  [host-view captures](tests/runtime/e6_host.pruv), [unproved capture index](tests/must_reject/e6_host.pruv).
+  [host-view captures](tests/runtime/e6_host.pruv), [unproved capture index](tests/must_reject/e6_host.pruv),
+  [captured list with an element invariant](tests/spec/r6q_4_any_cap_invariant.pruv).
 - R-6q-5 **Mutable iterator loops.** `for x in P.iter_mut()`, `for x in P.iter_mut().rev()`,
   `for (i, x) in P.iter_mut().enumerate()` and `for (x, y) in P.iter_mut().zip(Q.iter())` iterate a mutable place `P`
   (a `let mut` slice or fixed array, an `inout` slice parameter, or a field path of one) of the R-6q-2 scalar element

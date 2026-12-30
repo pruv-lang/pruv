@@ -17868,7 +17868,7 @@ impl Checker {
                 return Err(literal_error());
             }
             for (arg, ty) in lit.args.iter_mut().zip(captures) {
-                if self.invariant_owner(&ty.to_key()).is_some() {
+                if self.param_invariant_owner(&ty.to_key()).is_some() {
                     return Err(terr(
                         line,
                         col,

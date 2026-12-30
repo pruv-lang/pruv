@@ -1,6 +1,7 @@
 // spec: R-6e-35 accept: a popped record takes list methods once bound to a mutable local
 struct C { v: i64 }
 struct L { cells: Vec<C> }
+impl L { fn n(self) -> i64 { return len(self.cells); } }
 pub fn go() -> () ! alloc, io {
   let c: C = C { v: 1 };
   let mut d: VecDeque<L> = vec_new::<L>();
@@ -9,12 +10,17 @@ pub fn go() -> () ! alloc, io {
   let mut v: Vec<L> = vec_new::<L>();
   v = vec_push::<L>(move v, L { cells: vec_from_elem::<C>(3, c) });
   v = vec_push::<L>(move v, L { cells: vec_from_elem::<C>(3, c) });
+  v = vec_push::<L>(move v, L { cells: vec_from_elem::<C>(3, c) });
   match vec_pop::<L>(inout v) {
     Some(q) => { let mut w: L = move q; w.cells.fill(C { v: 9 }); print(vec_get::<C>(w.cells, 0).v); }
     None => {}
   }
   match v.pop() {
     Some(q) => { let mut w: L = move q; w.cells.fill(C { v: 8 }); print(vec_get::<C>(w.cells, 0).v); }
+    None => { print(0); }
+  }
+  match vec_pop::<L>(inout v) {
+    Some(q) => { print(q.n()); }
     None => { print(0); }
   }
   match d.pop() {
