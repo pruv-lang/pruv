@@ -131,34 +131,44 @@ fn respond(wire: &mut dyn Wire, request: &[u8], nth: usize) -> bool {
     sent && keep
 }
 
-/// A server for any number of connections, each for any number of requests. `tunnel` makes it a CONNECT proxy
-/// that is the server behind the tunnel as well.
-fn serve(tls: Option<&Pki>, tunnel: bool) -> Server {
+/// A server for any number of connections, each for any number of requests. With `front` it is a proxy of every
+/// kind, told apart by the first byte of a connection (`front` is the certificate of the https one), and the
+/// server behind the tunnel as well; what opens a tunnel is logged too.
+fn serve(tls: Option<&Pki>, front: Option<&Pki>) -> Server {
     let (listener, port) = listen();
     let log = Log::default();
-    let tls = tls.map(|p| Pki {
-        ca: p.ca.clone(),
-        leaf: p.leaf.clone(),
-        server: p.server.clone(),
-    });
+    let tls = tls.map(|p| p.server.clone());
+    let front = front.map(|p| p.server.clone());
     let shared = Arc::clone(&log);
     thread::spawn(move || {
         for id in 1.. {
-            let mut sock = accept(&listener);
+            let sock = accept(&listener);
             let log = Arc::clone(&shared);
-            let tls = tls.as_ref().map(|p| Pki {
-                ca: p.ca.clone(),
-                leaf: p.leaf.clone(),
-                server: p.server.clone(),
-            });
+            let (tls, front) = (tls.clone(), front.clone());
             thread::spawn(move || {
-                if tunnel {
-                    let connect = read_request(&mut sock);
-                    log.lock().unwrap().push((id, connect));
-                    sock.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                        .unwrap();
-                }
-                let mut wire = wrap(sock, tls.as_ref());
+                let wire: Box<dyn Wire> = match front {
+                    None => Box::new(sock),
+                    Some(config) => {
+                        let mut first = [0];
+                        if !matches!(sock.peek(&mut first), Ok(1)) {
+                            return;
+                        }
+                        let via = match first[0] {
+                            0x16 => Via::Https, // a TLS handshake record
+                            5 => Via::Socks,
+                            _ => Via::Http,
+                        };
+                        let config = (via == Via::Https).then_some(config);
+                        let mut wire = over(Box::new(sock), config);
+                        for message in open_tunnel(via, &mut *wire) {
+                            if !message.is_empty() {
+                                log.lock().unwrap().push((id, message));
+                            }
+                        }
+                        wire
+                    }
+                };
+                let mut wire = over(wire, tls);
                 for nth in 1.. {
                     let request = read_request(&mut *wire);
                     if request.is_empty() {
@@ -221,7 +231,7 @@ fn all_ok(replies: &[(Failure, i64, Vec<u8>)]) {
 }
 
 fn kept(tls: Option<&Pki>) {
-    let server = serve(tls, false);
+    let server = serve(tls, None);
     let one = to(&server, tls, "GET", "/ok");
     let two = to(&server, tls, "GET", "/chunked");
     let steps = [0, STREAMED, 0, SECOND, SECOND | STREAMED, 0];
@@ -245,7 +255,7 @@ fn kept(tls: Option<&Pki>) {
     }
 
     // an upload that needs the larger buffer, on a connection made for a request without one
-    let server = serve(tls, false);
+    let server = serve(tls, None);
     let upload = Request {
         body: pattern(200_000),
         ..to(&server, tls, "POST", "/ok")
@@ -277,14 +287,14 @@ fn endings(tls: Option<&Pki>) {
         ("GET", "/extra", false),
     ] {
         for how in [0, STREAMED] {
-            let server = serve(tls, false);
+            let server = serve(tls, None);
             let request = to(&server, tls, method, path);
             all_ok(&session(&request, &request, &[how, how]));
             let want = if again { [1, 1] } else { [1, 2] };
             assert_eq!(server.connections(), want, "{path} {how}");
         }
     }
-    let server = serve(tls, false);
+    let server = serve(tls, None);
     let big = to(&server, tls, "GET", "/big");
     let small = to(&server, tls, "GET", "/ok");
     // a body left unread, then one read to its end
@@ -298,7 +308,7 @@ fn endings(tls: Option<&Pki>) {
         ("/big", 1000, Failure::TooLarge),
         ("/a b", 1000, Failure::BadRequest),
     ] {
-        let server = serve(tls, false);
+        let server = serve(tls, None);
         let small = to(&server, tls, "GET", "/ok");
         let bad = Request {
             max_body,
@@ -315,7 +325,7 @@ fn endings(tls: Option<&Pki>) {
 fn gone(tls: Option<&Pki>) {
     // closed while the connection was idle: seen before the next request is sent, which gets a new one
     let pause = Duration::from_millis(100);
-    let server = serve(tls, false);
+    let server = serve(tls, None);
     let drop = to(&server, tls, "GET", "/drop");
     all_ok(&session_after(
         &drop,
@@ -328,7 +338,7 @@ fn gone(tls: Option<&Pki>) {
 
     // any other request is never sent twice: the close is seen before it is sent, and it gets a new connection
     for method in ["POST", "PATCH"] {
-        let server = serve(tls, false);
+        let server = serve(tls, None);
         let drop = to(&server, tls, method, "/drop");
         all_ok(&session_after(&drop, &drop, &[0, 0, 0], 20_000, pause));
         assert_eq!(server.connections(), [1, 2, 3], "{method}");
@@ -338,7 +348,7 @@ fn gone(tls: Option<&Pki>) {
     let pause = Duration::from_millis(300);
     for path in ["/late", "/408"] {
         for method in ["GET", "POST"] {
-            let server = serve(tls, false);
+            let server = serve(tls, None);
             let first = to(&server, tls, "GET", path);
             let second = to(&server, tls, method, "/ok");
             let got = session_after(&first, &second, &[0, SECOND, SECOND], 20_000, pause);
@@ -358,7 +368,7 @@ fn gone(tls: Option<&Pki>) {
         ("POST", false),
         ("PATCH", false),
     ] {
-        let server = serve(tls, false);
+        let server = serve(tls, None);
         let once = to(&server, tls, method, "/once");
         let got = session(&once, &once, &[0, 0]);
         assert_eq!(got[0].0, Failure::No);
@@ -368,7 +378,7 @@ fn gone(tls: Option<&Pki>) {
     }
 
     // sent again once at most
-    let server = serve(tls, false);
+    let server = serve(tls, None);
     let got = session(
         &to(&server, tls, "GET", "/ok"),
         &to(&server, tls, "GET", "/never"),
@@ -379,7 +389,7 @@ fn gone(tls: Option<&Pki>) {
 
     // not after part of a reply, and not after a timeout
     for (path, error) in [("/half", Failure::Truncated), ("/stall", Failure::Timeout)] {
-        let server = serve(tls, false);
+        let server = serve(tls, None);
         let request = to(&server, tls, "GET", path);
         let ok = to(&server, tls, "GET", "/ok");
         let got = session(&request, &ok, &[0, 0, SECOND]);
@@ -390,8 +400,8 @@ fn gone(tls: Option<&Pki>) {
 
 /// What makes a connection the wrong one for a request.
 fn targets(tls: Option<&Pki>) {
-    let server = serve(tls, false);
-    let other = serve(tls, false);
+    let server = serve(tls, None);
+    let other = serve(tls, None);
     let here = to(&server, tls, "GET", "/ok");
     all_ok(&session(
         &here,
@@ -404,7 +414,7 @@ fn targets(tls: Option<&Pki>) {
     );
 
     // another stop flag than the socket's
-    let server = serve(tls, false);
+    let server = serve(tls, None);
     let here = to(&server, tls, "GET", "/ok");
     all_ok(&session(
         &here,
@@ -414,7 +424,7 @@ fn targets(tls: Option<&Pki>) {
     assert_eq!(server.connections(), [1, 2, 2, 3]);
 
     // idle for too long
-    let server = serve(tls, false);
+    let server = serve(tls, None);
     let here = to(&server, tls, "GET", "/ok");
     all_ok(&session_after(
         &here,
@@ -427,7 +437,7 @@ fn targets(tls: Option<&Pki>) {
 
     // other TLS settings
     if let Some(p) = tls {
-        let server = serve(tls, false);
+        let server = serve(tls, None);
         let here = to(&server, tls, "GET", "/ok");
         let trusting = Request {
             extra_ca: [&p.ca[..], &p.ca[..]].concat(),
@@ -438,13 +448,24 @@ fn targets(tls: Option<&Pki>) {
     }
 }
 
-fn through_proxy(tls: Option<&Pki>) {
-    let proxy = serve(tls, true);
+/// The CAs of the proxy and, over TLS, of the server behind it.
+fn both_cas(tls: Option<&Pki>, front: &Pki) -> Vec<u8> {
+    let mut cas = front.ca.clone();
+    if let Some(p) = tls {
+        cas.extend_from_slice(&p.ca);
+    }
+    cas
+}
+
+/// An http or https proxy, and another Proxy-Authorization for it.
+fn through_proxy(tls: Option<&Pki>, front: &Pki, kind: Via) {
+    let proxy = serve(tls, Some(front));
     let via = |auth: &str| Request {
         secure: tls.is_some(),
         host: "server.invalid".to_string(),
         port: 8080,
-        extra_ca: tls.map_or(Vec::new(), |p| p.ca.clone()),
+        extra_ca: both_cas(tls, front),
+        proxy_kind: kind.kind(),
         proxy_host: HOST.to_string(),
         proxy_port: proxy.port,
         proxy_auth: auth.to_string(),
@@ -476,16 +497,97 @@ fn through_proxy(tls: Option<&Pki>) {
             (2, false)
         ]
     );
+
+    // a body that arrives in many pieces, handed out as a stream
+    let big = Request {
+        target: "/big".to_string(),
+        ..named(via(""))
+    };
+    let got = session(&big, &big, &[STREAMED, SECOND | STREAMED]);
+    all_ok(&got);
+    assert!(got.iter().all(|reply| reply.2 == pattern(1 << 20)));
+    // both of them through one tunnel
+    assert_eq!(proxy.connections()[6..], [3, 3, 3]);
+}
+
+/// A tunnel is opened once and carries request after request; another kind of proxy, user or password makes a
+/// new connection.
+fn kept_tunnels(tls: Option<&Pki>, front: &Pki) {
+    use Via::{Http, Https, Socks};
+    for (one, two) in [
+        ((Https, "", ""), (Socks, "", "")),
+        ((Socks, "", ""), (Https, "", "")),
+        ((Http, "", ""), (Https, "", "")),
+        ((Http, "", ""), (Socks, "", "")),
+        ((Socks, "u", "p"), (Socks, "v", "p")),
+        ((Socks, "u", "p"), (Socks, "u", "q")),
+        ((Socks, "", ""), (Socks, "u", "p")),
+    ] {
+        let proxy = serve(tls, Some(front));
+        let request = |(kind, user, password): (Via, &str, &str)| {
+            let base = to(&proxy, tls, "GET", "/ok");
+            Request {
+                // the certificate behind the tunnel is for the address
+                host: if tls.is_some() {
+                    HOST.to_string()
+                } else {
+                    "server.invalid".to_string()
+                },
+                port: 8080,
+                extra_ca: both_cas(tls, front),
+                proxy_kind: kind.kind(),
+                proxy_host: HOST.to_string(),
+                proxy_port: proxy.port,
+                proxy_user: user.to_string(),
+                proxy_password: password.to_string(),
+                ..base
+            }
+        };
+        let steps = [0, STREAMED, SECOND, SECOND | STREAMED, 0];
+        all_ok(&session(&request(one), &request(two), &steps));
+
+        // CONNECT, or the greeting, the password if there is one and the SOCKS connect
+        let opening = |(kind, user, _): (Via, &str, &str)| match kind {
+            Http | Https => vec!["connect"],
+            Socks if user.is_empty() => vec!["socks"; 2],
+            Socks => vec!["socks"; 3],
+        };
+        let mut want: Vec<(usize, &str)> = Vec::new();
+        for (id, case, gets) in [(1, one, 2), (2, two, 2), (3, one, 1)] {
+            let messages = opening(case).into_iter().chain(vec!["get"; gets]);
+            want.extend(messages.map(|what| (id, what)));
+        }
+        let got: Vec<(usize, &str)> = proxy
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, message)| {
+                let what = if message.starts_with(b"CONNECT ") {
+                    "connect"
+                } else if message.starts_with(b"GET ") {
+                    "get"
+                } else {
+                    "socks"
+                };
+                (*id, what)
+            })
+            .collect();
+        assert_eq!(got, want, "{one:?} {two:?}");
+    }
 }
 
 pub fn tests() {
     let p = certificates((2000, 2999));
+    let front = certificates((2000, 2999));
     for tls in [None, Some(&p)] {
         kept(tls);
         endings(tls);
         gone(tls);
         targets(tls);
-        through_proxy(tls);
+        through_proxy(tls, &front, Via::Http);
+        through_proxy(tls, &front, Via::Https);
+        kept_tunnels(tls, &front);
         println!(
             "kept connections: {} ok",
             if tls.is_some() { "TLS" } else { "plain" }

@@ -1,0 +1,275 @@
+// What a proxy needs beyond CONNECT: the SOCKS5 messages (RFC 1928, and RFC 1929 for a name and password) and the
+// buffers of the TLS connection to an https proxy, inside which the exchange with the target runs. It does no I/O;
+// call.pruv steps both.
+
+// ---- SOCKS5 ----
+
+// The greeting: with a name and password that method is offered first, and "none" always.
+pub fn greeting(inout wire: [u8], with_auth: bool) -> () ! alloc
+{
+  if with_auth {
+    arr_push(inout wire, 5, 2, 2, 0);
+  } else {
+    arr_push(inout wire, 5, 1, 0);
+  }
+}
+
+pub fn auth_request(inout wire: [u8], user: str, password: str) -> () ! alloc
+  requires 1 <= len(user) && len(user) <= 255 && 1 <= len(password) && len(password) <= 255 && len(wire) == 0
+{
+  arr_push(inout wire, 1, len(user));
+  arr_append(inout wire, user, 0, len(user));
+  arr_push(inout wire, len(password));
+  arr_append(inout wire, password, 0, len(password));
+}
+
+// The four bytes of a dotted address written as host[from..]: false if that is not one. Leading zeros are refused,
+// as some readers take them for octal.
+fn put_ipv4(inout out: [u8], host: str, from: i64) -> bool ! alloc
+  requires 0 <= from && from <= len(host) && len(host) <= 255 && len(out) <= 1024
+  ensures len(out) >= old(len(out)) && len(out) <= old(len(out)) + 4
+  ensures result ==> len(out) == old(len(out)) + 4
+{
+  let mut parts: i64 = 0;
+  let mut value: i64 = 0;
+  let mut digits: i64 = 0;
+  let mut k: i64 = from;
+  while k <= len(host)
+    invariant from <= k && k <= len(host) + 1
+    invariant 0 <= parts && parts <= 4 && len(out) == old(len(out)) + parts
+    invariant 0 <= value && value <= 255 && 0 <= digits && digits <= k - from
+    decreases len(host) + 1 - k
+  {
+    let mut c: i64 = 46;
+    if k < len(host) { c = host[k]; }
+    if c == 46 {
+      if digits == 0 || parts >= 4 { return false; }
+      arr_push(inout out, value);
+      parts = parts + 1;
+      value = 0;
+      digits = 0;
+    } else {
+      if c < 48 || c > 57 || (digits > 0 && value == 0) { return false; }
+      value = value * 10 + (c - 48);
+      digits = digits + 1;
+      if value > 255 { return false; }
+    }
+    k = k + 1;
+  }
+  return parts == 4;
+}
+
+// The sixteen bytes of an IPv6 address: groups of up to four hex digits, one "::" for a run of zeros, and
+// optionally a dotted address as the last four bytes. false if `host` is not one.
+fn put_ipv6(inout out: [u8], host: str) -> bool ! alloc
+  requires len(host) <= 255 && len(out) <= 1024
+  ensures result ==> len(out) == old(len(out)) + 16
+  ensures len(out) >= old(len(out)) && len(out) <= old(len(out)) + 16
+{
+  let mut bytes: [u8] = alloc(0, 0);
+  // where "::" stands among the bytes, -1 for nowhere
+  let mut gap: i64 = -1;
+  let mut k: i64 = 0;
+  if len(host) >= 1 && host[0] == 58 {
+    if len(host) < 2 || host[1] != 58 { return false; }
+    gap = 0;
+    k = 2;
+  }
+  while k < len(host)
+    invariant 0 <= k && k <= len(host)
+    invariant len(bytes) <= 16 && -1 <= gap && gap <= len(bytes)
+    decreases len(host) - k
+  {
+    let start: i64 = k;
+    let mut value: i64 = 0;
+    while k < len(host) && k - start < 4 && crate::http1::hex_digit(host[k]) >= 0
+      invariant start <= k && k <= len(host) && k - start <= 4
+      invariant 0 <= value && value <= 65535
+      invariant k - start == 0 ==> value == 0
+      invariant k - start == 1 ==> value <= 15
+      invariant k - start == 2 ==> value <= 255
+      invariant k - start == 3 ==> value <= 4095
+      decreases len(host) - k
+    {
+      value = value * 16 + crate::http1::hex_digit(host[k]);
+      k = k + 1;
+    }
+    if k < len(host) && host[k] == 46 {
+      if len(bytes) > 12 { return false; }
+      if !put_ipv4(inout bytes, host, start) { return false; }
+      break;
+    }
+    if k == start || len(bytes) > 14 { return false; }
+    arr_push(inout bytes, value / 256, value % 256);
+    if k == len(host) { break; }
+    if host[k] != 58 { return false; }
+    k = k + 1;
+    if k < len(host) && host[k] == 58 {
+      if gap >= 0 { return false; }
+      gap = len(bytes);
+      k = k + 1;
+    } else if k == len(host) {
+      return false;
+    }
+  }
+  if gap < 0 {
+    if len(bytes) != 16 { return false; }
+    arr_append(inout out, bytes, 0, 16);
+    return true;
+  }
+  // "::" stands for at least one group
+  if len(bytes) > 14 || gap > len(bytes) { return false; }
+  arr_append(inout out, bytes, 0, gap);
+  let zeros: [u8] = alloc(16 - len(bytes), 0);
+  arr_append(inout out, zeros, 0, len(zeros));
+  arr_append(inout out, bytes, gap, len(bytes) - gap);
+  return true;
+}
+
+// Of the hosts a request may name, only an IPv6 address has a colon.
+pub fn has_colon(host: str) -> bool
+{
+  let mut k: i64 = 0;
+  while k < len(host)
+    invariant 0 <= k && k <= len(host)
+    decreases len(host) - k
+  {
+    if host[k] == 58 { return true; }
+    k = k + 1;
+  }
+  return false;
+}
+
+// Asks for a tunnel to host:port. An IP literal goes as its bytes and any other name as written, for the proxy to
+// resolve. false: `host` has a colon and is not an IPv6 address.
+pub fn connect_request(inout wire: [u8], host: str, port: i64) -> bool ! alloc
+  requires 1 <= len(host) && len(host) <= 255 && 1 <= port && port <= 65535 && len(wire) == 0
+{
+  arr_push(inout wire, 5, 1, 0);
+  let six: bool = has_colon(host);
+  let mut address: [u8] = alloc(0, 0);
+  if six {
+    if !put_ipv6(inout address, host) { return false; }
+    arr_push(inout wire, 4);
+    arr_append(inout wire, address, 0, len(address));
+  } else if put_ipv4(inout address, host, 0) {
+    arr_push(inout wire, 1);
+    arr_append(inout wire, address, 0, len(address));
+  } else {
+    arr_push(inout wire, 3, len(host));
+    arr_append(inout wire, host, 0, len(host));
+  }
+  arr_push(inout wire, port / 256, port % 256);
+  return true;
+}
+
+// What the bytes of the proxy so far are. A reply is taken only at exactly its length: the client speaks next, so
+// nothing may follow it.
+pub enum Socks {
+  More,           // the reply is not all here
+  Login,          // the method reply that asks for the name and password
+  Accepted,       // the step succeeded
+  Refused(rep: i64),   // 407 for the method or the password, else the REP of the reply
+  Bad,            // not such a reply
+}
+
+pub fn method_reply(got: [u8], offered: bool) -> Socks
+  ensures is_variant(result, Socks::Refused) ==> variant_field(result, Socks::Refused, rep) == 407
+  ensures is_variant(result, Socks::Accepted) ==> len(got) == 2 && got[0] == 5 && got[1] == 0
+  ensures is_variant(result, Socks::Login) ==> offered && len(got) == 2 && got[0] == 5 && got[1] == 2
+{
+  if len(got) >= 1 && got[0] != 5 { return Socks::Bad; }
+  if len(got) < 2 { return Socks::More; }
+  if len(got) > 2 { return Socks::Bad; }
+  if got[1] == 0 { return Socks::Accepted; }
+  if got[1] == 2 && offered { return Socks::Login; }
+  if got[1] == 255 { return Socks::Refused(407); }
+  return Socks::Bad;
+}
+
+pub fn auth_reply(got: [u8]) -> Socks
+  ensures is_variant(result, Socks::Refused) ==> variant_field(result, Socks::Refused, rep) == 407
+  ensures is_variant(result, Socks::Accepted) ==> len(got) == 2 && got[0] == 1 && got[1] == 0
+{
+  if len(got) >= 1 && got[0] != 1 { return Socks::Bad; }
+  if len(got) < 2 { return Socks::More; }
+  if len(got) > 2 { return Socks::Bad; }
+  if got[1] != 0 { return Socks::Refused(407); }
+  return Socks::Accepted;
+}
+
+pub fn connect_reply(got: [u8]) -> Socks
+  ensures is_variant(result, Socks::Refused) ==>
+    1 <= variant_field(result, Socks::Refused, rep) && variant_field(result, Socks::Refused, rep) <= 255
+  ensures is_variant(result, Socks::Accepted) ==> len(got) >= 7 && got[0] == 5 && got[1] == 0
+{
+  if len(got) >= 1 && got[0] != 5 { return Socks::Bad; }
+  if len(got) < 2 { return Socks::More; }
+  if got[1] != 0 {
+    let code: i64 = got[1];
+    return Socks::Refused(code);
+  }
+  if len(got) < 5 { return Socks::More; }
+  if got[2] != 0 { return Socks::Bad; }
+  // VER REP RSV ATYP, the address the proxy bound, its port
+  let mut size: i64 = 0;
+  if got[3] == 1 {
+    size = 10;
+  } else if got[3] == 4 {
+    size = 22;
+  } else if got[3] == 3 {
+    size = 7 + got[4];
+  } else {
+    return Socks::Bad;
+  }
+  if len(got) < size { return Socks::More; }
+  if len(got) > size { return Socks::Bad; }
+  return Socks::Accepted;
+}
+
+// ---- the TLS connection to an https proxy ----
+
+// down[at..end] is what that connection has handed out and the exchange inside it has not taken; up[up_at..] is
+// what the exchange produced and it has not accepted.
+pub struct Wrap {
+  on: bool,          // the proxy is an https one
+  tls: Option<crate::tls::handle::Tls>,
+  down: [u8],
+  at: i64,
+  end: i64,
+  up: [u8],
+  up_at: i64,
+  closed: bool,      // the socket reached its end
+  invariant 0 <= at && at <= end
+  invariant 0 <= up_at && up_at <= len(up)
+}
+
+pub pred fn wrap_ok(w: Wrap) -> bool {
+  return 0 <= w.at && w.at <= w.end && 0 <= w.up_at && w.up_at <= len(w.up);
+}
+
+// No proxy TLS: the bytes of the socket are those of the exchange.
+pub fn no_wrap() -> Wrap ! alloc
+  ensures !result.on && wrap_ok(result)
+{
+  let down: [u8] = alloc(0, 0);
+  let up: [u8] = alloc(0, 0);
+  return Wrap { on: false, tls: None::<crate::tls::handle::Tls>, down: move down, at: 0, end: 0, up: move up, up_at: 0,
+    closed: false };
+}
+
+pub fn wrap_with(take tls: Option<crate::tls::handle::Tls>) -> Wrap ! alloc
+  ensures result.on && wrap_ok(result)
+{
+  // the plaintext of one TLS record fits
+  let down: [u8] = alloc(16384, 0);
+  let up: [u8] = alloc(0, 0);
+  return Wrap { on: true, tls: move tls, down: move down, at: 0, end: 0, up: move up, up_at: 0, closed: false };
+}
+
+// Whether every byte that crossed the proxy's TLS connection has been used.
+pub fn drained(w: Wrap) -> bool
+  ensures result == (w.at == w.end && w.up_at == len(w.up) && !w.closed)
+{
+  return w.at == w.end && w.up_at == len(w.up) && !w.closed;
+}

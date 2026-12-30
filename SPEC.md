@@ -7049,10 +7049,10 @@ items marked *proved* are postconditions of `may_carry` and `call_clean`; the re
 | bytes read with the reply followed its end | checked |
 | part of the request was never sent | proved |
 | the socket failed, reached its end, or closed its write side | proved |
-| scheme, host, port, proxy, proxy credentials or extra CA certificates differ | proved |
+| scheme, host, port, proxy kind, proxy address, proxy credentials or extra CA certificates differ | proved |
 | the stop flag is not the one the socket was connected with | checked |
 | the connection has been idle for `idle_ms` | checked |
-| the TLS connection holds more data or a close from the server | checked |
+| the TLS connection (to the server, or to an https proxy) holds more data or a close | checked |
 | bytes or a close arrived on the socket while it was idle (`net_readable`, R-6m-6); over TLS any waiting record counts | checked |
 
 A server can close a kept connection just before a request reaches it. If the request is GET, HEAD, OPTIONS, TRACE,
@@ -7064,6 +7064,37 @@ So a `408` that a server sends before closing, or a second reply to one request,
 request. The check looks at one moment: a close or bytes that arrive after it, while the request is on its way,
 reach that request, and HTTP/1.1 cannot tell them from its reply. For `conn_open`, idle time counts from when the
 caller reads the end of the body.
+
+### Proxies (`pkgs/fetch`)
+
+A `Request` with a `proxy_host` goes through that proxy; `proxy_kind` says how to speak to it. No environment
+variable is read, and choosing a proxy for a URL is the caller's business. Every kind opens a tunnel to
+`host:port`, for plain http too; the target sees the same bytes as on a direct connection and never the proxy
+credentials.
+
+| `proxy_kind` | To the proxy | Credentials |
+|---|---|---|
+| `Http` | `CONNECT` over TCP | `proxy_auth`, sent as the `Proxy-Authorization` header |
+| `Https` | `CONNECT` inside TLS; everything, the target's TLS included, goes inside it | `proxy_auth`, after the proxy's certificate is accepted |
+| `Socks5` | SOCKS5 `CONNECT` (RFC 1928) | `proxy_user` and `proxy_password` (RFC 1929), each 1 to 255 bytes |
+
+- The other credential fields must be empty, and `proxy_user` and `proxy_password` are both set or both empty;
+  otherwise the request is refused with `BadRequest`.
+- The certificate of an https proxy must be for `proxy_host`, and that of the target for `host`. The roots are the
+  same for both: the built-in ones and `extra_ca`.
+- SOCKS5: with a name and password the greeting offers that method first and "none" second, else "none" alone. An
+  IPv4 address (no leading zeros) or an IPv6 address goes as its bytes; any other `host` goes as written and the
+  proxy resolves it. A `host` with a colon that is not an IPv6 address is `BadRequest`. The password is sent in the
+  clear, as SOCKS5 does.
+- A failure to get the tunnel is `Failure::Proxy`, and nothing of the request has been sent. `Reply.status` is the
+  HTTP status of a refused `CONNECT`; for SOCKS5 it is 407 when the proxy refuses the credentials or every offered
+  method, the reply code (`REP`, 1 to 255, whatever follows it) when it refuses the connection, and 0 for any
+  other reply that is cut, malformed or followed by more bytes. A TLS fault towards an https proxy is `Proxy` with
+  the fault in `Reply.tls` (2 is an unusable `extra_ca`). A fault of the target's certificate is `Failure::Tls`, as
+  without a proxy.
+- Once the tunnel is open the request may have been sent, and a failure is never `Proxy`: a TLS fault of the https
+  proxy's connection is `Tls` with the fault in `Reply.tls`. A plain http reply whose stream stops without the
+  proxy's `close_notify` is `Truncated`. An https target is judged by its own `close_notify` only.
 
 ## 6n. Readiness loops: async (G10)
 
