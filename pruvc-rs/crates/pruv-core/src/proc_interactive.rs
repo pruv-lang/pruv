@@ -18,6 +18,12 @@ mod pruv_interactive {
         status: Option<i64>,
         #[cfg(windows)]
         terminating: bool,
+        // R-6l-10: the terminal side of a macOS PTY, kept by the parent. macOS
+        // drops unread output 0.6 s after the last close of that side; while
+        // it is open here the exit of the child waits for a reader instead.
+        // The exit of the session leader revokes it, so end of file still comes.
+        #[cfg(target_os = "macos")]
+        held: Option<File>,
     }
 
     enum Leader {
@@ -47,6 +53,8 @@ mod pruv_interactive {
                 status: None,
                 #[cfg(windows)]
                 terminating: false,
+                #[cfg(target_os = "macos")]
+                held: None,
             };
             for f in s.out.iter().chain(&s.err) {
                 platform::prepare(f)?;
@@ -76,6 +84,11 @@ mod pruv_interactive {
             self.terminal && self.status.is_none() && platform::resize(self, cols, rows)
         }
         pub(super) fn close_stdin(&mut self) {
+            // No XON can follow: output stopped by XOFF would hold the exit.
+            #[cfg(target_os = "macos")]
+            if let Some(slave) = &self.held {
+                platform::resume(slave);
+            }
             #[cfg(windows)]
             if let Some(platform::Input::Queued { tx, .. }) = &mut self.input {
                 // Closing the sender lets the writer flush its bounded queue.
@@ -174,6 +187,11 @@ mod pruv_interactive {
                 Leader::Child(c, _tree) => {
                     #[cfg(unix)]
                     let failed = if kill && self.status.is_none() {
+                        // Unread output would hold the exit of the killed child.
+                        #[cfg(target_os = "macos")]
+                        if let Some(slave) = self.held.take() {
+                            platform::flush(&slave);
+                        }
                         let failed = _tree.kill(c).is_err();
                         let _ = c.kill();
                         failed
@@ -255,6 +273,18 @@ mod pruv_interactive {
             fn ioctl(fd: i32, op: usize, ...) -> i32;
             fn fcntl(fd: i32, op: i32, ...) -> i32;
             fn poll(fds: *mut Poll, n: Count, timeout: i32) -> i32;
+            #[cfg(target_os = "macos")]
+            fn tcflush(fd: i32, queues: i32) -> i32;
+        }
+        // restarts stopped output (TIOCSTART)
+        #[cfg(target_os = "macos")]
+        pub(super) fn resume(f: &File) {
+            unsafe { ioctl(f.as_raw_fd(), 0x2000746e) };
+        }
+        // discards both queues of a terminal (TCIOFLUSH)
+        #[cfg(target_os = "macos")]
+        pub(super) fn flush(f: &File) {
+            unsafe { tcflush(f.as_raw_fd(), 3) };
         }
         pub(super) type Input = File;
         pub(super) fn file(f: impl Into<OwnedFd>) -> File {
@@ -328,7 +358,15 @@ mod pruv_interactive {
             // unrelated concurrent spawn can inherit the slave and delay EOF.
             let mut options = File::options();
             options.read(true).write(true).custom_flags(O_NOCTTY);
-            let master = options.open("/dev/ptmx")?;
+            // macOS can leak its internal "open again" code (-6) to concurrent
+            // opens, more often while terminal sides are held. No errno is negative.
+            let mut tries = 64;
+            let master = loop {
+                match options.open("/dev/ptmx") {
+                    Err(e) if e.raw_os_error() == Some(-6) && tries > 0 => tries -= 1,
+                    r => break r?,
+                }
+            };
             let fd = master.as_raw_fd();
             let mut name = [0u8; 128];
             unsafe {
@@ -341,6 +379,8 @@ mod pruv_interactive {
             let slave = options.open(std::ffi::OsStr::from_bytes(path.to_bytes()))?;
             check(unsafe { ioctl(slave.as_raw_fd(), FLAGS.2, &size) })?;
             let input = master.try_clone()?;
+            #[cfg(target_os = "macos")]
+            let held = slave.try_clone()?;
             cmd.stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
             // Command installs the slave on fd 0 before this post-fork hook.
             unsafe {
@@ -352,7 +392,13 @@ mod pruv_interactive {
             }
             let child = pruv_tree::Child::adopt(pruv_tree::between_pipes(|| cmd.spawn())?);
             let group = pruv_tree::Tree(child.id() as i32);
-            Session::new(Leader::Child(child, group), input, master, None)
+            #[allow(unused_mut)]
+            let mut session = Session::new(Leader::Child(child, group), input, master, None)?;
+            #[cfg(target_os = "macos")]
+            {
+                session.held = Some(held);
+            }
+            Ok(session)
         }
     }
 

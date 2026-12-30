@@ -131,7 +131,7 @@ fn pruv_ev_writer_start(l: &mut pruv_Loop, i: usize) -> bool {
 }
 fn pruv_ev_writer_stop(l: &mut pruv_Loop, i: usize) { if let Some(w)=&l.writers[i] { let (m,cv)=&*w.job; m.lock().unwrap_or_else(|e| e.into_inner()).stop=true; cv.notify_all(); } }
 // half-close: the slot keeps running and is not failed; stdin is released (by the writer after its current piece)
-fn pruv_ev_half(l: &mut pruv_Loop, i: usize) { pruv_ev_writer_stop(l,i); if let PruvEvResource::Process(p)=&mut l.slots[i] { p.stdin=None; p.stdin_open=false; } l.public[i].open=false; }
+fn pruv_ev_half(l: &mut pruv_Loop, i: usize) { pruv_ev_writer_stop(l,i); if let PruvEvResource::Process(p)=&mut l.slots[i] { p.stdin=None; p.stdin_open=false; if let Some(s)=p.session.as_mut() { s.close_stdin(); } } l.public[i].open=false; }
 fn pruv_ev_socket(mut l: pruv_Loop, mut s: pruv_Socket) -> pruv_Loop {
     l.last=-1;
     let i=match pruv_ev_free(&l) { Some(i) if l.error==0 && s.error==0=>i, _=>{ pruv_ev_fail(&mut l,1); return l; } };
@@ -337,7 +337,7 @@ fn pruv_ev_write(mut l: pruv_Loop, slot: i64, data: &[u8], action: i64) -> pruv_
         else if cfg!(any(unix,windows)) && pruv_ev_sources(&l) { if pruv_ev_stdin(&mut l,i,data,None)!=0 { code=7; } }
         else if let PruvEvResource::Process(p)=&mut l.slots[i] { if p.stdin.as_mut().map_or(true,|s|::std::io::Write::write_all(s,data).is_err()){code=7;} }
     }
-    if code!=0{let eof=l.public[i].eof;pruv_ev_mark(&mut l,i,code);l.public[i].eof=eof;}else if action==1 || action==3 {l.public[i].open=false;}l
+    if code!=0{let eof=l.public[i].eof;pruv_ev_mark(&mut l,i,code);l.public[i].eof=eof;}else if action==1 || action==3 {l.public[i].open=false; if action==3 { if let PruvEvResource::Process(p)=&mut l.slots[i] { if let Some(s)=p.session.as_mut() { s.close_stdin(); } } } }l
 }
 // the whole of data to a socket slot: 0, 4 write error, 5 no room within the socket's write timeout. While it has no
 // room the loop goes on reading (a peer that answers as it reads is never stalled by the write)

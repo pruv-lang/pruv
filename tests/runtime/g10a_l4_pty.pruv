@@ -225,3 +225,65 @@ fn terminal_polled(file: str) -> bool ! async, net, proc, alloc {
  let r: Result<i64> = ev_close(move l);
  return ended && total > 0;
 }
+
+// R-6l-10: a terminal child writes and ends long before anything is read (macOS drops the unread output of a
+// terminal 0.6 s after its last close). Read in a loop and outside one; a wait and a kill with that output
+// unread return, also after `xoff` stopped the output. The bytes of the two reads, or -1 when a case failed
+fn late_child(file: str) -> Process ! proc, alloc {
+ return proc_spawn_pty(file, proc_args_push(proc_args_push(proc_args_push(proc_args_new(), "ascii"), "10"), "10"), "",
+   proc_args_new(), proc_args_new(), 80, 24);
+}
+
+fn terminal_late(file: str, xoff: [u8]) -> i64 ! async, net, proc, alloc {
+ let a: Process = late_child(file);
+ let mut b: Process = late_child(file);
+ let mut c: Process = late_child(file);
+ let d: Process = late_child(file);
+ // proc_pause takes at most 50 ms
+ let mut pauses: i64 = 20;
+ while pauses > 0 decreases pauses {
+  proc_pause(50);
+  pauses = pauses - 1;
+ }
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move a);
+ if ev_ok(l) && ev_write_open(l, 0) { l = ev_proc_write(move l, 0, xoff); }
+ if ev_ok(l) && ev_write_open(l, 0) { l = ev_proc_close_stdin(move l, 0); }
+ let mut total: i64 = 0;
+ let mut rounds: i64 = 2000;
+ while ev_ok(l) && !ev_eof(l, 0) && rounds > 0 decreases rounds {
+  l = ev_proc_read(move l, 0, 1, 65536);
+  total = total + ev_size(l);
+  proc_pause(5);
+  rounds = rounds - 1;
+ }
+ let mut ok: bool = ev_eof(l, 0);
+ let r: Result<i64> = ev_close(move l);
+ if proc_ok(b) { b = proc_read(move b, 1, 4); }
+ total = total + proc_size(b, 1);
+ if proc_ok(b) && proc_stdin_open(b) { b = proc_write_bytes(move b, xoff); }
+ if proc_ok(b) && proc_stdin_open(b) { b = proc_close_stdin(move b); }
+ if proc_ok(b) && !proc_stdin_open(b) { b = proc_read_all(move b); }
+ total = total + proc_size(b, 1);
+ ok = ok && proc_ok(b);
+ match proc_wait(move b) { Ok(code) => { ok = ok && code == 0; } Err(e) => { ok = false; } }
+ if proc_ok(c) && proc_stdin_open(c) { c = proc_write_bytes(move c, xoff); }
+ match proc_wait(move c) { Ok(code) => { ok = ok && code == 0; } Err(e) => { ok = false; } }
+ match proc_kill(move d) { Ok(code) => {} Err(e) => { ok = false; } }
+ if ok { return total; }
+ return -1;
+}
+
+// a grandchild of the child's group that keeps the terminal open does not delay the end (Linux ends it with
+// SIGHUP): the bytes read up to it, or -1
+fn terminal_orphan(file: str) -> i64 ! proc, alloc {
+ let mut p: Process = proc_spawn_pty(file, proc_args_push(proc_args_push(proc_args_push(proc_args_new(), "orphan_out"), "10000"), "10"), "",
+   proc_args_new(), proc_args_new(), 80, 24);
+ if proc_ok(p) && proc_stdin_open(p) { p = proc_close_stdin(move p); }
+ if proc_ok(p) && !proc_stdin_open(p) { p = proc_read_all(move p); }
+ let mut n: i64 = proc_size(p, 1);
+ if !proc_ok(p) { n = -1; }
+ // ends the group with the grandchild still in it
+ match proc_kill(move p) { Ok(code) => {} Err(e) => { n = -1; } }
+ return n;
+}

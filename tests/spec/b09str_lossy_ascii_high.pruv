@@ -1,0 +1,7 @@
+// spec: R-6b-1a reject
+// The fact is about ASCII bytes only: an invalid byte brings in 239, which the input does not hold.
+fn no_239(b: [u8]) -> String ! alloc
+  ensures (forall k in 0..len(b): b[k] != 239) ==> (forall k in 0..len(result): result[k] != 239)
+{
+  return string_from_utf8_lossy(b);
+}

@@ -3348,10 +3348,11 @@ impl<'a> FnVerifier<'a> {
         }
     }
 
-    /// The byte facts of a new text built from `text`: it is UTF-8, and `string_from_utf8_lossy` returns valid
-    /// input byte for byte (Rust borrows it, LLVM copies one run).
+    /// The byte facts of a new text built from `text`: it is UTF-8. `string_from_utf8_lossy` returns valid input
+    /// byte for byte (Rust borrows it, LLVM copies one run); on any input it is at most three times as long, and each
+    /// of its ASCII bytes is a byte of the input.
     fn assume_text_result(
-        &self,
+        &mut self,
         st: &mut State,
         g: &[Ast],
         op: &str,
@@ -3364,6 +3365,26 @@ impl<'a> FnVerifier<'a> {
             let valid = self.model.utf8_valid(&text.n, &text.a);
             let same = self.z.and(&[bytes.n.eq(&text.n), bytes.a.eq(&text.a)]);
             self.assume(st, g, valid.implies(&same));
+            // Output bytes are copied valid runs or U+FFFD (EF BF BD, all >= 128) standing for at least one byte.
+            self.assume(st, g, bytes.n.le(&text.n.mul(&self.z.int(3))));
+            // `src[c]` is an input position that holds the ASCII byte `c`. It is chosen per byte value, not per
+            // output position: when a program relates result and input byte by byte (or they are equal, as for valid
+            // input), instantiating again reaches the same `text[src[c]]` instead of a new position each time.
+            self.k += 1;
+            let z = &self.z;
+            let sort = z.array_sort(&z.int_sort(), &z.int_sort());
+            let src = z.constant(&format!("lossy.src!{}", self.k), &sort);
+            let k = z.int_const("lossy!k");
+            let byte = bytes.a.select(&k);
+            let at = src.select(&byte);
+            let ascii = z.and(&[k.ge_i(0), k.lt(&bytes.n), byte.lt_i(128)]);
+            let copied = z.and(&[at.ge_i(0), at.lt(&text.n), text.a.select(&at).eq(&byte)]);
+            let origin = z.forall(
+                std::slice::from_ref(&k),
+                &ascii.implies(&copied),
+                std::slice::from_ref(&byte),
+            );
+            self.assume(st, g, origin);
         }
         Ok(())
     }
