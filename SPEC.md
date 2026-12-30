@@ -2512,10 +2512,10 @@ fn tree_count(t: Tree) -> i64
   [accept](tests/spec/r6e_10_vec_clear.pruv), [reject](tests/spec/r6e_10_clear_borrowed.pruv),
   [run](tests/runtime/a1bgaps_rt_vec_clear.pruv).
 - R-6e-10b **Truncating and reversing a vector.** On a receiver of type `Vec<T>` (not
-  `VecDeque`, not a `Vec<ref str>` view list) the methods `v.truncate(n)` and `v.reverse()` are the builtins
+  a `Vec<ref str>` view list; `truncate` also takes a `VecDeque<T>`, R-6e-35) the methods `v.truncate(n)` and `v.reverse()` are the builtins
   `vec_truncate::<T>(inout v, n: i64) -> ()` and `vec_reverse::<T>(inout v) -> ()`, which may also be called
   directly; a user function of the same name shadows the builtin. Each is a whole statement and the place follows
-  R-6e-10 (a read-only place is `type/inout_argument`; the method on a `VecDeque` is `type/unknown_method`).
+  R-6e-10 (a read-only place is `type/inout_argument`; `reverse` on a `VecDeque` is `type/unknown_method`).
   The verifier proves `n >= 0` (`verify/call_requires`), sets the length to `n` when `n < len(old P)` (else
   keeps it) and keeps the prefix elements; `vec_reverse` keeps the length and makes `P[i] == old(P)[len - 1 - i]`.
   Sibling fields are preserved. Rust emits hand `P.truncate((n) as usize);` / `P.reverse();` (with a run-time
@@ -2534,7 +2534,7 @@ fn tree_count(t: Tree) -> i64
   [length claim](tests/must_reject/sdl34_vec_truncate_len.pruv),
   [element claim](tests/must_reject/sdl34_vec_reverse_elem.pruv),
   [read-only place](tests/must_reject/sdl34_vec_truncate_readonly.pruv),
-  [deque receiver](tests/must_reject/sdl34_vec_truncate_deque.pruv); spec reject
+  [deque receiver](tests/must_reject/sdl34_vec_reverse_deque.pruv); spec reject
   [negative count](tests/spec/r6e_10b_truncate_neg.pruv).
 - R-6e-10c **Native `Vec` stop text.** When a run-time check of a native `Vec` builtin fails in
   unverified code (`vec_truncate` with `n < 0`, `vec_drain` outside `0 <= a <= b <= len(v)`, and `vec_pop`,
@@ -3667,6 +3667,19 @@ fn tree_count(t: Tree) -> i64
   allocates more than these. Tests: [accept](tests/spec/r6e_34_record_list_ops.pruv),
   [reject an owning record](tests/spec/r6e_34_resize_owning.pruv),
   [reject an unbounded count](tests/spec/r6e_34_resize_unbounded.pruv).
+- R-6e-35 **Editing a `VecDeque` in place.** A `VecDeque<S>` place (R-6e-25; the place follows R-6e-10) takes
+  these operations of a vector with the same meaning, preconditions and errors, on the logical sequence `P[k]`:
+  `vec_remove` / `P.remove(i)` and `vec_insert` / `P.insert(i, x)` (R-6e-33), `vec_pop` / `P.pop()` (the last
+  element, R-6e-33), `vec_truncate` / `P.truncate(n)` (R-6e-10b) and `swap(inout P[i], inout P[j])` /
+  `P.swap(i, j)` (two different proved indexes, R-6g9-12; `replace` of a deque element is not supported,
+  `type/inout_argument`). `reverse`, the sorts and `resize` stay vector operations. Rust emits `remove`,
+  `insert`, `pop_back`, `truncate` and `swap` of `std::collections::VecDeque`; LLVM moves the shorter side of
+  the ring for `remove` and `insert`, like Rust. No element is cloned. Tests:
+  [accept on both backends](tests/spec/r6e_35_deque_edit.pruv),
+  [index check under `--no-verify`](tests/runtime/r6e_35_deque_remove_stop.pruv),
+  [unproved index](tests/must_reject/deque_remove_oob.pruv),
+  [equal swap indexes](tests/must_reject/deque_swap_same.pruv),
+  [element replace](tests/must_reject/deque_element_replace.pruv).
 - R-6e-20 **Recursion through a vector.** A field of a non-generic struct, or a payload field of a
   non-generic enum variant, may have type `Vec<S>` where `S` is a non-generic struct or enum in the same recursive
   group, e.g. `enum Value { Null, Num(n: i64), Arr(items: Vec<Value>), Obj(fields: Vec<Field>) }` with
@@ -5623,7 +5636,7 @@ borrowed value is live.
   `type/borrow_conflict`. Elements of an owned `Vec<T>` follow the same index and alias rules,
   including `String` and records with owned fields, within the element types supported by the backend.
   A vector receiver can be a mutable local, an `inout` parameter or a mutable struct field path.
-  View-list and `VecDeque` elements are outside this rule. Rust emits `v.swap(i, j)` or
+  View-list elements are outside this rule; `VecDeque` elements take `swap` only (R-6e-35). Rust emits `v.swap(i, j)` or
   `std::mem::replace(&mut v[i], e)`. A vector element `replace` used as a statement drops its
   result once. Element assignment uses R-6g9-23.
   See [owned vector places](tests/runtime/gapfix5b_owned_vec.pruv),

@@ -1,7 +1,7 @@
 //! Rust emit of the list operations that take a count: vec_reserve, vec_resize (`v.resize(n, x)`) and
 //! vec_from_elem (`vec![x; n]`).
 
-use super::{Expr, GType, Gen, R};
+use super::{expr_ty, Expr, GType, Gen, R};
 use crate::ast::Call;
 
 impl Gen<'_> {
@@ -44,5 +44,20 @@ impl Gen<'_> {
             "{{ let pruv_n: i64 = {count}; if pruv_n < 0 || pruv_n > (1i64 << 40) {{ pruv_g6_req(\"{}\", \"0 <= n && n <= 2^40\"); }} {call} }}",
             x.name
         )))
+    }
+}
+
+pub(super) fn is_deque_place(place: &Expr) -> bool {
+    expr_ty(place)
+        .as_deref()
+        .is_some_and(|ty| ty.starts_with("vecdeque<"))
+}
+
+/// `VecDeque::remove` returns an Option; the index is in range (proved, or checked in `prep`).
+pub(super) fn deque_remove(prep: &str, place: &str, unchecked: bool) -> String {
+    if unchecked {
+        format!("{{ {prep} unsafe {{ ({place}).remove(pruv_i as usize).unwrap_unchecked() }} }}")
+    } else {
+        format!("{{ {prep} ({place}).remove(pruv_i as usize).unwrap() }}")
     }
 }

@@ -1,0 +1,7 @@
+struct Item { id: i64 }
+
+fn bad(inout d: VecDeque<Item>, i: i64, j: i64) -> ()
+  requires 0 <= i && i < len(d) && 0 <= j && j < len(d)
+{
+  d.swap(i, j);
+}

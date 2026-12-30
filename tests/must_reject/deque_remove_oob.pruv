@@ -1,0 +1,6 @@
+struct Item { id: i64 }
+
+fn bad(inout d: VecDeque<Item>) -> i64 {
+  let x: Item = d.remove(0);
+  return x.id;
+}

@@ -44,6 +44,20 @@ pub(super) fn whole_name_err(line: i64, col: i64) -> PruvError {
     )
 }
 
+/// The list operations that also edit a `VecDeque` place in place.
+pub(super) fn is_deque_edit(name: &str) -> bool {
+    matches!(
+        name,
+        "vec_at_mut"
+            | "vec_clear"
+            | "vec_drain"
+            | "vec_truncate"
+            | "vec_remove"
+            | "vec_insert"
+            | "vec_pop_owned"
+    )
+}
+
 impl Checker {
     /// A struct of plain values that no module seals: both back ends copy it as bytes.
     pub(super) fn copy_record(&self, t: &GType) -> bool {

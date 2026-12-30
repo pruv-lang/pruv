@@ -1,5 +1,6 @@
 //! LLVM emit of slice fill and of the list operations that move or repeat whole elements: copy_within and
-//! copy_range on lists of Copy records, vec_resize (`v.resize(n, x)`) and vec_from_elem (`vec![x; n]`).
+//! copy_range on lists of Copy records, vec_resize (`v.resize(n, x)`), vec_from_elem (`vec![x; n]`) and the
+//! gap moves of a VecDeque ring.
 
 use super::*;
 
@@ -253,5 +254,128 @@ impl<'a> FnGen<'a> {
             "call void @llvm.{intrinsic}.p0.p0.i64(ptr {pd}, ptr {ps}, i64 {bytes}, i1 false)"
         ))?;
         Ok(Some(V::unit()))
+    }
+
+    /// Stores the length of a Vec or VecDeque. Only a Vec buffer can be under a record handoff.
+    pub(super) fn list_set_len(
+        &mut self,
+        deque: bool,
+        elem: &str,
+        ptr: &str,
+        data: &str,
+        len: &str,
+    ) -> R<()> {
+        if !deque {
+            return self.vec_set_len(elem, ptr, data, len);
+        }
+        let lp = g9_gep(self, native_vec_header(true), ptr, 1)?;
+        self.ins(format!("store i64 {len}, ptr {lp}"))
+    }
+
+    /// Closes the gap `[a, b)` of a ring (the elements there are already taken or dropped) like Rust's
+    /// VecDeque, by moving the shorter side: the front side moves up and the head advances by `gone = b - a`,
+    /// or the back side moves down. The caller stores the new length.
+    pub(super) fn deque_close_gap(
+        &mut self,
+        vec: &NativeVec,
+        ptr: &str,
+        lt: &str,
+        [a, b, gone]: [&str; 3],
+    ) -> R<()> {
+        let tail = self.op(format!("sub i64 {}, {b}", vec.len))?;
+        let front = self.op(format!("icmp ule i64 {a}, {tail}"))?;
+        let up = self.label("dfront");
+        let down = self.label("dback");
+        let done = self.label("ddone");
+        self.condbr(&front, &up, &down)?;
+        self.place(&up);
+        // slots a-1 .. 0 move up by `gone` (highest first), then the head advances by `gone`
+        let last = self.op(format!("sub i64 {a}, 1"))?;
+        g9_range_each(self, "0", a, &mut |g, k| {
+            let i = g.op(format!("sub i64 {last}, {k}"))?;
+            let to = g.op(format!("add i64 {i}, {gone}"))?;
+            g.ring_move(vec, lt, &i, &to)
+        })?;
+        // an empty deque may have capacity 0 (then gone is 0 too)
+        let head = vec.head.clone().ok_or_else(|| IDX_ERR.to_string())?;
+        let none = self.op(format!("icmp eq i64 {}, 0", vec.cap))?;
+        let cap = self.op(format!("select i1 {none}, i64 1, i64 {}", vec.cap))?;
+        let sum = self.op(format!("add i64 {head}, {gone}"))?;
+        let moved = self.op(format!("urem i64 {sum}, {cap}"))?;
+        self.ring_set_head(ptr, &moved)?;
+        self.br(&done)?;
+        self.place(&down);
+        // slots b .. len move down by `gone` (lowest first)
+        g9_range_each(self, b, &vec.len, &mut |g, i| {
+            let to = g.op(format!("sub i64 {i}, {gone}"))?;
+            g.ring_move(vec, lt, i, &to)
+        })?;
+        self.br(&done)?;
+        self.place(&done);
+        Ok(())
+    }
+
+    /// Opens one slot at logical index `i` of a ring that has room for it, moving the shorter side like
+    /// Rust's `VecDeque::insert`, and returns that slot. The caller stores the element and the new length.
+    pub(super) fn deque_open_gap(
+        &mut self,
+        vec: &NativeVec,
+        ptr: &str,
+        lt: &str,
+        i: &str,
+    ) -> R<String> {
+        let head = vec.head.clone().ok_or_else(|| IDX_ERR.to_string())?;
+        let tail = self.op(format!("sub i64 {}, {i}", vec.len))?;
+        let front = self.op(format!("icmp ult i64 {i}, {tail}"))?;
+        let down = self.label("ifront");
+        let up = self.label("iback");
+        let done = self.label("idone");
+        self.condbr(&front, &down, &up)?;
+        self.place(&down);
+        // the head steps back one slot, then the first `i` elements move down (lowest first)
+        let back = self.op(format!("sub i64 {}, 1", vec.cap))?;
+        let sum = self.op(format!("add i64 {head}, {back}"))?;
+        let stepped = self.op(format!("urem i64 {sum}, {}", vec.cap))?;
+        self.ring_set_head(ptr, &stepped)?;
+        let moved = NativeVec {
+            data: vec.data.clone(),
+            len: vec.len.clone(),
+            cap: vec.cap.clone(),
+            head: Some(stepped.clone()),
+        };
+        g9_range_each(self, "0", i, &mut |g, k| {
+            let from = g.op(format!("add i64 {k}, 1"))?;
+            g.ring_move(&moved, lt, &from, k)
+        })?;
+        let low = moved.slot(self, lt, i)?;
+        let low_end = self.cur.clone();
+        self.br(&done)?;
+        self.place(&up);
+        // slots len-1 .. i move up by one (highest first)
+        let last = self.op(format!("sub i64 {}, 1", vec.len))?;
+        g9_range_each(self, "0", &tail, &mut |g, k| {
+            let from = g.op(format!("sub i64 {last}, {k}"))?;
+            let to = g.op(format!("add i64 {from}, 1"))?;
+            g.ring_move(vec, lt, &from, &to)
+        })?;
+        let high = vec.slot(self, lt, i)?;
+        let high_end = self.cur.clone();
+        self.br(&done)?;
+        self.place(&done);
+        self.op(format!(
+            "phi ptr [ {low}, %{low_end} ], [ {high}, %{high_end} ]"
+        ))
+    }
+
+    fn ring_set_head(&mut self, ptr: &str, head: &str) -> R<()> {
+        let hp = g9_gep(self, native_vec_header(true), ptr, 3)?;
+        self.ins(format!("store i64 {head}, ptr {hp}"))
+    }
+
+    fn ring_move(&mut self, vec: &NativeVec, lt: &str, from: &str, to: &str) -> R<()> {
+        let src = vec.slot(self, lt, from)?;
+        let dst = vec.slot(self, lt, to)?;
+        let x = self.op(format!("load {lt}, ptr {src}"))?;
+        self.ins(format!("store {lt} {x}, ptr {dst}"))
     }
 }

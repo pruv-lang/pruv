@@ -15,7 +15,7 @@ mod x_apply;
 mod live;
 mod resources;
 mod slice_ops;
-use slice_ops::{array_stmt_arity, is_vec_statement, whole_name_err};
+use slice_ops::{array_stmt_arity, is_deque_edit, is_vec_statement, whole_name_err};
 
 use crate::ast::*;
 use crate::determinism;
@@ -15934,7 +15934,7 @@ impl Checker {
             self.check_inout_view(arg)?;
             let deque_arg = i == 0
                 && !user_call
-                && matches!(n.as_str(), "vec_at_mut" | "vec_clear" | "vec_drain")
+                && is_deque_edit(&n)
                 && actual.owner.is_none()
                 && actual.name == "vecdeque"
                 && actual.args == want.args;
@@ -16262,7 +16262,7 @@ impl Checker {
                 ));
             }
             let ty = self.expr(&mut ix.array, scope, false)?;
-            let vec_elem = (ty.name == "vec"
+            let vec_elem = ((ty.name == "vec" || swap && ty.name == "vecdeque")
                 && ty.owner.is_none()
                 && ty.args.len() == 1
                 && !self.borrowed_type_argument(&ty))
@@ -19682,14 +19682,11 @@ impl Checker {
         }
         let deque = cat.is_some()
             && (want_deque
-                || matches!(
-                    n.as_str(),
-                    "vec_push" | "vec_get" | "vec_at_mut" | "vec_clear" | "vec_drain"
-                ) && e
-                    .args
-                    .first()
-                    .and_then(|arg| expr_ty(arg).as_deref())
-                    .is_some_and(|ty| ty.starts_with("vecdeque<")));
+                || (matches!(n.as_str(), "vec_push" | "vec_get") || is_deque_edit(&n))
+                    && e.args
+                        .first()
+                        .and_then(|arg| expr_ty(arg).as_deref())
+                        .is_some_and(|ty| ty.starts_with("vecdeque<")));
         if deque {
             self.check_deque_element(line, col, &targs.as_ref().unwrap()[0])?;
         }

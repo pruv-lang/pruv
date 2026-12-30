@@ -9240,7 +9240,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let (i, j) = (self.idx_i64(&p.index)?, self.idx_i64(&q.index)?);
             let distinct = if expr_ty(&p.array)
                 .as_deref()
-                .is_some_and(|ty| ty.starts_with("vec<"))
+                .is_some_and(|ty| ty.starts_with("vec<") || ty.starts_with("vecdeque<"))
             {
                 r#" if pruv_a == pruv_b { panic!("pruv: foreign requires violated: swap: i != j"); }"#
             } else {
@@ -10068,8 +10068,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 return Err("expected a vector place".into());
             };
             let p = self.e(&place.expr)?;
+            let deque = slice_ops::is_deque_place(&place.expr);
             if x.name == "vec_pop_owned" {
-                return Ok(format!("({p}).pop()"));
+                let pop = if deque { "pop_back" } else { "pop" };
+                return Ok(format!("({p}).{pop}()"));
             }
             let i = self.idx_i64(&x.args[1])?;
             let insert = x.name == "vec_insert";
@@ -10091,6 +10093,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             let call = if insert {
                 "insert(pruv_i as usize, pruv_x)"
+            } else if deque {
+                return Ok(slice_ops::deque_remove(
+                    &prep,
+                    &p,
+                    self.unchecked_collections(),
+                ));
             } else {
                 "remove(pruv_i as usize)"
             };

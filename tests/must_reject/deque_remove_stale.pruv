@@ -1,0 +1,8 @@
+struct Item { id: i64 }
+
+fn bad(inout d: VecDeque<Item>) -> ()
+  requires len(d) > 1
+  ensures d[0].id == old(d)[0].id
+{
+  let x: Item = d.remove(0);
+}

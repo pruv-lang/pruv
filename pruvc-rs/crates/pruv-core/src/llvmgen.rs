@@ -6484,7 +6484,8 @@ impl<'a> FnGen<'a> {
                 let i = self.ev(&px.index, false)?;
                 let i = self.index_word(i)?.a;
                 let a = self.mem_read(&px.array)?;
-                let vec = NativeVec::unpack(self, &a.a, false)?;
+                let deque = expr_ty(&px.array).as_deref().is_some_and(native_deque);
+                let vec = NativeVec::unpack(self, &a.a, deque)?;
                 if e.name == "swap" {
                     let Expr::Index(qx) = place(1)? else {
                         return Err("expected a second element place".into());
@@ -14324,8 +14325,8 @@ impl<'a> FnGen<'a> {
                     lty(elem)
                 };
                 if e.name == "vec_pop_owned" {
-                    let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
-                    let vec = NativeVec::unpack(self, &header, false)?;
+                    let loaded = self.op(format!("load {header}, ptr {ptr}"))?;
+                    let vec = NativeVec::unpack(self, &loaded, deque)?;
                     let some = self.label("vpop_some");
                     let done = self.label("vpop_done");
                     let empty = self.cur.clone();
@@ -14335,7 +14336,7 @@ impl<'a> FnGen<'a> {
                     let last = self.op(format!("sub i64 {}, 1", vec.len))?;
                     let slot = vec.slot(self, &lt, &last)?;
                     let val = self.vec_slot_load(elem, &lt, &slot)?;
-                    self.vec_set_len(elem, &ptr, &vec.data, &last)?;
+                    self.list_set_len(deque, elem, &ptr, &vec.data, &last)?;
                     let ty = need_ty(&e.ty)?;
                     let tagged = self.insert_sum_tag(ty, false, "zeroinitializer", "true")?;
                     let result = self.put(&tagged, ty, 1, &val, elem, false)?;
@@ -14366,8 +14367,8 @@ impl<'a> FnGen<'a> {
                 } else {
                     None
                 };
-                let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
-                let vec = NativeVec::unpack(self, &header, false)?;
+                let loaded = self.op(format!("load {header}, ptr {ptr}"))?;
+                let vec = NativeVec::unpack(self, &loaded, deque)?;
                 if self.m.vec_get_checked {
                     let cmp = if insert { "ule" } else { "ult" };
                     let mut ok = self.op(format!("icmp {cmp} i64 {i}, {}", vec.len))?;
@@ -14392,25 +14393,34 @@ impl<'a> FnGen<'a> {
                         elem,
                         &lt,
                         Fail::Panic1("pruv_panic_arith", "allocation size overflow".into()),
-                        false,
+                        deque,
                     )?;
-                    let at = grown.slot(self, &lt, &i)?;
-                    let after = grown.slot(self, &lt, &next)?;
-                    let tail = self.op(format!("sub i64 {}, {i}", grown.len))?;
-                    self.vec_shift(&lt, &after, &at, &tail)?;
+                    let at = if deque {
+                        self.deque_open_gap(&grown, &ptr, &lt, &i)?
+                    } else {
+                        let at = grown.slot(self, &lt, &i)?;
+                        let after = grown.slot(self, &lt, &next)?;
+                        let tail = self.op(format!("sub i64 {}, {i}", grown.len))?;
+                        self.vec_shift(&lt, &after, &at, &tail)?;
+                        at
+                    };
                     self.ins(format!("store {lt} {x}, ptr {at}"))?;
                     let len = self.op(format!("add i64 {}, 1", grown.len))?;
-                    self.vec_set_len(elem, &ptr, &grown.data, &len)?;
+                    self.list_set_len(deque, elem, &ptr, &grown.data, &len)?;
                     self.temps.last_mut().unwrap().truncate(pending);
                     return Ok(V::unit());
                 }
                 let at = vec.slot(self, &lt, &i)?;
                 let result = self.vec_slot_load(elem, &lt, &at)?;
-                let after = vec.slot(self, &lt, &next)?;
                 let len = self.op(format!("sub i64 {}, 1", vec.len))?;
-                let tail = self.op(format!("sub i64 {len}, {i}"))?;
-                self.vec_shift(&lt, &at, &after, &tail)?;
-                self.vec_set_len(elem, &ptr, &vec.data, &len)?;
+                if deque {
+                    self.deque_close_gap(&vec, &ptr, &lt, [&i, &next, "1"])?;
+                } else {
+                    let after = vec.slot(self, &lt, &next)?;
+                    let tail = self.op(format!("sub i64 {len}, {i}"))?;
+                    self.vec_shift(&lt, &at, &after, &tail)?;
+                }
+                self.list_set_len(deque, elem, &ptr, &vec.data, &len)?;
                 self.vec_slot_result(result, owned)
             }
             "vec_sort_by"
@@ -14425,8 +14435,8 @@ impl<'a> FnGen<'a> {
                     return Err(IDX_ERR.to_string());
                 };
                 let ptr = self.inout_place_ptr(&place.expr)?;
-                let value = self.op(format!("load {ARR}, ptr {ptr}"))?;
-                let vec = NativeVec::unpack(self, &value, false)?;
+                let value = self.op(format!("load {header}, ptr {ptr}"))?;
+                let vec = NativeVec::unpack(self, &value, deque)?;
                 let lt = if elem == "bool" {
                     "i8".to_string()
                 } else {
@@ -14457,8 +14467,9 @@ impl<'a> FnGen<'a> {
                             g.drop_agg_slot(elem, &slot)
                         })?;
                     }
-                    let trimmed = self.op(format!("insertvalue {ARR} {value}, i64 {count}, 1"))?;
-                    self.ins(format!("store {ARR} {trimmed}, ptr {ptr}"))?;
+                    let trimmed =
+                        self.op(format!("insertvalue {header} {value}, i64 {count}, 1"))?;
+                    self.ins(format!("store {header} {trimmed}, ptr {ptr}"))?;
                     if !deque && self.m.record_handoffs.contains(elem) {
                         // a take handoff still covers the old length; its failure drop must not see dropped slots
                         self.ins(format!(
@@ -14538,42 +14549,7 @@ impl<'a> FnGen<'a> {
                     let bytes = self.op(format!("mul i64 {tail}, {size}"))?;
                     self.ins(format!("call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"))?;
                 } else {
-                    let front = self.op(format!("icmp ule i64 {a}, {tail}"))?;
-                    let up = self.label("dfront");
-                    let down = self.label("dback");
-                    let done = self.label("ddone");
-                    self.condbr(&front, &up, &down)?;
-                    self.place(&up);
-                    // slots a-1 .. 0 move up by `gone` (highest first), then the head advances by `gone`
-                    let last = self.op(format!("sub i64 {a}, 1"))?;
-                    g9_range_each(self, "0", &a, &mut |g, k| {
-                        let i = g.op(format!("sub i64 {last}, {k}"))?;
-                        let to = g.op(format!("add i64 {i}, {gone}"))?;
-                        let sp = vec.slot(g, &lt, &i)?;
-                        let dp = vec.slot(g, &lt, &to)?;
-                        let x = g.op(format!("load {lt}, ptr {sp}"))?;
-                        g.ins(format!("store {lt} {x}, ptr {dp}"))
-                    })?;
-                    // an empty deque may have capacity 0 (then gone is 0 too)
-                    let head = vec.head.clone().ok_or_else(|| IDX_ERR.to_string())?;
-                    let none = self.op(format!("icmp eq i64 {}, 0", vec.cap))?;
-                    let cap = self.op(format!("select i1 {none}, i64 1, i64 {}", vec.cap))?;
-                    let sum = self.op(format!("add i64 {head}, {gone}"))?;
-                    let moved = self.op(format!("urem i64 {sum}, {cap}"))?;
-                    let hp = g9_gep(self, header, &ptr, 3)?;
-                    self.ins(format!("store i64 {moved}, ptr {hp}"))?;
-                    self.br(&done)?;
-                    self.place(&down);
-                    // slots b .. len move down by `gone` (lowest first)
-                    g9_range_each(self, &b, &vec.len, &mut |g, i| {
-                        let to = g.op(format!("sub i64 {i}, {gone}"))?;
-                        let sp = vec.slot(g, &lt, i)?;
-                        let dp = vec.slot(g, &lt, &to)?;
-                        let x = g.op(format!("load {lt}, ptr {sp}"))?;
-                        g.ins(format!("store {lt} {x}, ptr {dp}"))
-                    })?;
-                    self.br(&done)?;
-                    self.place(&done);
+                    self.deque_close_gap(&vec, &ptr, &lt, [&a, &b, &gone])?;
                 }
                 let left = self.op(format!("sub i64 {}, {gone}", vec.len))?;
                 let lp = g9_gep(self, header, &ptr, 1)?;
@@ -20266,8 +20242,10 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         }
         // R-6e-10b: any owned element (scalar, String, record, nested owned value); a view list stays
         // rejected by the checker
-        "vec_truncate" | "vec_reverse" | "vec_remove" | "vec_insert" | "vec_pop_owned"
-        | "vec_resize" | "vec_from_elem"
+        "vec_truncate" | "vec_remove" | "vec_insert" | "vec_pop_owned" if elem != VIEW_ELEM => {
+            Some(elem)
+        }
+        "vec_reverse" | "vec_resize" | "vec_from_elem"
             if !native_deque(ty) && elem != VIEW_ELEM =>
         {
             Some(elem)

@@ -1,0 +1,8 @@
+struct Item { id: i64 }
+
+fn bad(inout d: VecDeque<Item>) -> i64
+  requires len(d) > 0
+{
+  let x: Item = replace(inout d[0], Item { id: 1 });
+  return x.id;
+}

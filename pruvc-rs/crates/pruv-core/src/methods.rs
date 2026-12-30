@@ -78,6 +78,10 @@ fn fills(ty: &str) -> bool {
     ty.is_array() || matches!(ty.name.as_str(), "vec" | "Vec")
 }
 
+fn is_deque_method(m: &str) -> bool {
+    matches!(m, "truncate" | "remove" | "insert" | "pop")
+}
+
 /// `v.m(..)` on a `Vec` is the catalog function `vec_m(inout v, ..)`.
 fn is_vec_method(m: &str) -> bool {
     matches!(
@@ -1247,7 +1251,8 @@ impl Resolver<'_> {
                             return Ok(());
                         }
                     }
-                    if matches!(owner.name.as_str(), "vec" | "Vec")
+                    let deque = matches!(owner.name.as_str(), "vecdeque" | "VecDeque");
+                    if (deque || matches!(owner.name.as_str(), "vec" | "Vec"))
                         && m == "swap"
                         && owner.args.len() == 1
                         && owner.args[0].view_base().is_none()
@@ -1288,8 +1293,8 @@ impl Resolver<'_> {
                         }
                         return Ok(());
                     }
-                    if matches!(owner.name.as_str(), "vec" | "Vec")
-                        && is_vec_method(&m)
+                    if (deque && is_deque_method(&m)
+                        || matches!(owner.name.as_str(), "vec" | "Vec") && is_vec_method(&m))
                         && owner.args.len() == 1
                         && (m == "pop" || owner.args[0].view_base().is_none())
                     {

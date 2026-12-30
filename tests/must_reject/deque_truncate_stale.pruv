@@ -1,0 +1,7 @@
+struct Item { id: i64 }
+
+fn bad(inout d: VecDeque<Item>) -> ()
+  ensures len(d) == len(old(d))
+{
+  d.truncate(1);
+}
