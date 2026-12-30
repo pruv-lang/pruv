@@ -1,7 +1,7 @@
 // A blocking HTTP and HTTPS client: one request per connection (conn.pruv keeps one for more), one deadline over
 // connect, TLS handshake, send and receive, and a cancel flag. `fetch` returns the whole reply; `stream_open` and `stream_read` hand out the
-// body as it arrives. Redirects are returned, never followed. Proxy and extra CA certificates are
-// arguments of the call; no environment variable is read. The exchange itself is in call.pruv and the loop that
+// body as it arrives. Redirects are returned, never followed. The proxy (http, https or SOCKS5) and extra CA
+// certificates are arguments of the call; no environment variable is read. The exchange itself is in call.pruv and the loop that
 // drives it over a socket in link.pruv; stream.pruv is the other caller of that loop.
 // Build with --manifest pkgs/fetch/pruv.json and --rust-extern for pruv_fs, pruv_host, pruv_tls, pruv_brotli.
 //
@@ -17,12 +17,19 @@ mod flate;
 mod tls;
 mod brotli;
 mod decode;
+mod proxy;
 mod call;
 mod link;
 mod stream;
 mod conn;
 
 pub struct Header { name: String, value: String }
+
+pub enum ProxyKind {
+  Http,     // CONNECT over plain TCP
+  Https,    // CONNECT inside TLS to the proxy, whose certificate must be for proxy_host
+  Socks5,   // RFC 1928, with the password of RFC 1929; the proxy resolves a host name
+}
 
 pub struct Request {
   secure: bool,         // https
@@ -33,10 +40,13 @@ pub struct Request {
   headers: Vec<Header>,  // not Host, Content-Length, Transfer-Encoding, Connection, Upgrade, Range or Proxy-Authorization
   body: [u8],
   range_from: i64,      // -1 for none, else ask for the bytes from this offset (a resumed download)
-  proxy_host: String,   // "" to connect directly, else tunnel with CONNECT
+  proxy_kind: ProxyKind,  // how to speak to proxy_host; it and what follows count only with a proxy_host
+  proxy_host: String,   // "" to connect directly, else the proxy, which tunnels to host:port
   proxy_port: i64,
-  proxy_auth: String,   // the Proxy-Authorization value, "" for none
-  extra_ca: [u8],       // PEM certificates trusted besides the bundled roots, empty for none
+  proxy_auth: String,   // Http, Https: the Proxy-Authorization value, "" for none
+  proxy_user: String,   // Socks5: the name and the password, both "" for none
+  proxy_password: String,
+  extra_ca: [u8],       // PEM certificates trusted besides the bundled roots, for target and proxy, empty for none
   max_body: i64,        // the most body bytes accepted after decoding, at most 1000000000000
 }
 
@@ -47,7 +57,8 @@ pub enum Failure {
   Timeout,
   Cancelled,
   Tls,          // Reply.tls says why
-  Proxy,        // Reply.status is the proxy's answer, 0 if it gave none
+  Proxy,        // Reply.status is the proxy's answer: its HTTP status, for Socks5 the REP of a refused tunnel or
+                // 407 for refused credentials; 0 if it gave none. Reply.tls says why TLS to it failed
   BadResponse,
   Truncated,    // the connection ended inside the reply
   TooLarge,

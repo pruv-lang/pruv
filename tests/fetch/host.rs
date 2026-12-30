@@ -1,4 +1,4 @@
-//! pkgs/fetch against HTTP and HTTPS servers and a CONNECT proxy on loopback.
+//! pkgs/fetch against HTTP and HTTPS servers and HTTP, HTTPS and SOCKS5 proxies on loopback.
 // probe.pruv calls back into this crate by that name
 extern crate self as probe_host;
 
@@ -19,15 +19,17 @@ pub use stream_host::{on_head, on_piece};
 
 use probe::{
     pruv_p_t_2_5_fetch_5_Reply as Reply, pruv_p_t_2_5_fetch_6_Header as Header,
-    pruv_p_t_2_5_fetch_7_Failure as Failure, pruv_p_t_2_5_fetch_7_Request as Request, whole as fetch,
+    pruv_p_t_2_5_fetch_7_Failure as Failure, pruv_p_t_2_5_fetch_7_Request as Request,
+    pruv_p_t_2_5_fetch_9_ProxyKind as ProxyKind, whole as fetch,
 };
 use pki::{pki_named, Pki};
 use pruv_fs::{new_cancel, share_cancel, Cancel};
-use rustls::{ServerConnection, StreamOwned};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -46,7 +48,8 @@ impl Wire for TcpStream {
     }
 }
 
-impl Wire for StreamOwned<ServerConnection, TcpStream> {
+/// TLS over a socket, or over another TLS (an origin behind an https proxy).
+impl<S: Wire> Wire for StreamOwned<ServerConnection, S> {
     fn finish(&mut self, clean: bool) {
         if clean {
             self.conn.send_close_notify();
@@ -56,7 +59,14 @@ impl Wire for StreamOwned<ServerConnection, TcpStream> {
                 break;
             }
         }
-        let _ = self.sock.shutdown(Shutdown::Write);
+        let _ = self.sock.flush();
+        self.sock.finish(clean);
+    }
+}
+
+impl Wire for Box<dyn Wire> {
+    fn finish(&mut self, clean: bool) {
+        (**self).finish(clean);
     }
 }
 
@@ -73,14 +83,19 @@ fn accept(listener: &TcpListener) -> TcpStream {
     sock
 }
 
-fn wrap(sock: TcpStream, tls: Option<&Pki>) -> Box<dyn Wire> {
+/// `wire` behind one more TLS server, if there is a configuration for one.
+fn over(wire: Box<dyn Wire>, tls: Option<Arc<ServerConfig>>) -> Box<dyn Wire> {
     match tls {
-        None => Box::new(sock),
-        Some(p) => Box::new(StreamOwned::new(
-            ServerConnection::new(p.server.clone()).unwrap(),
-            sock,
+        None => wire,
+        Some(config) => Box::new(StreamOwned::new(
+            ServerConnection::new(config).unwrap(),
+            wire,
         )),
     }
+}
+
+fn wrap(sock: TcpStream, tls: Option<&Pki>) -> Box<dyn Wire> {
+    over(Box::new(sock), tls.map(|p| p.server.clone()))
 }
 
 /// The head of one request, and its body by content-length. Empty if the client went away.
@@ -157,9 +172,12 @@ fn get(port: i64) -> Request {
         headers: Vec::new(),
         body: Vec::new(),
         range_from: -1,
+        proxy_kind: ProxyKind::Http,
         proxy_host: String::new(),
         proxy_port: 0,
         proxy_auth: String::new(),
+        proxy_user: String::new(),
+        proxy_password: String::new(),
         extra_ca: Vec::new(),
         max_body: 64 << 20,
     }
@@ -446,6 +464,46 @@ fn refused_requests() {
         "proxy-authorization",
     ] {
         bad.push(with_header(name, "1"));
+    }
+    // credentials that do not fit the kind of proxy, or SOCKS cannot carry
+    let long = "u".repeat(256);
+    for (kind, auth, user, password) in [
+        (ProxyKind::Http, "", "u", "p"),
+        (ProxyKind::Http, "", "u", ""),
+        (ProxyKind::Http, "", "", "p"),
+        (ProxyKind::Https, "", "u", "p"),
+        (ProxyKind::Https, "", "u", ""),
+        (ProxyKind::Https, "", "", "p"),
+        (ProxyKind::Socks5, "Basic dTpw", "", ""),
+        (ProxyKind::Socks5, "Basic dTpw", "u", "p"),
+        (ProxyKind::Socks5, "", "u", ""),
+        (ProxyKind::Socks5, "", "", "p"),
+        (ProxyKind::Socks5, "", long.as_str(), "p"),
+        (ProxyKind::Socks5, "", "u", long.as_str()),
+    ] {
+        bad.push(Request {
+            proxy_kind: kind,
+            proxy_user: user.to_string(),
+            proxy_password: password.to_string(),
+            ..proxied("localhost", auth)
+        });
+    }
+    // a ':' makes it an IPv6 address, which SOCKS has to send as 16 bytes
+    for host in [
+        "server:invalid",
+        "host:80",
+        ":::",
+        "1::2::3",
+        "1:2:3:4:5:6:7",
+        "1:2:3:4:5:6:7:8:9",
+        "12345::",
+        "::ffff:1.2.3.256",
+    ] {
+        bad.push(Request {
+            proxy_kind: ProxyKind::Socks5,
+            host: host.to_string(),
+            ..proxied("localhost", "")
+        });
     }
     for request in &bad {
         let reply = run(request);
@@ -905,32 +963,608 @@ fn proxies() {
         (b"nonsense\r\n\r\n", 0),
         (b"HTTP/1.1 20", 0),
     ] {
-        let (listener, port) = listen();
-        let server = thread::spawn(move || {
-            let mut sock = accept(&listener);
-            read_request(&mut sock);
-            sock.write_all(answer).unwrap();
-            sock.finish(true);
-            let mut rest = Vec::new();
-            let _ = sock.read_to_end(&mut rest);
-            rest
-        });
-        let got = run(&via(port, target(false)));
-        assert_eq!(
-            (got.error, got.status),
-            (Failure::Proxy, status),
-            "{:?}",
-            String::from_utf8_lossy(answer)
-        );
-        // nothing of the request went to a proxy that did not open the tunnel
-        assert!(server.join().unwrap().is_empty());
+        // the same from an https proxy, inside its TLS
+        for secure_proxy in [false, true] {
+            let (listener, port) = listen();
+            let front = secure_proxy.then(|| p.server.clone());
+            let server = thread::spawn(move || {
+                let mut sock = over(Box::new(accept(&listener)), front);
+                read_request(&mut *sock);
+                sock.write_all(answer).unwrap();
+                sock.finish(true);
+                let mut rest = Vec::new();
+                let _ = sock.read_to_end(&mut rest);
+                rest
+            });
+            let mut request = via(port, target(false));
+            if secure_proxy {
+                request.proxy_kind = ProxyKind::Https;
+                request.extra_ca = p.ca.clone();
+            }
+            let got = run(&request);
+            assert_eq!(
+                (got.error, got.tls, got.status),
+                (Failure::Proxy, 0, status),
+                "{secure_proxy} {:?}",
+                String::from_utf8_lossy(answer)
+            );
+            // nothing of the request went to a proxy that did not open the tunnel
+            assert!(server.join().unwrap().is_empty());
+        }
     }
+
+    // without a proxy host the kind and the credentials mean nothing
+    let (port, server) = answer(&sized("200 OK", "", b"direct"));
+    let request = Request {
+        proxy_kind: ProxyKind::Socks5,
+        proxy_user: USER.to_string(),
+        ..get(port)
+    };
+    ok(&run(&request), 200, b"direct");
+    no_credentials(&server.join().unwrap());
+
+    tunnels();
+    socks_replies();
+}
+
+/// The proxy kinds, as a value that can be copied and printed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Via {
+    Http,
+    Https,
+    Socks,
+}
+
+impl Via {
+    fn kind(self) -> ProxyKind {
+        match self {
+            Via::Http => ProxyKind::Http,
+            Via::Https => ProxyKind::Https,
+            Via::Socks => ProxyKind::Socks5,
+        }
+    }
+}
+
+// what only the proxy may see
+const BASIC: &str = "Basic c2VjcmV0";
+const USER: &str = "proxy-user";
+const PASSWORD: &str = "proxy-pass";
+
+/// A SOCKS reply to a CONNECT that was done.
+const BOUND: &[u8] = &[5, 0, 0, 1, 127, 0, 0, 1, 0x1f, 0x90];
+
+fn contains(bytes: &[u8], text: &str) -> bool {
+    bytes.windows(text.len()).any(|w| w == text.as_bytes())
+}
+
+fn no_credentials(request: &[u8]) {
+    for secret in [BASIC, USER, PASSWORD, "proxy-"] {
+        assert!(!contains(request, secret), "{secret} reached the origin");
+    }
+}
+
+/// `request` through the proxy of this kind at `port`, with the credentials that kind takes.
+fn through(via: Via, port: i64, request: Request) -> Request {
+    let (auth, user, password) = match via {
+        Via::Http | Via::Https => (BASIC, "", ""),
+        Via::Socks => ("", USER, PASSWORD),
+    };
+    Request {
+        proxy_kind: via.kind(),
+        proxy_host: HOST.to_string(),
+        proxy_port: port,
+        proxy_auth: auth.to_string(),
+        proxy_user: user.to_string(),
+        proxy_password: password.to_string(),
+        ..request
+    }
+}
+
+/// Appends the next `n` bytes of the client to `got`; false if it went away.
+fn more(wire: &mut dyn Wire, got: &mut Vec<u8>, n: usize) -> bool {
+    let at = got.len();
+    got.resize(at + n, 0);
+    let read = wire.read_exact(&mut got[at..]).is_ok();
+    if !read {
+        got.truncate(at);
+    }
+    read
+}
+
+fn read_greeting(wire: &mut dyn Wire) -> Vec<u8> {
+    let mut got = Vec::new();
+    if more(wire, &mut got, 2) {
+        let methods = usize::from(got[1]);
+        more(wire, &mut got, methods);
+    }
+    got
+}
+
+/// The user and password message of RFC 1929.
+fn read_auth(wire: &mut dyn Wire) -> Vec<u8> {
+    let mut got = Vec::new();
+    if more(wire, &mut got, 2) {
+        let user = usize::from(got[1]);
+        if more(wire, &mut got, user + 1) {
+            let password = usize::from(got[got.len() - 1]);
+            more(wire, &mut got, password);
+        }
+    }
+    got
+}
+
+fn read_connect(wire: &mut dyn Wire) -> Vec<u8> {
+    let mut got = Vec::new();
+    if more(wire, &mut got, 4) {
+        let atyp = got[3];
+        let address = match atyp {
+            1 => 4,
+            4 => 16,
+            3 if more(wire, &mut got, 1) => usize::from(got[4]),
+            _ => return got,
+        };
+        more(wire, &mut got, address + 2);
+    }
+    got
+}
+
+/// Writes `bytes`, one at a time and apart if `split`.
+fn say(wire: &mut dyn Wire, bytes: &[u8], split: bool) {
+    let size = if split { 1 } else { bytes.len().max(1) };
+    for piece in bytes.chunks(size) {
+        let _ = wire.write_all(piece).and_then(|()| wire.flush());
+        if split {
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+/// The part of a proxy of this kind that accepts: reads what opens the tunnel and answers it. Returns the
+/// client's messages, the last one empty if it went away.
+fn open_tunnel(via: Via, wire: &mut dyn Wire) -> Vec<Vec<u8>> {
+    if via != Via::Socks {
+        let connect = read_request(wire);
+        if !connect.is_empty() {
+            say(wire, b"HTTP/1.1 200 Connection established\r\n\r\n", false);
+        }
+        return vec![connect];
+    }
+    let greeting = read_greeting(wire);
+    let mut said = vec![greeting.clone()];
+    if greeting.is_empty() {
+        return said;
+    }
+    // user and password if the client offers them
+    let method = if greeting.len() > 3 { 2 } else { 0 };
+    say(wire, &[5, method], false);
+    if method == 2 {
+        said.push(read_auth(wire));
+        if said[1].is_empty() {
+            return said;
+        }
+        say(wire, &[1, 0], false);
+    }
+    let connect = read_connect(wire);
+    if !connect.is_empty() {
+        say(wire, BOUND, false);
+    }
+    said.push(connect);
+    said
+}
+
+/// A proxy of this kind for one tunnel (`front` is the certificate of an https one) that is itself the origin
+/// behind the tunnel, over TLS with `tls`. The thread returns the proxy's messages and the origin's request.
+fn tunnel_proxy(
+    via: Via,
+    front: &Pki,
+    tls: Option<&Pki>,
+    reply: Vec<u8>,
+    clean: bool,
+) -> (i64, JoinHandle<(Vec<Vec<u8>>, Vec<u8>)>) {
+    let (listener, port) = listen();
+    let front = (via == Via::Https).then(|| front.server.clone());
+    let tls = tls.map(|p| p.server.clone());
+    let thread = thread::spawn(move || {
+        let mut wire = over(Box::new(accept(&listener)), front);
+        let said = open_tunnel(via, &mut *wire);
+        let mut request = Vec::new();
+        if said.iter().all(|m| !m.is_empty()) {
+            wire = over(wire, tls);
+            request = read_request(&mut *wire);
+            if !request.is_empty() {
+                let _ = wire.write_all(&reply).and_then(|()| wire.flush());
+            }
+        }
+        wire.finish(clean);
+        drain(&mut *wire);
+        (said, request)
+    });
+    (port, thread)
+}
+
+/// Every kind of proxy to an http and an https origin. Proxy and origin have certificates of different names
+/// from different CAs, so a check against the wrong one of either fails.
+fn tunnels() {
+    let front = certificates((2000, 2999));
+    let far = pki_named("server.invalid", (2000, 2999), rustls::DEFAULT_VERSIONS);
+    let cas = [&front.ca[..], &far.ca[..]].concat();
+    let target = |secure: bool| Request {
+        secure,
+        host: "server.invalid".to_string(),
+        extra_ca: cas.clone(),
+        ..get(8080)
+    };
+    for via in [Via::Http, Via::Https, Via::Socks] {
+        for secure in [false, true] {
+            let tls = secure.then_some(&far);
+            let (port, server) =
+                tunnel_proxy(via, &front, tls, sized("200 OK", "", b"through"), true);
+            ok(&run(&through(via, port, target(secure))), 200, b"through");
+            let (said, request) = server.join().unwrap();
+            let want = match via {
+                Via::Http | Via::Https => vec![format!(
+                    "CONNECT server.invalid:8080 HTTP/1.1\r\nhost: server.invalid:8080\r\n\
+                     proxy-authorization: {BASIC}\r\n\r\n"
+                )
+                .into_bytes()],
+                Via::Socks => vec![
+                    vec![5, 2, 2, 0],
+                    [
+                        &[1, USER.len() as u8][..],
+                        USER.as_bytes(),
+                        &[PASSWORD.len() as u8],
+                        PASSWORD.as_bytes(),
+                    ]
+                    .concat(),
+                    [&[5, 1, 0, 3, 14][..], b"server.invalid", &[0x1f, 0x90]].concat(),
+                ],
+            };
+            assert_eq!(said, want, "{via:?} {secure}");
+            assert!(request.starts_with(b"GET /file?x=1 HTTP/1.1\r\nhost: server.invalid:8080\r\n"));
+            no_credentials(&request);
+
+            // far more than one TLS record or buffer, both ways
+            let body = pattern(1 << 20);
+            let (port, server) = tunnel_proxy(via, &front, tls, sized("200 OK", "", &body), true);
+            let upload = Request {
+                method: "POST".to_string(),
+                body: body.clone(),
+                ..target(secure)
+            };
+            ok(&run(&through(via, port, upload)), 200, &body);
+            let (_, request) = server.join().unwrap();
+            assert!(request.starts_with(b"POST /file?x=1 HTTP/1.1\r\n"));
+            assert!(
+                request.ends_with(&body),
+                "{via:?} {secure}: the upload differs"
+            );
+            no_credentials(&request);
+
+            // a reply that ends with the connection: over TLS, of the origin or of the proxy, only
+            // close_notify says that it is whole
+            for clean in [true, false] {
+                let (port, server) =
+                    tunnel_proxy(via, &front, tls, close_delimited(b"half"), clean);
+                let got = run(&through(via, port, target(secure)));
+                if clean || (!secure && via != Via::Https) {
+                    ok(&got, 200, b"half");
+                } else {
+                    assert_eq!(got.error, Failure::Truncated, "{via:?} {secure}");
+                }
+                server.join().unwrap();
+            }
+        }
+
+        // the origin's certificate is checked against the origin's name: the proxy's one does not pass
+        for (cert, ca, code) in [(&front, &cas, 4), (&far, &front.ca, 3)] {
+            let (port, server) = tunnel_proxy(
+                via,
+                &front,
+                Some(cert),
+                sized("200 OK", "", b"secret"),
+                true,
+            );
+            let request = Request {
+                extra_ca: ca.clone(),
+                ..target(true)
+            };
+            let got = run(&through(via, port, request));
+            assert_eq!(
+                (got.error, got.tls, got.status),
+                (Failure::Tls, code, 0),
+                "{via:?}"
+            );
+            assert!(server.join().unwrap().1.is_empty());
+        }
+    }
+
+    // the certificate of an https proxy is checked against the proxy's name: the origin's one does not pass
+    for (cert, ca, code) in [(&far, &cas, 4), (&front, &far.ca, 3)] {
+        for secure in [false, true] {
+            let tls = secure.then_some(&far);
+            let reply = sized("200 OK", "", b"secret");
+            let (port, server) = tunnel_proxy(Via::Https, cert, tls, reply, true);
+            let request = Request {
+                extra_ca: ca.clone(),
+                ..target(secure)
+            };
+            let got = run(&through(Via::Https, port, request));
+            assert_eq!(
+                (got.error, got.tls, got.status),
+                (Failure::Proxy, code, 0),
+                "{secure}"
+            );
+            // neither CONNECT nor the credentials
+            let (said, request) = server.join().unwrap();
+            assert!(said.concat().is_empty() && request.is_empty());
+        }
+    }
+    let (listener, port) = listen();
+    let request = Request {
+        extra_ca: b"no certificate".to_vec(),
+        ..target(false)
+    };
+    let got = run(&through(Via::Https, port, request));
+    assert_eq!((got.error, got.tls, got.status), (Failure::Proxy, 2, 0));
+    drop(listener);
+
+    // a fault of the proxy's TLS after the request went out is not a Proxy failure: it may have arrived
+    let (listener, port) = listen();
+    let config = front.server.clone();
+    let server = thread::spawn(move || {
+        let mut wire = StreamOwned::new(ServerConnection::new(config).unwrap(), accept(&listener));
+        open_tunnel(Via::Https, &mut wire);
+        let request = read_request(&mut wire);
+        // a record that no key made
+        let mut record = vec![23, 3, 3, 0, 32];
+        record.extend_from_slice(&[0; 32]);
+        wire.sock.write_all(&record).unwrap();
+        drain(&mut wire.sock);
+        request
+    });
+    let request = Request {
+        method: "POST".to_string(),
+        body: b"once".to_vec(),
+        ..target(false)
+    };
+    let got = run(&through(Via::Https, port, request));
+    assert_eq!((got.error, got.tls), (Failure::Tls, 7));
+    let request = server.join().unwrap();
+    assert!(request.ends_with(b"once"));
+    assert_eq!(got.sent, request.len() as i64);
+
+    // SOCKS takes an address as its bytes and leaves a name to the proxy
+    for (host, to, address) in [
+        ("192.0.2.7", 80u16, vec![1, 192, 0, 2, 7]),
+        (
+            "::1",
+            80,
+            vec![4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        ),
+        (
+            "2001:db8::2:1",
+            443,
+            vec![4, 0x20, 1, 0xd, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1],
+        ),
+        (
+            "::ffff:192.0.2.1",
+            80,
+            vec![4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 192, 0, 2, 1],
+        ),
+        // not an IPv4 address, so a name
+        ("192.0.2.256", 80, [&[3, 11][..], b"192.0.2.256"].concat()),
+    ] {
+        let (port, server) =
+            tunnel_proxy(Via::Socks, &front, None, sized("200 OK", "", b"ok"), true);
+        let request = Request {
+            proxy_kind: ProxyKind::Socks5,
+            proxy_host: HOST.to_string(),
+            proxy_port: port,
+            host: host.to_string(),
+            ..get(i64::from(to))
+        };
+        ok(&run(&request), 200, b"ok");
+        let (said, _) = server.join().unwrap();
+        let connect = [&[5, 1, 0][..], &address, &to.to_be_bytes()].concat();
+        assert_eq!(said, [vec![5, 1, 0], connect], "{host}");
+    }
+
+    // the longest user and password
+    let long = "u".repeat(255);
+    let (port, server) = tunnel_proxy(Via::Socks, &front, None, sized("200 OK", "", b"ok"), true);
+    let request = Request {
+        proxy_user: long.clone(),
+        proxy_password: long.clone(),
+        ..through(Via::Socks, port, target(false))
+    };
+    ok(&run(&request), 200, b"ok");
+    let (said, _) = server.join().unwrap();
+    let auth = [&[1, 255][..], long.as_bytes(), &[255], long.as_bytes()].concat();
+    assert_eq!(said[1], auth);
+}
+
+/// A SOCKS proxy that answers the client's messages with `replies`, one each. Without `behind` it then ends;
+/// with it, it answers the request that comes through the tunnel. The thread returns the messages and what came
+/// after the last reply.
+fn socks(
+    replies: Vec<Vec<u8>>,
+    split: bool,
+    behind: Option<Vec<u8>>,
+) -> (i64, JoinHandle<(Vec<Vec<u8>>, Vec<u8>)>) {
+    let (listener, port) = listen();
+    let thread = thread::spawn(move || {
+        let mut sock = accept(&listener);
+        sock.set_nodelay(true).unwrap();
+        let mut said = Vec::new();
+        for (step, reply) in replies.iter().enumerate() {
+            said.push(match step {
+                0 => read_greeting(&mut sock),
+                1 if replies[0] == [5, 2] => read_auth(&mut sock),
+                _ => read_connect(&mut sock),
+            });
+            say(&mut sock, reply, split);
+        }
+        let after = match behind {
+            None => {
+                sock.finish(true);
+                let mut rest = Vec::new();
+                let _ = sock.read_to_end(&mut rest);
+                rest
+            }
+            Some(answer) => {
+                let request = read_request(&mut sock);
+                if !request.is_empty() {
+                    let _ = sock.write_all(&answer);
+                }
+                sock.finish(true);
+                drain(&mut sock);
+                request
+            }
+        };
+        (said, after)
+    });
+    (port, thread)
+}
+
+fn socks_replies() {
+    let target = |creds: bool, port: i64| {
+        let mut request = through(
+            Via::Socks,
+            port,
+            Request {
+                host: "server.invalid".to_string(),
+                ..get(8080)
+            },
+        );
+        if !creds {
+            request.proxy_user.clear();
+            request.proxy_password.clear();
+        }
+        request
+    };
+    // whether the client has credentials, the replies (the last is the bad one) and the status
+    let mut cases: Vec<(bool, Vec<Vec<u8>>, i64)> = Vec::new();
+    // to the greeting
+    for (creds, reply, status) in [
+        (false, vec![5, 0xff], 407),
+        (true, vec![5, 0xff], 407),
+        (false, vec![], 0),
+        (false, vec![5], 0),
+        (false, vec![4, 0], 0),
+        // methods that were not offered
+        (false, vec![5, 2], 0),
+        (false, vec![5, 1], 0),
+        (true, vec![5, 1], 0),
+        // bytes after the reply
+        (false, vec![5, 0, 0], 0),
+        (true, vec![5, 2, 0], 0),
+        (false, b"HTTP/1.1 400 Bad Request\r\n\r\n".to_vec(), 0),
+    ] {
+        cases.push((creds, vec![reply], status));
+    }
+    // to the user and password
+    for (reply, status) in [
+        (vec![1, 1], 407),
+        (vec![1, 0xff], 407),
+        (vec![], 0),
+        (vec![1], 0),
+        (vec![5, 0], 0),
+        (vec![1, 0, 0], 0),
+    ] {
+        cases.push((true, vec![vec![5, 2], reply], status));
+    }
+    // to the CONNECT
+    let rep = |code: u8| {
+        let mut reply = BOUND.to_vec();
+        reply[1] = code;
+        reply
+    };
+    for (reply, status) in [
+        (rep(1), 1),
+        (rep(5), 5),
+        (rep(8), 8),
+        (rep(0xff), 255),
+        (vec![], 0),
+        (vec![5], 0),
+        (vec![5, 0], 0),
+        (BOUND[..4].to_vec(), 0),
+        (BOUND[..9].to_vec(), 0),
+        (vec![5, 0, 0, 3], 0),
+        (vec![5, 0, 0, 3, 4, b'a', 0, 80], 0),
+        ([&[5, 0, 0, 4][..], &[0u8; 17]].concat(), 0),
+        // an address type there is none of, another version
+        (vec![5, 0, 0, 2, 0, 0, 0, 0, 0, 0], 0),
+        (vec![4, 0, 0, 1, 0, 0, 0, 0, 0, 0], 0),
+        (b"HTTP/1.1 200 OK\r\n\r\n".to_vec(), 0),
+        // bytes after the reply
+        ([BOUND, b"x"].concat(), 0),
+        (
+            [BOUND, b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n"].concat(),
+            0,
+        ),
+    ] {
+        cases.push((false, vec![vec![5, 0], reply.clone()], status));
+        cases.push((true, vec![vec![5, 2], vec![1, 0], reply], status));
+    }
+    for (creds, replies, status) in cases {
+        let what = format!("{creds} {replies:?}");
+        let steps = replies.len();
+        let (port, server) = socks(replies, false, None);
+        let got = run(&target(creds, port));
+        assert_eq!(
+            (got.error, got.tls, got.status),
+            (Failure::Proxy, 0, status),
+            "{what}"
+        );
+        // each message was sent and nothing after the reply that ended it
+        let (said, rest) = server.join().unwrap();
+        assert!(
+            said.len() == steps && said.iter().all(|m| !m.is_empty()),
+            "{what}"
+        );
+        assert!(rest.is_empty(), "{what}: {rest:?}");
+    }
+
+    // replies with each kind of bound address, whole and byte by byte
+    for bound in [
+        BOUND.to_vec(),
+        [&[5, 0, 0, 3, 5][..], b"bound", &[0, 80]].concat(),
+        vec![5, 0, 0, 3, 1, b'a', 0, 80],
+        vec![5, 0, 0, 3, 0, 0, 80],
+        [&[5, 0, 0, 4][..], &[0u8; 16], &[0, 80]].concat(),
+    ] {
+        for split in [false, true] {
+            for creds in [false, true] {
+                let replies = if creds {
+                    vec![vec![5, 2], vec![1, 0], bound.clone()]
+                } else {
+                    vec![vec![5, 0], bound.clone()]
+                };
+                let (port, server) = socks(replies, split, Some(sized("200 OK", "", b"ok")));
+                ok(&run(&target(creds, port)), 200, b"ok");
+                let (_, request) = server.join().unwrap();
+                assert!(request.starts_with(b"GET /file?x=1 HTTP/1.1\r\n"));
+                no_credentials(&request);
+            }
+        }
+    }
+
+    // a proxy that asks for no password although one was offered
+    let replies = vec![vec![5, 0], BOUND.to_vec()];
+    let (port, server) = socks(replies, false, Some(sized("200 OK", "", b"ok")));
+    ok(&run(&target(true, port)), 200, b"ok");
+    let (said, request) = server.join().unwrap();
+    assert_eq!(said[0], [5, 2, 2, 0]);
+    assert!(said[1].starts_with(&[5, 1, 0, 3]));
+    no_credentials(&request);
 }
 
 /// Where a peer stops answering.
 #[derive(Clone, Copy, Debug)]
 enum Stall {
     Proxy,
+    HttpsProxy,
+    SocksProxy,
     Handshake,
     Send,
     Head,
@@ -960,7 +1594,7 @@ fn stalled(stall: Stall, p: &Pki) -> (Request, mpsc::Sender<()>, JoinHandle<()>)
             Stall::Proxy | Stall::Head => {
                 read_request(&mut sock);
             }
-            Stall::Handshake | Stall::Send => {
+            Stall::HttpsProxy | Stall::SocksProxy | Stall::Handshake | Stall::Send => {
                 let _ = sock.read(&mut buf);
             }
             Stall::Body => {
@@ -991,6 +1625,19 @@ fn stalled(stall: Stall, p: &Pki) -> (Request, mpsc::Sender<()>, JoinHandle<()>)
             proxy_port: port,
             ..base
         },
+        Stall::HttpsProxy => Request {
+            proxy_kind: ProxyKind::Https,
+            proxy_host: "127.0.0.1".to_string(),
+            proxy_port: port,
+            extra_ca: p.ca.clone(),
+            ..base
+        },
+        Stall::SocksProxy => Request {
+            proxy_kind: ProxyKind::Socks5,
+            proxy_host: "127.0.0.1".to_string(),
+            proxy_port: port,
+            ..base
+        },
         Stall::Handshake => get_tls(port, p),
         // far more than the socket buffers hold
         Stall::Send => Request {
@@ -1007,6 +1654,8 @@ fn timeouts_and_cancels() {
     let p = certificates((2000, 2999));
     for stall in [
         Stall::Proxy,
+        Stall::HttpsProxy,
+        Stall::SocksProxy,
         Stall::Handshake,
         Stall::Send,
         Stall::Head,
@@ -1035,7 +1684,8 @@ fn timeouts_and_cancels() {
             assert!(took >= Duration::from_millis(250), "{stall:?} {took:?}");
             assert!(took < Duration::from_secs(10), "{stall:?} {took:?}");
             match stall {
-                Stall::Proxy => assert!(got.sent > 0 && got.status == 0),
+                Stall::Proxy | Stall::SocksProxy => assert!(got.sent > 0 && got.status == 0),
+                Stall::HttpsProxy => assert_eq!(got.sent, 0),
                 Stall::Handshake => assert_eq!(got.sent, 0),
                 Stall::Send => assert!(got.sent > 0 && got.sent < 64 << 20),
                 Stall::Head => assert!(got.sent > 0 && got.status == 0),

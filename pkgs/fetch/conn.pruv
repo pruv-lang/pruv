@@ -25,9 +25,12 @@ pub struct Conn {
   secure: bool,
   host: [u8],
   port: i64,
+  proxy_kind: crate::ProxyKind,
   proxy_host: [u8],
   proxy_port: i64,
   proxy_auth: [u8],
+  proxy_user: [u8],
+  proxy_password: [u8],
   extra_ca: [u8],
   flag: i64,                   // the stop flag the socket's waits watch
   idle_ms: i64,                // the longest pause after which the connection is still used
@@ -47,9 +50,12 @@ pub fn conn_new(idle_ms: i64) -> Conn ! alloc
   let host: [u8] = alloc(0, 0);
   let proxy_host: [u8] = alloc(0, 0);
   let proxy_auth: [u8] = alloc(0, 0);
+  let proxy_user: [u8] = alloc(0, 0);
+  let proxy_password: [u8] = alloc(0, 0);
   let extra_ca: [u8] = alloc(0, 0);
-  return Conn { st: move st, secure: false, host: move host, port: 0, proxy_host: move proxy_host, proxy_port: 0,
-    proxy_auth: move proxy_auth, extra_ca: move extra_ca, flag: 0, idle_ms: idle_ms };
+  return Conn { st: move st, secure: false, host: move host, port: 0, proxy_kind: crate::ProxyKind::Http,
+    proxy_host: move proxy_host, proxy_port: 0, proxy_auth: move proxy_auth, proxy_user: move proxy_user,
+    proxy_password: move proxy_password, extra_ca: move extra_ca, flag: 0, idle_ms: idle_ms };
 }
 
 // A socket that is not connected to anything, for the first request of a Conn. A limit of 0 makes no socket.
@@ -69,11 +75,13 @@ fn is_text(kept: [u8], text: str) -> bool
   return len(kept) == len(text) && eq_range(kept, 0, text, 0, len(text));
 }
 
-// Scheme, host, port, proxy, proxy credentials and extra CA certificates of the connection are those of `request`.
+// Scheme, host, port, proxy, its kind, proxy credentials and extra CA certificates of the connection are those of `request`.
 pub pred fn leads_to(conn: Conn, request: crate::Request) -> bool {
   return conn.secure == request.secure && conn.port == request.port && holds(conn.host, request.host)
+    && conn.proxy_kind == request.proxy_kind
     && conn.proxy_port == request.proxy_port && holds(conn.proxy_host, request.proxy_host)
-    && holds(conn.proxy_auth, request.proxy_auth) && len(conn.extra_ca) == len(request.extra_ca)
+    && holds(conn.proxy_auth, request.proxy_auth) && holds(conn.proxy_user, request.proxy_user)
+    && holds(conn.proxy_password, request.proxy_password) && len(conn.extra_ca) == len(request.extra_ca)
     && eq_range(conn.extra_ca, 0, request.extra_ca, 0, len(request.extra_ca));
 }
 
@@ -81,8 +89,10 @@ fn on_target(conn: Conn, request: crate::Request) -> bool
   ensures result == leads_to(conn, request)
 {
   return conn.secure == request.secure && conn.port == request.port && is_text(conn.host, request.host)
+    && conn.proxy_kind == request.proxy_kind
     && conn.proxy_port == request.proxy_port && is_text(conn.proxy_host, request.proxy_host)
-    && is_text(conn.proxy_auth, request.proxy_auth) && len(conn.extra_ca) == len(request.extra_ca)
+    && is_text(conn.proxy_auth, request.proxy_auth) && is_text(conn.proxy_user, request.proxy_user)
+    && is_text(conn.proxy_password, request.proxy_password) && len(conn.extra_ca) == len(request.extra_ca)
     && eq_range(conn.extra_ca, 0, request.extra_ca, 0, len(request.extra_ca));
 }
 
@@ -98,10 +108,13 @@ fn remember(inout conn: Conn, stop: crate::tls::Stop, request: crate::Request) -
 {
   conn.secure = request.secure;
   conn.port = request.port;
+  conn.proxy_kind = request.proxy_kind;
   conn.proxy_port = request.proxy_port;
   copy_of(inout conn.host, request.host);
   copy_of(inout conn.proxy_host, request.proxy_host);
   copy_of(inout conn.proxy_auth, request.proxy_auth);
+  copy_of(inout conn.proxy_user, request.proxy_user);
+  copy_of(inout conn.proxy_password, request.proxy_password);
   arr_truncate(inout conn.extra_ca, 0);
   arr_append(inout conn.extra_ca, request.extra_ca, 0, len(request.extra_ca));
   conn.flag = crate::link::flag_of(stop);
@@ -125,11 +138,11 @@ fn may_carry(conn: Conn, socket: Socket, stop: crate::tls::Stop, request: crate:
 }
 
 // Nothing waits in the TLS connection of an https one: no more plaintext and no close from the server.
-fn tls_quiet(secure: bool, inout tls: Option<crate::tls::handle::Tls>, inout scratch: [u8]) -> bool
+fn tls_quiet(used: bool, inout tls: Option<crate::tls::handle::Tls>, inout scratch: [u8]) -> bool
   requires len(scratch) >= 1
   ensures len(scratch) == old(len(scratch))
 {
-  let mut quiet: bool = !secure;
+  let mut quiet: bool = !used;
   if let Some(t) = inout tls {
     quiet = crate::tls::handle::error(t) == 0 && !crate::tls::handle::handshaking(t);
     if quiet {
@@ -164,7 +177,9 @@ fn prepare(inout conn: Conn, stop: crate::tls::Stop, request: crate::Request, re
 {
   if reused {
     let tls: Option<crate::tls::handle::Tls> = replace(inout conn.st.call.tls, None::<crate::tls::handle::Tls>);
-    conn.st.call = crate::call::call_start_on(request, move tls);
+    let proxy_tls: Option<crate::tls::handle::Tls> =
+      replace(inout conn.st.call.wrap.tls, None::<crate::tls::handle::Tls>);
+    conn.st.call = crate::call::call_start_on(request, move tls, move proxy_tls);
     // the buffers are kept, unless a large upload needs the larger one
     if len(request.body) > 16384 && len(conn.st.link.out) < 65536 {
       conn.st.link = crate::link::link_new(len(request.body));
@@ -233,6 +248,8 @@ fn exchange(take input_socket: Socket, inout conn: Conn, stop: crate::tls::Stop,
   // a timeout out of range is refused below, before anything is sent or connected
   let mut reused: bool = 1 <= timeout_ms && timeout_ms <= 86400000 && may_carry(conn, s, stop, request);
   if reused { reused = tls_quiet(conn.secure, inout conn.st.call.tls, inout conn.st.link.out); }
+  let wrapped: bool = conn.st.call.wrap.on;
+  if reused { reused = tls_quiet(wrapped, inout conn.st.call.wrap.tls, inout conn.st.link.out); }
   let mut net: i64 = 0;
   if timeout_ms < 1 || timeout_ms > 86400000 {
     conn.st.call = crate::call::call_start(request);

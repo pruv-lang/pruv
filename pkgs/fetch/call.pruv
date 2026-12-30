@@ -19,7 +19,9 @@ pub enum Want {
 }
 
 pub struct Call {
-  phase: i64,        // 0 the CONNECT request to the proxy, 1 the exchange, 2 done, 3 failed
+  phase: i64,        // 0 the tunnel through the proxy is being set up, 1 the exchange, 2 done, 3 failed
+  hop: i64,          // the SOCKS5 step of phase 0: 0 the method, 1 the password, 2 the tunnel
+  wrap: crate::proxy::Wrap,   // the TLS connection to an https proxy
   failure: crate::Failure,
   secure: bool,
   tls: Option<crate::tls::handle::Tls>,
@@ -51,6 +53,8 @@ pub struct Call {
   invariant len(body) <= sink.max && sink.max <= 1000000000000
   invariant 0 <= taken && taken + sink.max <= 1000000000000
   invariant 0 <= phase && phase <= 3
+  invariant 0 <= hop && hop <= 2
+  invariant crate::proxy::wrap_ok(wrap)
   invariant 0 <= wire_at && wire_at <= len(wire)
   invariant 0 <= body_at && 0 <= sent && sent <= 1000000000000000
   invariant 0 <= proxy_status && proxy_status <= 999
@@ -70,6 +74,7 @@ pub pred fn call_ok(c: Call) -> bool {
   return len(c.body) <= c.sink.max && c.sink.max <= 1000000000000 && 0 <= c.phase && c.phase <= 3
     && 0 <= c.wire_at && c.wire_at <= len(c.wire) && 0 <= c.body_at && 0 <= c.sent && c.sent <= 1000000000000000
     && 0 <= c.proxy_status && c.proxy_status <= 999 && crate::http1::body_ok(c.frame) && crate::decode::sink_ok(c.sink)
+    && 0 <= c.hop && c.hop <= 2 && crate::proxy::wrap_ok(c.wrap)
     && (c.phase == 2 ==> c.have_head) && (c.range_lo >= 0 ==> c.range_lo == c.range_from)
     && (c.phase == 2 && c.res.status == 206 ==>
       0 <= c.range_lo && c.range_lo <= c.range_hi && c.taken + len(c.body) == c.range_hi - c.range_lo)
@@ -130,15 +135,7 @@ fn put_authority(inout out: [u8], host: str, port: i64) -> () ! alloc
   requires len(host) <= 255 && 1 <= port && port <= 65535 && len(out) <= 1073741824
   ensures len(out) <= old(len(out)) + len(host) + 65539
 {
-  let mut six: bool = false;
-  let mut k: i64 = 0;
-  while k < len(host)
-    invariant 0 <= k && k <= len(host)
-    decreases len(host) - k
-  {
-    if host[k] == 58 { six = true; }
-    k = k + 1;
-  }
+  let six: bool = crate::proxy::has_colon(host);
   if six { arr_push(inout out, 91); }
   arr_append(inout out, host, 0, len(host));
   if six { arr_push(inout out, 93); }
@@ -238,13 +235,29 @@ fn request_head(request: crate::Request, kept: bool, inout wire: [u8]) -> bool !
   return crate::http1::push_head_end(inout wire);
 }
 
+// The credentials are those of the proxy's kind, and SOCKS5 takes both a name and a password or neither.
+fn proxy_fields_ok(request: crate::Request) -> bool
+  ensures result && request.proxy_kind == (crate::ProxyKind::Socks5) ==> len(request.proxy_auth) == 0
+{
+  let user: i64 = len(request.proxy_user);
+  let password: i64 = len(request.proxy_password);
+  if request.proxy_kind == (crate::ProxyKind::Socks5) {
+    if len(request.proxy_auth) > 0 { return false; }
+    return (user == 0 && password == 0) || (1 <= user && user <= 255 && 1 <= password && password <= 255);
+  }
+  return user == 0 && password == 0;
+}
+
 fn request_ok(request: crate::Request) -> bool
+  ensures result && len(request.proxy_host) > 0 && request.proxy_kind == (crate::ProxyKind::Socks5) ==>
+    len(request.proxy_auth) == 0
   ensures result ==> len(request.host) <= 255 && 1 <= request.port && request.port <= 65535 && -1 <= request.range_from
   ensures result ==> host_text(request.host) && (len(request.proxy_host) > 0 ==> host_text(request.proxy_host))
 {
   if !host_ok(request.host) || request.port < 1 || request.port > 65535 { return false; }
   if len(request.proxy_host) > 0 {
     if !host_ok(request.proxy_host) || request.proxy_port < 1 || request.proxy_port > 65535 { return false; }
+    if !proxy_fields_ok(request) { return false; }
   }
   if len(request.body) > 1099511627776 { return false; }
   return 0 <= request.max_body && request.max_body <= 1000000000000 && -1 <= request.range_from;
@@ -277,7 +290,7 @@ fn blank(secure: bool, range_from: i64, max: i64) -> Call ! alloc
   let carry: [u8] = alloc(0, 0);
   let wire: [u8] = alloc(0, 0);
   return Call {
-    phase: 3, failure: crate::Failure::BadRequest, secure: secure, tls: None::<crate::tls::handle::Tls>, tls_code: 0,
+    phase: 3, hop: 0, wrap: crate::proxy::no_wrap(), failure: crate::Failure::BadRequest, secure: secure, tls: None::<crate::tls::handle::Tls>, tls_code: 0,
     eof: false, wire: move wire, wire_at: 0, body_at: 0, sent: 0, head_only: false, range_from: range_from,
     have_head: false, proxy_status: 0, res: crate::http1::new_response(),
     frame: crate::http1::body_start(crate::http1::Framing::Empty, 0, 0), carry: move carry,
@@ -292,7 +305,7 @@ pub fn call_start(request: crate::Request) -> Call ! alloc, fs
   ensures result.range_from == request.range_from && result.taken == 0
   ensures result.phase < 2 ==> request_clean(request)
 {
-  return start(request, false, false, None::<crate::tls::handle::Tls>);
+  return start(request, false, false, None::<crate::tls::handle::Tls>, None::<crate::tls::handle::Tls>);
 }
 
 // call_start for a new connection that is to carry further requests.
@@ -301,20 +314,23 @@ pub fn call_start_kept(request: crate::Request) -> Call ! alloc, fs
   ensures result.range_from == request.range_from && result.taken == 0
   ensures result.phase < 2 ==> request_clean(request)
 {
-  return start(request, true, false, None::<crate::tls::handle::Tls>);
+  return start(request, true, false, None::<crate::tls::handle::Tls>, None::<crate::tls::handle::Tls>);
 }
 
-// call_start on a connection that carried a request before: the proxy has been asked already, and `tls` is the
-// TLS connection of an https one. The caller sees to it that the connection leads where `request` says.
-pub fn call_start_on(request: crate::Request, take tls: Option<crate::tls::handle::Tls>) -> Call ! alloc, fs
+// call_start on a connection that carried a request before: the proxy has been asked already, `tls` is the TLS
+// connection of an https target and `proxy_tls` that to an https proxy. The caller sees to it that the connection
+// leads where `request` says.
+pub fn call_start_on(request: crate::Request, take tls: Option<crate::tls::handle::Tls>,
+                     take proxy_tls: Option<crate::tls::handle::Tls>) -> Call ! alloc, fs
   ensures 0 <= request.max_body ==> result.sink.max <= request.max_body
   ensures result.range_from == request.range_from && result.taken == 0
   ensures result.phase < 2 ==> request_clean(request)
 {
-  return start(request, true, true, move tls);
+  return start(request, true, true, move tls, move proxy_tls);
 }
 
-fn start(request: crate::Request, kept: bool, reused: bool, take tls: Option<crate::tls::handle::Tls>) -> Call ! alloc, fs
+fn start(request: crate::Request, kept: bool, reused: bool, take tls: Option<crate::tls::handle::Tls>,
+         take proxy_tls: Option<crate::tls::handle::Tls>) -> Call ! alloc, fs
   ensures 0 <= request.max_body ==> result.sink.max <= request.max_body
   ensures result.range_from == request.range_from && result.taken == 0
   ensures result.phase < 2 ==> request_clean(request)
@@ -329,13 +345,19 @@ fn start(request: crate::Request, kept: bool, reused: bool, take tls: Option<cra
   // the request head is composed even behind a proxy, so a bad request is refused before anything is sent
   let mut ok: bool = request_head(request, kept, inout c.wire);
   if ok && len(request.proxy_host) > 0 {
-    // behind a proxy the CONNECT head goes first; a reused connection has had it, and composing it again is what
-    // checks the credentials
-    let mut connect: [u8] = alloc(0, 0);
-    ok = connect_head(request, inout connect);
+    // behind a proxy the CONNECT head or the SOCKS5 greeting goes first; a reused connection has had it, and
+    // composing it again is what checks the credentials and the address
+    let mut first: [u8] = alloc(0, 0);
+    if request.proxy_kind == (crate::ProxyKind::Socks5) {
+      let mut tunnel: [u8] = alloc(0, 0);
+      ok = crate::proxy::connect_request(inout tunnel, request.host, request.port);
+      crate::proxy::greeting(inout first, len(request.proxy_user) > 0);
+    } else {
+      ok = connect_head(request, inout first);
+    }
     if ok && !reused {
       c.phase = 0;
-      c.wire = move connect;
+      c.wire = move first;
     }
   }
   if !ok {
@@ -343,6 +365,25 @@ fn start(request: crate::Request, kept: bool, reused: bool, take tls: Option<cra
     return move c;
   }
   assert request_clean(request);
+  if len(request.proxy_host) > 0 && request.proxy_kind == (crate::ProxyKind::Https) {
+    let mut err: i64 = 0;
+    if reused {
+      c.wrap = crate::proxy::wrap_with(move proxy_tls);
+    } else {
+      // checked against the proxy's name, with the roots of the target
+      let made: Option<crate::tls::handle::Tls> =
+        crate::tls::handle::open(request.proxy_host, request.extra_ca, inout err);
+      c.wrap = crate::proxy::wrap_with(move made);
+    }
+    let mut opened: bool = false;
+    if let Some(t) = inout c.wrap.tls { opened = true; }
+    if !opened {
+      c.tls_code = err;
+      if err == 0 { c.tls_code = 7; }
+      fail(inout c, crate::Failure::Proxy);
+      return move c;
+    }
+  }
   if request.secure {
     let mut err: i64 = 0;
     if reused {
@@ -368,9 +409,10 @@ fn start(request: crate::Request, kept: bool, reused: bool, take tls: Option<cra
 pub fn call_clean(c: Call) -> bool
   ensures result ==> c.phase == 2 && c.kept && c.res.keep_alive && !c.eof && !c.extra
     && c.wire_at == len(c.wire) && c.body_at >= c.body_len
+  ensures result ==> c.wrap.at == c.wrap.end && c.wrap.up_at == len(c.wrap.up) && !c.wrap.closed
 {
   return c.phase == 2 && c.kept && c.res.keep_alive && !c.eof && !c.extra && c.wire_at == len(c.wire)
-    && c.body_at >= c.body_len;
+    && c.body_at >= c.body_len && crate::proxy::drained(c.wrap);
 }
 
 // ---- ending ----
@@ -401,13 +443,26 @@ pub fn call_live(c: Call) -> bool
   return c.phase < 2;
 }
 
-// The transport reached its end. Step again.
-pub fn call_eof(inout c: Call) -> ()
+// What carries the exchange has ended: the socket, or the TLS connection to an https proxy.
+fn end_input(inout c: Call) -> ()
   ensures c.phase == old(c.phase) && c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+  ensures c.have_head == old(c.have_head)
 {
   if c.eof { return; }
   c.eof = true;
   if let Some(t) = inout c.tls { crate::tls::handle::feed_end(inout t); }
+}
+
+// The transport reached its end. Step again.
+pub fn call_eof(inout c: Call) -> ()
+  ensures c.phase == old(c.phase) && c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+{
+  if c.wrap.on {
+    c.wrap.closed = true;
+    if let Some(t) = inout c.wrap.tls { crate::tls::handle::feed_end(inout t); }
+  } else {
+    end_input(inout c);
+  }
 }
 
 // What the reply says so far, with no body: the fields and the head are moved out of the call. `net` is left 0
@@ -789,6 +844,92 @@ fn next_out(inout c: Call, body: [u8], inout out: [u8]) -> i64
   return 0;
 }
 
+// The proxy has opened the tunnel: the exchange with the target begins.
+fn tunnel_open(inout c: Call, request: crate::Request) -> Want ! alloc
+  requires c.phase == 0
+  ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+  ensures result == Want::Again || result == Want::Failed
+{
+  c.phase = 1;
+  c.wire_at = 0;
+  arr_truncate(inout c.wire, 0);
+  // what was sent for the tunnel is not part of the request
+  c.sent = 0;
+  if len(request.host) > 255 || request.port < 1 || request.port > 65535 || request.range_from < -1 {
+    return failed(inout c, crate::Failure::BadRequest);
+  }
+  if !request_head(request, c.kept, inout c.wire) { return failed(inout c, crate::Failure::BadRequest); }
+  return Want::Again;
+}
+
+// The replies of a SOCKS5 proxy, and what is sent after each.
+fn socks_step(inout c: Call, request: crate::Request, input: [u8], inout used: i64, inout out: [u8], inout made: i64)
+  -> Want ! alloc
+  requires used == 0 && made == 0 && c.phase == 0
+  ensures 0 <= used && used <= len(input) && 0 <= made && made <= len(out) && len(out) == old(len(out))
+  ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+  ensures made > 0 ==> result == Want::Send
+{
+  let n: i64 = next_out(inout c, request.body, inout out);
+  if n > 0 {
+    made = n;
+    return Want::Send;
+  }
+  if len(input) == 0 {
+    if c.eof { return failed(inout c, crate::Failure::Proxy); }
+    return Want::Read;
+  }
+  let before: i64 = len(c.head);
+  if before >= 16384 { return failed(inout c, crate::Failure::Proxy); }
+  // a reply is short: one that fills the buffer is refused for its length
+  let take: i64 = min(len(input), 16384 - before);
+  arr_append(inout c.head, input, 0, take);
+  let mut got: crate::proxy::Socks = crate::proxy::Socks::Bad;
+  if c.hop == 0 {
+    got = crate::proxy::method_reply(c.head, len(request.proxy_user) > 0);
+  } else if c.hop == 1 {
+    got = crate::proxy::auth_reply(c.head);
+  } else {
+    got = crate::proxy::connect_reply(c.head);
+  }
+  let mut login: bool = false;
+  match got {
+    crate::proxy::Socks::More => {
+      used = take;
+      return Want::Again;
+    }
+    crate::proxy::Socks::Login => { login = true; }
+    crate::proxy::Socks::Accepted => {}
+    crate::proxy::Socks::Refused(code) => {
+      if 0 <= code && code <= 999 { c.proxy_status = code; }
+      return failed(inout c, crate::Failure::Proxy);
+    }
+    crate::proxy::Socks::Bad => { return failed(inout c, crate::Failure::Proxy); }
+  }
+  used = take;
+  arr_truncate(inout c.head, 0);
+  if !login && c.hop == 2 { return tunnel_open(inout c, request); }
+  c.wire_at = 0;
+  arr_truncate(inout c.wire, 0);
+  if login {
+    if len(request.proxy_user) < 1 || len(request.proxy_user) > 255 || len(request.proxy_password) < 1
+        || len(request.proxy_password) > 255 {
+      return failed(inout c, crate::Failure::BadRequest);
+    }
+    crate::proxy::auth_request(inout c.wire, request.proxy_user, request.proxy_password);
+    c.hop = 1;
+  } else {
+    if len(request.host) < 1 || len(request.host) > 255 || request.port < 1 || request.port > 65535 {
+      return failed(inout c, crate::Failure::BadRequest);
+    }
+    if !crate::proxy::connect_request(inout c.wire, request.host, request.port) {
+      return failed(inout c, crate::Failure::BadRequest);
+    }
+    c.hop = 2;
+  }
+  return Want::Again;
+}
+
 // The reply of the proxy to CONNECT.
 fn proxy_step(inout c: Call, request: crate::Request, input: [u8], inout used: i64, inout out: [u8], inout made: i64)
   -> Want ! alloc
@@ -797,6 +938,9 @@ fn proxy_step(inout c: Call, request: crate::Request, input: [u8], inout used: i
   ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
   ensures made > 0 ==> result == Want::Send
 {
+  if request.proxy_kind == (crate::ProxyKind::Socks5) {
+    return socks_step(inout c, request, input, inout used, inout out, inout made);
+  }
   let n: i64 = next_out(inout c, request.body, inout out);
   if n > 0 {
     made = n;
@@ -834,14 +978,7 @@ fn proxy_step(inout c: Call, request: crate::Request, input: [u8], inout used: i
       if n_head - before != len(input) { return failed(inout c, crate::Failure::Proxy); }
       used = len(input);
       arr_truncate(inout c.head, 0);
-      c.phase = 1;
-      arr_truncate(inout c.wire, 0);
-      c.wire_at = 0;
-      if len(request.host) > 255 || request.port < 1 || request.port > 65535 || request.range_from < -1 {
-        return failed(inout c, crate::Failure::BadRequest);
-      }
-      if !request_head(request, c.kept, inout c.wire) { return failed(inout c, crate::Failure::BadRequest); }
-      return Want::Again;
+      return tunnel_open(inout c, request);
     }
   }
 }
@@ -933,6 +1070,139 @@ fn tls_step(inout c: Call, body: [u8], input: [u8], inout used: i64, inout out: 
   return Want::Read;
 }
 
+// ---- inside the TLS connection to an https proxy ----
+
+// That connection failed. `Proxy` says that nothing of the request was sent, so once the tunnel is up the failure
+// is that of the connection: a stream that stops without close_notify is a cut reply, anything else a TLS fault.
+fn wrap_failed(inout c: Call, fault: i64) -> Want
+  ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+  ensures result == Want::Failed
+{
+  c.tls_code = fault;
+  if fault == 0 { c.tls_code = 7; }
+  if c.phase != 1 { return failed(inout c, crate::Failure::Proxy); }
+  if fault == 8 { return failed(inout c, crate::Failure::Truncated); }
+  return failed(inout c, crate::Failure::Tls);
+}
+
+// Brings the exchange more plaintext from the proxy's connection, or asks the socket for more.
+fn wrap_pull(inout c: Call, input: [u8], inout used: i64) -> Want ! alloc, fs
+  requires used == 0
+  ensures 0 <= used && used <= len(input)
+  ensures result != Want::Send
+  ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+{
+  // the exchange has not taken what there is
+  if c.wrap.at < c.wrap.end { return Want::Again; }
+  // 1 failed, 3 again, 4 more input is needed, 5 the end of what the connection carries
+  let mut act: i64 = 1;
+  let mut fault: i64 = 7;
+  if let Some(t) = inout c.wrap.tls {
+    let r: i64 = crate::tls::handle::read(inout t, inout c.wrap.down, 0);
+    if r > 0 {
+      c.wrap.at = 0;
+      c.wrap.end = r;
+      act = 3;
+    } else if r == -1 {
+      act = 5;
+    } else if r == -2 {
+      fault = crate::tls::handle::error(t);
+      // an https target tells a cut stream from a whole one by its own close_notify
+      if fault == 8 && !crate::tls::handle::handshaking(t) && c.phase == 1 && c.secure { act = 5; }
+    } else if len(input) > 0 {
+      let k: i64 = crate::tls::handle::feed(inout t, input);
+      used = k;
+      if k > 0 { act = 3; } else { fault = crate::tls::handle::error(t); }
+    } else if c.wrap.closed {
+      fault = 8;
+    } else {
+      act = 4;
+    }
+  }
+  if act == 1 { return wrap_failed(inout c, fault); }
+  if act == 4 { return Want::Read; }
+  if act == 5 { end_input(inout c); }
+  return Want::Again;
+}
+
+enum Turn {
+  Exchange,            // step the exchange
+  Back(want: Want),    // hand this to the caller
+}
+
+// What the proxy's connection has to do before the exchange inside it goes on.
+fn wrap_before(inout c: Call, input: [u8], inout used: i64, inout out: [u8], inout made: i64) -> Turn
+  ! alloc, fs
+  requires used == 0 && made == 0 && c.phase <= 1 && len(out) >= 1
+  ensures 0 <= used && used <= len(input) && 0 <= made && made <= len(out) && len(out) == old(len(out))
+  ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+  ensures made > 0 ==> is_variant(result, Turn::Back) && variant_field(result, Turn::Back, want) == Want::Send
+  ensures is_variant(result, Turn::Exchange) ==> used == 0 && c.phase == old(c.phase)
+{
+  // 0 step the exchange, 1 failed, 2 send, 3 again, 4 take from the connection
+  let mut act: i64 = 1;
+  let mut fault: i64 = 7;
+  if let Some(t) = inout c.wrap.tls {
+    fault = crate::tls::handle::error(t);
+    // 8: the end was read, and what came before it is still the exchange's
+    if fault == 0 || fault == 8 {
+      let n: i64 = crate::tls::handle::take_out(inout t, inout out);
+      if n > 0 {
+        made = n;
+        act = 2;
+      } else if crate::tls::handle::handshaking(t) {
+        act = 4;
+      } else if c.wrap.up_at < len(c.wrap.up) {
+        let rest: ref [u8] = subview(c.wrap.up, c.wrap.up_at, len(c.wrap.up));
+        let k: i64 = crate::tls::handle::write(inout t, rest);
+        c.wrap.up_at = c.wrap.up_at + k;
+        if k > 0 { act = 3; }
+      } else {
+        act = 0;
+      }
+    }
+  }
+  if act == 0 { return Turn::Exchange; }
+  if act == 1 {
+    let failed_want: Want = wrap_failed(inout c, fault);
+    return Turn::Back(failed_want);
+  }
+  if act == 2 { return Turn::Back(Want::Send); }
+  if act == 3 { return Turn::Back(Want::Again); }
+  let pulled: Want = wrap_pull(inout c, input, inout used);
+  return Turn::Back(pulled);
+}
+
+// Puts what the exchange produced into the proxy's connection, or takes more out of it. `down` goes back, taken up
+// to `at`.
+fn wrap_after(inout c: Call, take down: [u8], at: i64, want: Want, n: i64, input: [u8], inout used: i64, out: [u8])
+  -> Want ! alloc, fs
+  requires used == 0 && 0 <= at && 0 <= n && n <= len(out)
+  ensures 0 <= used && used <= len(input)
+  ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.range_from == old(c.range_from)
+  ensures result != Want::Send
+{
+  c.wrap.down = move down;
+  c.wrap.at = min(at, c.wrap.end);
+  match want {
+    Want::Send => {
+      if let Some(t) = inout c.wrap.tls {
+        let k: i64 = crate::tls::handle::write(inout t, subview(out, 0, n));
+        if k < n {
+          c.wrap.up_at = 0;
+          arr_truncate(inout c.wrap.up, 0);
+          arr_append(inout c.wrap.up, out, k, n - k);
+        }
+      }
+      return Want::Again;
+    }
+    Want::Read => { return wrap_pull(inout c, input, inout used); }
+    Want::Again => { return Want::Again; }
+    Want::Done => { return Want::Done; }
+    Want::Failed => { return Want::Failed; }
+  }
+}
+
 // Does one piece of work. `used` bytes of `input` are consumed; keep the rest for the next step. `out` is both
 // what to send (after Send, out[0..made]) and scratch.
 pub fn call_step(inout c: Call, request: crate::Request, input: [u8], inout used: i64, inout out: [u8],
@@ -948,8 +1218,27 @@ pub fn call_step(inout c: Call, request: crate::Request, input: [u8], inout used
   made = 0;
   if c.phase == 3 { return Want::Failed; }
   if c.phase == 2 { return Want::Done; }
-  if c.phase == 0 { return proxy_step(inout c, request, input, inout used, inout out, inout made); }
-  return exchange_step(inout c, request.body, input, inout used, inout out, inout made);
+  if !c.wrap.on {
+    if c.phase == 0 { return proxy_step(inout c, request, input, inout used, inout out, inout made); }
+    return exchange_step(inout c, request.body, input, inout used, inout out, inout made);
+  }
+  match wrap_before(inout c, input, inout used, inout out, inout made) {
+    Turn::Back(back) => { return back; }
+    Turn::Exchange => {}
+  }
+  let none: [u8] = alloc(0, 0);
+  let down: [u8] = replace(inout c.wrap.down, move none);
+  let hi: i64 = min(c.wrap.end, len(down));
+  let lo: i64 = min(c.wrap.at, hi);
+  let mut got: i64 = 0;
+  let mut n: i64 = 0;
+  let mut want: Want = Want::Failed;
+  if c.phase == 0 {
+    want = proxy_step(inout c, request, subview(down, lo, hi), inout got, inout out, inout n);
+  } else {
+    want = exchange_step(inout c, request.body, subview(down, lo, hi), inout got, inout out, inout n);
+  }
+  return wrap_after(inout c, move down, lo + got, want, n, input, inout used, out);
 }
 
 // call_step once the head has arrived: by then the whole request has gone, so none is needed.
@@ -966,7 +1255,19 @@ pub fn call_recv(inout c: Call, input: [u8], inout used: i64, inout out: [u8], i
   if c.phase == 2 { return Want::Done; }
   // a proxy has not answered yet: call_step is the one to use
   if c.phase == 0 { return failed(inout c, crate::Failure::Proxy); }
-  return exchange_step(inout c, "", input, inout used, inout out, inout made);
+  if !c.wrap.on { return exchange_step(inout c, "", input, inout used, inout out, inout made); }
+  match wrap_before(inout c, input, inout used, inout out, inout made) {
+    Turn::Back(back) => { return back; }
+    Turn::Exchange => {}
+  }
+  let none: [u8] = alloc(0, 0);
+  let down: [u8] = replace(inout c.wrap.down, move none);
+  let hi: i64 = min(c.wrap.end, len(down));
+  let lo: i64 = min(c.wrap.at, hi);
+  let mut got: i64 = 0;
+  let mut n: i64 = 0;
+  let want: Want = exchange_step(inout c, "", subview(down, lo, hi), inout got, inout out, inout n);
+  return wrap_after(inout c, move down, lo + got, want, n, input, inout used, out);
 }
 
 fn exchange_step(inout c: Call, body: [u8], input: [u8], inout used: i64, inout out: [u8], inout made: i64)
