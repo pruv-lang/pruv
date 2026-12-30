@@ -54,6 +54,9 @@ impl<'a> FnGen<'a> {
         let vec = NativeVec::unpack(self, &header, deque)?;
         let kept = self.g6_out("i64");
         self.ins(format!("store i64 0, ptr {kept}"))?;
+        // while elements are dropped and moved the list records no element, so a callback that panics
+        // cannot drop one twice (the rest leaks on that path)
+        self.list_set_len(deque, elem, &ptr, &vec.data, "0")?;
         g9_range_each(self, "0", &vec.len, &mut |g, i| {
             let slot = vec.slot(g, &s.lt, i)?;
             let keep = g.sort_callback(&s, &[&slot])?;

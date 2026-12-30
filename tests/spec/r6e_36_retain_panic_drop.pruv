@@ -1,0 +1,7 @@
+// spec: R-6e-36 accept: a callback that panics part way through (unproved build) drops no element twice
+pub struct L { id: i64, name: String }
+pub fn work(take v: Vec<L>, t: [i64]) -> i64 {
+  let mut v2: Vec<L> = move v;
+  v2.retain(|l: ref L| -> bool { return t[l.id] > 0; });
+  return len(v2);
+}

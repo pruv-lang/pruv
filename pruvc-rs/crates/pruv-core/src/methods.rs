@@ -996,8 +996,13 @@ impl Resolver<'_> {
                     "vec_at_mut" | "vec_pop_front" | "vec_pop" | "vec_remove"
                 ) && !self.fn_ret.contains_key(&c.name) =>
             {
-                let f = crate::foreign::catalog_fn(&c.name)?;
-                let m = bind_args(&fn_owner(&c.name), f.tparams.len(), c.targs.as_deref()?).ok()?;
+                // `vec_pop` is checked as the catalog's `vec_pop_owned`
+                let name = match c.name.as_str() {
+                    "vec_pop" => "vec_pop_owned",
+                    n => n,
+                };
+                let f = crate::foreign::catalog_fn(name)?;
+                let m = bind_args(&fn_owner(name), f.tparams.len(), c.targs.as_deref()?).ok()?;
                 Some(substitute(&f.ret, &m).to_key())
             }
             // R-6q-6: the hidden character read of `for c in s.chars()`

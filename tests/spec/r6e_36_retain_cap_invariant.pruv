@@ -1,0 +1,16 @@
+// spec: R-6e-36 reject: a retain closure cannot capture a list whose elements have a struct invariant
+// (the lifted closure assumes it; the invariant may be broken when the element is stored)
+struct I { a: i64, invariant 0 <= a && a < 4 }
+fn run(t: [i64], inout xs: Vec<i64>) -> () ! alloc
+  requires len(t) == 4
+{
+  let mut x: I = I { a: 1 };
+  x.a = 0 - 50000000;
+  let qs: Vec<I> = vec_from_elem::<I>(1, x);
+  xs.retain(|e: i64| -> bool {
+    if len(qs) > 0 { let y: I = vec_get::<I>(qs, 0); if y.a < len(t) { return t[y.a] == e; } }
+    return true;
+  });
+  x.a = 1;
+}
+pub fn go() -> i64 { return 0; }

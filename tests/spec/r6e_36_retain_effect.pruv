@@ -1,0 +1,4 @@
+// spec: R-6e-36 reject: a retain callback must have an empty effect set
+pub fn go(inout v: Vec<i64>) -> () {
+  v.retain(|x: i64| -> bool { print(x); return true; });
+}

@@ -1,0 +1,7 @@
+// spec: R-6e-34 reject: copy_within needs the source range inside the list
+struct C { v: i64 }
+fn go(inout v: Vec<C>) -> ()
+  requires len(v) == 4
+{
+  copy_within(inout v, 0, 2, 3);
+}

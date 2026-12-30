@@ -3648,7 +3648,7 @@ fn tree_count(t: Tree) -> i64
   [accept](tests/spec/r6e_19_vec_reserve.pruv), [reject](tests/spec/r6e_19_reserve_unbounded.pruv),
   [records and enums on both backends](tests/spec/r6e_19_reserve_record_llvm.pruv), [capacity and take-slot IR](tests/abi/perfdebt5/check_perfdebt5.py).
 - R-6e-34 **Lists of Copy records.** A *Copy record* is a struct of plain values that no module seals: integers,
-  `bool`, `f64`, `Option`, `Result` and other such structs. A `Vec<R>` of a Copy record `R` takes these
+  `bool`, `char`, `f64`, tuples, enums, `Option`, `Result` and other such structs (not fixed arrays). A `Vec<R>` of a Copy record `R` takes these
   operations, with the meaning of the Rust operation on `Vec<R>`:
   - `v.fill(x)` is a whole statement: every element becomes `x`, the length stays. `v` may be a field place.
   - `copy_within(inout v, dst, src, n)` moves `n` elements inside `v` (`ptr::copy`, ranges may overlap). Unlike the
@@ -3659,14 +3659,16 @@ fn tree_count(t: Tree) -> i64
     further element `x` and sets the length to `n`. It needs `! alloc`.
   - `vec_from_elem::<R>(n, x) -> Vec<R>` is `vec![x; n]`: `n` elements equal to `x`. It needs `! alloc`.
 
-  `copy_within` and `copy_range` require the index bounds of their scalar forms (`verify/call_requires`).
+  `copy_within` and `copy_range` require the index bounds of their scalar forms (`verify/index_oob`).
   `vec_resize` and `vec_from_elem` require `0 <= n <= 2^40`. A record that owns storage (a `String`, `Vec` or other
   buffer field) is not a Copy record (`type/type_mismatch`). A function of the program named `vec_resize` or
   `vec_from_elem` takes precedence over the built-in one. Rust emits `v.fill(x)`, `v.resize(n, x)`, `vec![x; n]`,
   `copy_from_slice` and `ptr::copy`; LLVM emits element stores, `memmove` and `memcpy`. No operation clones or
   allocates more than these. Tests: [accept](tests/spec/r6e_34_record_list_ops.pruv),
   [reject an owning record](tests/spec/r6e_34_resize_owning.pruv),
-  [reject an unbounded count](tests/spec/r6e_34_resize_unbounded.pruv).
+  [reject an unbounded count](tests/spec/r6e_34_resize_unbounded.pruv),
+  [missing `alloc`](tests/spec/r6e_34_fill_no_alloc.pruv),
+  [source out of range](tests/spec/r6e_34_copy_within_range.pruv).
 - R-6e-35 **Editing a `VecDeque` in place.** A `VecDeque<S>` place (R-6e-25; the place follows R-6e-10) takes
   these operations of a vector with the same meaning, preconditions and errors, on the logical sequence `P[k]`:
   `vec_remove` / `P.remove(i)` and `vec_insert` / `P.insert(i, x)` (R-6e-33), `vec_pop` / `P.pop()` (the last
@@ -3679,7 +3681,9 @@ fn tree_count(t: Tree) -> i64
   [index check under `--no-verify`](tests/runtime/r6e_35_deque_remove_stop.pruv),
   [unproved index](tests/must_reject/deque_remove_oob.pruv),
   [equal swap indexes](tests/must_reject/deque_swap_same.pruv),
-  [element replace](tests/must_reject/deque_element_replace.pruv).
+  [element replace](tests/must_reject/deque_element_replace.pruv),
+  [swap out of range](tests/spec/r6e_35_swap_range.pruv),
+  [methods on a popped record](tests/spec/r6e_35_binder_methods.pruv).
 - R-6e-36 **retain.** `vec_retain::<T>(inout P, keep)` / `P.retain(keep)` is Rust `retain` on a `Vec<T>` or
   `VecDeque<T>` place (R-6e-10, R-6e-10b): a whole statement and a reserved name. `keep` takes one element by read
   (`T` or `ref T`) and returns `bool`. It is the name of a non-generic Pruv function or a closure literal, under the
@@ -3697,7 +3701,10 @@ fn tree_count(t: Tree) -> i64
   [closure bound](tests/must_reject/retain_closure_bound.pruv),
   [callback precondition](tests/must_reject/retain_requires.pruv),
   [capture of the list](tests/must_reject/retain_capture_self.pruv),
-  [result type](tests/must_reject/retain_result_type.pruv).
+  [result type](tests/must_reject/retain_result_type.pruv),
+  [effect](tests/spec/r6e_36_retain_effect.pruv),
+  [captured list with an element invariant](tests/spec/r6e_36_retain_cap_invariant.pruv),
+  [panic part way under `--no-verify`](tests/spec/r6e_36_retain_panic_drop.pruv).
 - R-6e-20 **Recursion through a vector.** A field of a non-generic struct, or a payload field of a
   non-generic enum variant, may have type `Vec<S>` where `S` is a non-generic struct or enum in the same recursive
   group, e.g. `enum Value { Null, Num(n: i64), Arr(items: Vec<Value>), Obj(fields: Vec<Field>) }` with
@@ -10062,7 +10069,8 @@ backend. Any other element type, `f64` included (it has no total order), is `typ
   another type or of the wrong count (`type/closure_kind`); a body that assigns, passes `inout` or moves a capture
   (`type/closure_kind`); a capture with no declared type such as a `for` binder, including the `enumerate` index and
   the second `zip` binder (`type/closure_capture`); a capture whose type holds a struct invariant, which the lifted
-  body would assume while the sort does not prove it (`type/callback_contract`); capturing
+  body would assume while the sort does not prove it, or a `Vec` / `VecDeque` capture whose elements have one,
+  for the same reason (`type/callback_contract`); capturing
   the vector being sorted (`type/inout_alias`); an effect in the body (`effect/missing_effect`); a capture moved
   before the sort (`type/foreign_move`). Tests: [runtime](tests/runtime/gf32_sort_capture.pruv),
   [mutating capture](tests/spec/r6z2_vec_sort_closure.pruv), [move](tests/spec/r6z2_sort_cap_move.pruv),
@@ -10071,6 +10079,7 @@ backend. Any other element type, `f64` included (it has no total order), is `typ
   [unguarded index](tests/spec/r6z2_sort_cap_index.pruv), [moved capture](tests/spec/r6z2_sort_cap_moved.pruv),
   [inout element](tests/spec/r6z2_sort_cap_param_inout.pruv), [element type](tests/spec/r6z2_sort_cap_param_type.pruv),
   [key arity](tests/spec/r6z2_sort_cap_arity.pruv), [invariant capture](tests/spec/r6z2_sort_cap_invariant.pruv),
+  [invariant list capture](tests/spec/r6z2_sort_cap_vec_invariant.pruv),
   [enumerate index](tests/spec/r6z2_sort_cap_enumerate.pruv), [zip binder](tests/spec/r6z2_sort_cap_zip.pruv),
   [binder names, fixed array, key set, entry](tests/runtime/gf32_sort_audit.pruv).
 

@@ -101,7 +101,7 @@ impl Checker {
             {
                 return Err(signature());
             }
-            if self.invariant_owner(&elem.to_key()).is_some() {
+            if self.param_invariant_owner(&elem.to_key()).is_some() {
                 return Err(terr(line, col, "callback_contract",
                     "a sort or retain callback cannot take an element type with a struct invariant: the list operation does not prove it per element", ""));
             }
@@ -109,7 +109,7 @@ impl Checker {
                 let want = f.params[k].clone();
                 // the lifted body assumes the invariants of its read parameters, which the sort call does not
                 // prove (an invariant may be broken between field writes)
-                if self.invariant_owner(&want.to_key()).is_some() {
+                if self.param_invariant_owner(&want.to_key()).is_some() {
                     return Err(terr(capture.line(), capture.col(), "callback_contract",
                         "a sort or retain closure cannot capture a value whose type has a struct invariant", ""));
                 }
@@ -151,7 +151,7 @@ impl Checker {
                 "",
             ));
         }
-        if self.invariant_owner(&elem.to_key()).is_some() {
+        if self.param_invariant_owner(&elem.to_key()).is_some() {
             return Err(terr(line, col, "callback_contract",
                 "a sort or retain callback cannot take an element type with a struct invariant: the list operation does not prove it per element", ""));
         }

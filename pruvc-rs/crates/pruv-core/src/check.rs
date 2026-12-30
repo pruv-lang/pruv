@@ -3157,16 +3157,7 @@ impl Checker {
                 .params
                 .iter()
                 .filter(|p| p.name == "result")
-                .find_map(|p| {
-                    self.invariant_owner(&p.ty).or_else(|| {
-                        // A top-level Vec element reaching an invariant struct counts too (check.py vec_elem)
-                        let g = GType::from_key(&p.ty);
-                        match (g.owner.is_none(), g.name.as_str(), g.args.as_slice()) {
-                            (true, "vec" | "vecdeque", [e]) => self.invariant_owner(&e.to_key()),
-                            _ => None,
-                        }
-                    })
-                })
+                .find_map(|p| self.param_invariant_owner(&p.ty))
             {
                 return Err(terr(
                     f.line,
@@ -3356,6 +3347,18 @@ impl Checker {
             &|name| self.decls.get(name),
             &mut HashMap::new(),
         )
+    }
+
+    /// The invariant struct a body may assume about a parameter or result of this type: one the type reaches,
+    /// or one reached by the elements of a top-level `Vec` / `VecDeque` (check.py vec_elem).
+    fn param_invariant_owner(&self, ty: &str) -> Option<&StructDecl> {
+        self.invariant_owner(ty).or_else(|| {
+            let g = GType::from_key(ty);
+            match (g.owner.is_none(), g.name.as_str(), g.args.as_slice()) {
+                (true, "vec" | "vecdeque", [e]) => self.invariant_owner(&e.to_key()),
+                _ => None,
+            }
+        })
     }
 
     fn check_costs(&mut self, prog: &mut Program) -> Res<()> {
