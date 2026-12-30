@@ -83,10 +83,7 @@ pub fn select_lanes(
         if modes.sync.iter().any(|n| n == name) || asynchronous.contains(&f.name) {
             return Err(fail("conflicts with --napi-sync or --napi-async"));
         }
-        if !f.effects.iter().any(|e| e != "alloc")
-            || (!keyed && !waits(f))
-            || f.ret == "process"
-        {
+        if !f.effects.iter().any(|e| e != "alloc") || (!keyed && !waits(f)) || f.ret == "process" {
             return Err(fail(
                 "requires a worker without a Process result, parallel requires proc or net",
             ));
