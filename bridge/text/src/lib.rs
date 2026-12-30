@@ -168,16 +168,41 @@ mod tests {
         assert_eq!(url_parts("not a url"), "");
     }
 
+    /// The expected strings are what `new URL(text).href` gives in Node; `None` where it throws.
+    /// The vendored parser carries the fixes (NOTICE.md).
+    #[test]
+    fn keeps_what_javascript_keeps() {
+        for (text, href) in [
+            ("file:////foo", Some("file:////foo")),
+            ("file://localhost//a//../..", Some("file:////")),
+            ("file:.//p", Some("file:////p")),
+            ("file://host//x", Some("file://host//x")),
+            ("file:///a:\t x", Some("file:///a:%20x")),
+            ("data:a ?x", Some("data:a%20?x")),
+            ("data:a  #x", Some("data:a %20#x")),
+            ("data:a \t?x", Some("data:a%20?x")),
+            ("data:a b ", Some("data:a b")),
+            ("a://:@/x", None),
+            ("a://@", None),
+            ("a://:@?q", None),
+            ("a://@h/x", Some("a://h/x")),
+        ] {
+            assert_eq!(url_parse(text).map(|u| u.href).as_deref(), href, "{text}");
+            assert_eq!(url_parts(text).is_empty(), href.is_none(), "{text}");
+        }
+    }
+
     #[test]
     fn differs_from_javascript_where_spec_says() {
         for (text, href) in [
-            ("file:////foo", "file:///foo"),
-            ("data:a ?x", "data:a ?x"),
-            ("a://:@/x", "a:///x"),
-            ("http://a/C:/..", "http://a/C:/"),
-            ("http://a/C:/../x", "http://a/C:/x"),
+            ("http://a/C:/..", Some("http://a/C:/")),
+            ("http://a/C:/../x", Some("http://a/C:/x")),
+            ("file:////C:/..", Some("file:////C:/")),
+            ("file:///a:b/..", Some("file:///")),
+            ("http://\u{660}.com", None),
+            ("http://xn--xn--http", Some("http://xn--xn--http/")),
         ] {
-            assert_eq!(url_parse(text).unwrap().href, href, "{text}");
+            assert_eq!(url_parse(text).map(|u| u.href).as_deref(), href, "{text}");
         }
     }
 
@@ -204,6 +229,8 @@ mod tests {
             "ssh://ü:ñ@h/",
             "a:",
             "file:////foo",
+            "file:////C:/a",
+            "data:a ?x",
             "a://:@/x",
             "a://u:@h/",
             "web+demo:/a/..//x",

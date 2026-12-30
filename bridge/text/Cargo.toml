@@ -7,4 +7,5 @@ publish = false
 [dependencies]
 ryu-js = "=1.0.4"
 unicode-normalization = "=0.1.25"
-url = "=2.5.9"
+# The vendored parser carries the fixes listed in NOTICE.md.
+url = { path = "vendor/url", version = "=2.5.9" }

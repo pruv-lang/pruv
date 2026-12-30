@@ -140,6 +140,21 @@ fn check_gaps() {
         }
     }
     std::fs::write("numbers.txt", lines).unwrap();
+    check_urls();
+}
+// url.cjs writes urls.hex and compares these with `new URL`: url_parts, the url_parse
+// href and the parts read from its offsets in Pruv.
+fn check_urls() {
+    let hex = |text: &str| text.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let mut out = String::new();
+    for line in std::fs::read_to_string("urls.hex").unwrap().lines() {
+        let bytes = (0..line.len()).step_by(2).map(|i| u8::from_str_radix(&line[i..i + 2], 16).unwrap()).collect();
+        let text = String::from_utf8(bytes).unwrap();
+        let parts = hex(&pruv_text::url_parts(&text));
+        let href = pruv_text::url_parse(&text).map_or("-".into(), |u| hex(&u.href));
+        out += &format!("{line}\\t{parts}\\t{href}\\t{}\\n", hex(&gaps::url_fields(&text)));
+    }
+    std::fs::write("urls.out", out).unwrap();
 }
 ''', encoding="utf-8")
     shutil.copy(BRIDGE / "node/build.rs", work)
@@ -168,7 +183,9 @@ incremental = true
     target = Path(os.environ.get("CARGO_TARGET_DIR", work / "target")).resolve()
     subprocess.run(["cargo", "build", "--profile", profile, "--target-dir", target], cwd=work, check=True)
     dest = target / profile
+    subprocess.run(["node", HERE / "url.cjs", "gen"], cwd=work, check=True, timeout=60)
     subprocess.run([dest / ("probe.exe" if os.name == "nt" else "probe")], cwd=work, check=True)
+    subprocess.run(["node", HERE / "url.cjs", "check"], cwd=work, check=True, timeout=120)
     lib = {"win32": "fsmeta.dll", "darwin": "libfsmeta.dylib", "linux": "libfsmeta.so"}[sys.platform]
     shutil.copy(dest / lib, work / "fsmeta.node")
     subprocess.run(["node", HERE / "fs.cjs", work / "fsmeta.node"], cwd=work, check=True, timeout=60)

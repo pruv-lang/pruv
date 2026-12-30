@@ -1903,13 +1903,8 @@ and [both emit modes](tests/iod/fs.py) with a [generated Node comparison](tests/
 ### URLs (Rust backend)
 
 Register [pruv_text](bridge/text/src/lib.rs) with `--rust-extern pruv_text=PATH`. Both functions parse as
-the WHATWG URL standard with the `url` crate, which mostly agrees with JavaScript `new URL(text)`.
-The known differences: a `file:` URL whose path starts with extra `/` loses them (`file:////foo` gives
-`file:///foo`), a space before `?` or `#` in an opaque path stays (`data:a ?x`, where JavaScript writes `%20`),
-an empty `:@` without a host is accepted (`a://:@/x`, where JavaScript throws), and in a URL of any scheme `..`
-does not remove a path segment that is a letter followed by `:` or `|`, as if it were a drive letter
-(`http://a/C:/..` gives `http://a/C:/` and `http://a/C:/../x` gives `http://a/C:/x`, where JavaScript gives
-`http://a/` and `http://a/x`; `url` 2.5.9).
+the WHATWG URL standard with the `url` crate, which mostly agrees with JavaScript `new URL(text)`; the
+differences are listed with R-6d-13a.
 
 ```pruv
 trusted rust fn url_parts(text: str) -> String ! alloc ensures true = "::pruv_text::url_parts";
@@ -1941,6 +1936,20 @@ trusted rust fn url_parse(text: str) -> Option<UrlSpans> ! alloc
   ASCII, and the other fields are byte offsets into it. It allocates nothing beyond the parser's own
   buffers: `href` is that buffer. Parts are read with `subview`, and the contract lets the proof drop the
   range and boundary checks. The LLVM backend rejects the record (R-6d-4).
+
+  Both calls use the parser [vendored with its fixes](bridge/text/NOTICE.md). They give what
+  `new URL(text)` gives in Node 26.4.0, except in these cases, found by comparing generated inputs
+  ([tests/iod/url.cjs](tests/iod/url.cjs)):
+
+  | Input | These calls | `new URL` |
+  |---|---|---|
+  | `..` after a path segment that is a letter and `:` or `\|`, or begins with them and `\`: `http://a/C:/..`, `file:////C:/..` | keep the segment (`http://a/C:/`, `file:////C:/`); the first segment of a `file` path is kept by both | removes it (`http://a/`, `file:////`) |
+  | `..` after a first `file` segment that only begins with a letter and `:`: `file:///a:b/..` | removes it (`file:///`), as the URL Standard says | keeps it (`file:///a:b/`) |
+  | some non-ASCII host names, such as Arabic-Indic digits: `http://\u{660}.com` | rejected, or accepted where `new URL` throws (the Unicode tables differ) | the opposite |
+  | some `xn--` labels, such as `http://xn--xn--http` | accepted | throws |
+
+  Where both accept a host name they give the same one. A relative reference has no base and does not
+  parse, as `new URL` with one argument.
 
 | Part | Where it is in `href` |
 |---|---|
