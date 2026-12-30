@@ -7203,18 +7203,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 };
                 let place_ty = GType::from_key(expr_ty(place).as_deref().unwrap_or(""));
                 let base = place_ty.view_base().cloned().unwrap_or(place_ty);
-                let stored =
-                    if base.name == "vec" || (base.name == "array" && !base.args.is_empty()) {
-                        base.args[0].to_key()
-                    } else if self.layout(place) != "i64" {
-                        // a narrow storage layout (`[i64 | 0..=9]` kept as u8) yields its stored width, like the index read
-                        self.layout(place).to_string()
-                    } else if let Some((elem, _)) = base.fixed_parts() {
-                        // a fixed array `[T; N]` stores its elements at T
-                        elem.to_key()
-                    } else {
-                        array_elem_name(&base.name).unwrap_or("i64").to_string()
-                    };
+                let stored = if base.is_vector() || (base.name == "array" && !base.args.is_empty())
+                {
+                    base.args[0].to_key()
+                } else if self.layout(place) != "i64" {
+                    // a narrow storage layout (`[i64 | 0..=9]` kept as u8) yields its stored width, like the index read
+                    self.layout(place).to_string()
+                } else if let Some((elem, _)) = base.fixed_parts() {
+                    // a fixed array `[T; N]` stores its elements at T
+                    elem.to_key()
+                } else {
+                    array_elem_name(&base.name).unwrap_or("i64").to_string()
+                };
                 let p = self.e(place)?;
                 self.vars.insert(binder.name.clone(), binder.ty.clone());
                 if k == 0 && head.mutable {

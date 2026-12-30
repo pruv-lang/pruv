@@ -11898,7 +11898,7 @@ impl Checker {
             .for_head
             .as_ref()
             .is_some_and(|h| h.kind == ForKind::Shared)
-            && base.name == "vec"
+            && base.is_vector()
             && base.args.first().is_some_and(|e| {
                 self.is_extended(e)
                     && self.is_struct(e)
@@ -11913,11 +11913,7 @@ impl Checker {
         } else if let Some((el, _)) = base.fixed_shape() {
             // A fixed array iterates its N elements like a slice
             el.clone()
-        } else if base.owner.is_none()
-            && base.name == "vec"
-            && k == 0
-            && w.for_head.as_ref().is_some_and(|h| h.mutable)
-        {
+        } else if base.is_vector() && k == 0 && w.for_head.as_ref().is_some_and(|h| h.mutable) {
             return Err(terr(
                 line,
                 col,
@@ -11928,8 +11924,7 @@ impl Checker {
                 ),
                 "iterate a slice or fixed array, or rebuild the Vec in an indexed loop",
             ));
-        } else if base.owner.is_none()
-            && base.name == "vec"
+        } else if base.is_vector()
             && base.args.len() == 1
             && (base.args[0].int_width().is_some() || base.args[0] == boolt() || is_f64(&base.args[0])
                 || base.args[0].to_key() == "string" && w.for_head.as_ref().is_some_and(|h| h.kind == ForKind::Shared)
@@ -11971,7 +11966,7 @@ impl Checker {
             }
         } else if base.is_vector() {
             return Err(terr(line, col, "for_iterable",
-                format!("a for loop over {} is not available: only Vec elements of integer, bool, f64 or plain struct / enum type", tn(&ct)),
+                format!("a for loop over {} is not available: only Vec / VecDeque elements of integer, bool, f64 or plain struct / enum type", tn(&ct)),
                 "iterate the indexes with `for i in 0..len(v)` and read with vec_get"));
         } else {
             return Err(terr(

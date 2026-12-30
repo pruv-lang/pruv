@@ -1,0 +1,79 @@
+// spec: R-6q-7 accept
+pub struct Cell { content: i64 }
+pub struct Line { id: i64, cells: Vec<Cell>, wrapped: bool }
+
+fn line(k: i64) -> Line ! alloc
+  requires 0 <= k && k <= 1000
+  ensures result.id == k && len(result.cells) == k % 4
+{
+  let cells: Vec<Cell> = vec_from_elem::<Cell>(k % 4, Cell { content: k });
+  return Line { id: k, cells: move cells, wrapped: k % 3 != 1 };
+}
+
+fn sum(d: VecDeque<Line>) -> i64
+  ensures -1000003 < result && result < 1000003
+{
+  let mut acc: i64 = 0;
+  for l in d.iter()
+    invariant -1000003 < acc && acc < 1000003
+  {
+    acc = (acc * 31 + l.id % 1000003) % 1000003;
+    for c in l.cells.iter()
+      invariant -1000003 < acc && acc < 1000003
+    {
+      acc = (acc * 31 + c.content % 1000003) % 1000003;
+    }
+  }
+  return acc;
+}
+
+fn zeros(d: VecDeque<Cell>) -> i64
+  ensures 0 <= result && result < 1000003
+{
+  let mut n: i64 = 0;
+  for (i, x) in d.iter().enumerate()
+    invariant 0 <= n && n < 1000003
+  {
+    if x.content == 0 { n = (n + 1) % 1000003; }
+    if i == 0 { n = (n + 7) % 1000003; }
+  }
+  for c in d.iter().rev()
+    invariant 0 <= n && n < 1000003
+  {
+    n = (n * 3 + c.content % 7 + 7) % 1000003;
+  }
+  return n;
+}
+
+pub fn scenario(n: i64, turns: i64) -> i64 ! alloc
+  requires 2 <= n && n <= 64 && 0 <= turns && turns <= 64
+  ensures -2000006 < result && result < 2000006
+{
+  let mut d: VecDeque<Line> = vec_new::<Line>();
+  let mut xs: VecDeque<Cell> = vec_new::<Cell>();
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && len(d) == k && len(xs) == k
+    decreases n - k
+  {
+    d = vec_push::<Line>(move d, line(k));
+    xs = vec_push::<Cell>(move xs, Cell { content: k % 3 });
+    k = k + 1;
+  }
+  let mut t: i64 = 0;
+  while t < turns
+    invariant 0 <= t && t <= turns && len(d) == n && len(xs) == n
+    decreases turns - t
+  {
+    match vec_pop_front::<Line>(inout d) {
+      Some(l) => { d = vec_push::<Line>(move d, move l); }
+      None => {}
+    }
+    match vec_pop_front::<Cell>(inout xs) {
+      Some(x) => { xs = vec_push::<Cell>(move xs, move x); }
+      None => {}
+    }
+    t = t + 1;
+  }
+  return sum(d) + zeros(xs);
+}
