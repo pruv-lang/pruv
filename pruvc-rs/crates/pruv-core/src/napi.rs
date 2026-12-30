@@ -496,7 +496,6 @@ struct Emitter<'a> {
     view_output: bool,
     proc_output: bool,
     loop_output: bool,
-    live_readers: HashSet<String>,
 }
 
 // How an entry receives a native state: take, a shared borrow or inout.
@@ -1719,7 +1718,6 @@ fn emit_glue(
         view_output: false,
         proc_output: false,
         loop_output: false,
-        live_readers: live::readers(program),
     };
     if !options.sync.loops.is_empty() {
         emitter.emitted.insert("#live_loop".into());

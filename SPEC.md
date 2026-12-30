@@ -10719,8 +10719,11 @@ An Option result resolves to the converted payload or JS null. Command failures 
 By default the `proc` effect also selects single-flight per exported entry on the calling Node thread. Tasks start
 in submission order after argument conversion, one at a time, including after rejection. Different
 entries are independent. Calls from inside Pruv remain ordinary calls. No separate queue annotation is
-needed. Each active call occupies a libuv worker for its duration. Waiting calls hold their
+needed. Each active call occupies a libuv worker for its duration, except a cancellable entry
+(R-7-9e), which uses the R-7-9j pool. Waiting calls hold their
 converted arguments in memory and do not occupy pool threads. The queue has no built-in size limit.
+When the environment is torn down, calls waiting in this queue do not start. Only a cancellable entry has a stop flag
+for the running call; teardown waits for any other to return.
 The `net` effect alone selects no queue: calls of a `! net` entry without native state are independent libuv
 tasks that may overlap, and each can hold a libuv worker for as long as its peer likes. To keep such waits off
 the libuv pool that serves Node's file reads, select a worker lane (R-7-9i). A `net` entry with a native state
@@ -10904,6 +10907,15 @@ tests](bridge/fs/tests/cancel.rs).
 A separate optional final signal still controls delivery as in
 R-7-9c. Passing the same signal twice requests both behaviors, including AbortError
 on cancelled delivery. State reservations, FIFO order and failure rules follow R-7-9d.
+A cancellable entry that queues keeps its per-export FIFO on the R-7-9j pool, so it requires Node-API 8.
+There an optional delivery AbortSignal aborting while queued rejects at once and returns the state,
+instead of waiting for its turn. When its environment is torn down (worker termination, or an embedder
+freeing the environment), calls waiting for their predecessor do not start and the stop flag of the running
+call is set, a shared PruvCancel included, as for a `--napi-parallel` entry. The call ends as far as it observes the flag, and
+teardown waits for it. Node first finishes the libuv work of the environment, so while a call of another
+entry runs there the flag is set only after it returns. `process.exit` on the main thread runs no
+environment cleanup and stops no entry. A cancellable entry that does not queue runs on libuv and gets no
+stop signal at teardown. See the [teardown test](tests/napi/lanes.cjs).
 By default, FIFO order covers only entries that also declare `proc`, and state entries that declare `net`. An fs-only state entry leases its state when called, so calls on different states run at the same time and a second call on the same state is refused as busy.
 Each call releases its derived listeners on completion, rejection or skipped submission.
 Later aborts have no effect. Tests cover [workers and state](tests/spec/r7_9e_cancel.pruv),
@@ -10953,11 +10965,8 @@ R-7-9g A `--napi-state` record may own R-6d-12 resources. The Rust value must be
 `Send + 'static`. Leases move it without cloning. JS finalization, a failed state
 and completion of a consuming lease release any remaining resources. Finalization
 runs on the JS thread. For a LiveProcess, destruction kills the group and
-reaps the leader without TERM grace. A cooperative proc entry that can call
-`proc_live_read`, with or without a native state, by default keeps its per-export FIFO on
-the R-7-9j pool so environment teardown can cancel a blocked read before
-releasing the lease. There an optional delivery AbortSignal aborting while queued
-rejects at once and returns the state, instead of waiting for its turn.
+reaps the leader without TERM grace. Environment teardown cancels a blocked
+`proc_live_read` of a cancellable entry (R-7-9e) before releasing the lease.
 The restrictions on explicit worker modes still apply. See the [file state](tests/spec/r7_9g_state_file.pruv)
 and [process state](tests/spec/r6l_13_live.pruv).
 
@@ -10966,7 +10975,8 @@ with 8 MiB stacks and a 30 second idle timeout. They leave libuv workers
 available for Node file I/O. Completion returns to the submitting environment
 through a thread-safe function in the call's async context. Pending work keeps
 the event loop alive. Teardown discards queued calls, cancels running cooperative
-calls and waits for worker access to finish. See [Node tests](tests/napi/lanes.cjs).
+calls and waits for worker access to finish. A call that completes after teardown began
+does not start its successor. See [Node tests](tests/napi/lanes.cjs).
 
 R-7-9l `--napi-loop NAME` runs a worker entry on the event loop of the calling environment while it waits in `proc_live_read`.
 It implies the lane of `--napi-parallel` and conflicts with the other mode flags. The entry takes a native state as

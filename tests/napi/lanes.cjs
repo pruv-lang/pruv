@@ -180,6 +180,54 @@ async function processes(dir) {
   assert.equal(fs.existsSync(file+'.queued'),false);
   assert.throws(()=>process.kill(Number(fs.readFileSync(file)),0),{code:'ESRCH'});
 }
+// The default single-flight queue at environment teardown. A head that waits on a child is
+// stopped. A head that finishes while another entry's libuv call still holds teardown
+// does not start the queued call.
+async function teardown(dir) {
+  for (const drain of [false, true]) {
+    const file = path.join(dir, 'single' + drain);
+    const worker = new Worker(__filename, {workerData:{file, addon, drain}});
+    await ready(file);
+    if (drain) await ready(file + '.plain');
+    const exited = worker.terminate();
+    if (drain) {
+      fs.writeFileSync(file + '.go', '');
+      await gone(Number(fs.readFileSync(file)));
+      await delay(500);
+      assert.equal(fs.existsSync(file + '.queued'), false);
+      fs.writeFileSync(file + '.release', '');
+    }
+    await exited;
+    await gone(Number(fs.readFileSync(file)));
+    assert.equal(fs.existsSync(file + '.queued'), false);
+    assert.equal(fs.existsSync(file + '.plain.queued'), false);
+  }
+}
+async function gone(pid) {
+  const until = Date.now() + 5000;
+  while (Date.now() < until) {
+    try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') return; throw e; }
+    await delay(5);
+  }
+  assert.fail('child still runs: ' + pid);
+}
+function waits(file, release) {
+  // The last timer keeps a failed run from leaving the child behind.
+  return `const fs=require("fs"); fs.writeFileSync(${JSON.stringify(file)},String(process.pid));
+    setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)}))process.exit(0);},5);
+    setTimeout(()=>process.exit(1),90000);`;
+}
+function single({file, drain}) {
+  const job = f => m.singleJob(flag(), process.execPath, Buffer.from('-e'),
+    Buffer.from(waits(f, file + '.go')), systemRoot);
+  if (drain) {
+    const plain = f => m.singlePlain(process.execPath, ['-e', waits(f, file + '.release')]);
+    plain(file + '.plain');
+    plain(file + '.plain.queued');
+  }
+  job(file);
+  job(file + '.queued');
+}
 async function tails(dir) {
   const capture = (script, head, tail, raw=false, stop=flag(), timeout=10000, grace=2000) =>
     m.executeTail(stop, process.execPath, Buffer.from('-e'), Buffer.from(script),
@@ -344,13 +392,14 @@ async function tails(dir) {
 }
 async function main() {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pruv-lanes-'));
-  try { await jobs(); await processes(dir); await tails(dir); }
+  try { await jobs(); await processes(dir); await teardown(dir); await tails(dir); }
   finally { fs.rmSync(dir,{force:true,recursive:true}); }
   // The executor alone must keep this last request alive until settlement.
   process.exitCode=1;
   m.numericJob(5).then(n=>{assert.equal(n,5);process.exitCode=0;});
 }
 if (isMainThread) main().catch(e=>{console.error(e);process.exitCode=1;});
+else if ('drain' in workerData) single(workerData);
 else {
   run(child(workerData.file,false));
   run(child(workerData.file+'.queued',false));
