@@ -128,3 +128,13 @@ pub fn scenario(n: i64, m: i64, by: i64) -> i64 ! alloc
   return ((((first * 37 + second) % 1000003 * 37 + third) % 1000003 * 37 + fourth) % 1000003 * 37
     + fifth * 41 + sixth) % 1000003;
 }
+
+// A method on the binder of an element taken by a list builtin.
+fn blank_stored(inout d: VecDeque<Line>, i: i64, x: Cell) -> ()
+  ensures len(d) == len(old(d))
+{
+  match vec_at_mut::<Line>(inout d, i) {
+    Some(l) => { l.cells.fill(x); }
+    None => {}
+  }
+}

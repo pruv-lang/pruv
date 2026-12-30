@@ -989,6 +989,17 @@ impl Resolver<'_> {
             Expr::Call(c) if c.name == "vec_get" && !self.fn_ret.contains_key("vec_get") => {
                 c.targs.as_ref().and_then(|t| t.first()).map(GType::to_key)
             }
+            // The list builtins that hand out an element, so a `match` binder over one takes methods
+            Expr::Call(c)
+                if matches!(
+                    c.name.as_str(),
+                    "vec_at_mut" | "vec_pop_front" | "vec_pop" | "vec_remove"
+                ) && !self.fn_ret.contains_key(&c.name) =>
+            {
+                let f = crate::foreign::catalog_fn(&c.name)?;
+                let m = bind_args(&fn_owner(&c.name), f.tparams.len(), c.targs.as_deref()?).ok()?;
+                Some(substitute(&f.ret, &m).to_key())
+            }
             // R-6q-6: the hidden character read of `for c in s.chars()`
             Expr::Call(c) if c.name == "pruv_str_char" => Some("char".to_string()),
             Expr::Call(c) if c.name == "pruv_str_utf16" => Some("u16".to_string()),
