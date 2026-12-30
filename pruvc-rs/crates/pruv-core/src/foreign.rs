@@ -16,6 +16,7 @@ pub use loop_ops::{
 pub use net::{calls_any, uses_net_stop};
 use paths::path_ok;
 mod resources;
+mod slice_ops;
 
 use crate::ast::*;
 use crate::diagnostic::PruvError;
@@ -62,7 +63,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 186] = [
+pub const CATALOG_NAMES: [&str; 188] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -86,6 +87,8 @@ pub const CATALOG_NAMES: [&str; 186] = [
     "vec_sort_unstable_by_key",
     "vec_truncate",
     "vec_reserve",
+    "vec_resize",
+    "vec_from_elem",
     "vec_extend_from_slice",
     "string_eq",
     "str_cmp",
@@ -374,7 +377,13 @@ pub fn is_net_op(name: &str) -> bool {
 pub fn shadowable_catalog(name: &str) -> bool {
     matches!(
         name,
-        "vec_reverse" | "vec_truncate" | "vec_remove" | "vec_insert" | "vec_pop"
+        "vec_reverse"
+            | "vec_truncate"
+            | "vec_remove"
+            | "vec_insert"
+            | "vec_pop"
+            | "vec_resize"
+            | "vec_from_elem"
     )
 }
 
@@ -1646,7 +1655,7 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             effects: vec![],
             tparams: tp_kv(),
         },
-        _ => return None,
+        _ => return slice_ops::catalog(name, t()),
     };
     (f.requires, f.ensures) = file_contracts(name);
     Some(f)

@@ -3647,6 +3647,26 @@ fn tree_count(t: Tree) -> i64
   `min(len(P) + n, 2^40)` elements when growth is needed and caps push/insert doubling at 2^40. Tests:
   [accept](tests/spec/r6e_19_vec_reserve.pruv), [reject](tests/spec/r6e_19_reserve_unbounded.pruv),
   [records and enums on both backends](tests/spec/r6e_19_reserve_record_llvm.pruv), [capacity and take-slot IR](tests/abi/perfdebt5/check_perfdebt5.py).
+- R-6e-34 **Lists of Copy records.** A *Copy record* is a struct of plain values that no module seals: integers,
+  `bool`, `f64`, `Option`, `Result` and other such structs. A `Vec<R>` of a Copy record `R` takes these
+  operations, with the meaning of the Rust operation on `Vec<R>`:
+  - `v.fill(x)` is a whole statement: every element becomes `x`, the length stays. `v` may be a field place.
+  - `copy_within(inout v, dst, src, n)` moves `n` elements inside `v` (`ptr::copy`, ranges may overlap). Unlike the
+    scalar form, `v` may be a field place, such as `line.cells`. The other arguments cannot read that place.
+  - `copy_range(inout v, i, src, j, n)` copies `src[j..j + n]` to `v[i..i + n]` (`copy_from_slice`). `src` is a
+    `Vec<R>` or a `[R]`.
+  - `v.resize(n, x)`, or `vec_resize::<R>(inout v, n, x)`, keeps the elements below `min(n, len(v))`, makes every
+    further element `x` and sets the length to `n`. It needs `! alloc`.
+  - `vec_from_elem::<R>(n, x) -> Vec<R>` is `vec![x; n]`: `n` elements equal to `x`. It needs `! alloc`.
+
+  `copy_within` and `copy_range` require the index bounds of their scalar forms (`verify/call_requires`).
+  `vec_resize` and `vec_from_elem` require `0 <= n <= 2^40`. A record that owns storage (a `String`, `Vec` or other
+  buffer field) is not a Copy record (`type/type_mismatch`). A function of the program named `vec_resize` or
+  `vec_from_elem` takes precedence over the built-in one. Rust emits `v.fill(x)`, `v.resize(n, x)`, `vec![x; n]`,
+  `copy_from_slice` and `ptr::copy`; LLVM emits element stores, `memmove` and `memcpy`. No operation clones or
+  allocates more than these. Tests: [accept](tests/spec/r6e_34_record_list_ops.pruv),
+  [reject an owning record](tests/spec/r6e_34_resize_owning.pruv),
+  [reject an unbounded count](tests/spec/r6e_34_resize_unbounded.pruv).
 - R-6e-20 **Recursion through a vector.** A field of a non-generic struct, or a payload field of a
   non-generic enum variant, may have type `Vec<S>` where `S` is a non-generic struct or enum in the same recursive
   group, e.g. `enum Value { Null, Num(n: i64), Arr(items: Vec<Value>), Obj(fields: Vec<Field>) }` with

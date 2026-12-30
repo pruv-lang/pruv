@@ -14,6 +14,8 @@ mod x_apply;
 
 mod live;
 mod resources;
+mod slice_ops;
+use slice_ops::{array_stmt_arity, is_vec_statement, whole_name_err};
 
 use crate::ast::*;
 use crate::determinism;
@@ -1550,6 +1552,8 @@ fn collection_catalog(name: &str) -> bool {
             | "vec_pop_owned"
             | "vec_reserve"
             | "vec_extend_from_slice"
+            | "vec_resize"
+            | "vec_from_elem"
     )
 }
 
@@ -1658,6 +1662,7 @@ pub fn vec_resize_builtin(name: &str) -> bool {
             | "vec_insert"
             | "vec_pop_owned"
             | "vec_extend_from_slice"
+            | "vec_resize"
     )
 }
 
@@ -2263,7 +2268,7 @@ fn elem_type(at: &GType) -> GType {
     if let Some((e, _)) = at.fixed_shape() {
         return e.clone(); // [T; N] reads exactly T
     }
-    if at.name == "array" && !at.args.is_empty() {
+    if matches!(at.name.as_str(), "array" | "vec") && !at.args.is_empty() {
         return at.args[0].clone();
     }
     if *at == GType::array_bool() {
@@ -8139,25 +8144,16 @@ impl Checker {
                 || crate::foreign::is_capture(&call.name)
                 || array_grow_builtin(&call.name)
                 || crate::foreign::is_loop_op(&call.name)
+                || is_vec_statement(&call.name)
                 || matches!(
                     call.name.as_str(),
                     "set_insert"
                         | "set_remove"
                         | "map_remove"
                         | "map_take"
-                        | "vec_clear"
-                        | "vec_reverse"
-                        | "vec_truncate"
-                        | "vec_sort_by"
-                        | "vec_sort_by_key"
-                        | "vec_sort_unstable_by"
-                        | "vec_sort_unstable_by_key"
-                        | "vec_drain"
                         | "vec_remove"
                         | "vec_insert"
                         | "vec_pop_owned"
-                        | "vec_reserve"
-                        | "vec_extend_from_slice"
                         | "ev_read_into"
                         | "ev_proc_read_into"
                         | "net_write_some"
@@ -15754,33 +15750,24 @@ impl Checker {
         let n = e.name.clone();
         let user_call = self.funcs.contains_key(&n) || f.src_name == "pruv::mem";
         let collection_place = !user_call
-            && matches!(
-                n.as_str(),
-                "proc_live_read"
-                    | "proc_live_write"
-                    | "proc_live_close_stdin"
-                    | "proc_live_end"
-                    | "map_get_mut"
-                    | "vec_at_mut"
-                    | "set_insert"
-                    | "set_remove"
-                    | "map_remove"
-                    | "map_take"
-                    | "vec_pop_front"
-                    | "vec_clear"
-                    | "vec_reverse"
-                    | "vec_truncate"
-                    | "vec_sort_by"
-                    | "vec_sort_by_key"
-                    | "vec_sort_unstable_by"
-                    | "vec_sort_unstable_by_key"
-                    | "vec_drain"
-                    | "vec_remove"
-                    | "vec_insert"
-                    | "vec_pop_owned"
-                    | "vec_reserve"
-                    | "vec_extend_from_slice"
-            );
+            && (is_vec_statement(&n)
+                || matches!(
+                    n.as_str(),
+                    "proc_live_read"
+                        | "proc_live_write"
+                        | "proc_live_close_stdin"
+                        | "proc_live_end"
+                        | "map_get_mut"
+                        | "vec_at_mut"
+                        | "set_insert"
+                        | "set_remove"
+                        | "map_remove"
+                        | "map_take"
+                        | "vec_pop_front"
+                        | "vec_remove"
+                        | "vec_insert"
+                        | "vec_pop_owned"
+                ));
         let mut marked = Vec::new();
         for i in 0..e.args.len().min(f.params.len()) {
             let want = substitute(&f.params[i], m);
@@ -16593,21 +16580,7 @@ impl Checker {
         let fill = builtin == "pruv_slice_fill";
         // R-6g5-5: arr_push(inout a, v1, .., vk) appends k values in one step
         let pair = builtin == "pruv_copy_slices";
-        let arity = if pair {
-            6
-        } else if sort {
-            1
-        } else if fill {
-            2
-        } else if within || append {
-            4
-        } else if builtin == "arr_push" && (3..=ARR_PUSH_MAX + 1).contains(&e.args.len()) {
-            e.args.len()
-        } else if grow {
-            2
-        } else {
-            5
-        };
+        let arity = array_stmt_arity(builtin, e.args.len());
         if c {
             return Err(terr(
                 line,
@@ -16667,18 +16640,9 @@ impl Checker {
                 }
             };
             let (root, fields) = field_place(&arg.expr);
-            let op = match root {
-                // R-6g5-2: arr_reserve / arr_push take a field place like arr_append
-                Expr::Var(v) if !within || fields.is_empty() => v,
-                _ => {
-                    return Err(terr(
-                        aline,
-                        acol,
-                        "inout_argument",
-                        "an inout argument must be the whole name of a local array or an inout parameter",
-                        "name a `let mut` local array or an inout parameter of this function",
-                    ))
-                }
+            // R-6g5-2: arr_reserve / arr_push take a field place like arr_append
+            let Expr::Var(op) = root else {
+                return Err(whole_name_err(aline, acol));
             };
             name = op.name.clone();
             path = fields;
@@ -16728,12 +16692,17 @@ impl Checker {
             self.check_inout_view(arg)?;
             let place = dty.clone();
             let dty = fixed_buf.clone().unwrap_or_else(|| dty.clone());
+            let listed = !grow && !sort && !pair && self.record_list(&dty);
+            if within && !path.is_empty() && !listed {
+                return Err(whole_name_err(aline, acol));
+            }
             if sort && !is_concrete_int_buffer(&dty) {
                 return Err(sort_elem_err(aline, acol, builtin, &dty));
             }
             if !(is_concrete_int_buffer(&dty)
                 || grow && !append && dty == GType::array_bool()
-                || fill && dty.is_array())
+                || fill && dty.is_array()
+                || listed)
             {
                 return Err(terr(
                     aline,
@@ -16849,7 +16818,7 @@ impl Checker {
                 let same_fixed = fixed_buf.is_some()
                     && got == place_ty
                     && matches!(&e.args[0], Expr::InoutArg(d) if same_place(&d.expr, &e.args[2]));
-                if got != dty && !same_fixed {
+                if got != dty && !same_fixed && !self.record_view(&dty, &got) {
                     return Err(terr(
                         e.args[2].line(),
                         e.args[2].col(),
@@ -19302,23 +19271,7 @@ impl Checker {
                 ));
             }
         }
-        if cat.is_some()
-            && matches!(
-                n.as_str(),
-                "vec_clear"
-                    | "vec_reverse"
-                    | "vec_truncate"
-                    | "vec_sort_by"
-                    | "vec_sort_by_key"
-                    | "vec_sort_unstable_by"
-                    | "vec_sort_unstable_by_key"
-                    | "vec_drain"
-                    | "vec_reserve"
-                    | "vec_extend_from_slice"
-            )
-            && !c
-            && self.statement_call != call_site
-        {
+        if cat.is_some() && is_vec_statement(&n) && !c && self.statement_call != call_site {
             return Err(terr(
                 line,
                 col,
@@ -19373,23 +19326,11 @@ impl Checker {
                     .map(|(i, p)| {
                         p.inout
                             || i == 0
-                                && matches!(
-                                    n.as_str(),
-                                    "map_get_mut"
-                                        | "vec_at_mut"
-                                        | "map_remove"
-                                        | "map_take"
-                                        | "vec_clear"
-                                        | "vec_reverse"
-                                        | "vec_truncate"
-                                        | "vec_sort_by"
-                                        | "vec_sort_by_key"
-                                        | "vec_sort_unstable_by"
-                                        | "vec_sort_unstable_by_key"
-                                        | "vec_drain"
-                                        | "vec_reserve"
-                                        | "vec_extend_from_slice"
-                                )
+                                && (is_vec_statement(&n)
+                                    || matches!(
+                                        n.as_str(),
+                                        "map_get_mut" | "vec_at_mut" | "map_remove" | "map_take"
+                                    ))
                     })
                     .collect(),
                 ret: cf.ret.clone(),
@@ -19751,6 +19692,9 @@ impl Checker {
                     .is_some_and(|ty| ty.starts_with("vecdeque<")));
         if deque {
             self.check_deque_element(line, col, &targs.as_ref().unwrap()[0])?;
+        }
+        if cat.is_some() && matches!(n.as_str(), "vec_resize" | "vec_from_elem") {
+            self.record_list_elem(line, col, &n, &targs.as_ref().unwrap()[0])?;
         }
         if cat.is_some() && n == "vec_at_mut" {
             let elem = &targs.as_ref().unwrap()[0];

@@ -1,0 +1,8 @@
+pub struct Cell { content: u32 }
+
+fn f(inout v: Vec<Cell>) -> () ! alloc
+  requires len(v) == 1 && v[0].content == 4
+  ensures len(v) == 2 && v[1].content == 4
+{
+  v.resize(2, Cell { content: 0 });
+}

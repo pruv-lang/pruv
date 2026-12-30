@@ -14,6 +14,7 @@ mod live;
 mod loop_ops;
 mod net;
 mod parallel;
+mod slice_ops;
 mod wf;
 
 use std::cell::{OnceCell, RefCell};
@@ -10018,20 +10019,8 @@ impl<'a> FnVerifier<'a> {
                 self.store_collection_place(&place.expr, st, Val::Arr(out), g)?;
                 Ok(Val::Unit)
             }
-            "vec_reserve" => {
-                let cnt = argv(1)?.try_ast()?;
-                if code {
-                    self.prove_core(
-                        &st,
-                        g,
-                        &z.and(&[cnt.ge_i(0), cnt.le_i(MAX_LEN)]),
-                        pos(e),
-                        "call_requires",
-                        &what,
-                        None,
-                    );
-                }
-                Ok(Val::Unit)
+            "vec_reserve" | "vec_resize" | "vec_from_elem" => {
+                self.list_length_call(e, x, args, st, g, code)
             }
             "vec_extend_from_slice" => {
                 let v = argv(0)?.try_arr()?;

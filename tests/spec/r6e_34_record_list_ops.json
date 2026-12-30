@@ -1,0 +1,4 @@
+{
+  "gen_contains": [".resize(", "::std::vec![", ".fill(", "copy_from_slice"],
+  "run": {"backends": ["rust", "llvm"], "exit": 0, "ll_contains": ["call void @llvm.memmove", "call void @llvm.memcpy"]}
+}

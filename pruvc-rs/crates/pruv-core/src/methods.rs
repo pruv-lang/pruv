@@ -72,6 +72,29 @@ impl At {
     }
 }
 
+/// `a.fill(x)` is the slice operation on an array and on a list of records.
+fn fills(ty: &str) -> bool {
+    let ty = GType::from_key(ty);
+    ty.is_array() || matches!(ty.name.as_str(), "vec" | "Vec")
+}
+
+/// `v.m(..)` on a `Vec` is the catalog function `vec_m(inout v, ..)`.
+fn is_vec_method(m: &str) -> bool {
+    matches!(
+        m,
+        "truncate"
+            | "reverse"
+            | "sort_by"
+            | "sort_by_key"
+            | "sort_unstable_by"
+            | "sort_unstable_by_key"
+            | "remove"
+            | "insert"
+            | "pop"
+            | "resize"
+    )
+}
+
 fn literal(e: &Expr) -> Option<u64> {
     match e {
         Expr::IntLit(n) if n.kind == LitKind::Int => n.value.parse().ok(),
@@ -1099,7 +1122,7 @@ impl Resolver<'_> {
                             "bind the value with `let x: T = ..;` first"));
                     };
                     // R-6g4-7: `a.truncate(n)` on an array place is `arr_truncate(inout a, n)`
-                    let fill = m == "fill" && GType::from_key(&ty).is_array();
+                    let fill = m == "fill" && fills(&ty);
                     let truncate = m == "truncate"
                         && crate::typeinfo::is_array_name(&ty)
                         && !self.fn_ret.contains_key("arr_truncate");
@@ -1266,18 +1289,7 @@ impl Resolver<'_> {
                         return Ok(());
                     }
                     if matches!(owner.name.as_str(), "vec" | "Vec")
-                        && matches!(
-                            m.as_str(),
-                            "truncate"
-                                | "reverse"
-                                | "sort_by"
-                                | "sort_by_key"
-                                | "sort_unstable_by"
-                                | "sort_unstable_by_key"
-                                | "remove"
-                                | "insert"
-                                | "pop"
-                        )
+                        && is_vec_method(&m)
                         && owner.args.len() == 1
                         && (m == "pop" || owner.args[0].view_base().is_none())
                     {

@@ -1,0 +1,7 @@
+// spec: R-6e-34 reject
+// The count is not proved to be in 0..=2^40.
+pub struct Cell { content: u32 }
+
+fn f(inout v: Vec<Cell>, n: i64) -> () ! alloc {
+  v.resize(n, Cell { content: 0 });
+}

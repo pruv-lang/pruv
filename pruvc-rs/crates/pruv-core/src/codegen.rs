@@ -6,6 +6,7 @@
 
 mod catalog;
 mod parallel;
+mod slice_ops;
 use parallel::uses_budget;
 
 use crate::ast::*;
@@ -10118,23 +10119,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 ));
             }
         }
-        if x.name == "vec_reserve" {
-            self.fg_mut()?.record_inline_catalog(&x.name, &src);
-            if let Expr::InoutArg(place) = &x.args[0] {
-                let (p, count) = (self.e(&place.expr)?, self.e(&x.args[1])?);
-                // A view list's reserve bound keys on `verified` only, like the other view list operations
-                let unchecked = if self.view_list_arg(x).is_some() {
-                    self.verified
-                } else {
-                    self.unchecked_collections()
-                };
-                if unchecked {
-                    return Ok(format!("{}.reserve(({}) as usize)", p, count));
-                }
-                return Ok(format!(
-                    "{{ let pruv_n: i64 = {}; if pruv_n < 0 || pruv_n > (1i64 << 40) {{ pruv_g6_req(\"vec_reserve\", \"0 <= n && n <= 2^40\"); }} {}.reserve((pruv_n) as usize) }}",
-                    count, p
-                ));
+        if matches!(
+            x.name.as_str(),
+            "vec_reserve" | "vec_resize" | "vec_from_elem"
+        ) {
+            if let Some(text) = self.list_length_call(x, &src)? {
+                return Ok(text);
             }
         }
         if x.name == "vec_extend_from_slice" {
