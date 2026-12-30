@@ -3367,26 +3367,104 @@ impl<'a> FnVerifier<'a> {
             self.assume(st, g, valid.implies(&same));
             // Output bytes are copied valid runs or U+FFFD (EF BF BD, all >= 128) standing for at least one byte.
             self.assume(st, g, bytes.n.le(&text.n.mul(&self.z.int(3))));
-            // `src[c]` is an input position that holds the ASCII byte `c`. It is chosen per byte value, not per
-            // output position: when a program relates result and input byte by byte (or they are equal, as for valid
-            // input), instantiating again reaches the same `text[src[c]]` instead of a new position each time.
             self.k += 1;
-            let z = &self.z;
-            let sort = z.array_sort(&z.int_sort(), &z.int_sort());
-            let src = z.constant(&format!("lossy.src!{}", self.k), &sort);
-            let k = z.int_const("lossy!k");
-            let byte = bytes.a.select(&k);
-            let at = src.select(&byte);
-            let ascii = z.and(&[k.ge_i(0), k.lt(&bytes.n), byte.lt_i(128)]);
-            let copied = z.and(&[at.ge_i(0), at.lt(&text.n), text.a.select(&at).eq(&byte)]);
-            let origin = z.forall(
-                std::slice::from_ref(&k),
-                &ascii.implies(&copied),
-                std::slice::from_ref(&byte),
-            );
-            self.assume(st, g, origin);
+            self.assume_bytes_occur(st, g, "lossy", bytes, text, |b| b.lt_i(128));
+        } else if op == "string_lowercase" {
+            self.assume_lowercase(st, g, text, result.try_arr()?);
         }
         Ok(())
+    }
+
+    /// Facts of `str::to_lowercase`, each checked over every `char` in `unicode.rs` (`lowercase_byte_facts`): the
+    /// result is at most one and a half times as long; an ASCII byte that is not a letter is in the result exactly when
+    /// it is in the input; ASCII input gives the ASCII lowercase of each byte. Letters are left open on other input,
+    /// because U+0130 and U+212A lower-case to text holding `i` and `k`.
+    fn assume_lowercase(&mut self, st: &mut State, g: &[Ast], text: &Arr, out: &Arr) {
+        self.k += 1;
+        let z = &self.z;
+        self.assume(st, g, out.n.mul(&z.int(2)).le(&text.n.mul(&z.int(3))));
+        let between = |b: &Ast, lo, hi| z.and(&[b.ge_i(lo), b.le_i(hi)]);
+        let non_letter = |b: &Ast| {
+            let letter = z.or(&[between(b, 65, 90), between(b, 97, 122)]);
+            z.and(&[b.lt_i(128), letter.not()])
+        };
+        // The array of a view is a lambda, which z3 refuses in a trigger: give such a term a name, so that `text[k]`
+        // can be one. A plain constant stays as it is.
+        let mut named = text.clone();
+        if text.a.is_quantifier() || !text.a.children().is_empty() {
+            named.a = z.constant(&format!("lower.text!{}", self.k), &text.a.sort());
+            self.assume(st, g, named.a.eq(&text.a));
+        }
+        let text = &named;
+        self.assume_bytes_occur(st, g, "lower.out", out, text, non_letter);
+        let in_out = self.assume_bytes_occur(st, g, "lower.in", text, out, non_letter);
+        // `ascii` is false only if the input holds a byte >= 128 at `high`.
+        let ascii = z.bool_const(&format!("lower.ascii!{}", self.k));
+        let high = z.int_const(&format!("lower.high!{}", self.k));
+        let found = z.and(&[
+            high.ge_i(0),
+            high.lt(&text.n),
+            text.a.select(&high).ge_i(128),
+        ]);
+        self.assume(st, g, ascii.not().implies(&found));
+        // The result equals `low`, the input lowered byte by byte, only under `ascii`. The definition of `low` is
+        // triggered through that equality, so on other input no position is carried from result to input.
+        let sort = z.array_sort(&z.int_sort(), &z.int_sort());
+        let low = z.constant(&format!("lower.bytes!{}", self.k), &sort);
+        let same = z.and(&[out.n.eq(&text.n), out.a.eq(&low)]);
+        self.assume(st, g, ascii.implies(&same));
+        // Under `ascii` the position of the result chosen for a byte of the input holds that byte in the input too.
+        // Without this the two witnesses and `low` carry each new position on to another one.
+        let j = z.int_const("lower!j");
+        let byte = text.a.select(&j);
+        let held = z.and(&[ascii.clone(), j.ge_i(0), j.lt(&text.n), non_letter(&byte)]);
+        let stays = text.a.select(&in_out.select(&byte)).eq(&byte);
+        let closed = z.forall(
+            std::slice::from_ref(&j),
+            &held.implies(&stays),
+            std::slice::from_ref(&byte),
+        );
+        self.assume(st, g, closed);
+        let k = z.int_const("lower!k");
+        let b = text.a.select(&k);
+        let lowered = z.ite(&between(&b, 65, 90), &b.add_i(32), &b);
+        let at = low.select(&k);
+        let def = z.forall(
+            std::slice::from_ref(&k),
+            &ascii.implies(&at.eq(&lowered)),
+            std::slice::from_ref(&at),
+        );
+        self.assume(st, g, def);
+    }
+
+    /// Every byte of `of` that satisfies `cond` is also a byte of `within`. The witness `src[c]` is a position of
+    /// `within` that holds the byte `c`. It is chosen per byte value, not per position of `of`: when a program relates
+    /// the two texts byte by byte (or they are equal), instantiating again reaches the same `within[src[c]]` instead of
+    /// a new position each time.
+    fn assume_bytes_occur(
+        &self,
+        st: &mut State,
+        g: &[Ast],
+        name: &str,
+        of: &Arr,
+        within: &Arr,
+        cond: impl Fn(&Ast) -> Ast,
+    ) -> Ast {
+        let z = &self.z;
+        let sort = z.array_sort(&z.int_sort(), &z.int_sort());
+        let src = z.constant(&format!("{name}.src!{}", self.k), &sort);
+        let k = z.int_const(&format!("{name}!k"));
+        let byte = of.a.select(&k);
+        let at = src.select(&byte);
+        let held = z.and(&[k.ge_i(0), k.lt(&of.n), cond(&byte)]);
+        let found = z.and(&[at.ge_i(0), at.lt(&within.n), within.a.select(&at).eq(&byte)]);
+        let fact = z.forall(
+            std::slice::from_ref(&k),
+            &held.implies(&found),
+            std::slice::from_ref(&byte),
+        );
+        self.assume(st, g, fact);
+        src
     }
 
     /// The W fact of one str value on the path under `g` (guarded and deduplicated).

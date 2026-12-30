@@ -3039,6 +3039,8 @@ runtime|runtime/g10a_l5_stop [--no-verify --foreign-checks all]	2 cases: exit 2	
 runtime|runtime/g10a_l5_stop [--no-verify]	2 cases: exit 2	llvm=12f431df7f1c	rust=12f431df7f1c
 runtime|runtime/g10a_l5_wake [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=6bde534bae00	rust=33bbc53dff6f
 runtime|runtime/g10a_l5_wake [--no-verify]	2 cases: exit 2	llvm=eef2e0109061	rust=29a1de228d70
+runtime|runtime/g10a_l7_pty_limit [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=214c3aa40908	rust=214c3aa40908
+runtime|runtime/g10a_l7_pty_limit [--no-verify]	2 cases: exit 2	llvm=214c3aa40908	rust=214c3aa40908
 runtime|runtime/g10a_r01_timer [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=6819d04499ce	rust=af538d35c7fd
 runtime|runtime/g10a_r01_timer [--no-verify]	2 cases: exit 2	llvm=90b5a0493206	rust=1ca8f727102a
 runtime|runtime/g10a_r02_echo [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=6819d04499ce	rust=af538d35c7fd

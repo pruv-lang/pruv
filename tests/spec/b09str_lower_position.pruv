@@ -1,0 +1,8 @@
+// spec: R-6q-6d reject
+// Outside ASCII input a byte can move, so nothing is said about its position.
+fn same_place(p: str) -> String ! alloc
+  requires len(p) == 3
+  ensures forall i in 0..len(p): (p[i] == 46 && i < len(result)) ==> result[i] == 46
+{
+  return p.to_lowercase();
+}

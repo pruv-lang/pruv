@@ -12,10 +12,15 @@ def check_cancel(work, compile_entry, gate):
     # Compile the spec entry in the same addon, sharing its Cancel declaration.
     proc = src.parents[1] / "spec/r7_9f_cancel_proc.pruv"
     combined = work / "cancel.pruv"
+    # The terminal session of the runtime test, as a Node entry on a lane (R-6l-10).
+    pty = src.parents[1] / "runtime/g10a_l7_pty_limit.pruv"
+    stop = 'pub trusted rust type Stop = "::pruv_fs::Cancel";'
     combined.write_text(proc.read_text(encoding="utf-8") + "\n" +
-                        src.read_text(encoding="utf-8").split('pub trusted rust type Stop = "::pruv_fs::Cancel";', 1)[1],
+                        src.read_text(encoding="utf-8").split(stop, 1)[1] +
+                        pty.read_text(encoding="utf-8").split(stop, 1)[1],
                         encoding="utf-8")
-    result = compile_entry(combined, "--rust-extern", "pruv_fs=adapter", "--foreign-checks", "off", dest=out)
+    result = compile_entry(combined, "--rust-extern", "pruv_fs=adapter", "--foreign-checks", "off",
+                           "--napi-parallel", "session", dest=out)
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
     assert 'ts_arg_type = "AbortSignal | PruvCancel"' in text
@@ -34,5 +39,5 @@ def check_cancel(work, compile_entry, gate):
            "linux": "libpruv_async_check.so"}[sys.platform]
     addon = work / "cancel.node"
     shutil.copy(target / "release" / lib, addon)
-    subprocess.run(["node", src.with_suffix(".cjs"), addon], check=True, timeout=30,
+    subprocess.run(["node", src.with_suffix(".cjs"), addon], check=True, timeout=120,
                    env={**os.environ, "UV_THREADPOOL_SIZE": "2"})

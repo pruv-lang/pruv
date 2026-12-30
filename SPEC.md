@@ -1903,13 +1903,8 @@ and [both emit modes](tests/iod/fs.py) with a [generated Node comparison](tests/
 ### URLs (Rust backend)
 
 Register [pruv_text](bridge/text/src/lib.rs) with `--rust-extern pruv_text=PATH`. Both functions parse as
-the WHATWG URL standard with the `url` crate, which mostly agrees with JavaScript `new URL(text)`.
-The known differences: a `file:` URL whose path starts with extra `/` loses them (`file:////foo` gives
-`file:///foo`), a space before `?` or `#` in an opaque path stays (`data:a ?x`, where JavaScript writes `%20`),
-an empty `:@` without a host is accepted (`a://:@/x`, where JavaScript throws), and in a URL of any scheme `..`
-does not remove a path segment that is a letter followed by `:` or `|`, as if it were a drive letter
-(`http://a/C:/..` gives `http://a/C:/` and `http://a/C:/../x` gives `http://a/C:/x`, where JavaScript gives
-`http://a/` and `http://a/x`; `url` 2.5.9).
+the WHATWG URL standard with the `url` crate, which mostly agrees with JavaScript `new URL(text)`; the
+differences are listed with R-6d-13a.
 
 ```pruv
 trusted rust fn url_parts(text: str) -> String ! alloc ensures true = "::pruv_text::url_parts";
@@ -1941,6 +1936,20 @@ trusted rust fn url_parse(text: str) -> Option<UrlSpans> ! alloc
   ASCII, and the other fields are byte offsets into it. It allocates nothing beyond the parser's own
   buffers: `href` is that buffer. Parts are read with `subview`, and the contract lets the proof drop the
   range and boundary checks. The LLVM backend rejects the record (R-6d-4).
+
+  Both calls use the parser [vendored with its fixes](bridge/text/NOTICE.md). They give what
+  `new URL(text)` gives in Node 26.4.0, except in these cases, found by comparing generated inputs
+  ([tests/iod/url.cjs](tests/iod/url.cjs)):
+
+  | Input | These calls | `new URL` |
+  |---|---|---|
+  | `..` after a path segment that is a letter and `:` or `\|`, or begins with them and `\`: `http://a/C:/..`, `file:////C:/..` | keep the segment (`http://a/C:/`, `file:////C:/`); the first segment of a `file` path is kept by both | removes it (`http://a/`, `file:////`) |
+  | `..` after a first `file` segment that only begins with a letter and `:`: `file:///a:b/..` | removes it (`file:///`), as the URL Standard says | keeps it (`file:///a:b/`) |
+  | some non-ASCII host names, such as Arabic-Indic digits: `http://\u{660}.com` | rejected, or accepted where `new URL` throws (the Unicode tables differ) | the opposite |
+  | some `xn--` labels, such as `http://xn--xn--http` | accepted | throws |
+
+  Where both accept a host name they give the same one. A relative reference has no base and does not
+  parse, as `new URL` with one argument.
 
 | Part | Where it is in `href` |
 |---|---|
@@ -6430,7 +6439,7 @@ UTF-8 arguments with the same placement rules, affine with auto-drop; an argumen
 | `proc_spawn_env_quiet(program: str, args: ProcessArgs, cwd: str, env_names: ProcessArgs, env_values: ProcessArgs) -> Process` | proc, alloc | same contract as `proc_spawn_env`; stderr is the null device as in `proc_spawn_quiet` (R-6l-4) |
 | `proc_write_str(take p, text: str)`, `proc_write_bytes(take p, data: [u8]) -> Process` | proc, alloc | requires ok and stdin open; writes everything |
 | `proc_close_stdin(take p) -> Process` | proc, alloc | requires ok and stdin open; ensures stdin closed |
-| `proc_read(take p, stream: i64, max: i64) -> Process` | proc, alloc | requires ok, stream 1 or 2, `1 <= max <= 2^40` (R-6l-1); next chunk of at most `max` bytes; EOF iff the chunk is empty |
+| `proc_read(take p, stream: i64, max: i64) -> Process` | proc, alloc | requires ok, stream 1 or 2, `1 <= max <= 2^40` (R-6l-1); next chunk of at most `max` bytes; EOF iff the chunk is empty; blocks, so use a Loop for a time limit or a stop (R-6l-10) |
 | `proc_read_all(take p) -> Process` | proc, alloc | requires ok and stdin closed; the rest of both streams (bytes not delivered by earlier reads) |
 | `proc_bytes(p, stream: i64) -> [u8]` | alloc | independent copy of a public buffer |
 | `proc_wait(take p) -> Result<i64>`, `proc_kill(take p) -> Result<i64>` | proc, alloc | no requires; reap (kill first) and consume; `Ok(code)` or `Err(error)` |
@@ -6557,6 +6566,14 @@ whatever a descendant holds (R-6l-5).
   `ev_proc_close_stdin` stops writes without injecting EOF, and ending the slot waits or
   kills as above. A Loop cannot own a `proc_spawn_stream` handle: registration consumes
   and cancels it with loop error 1. Use ordinary pipes for those.
+  `proc_read` has no time limit and no stop. For a terminal read that can be limited or cancelled,
+  give the handle to a Loop and add a timer (`ev_add_timer`, or use `ev_wait_until`) and, for a stop
+  from outside, a flag (`ev_add_stop`, R-6n-6, Rust backend only). `ev_wait` then reports whichever
+  comes first, also while the child is silent, and `ev_remove` or `ev_close` kills and reaps a child
+  that still runs. This works on Linux, macOS and Windows. A Node entry takes the flag as its
+  `AbortSignal` (R-7-9e). Give it `--napi-parallel` (R-7-9i), or a long session holds back the next
+  call of the same export. Teardown of the Node environment then cancels it (R-7-9j). Example:
+  [time limit and stop](tests/runtime/g10a_l7_pty_limit.pruv), [from Node](tests/napi/cancel.cjs).
   Tests [accept](tests/spec/r6l_10_session.pruv), [reject](tests/spec/r6l_10_drop.pruv),
   [runtime](tests/runtime/g10p_tree.pruv), [in a Loop](tests/runtime/g10a_l4_pty.pruv), [closed input](tests/must_reject/g10p_direct_env_write.pruv),
   [ownership](tests/must_reject/g10p_stream_drop.pruv), [resize after close](tests/must_reject/g10p_pty_closed.pruv).
@@ -8449,6 +8466,17 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `s`. Both backends check
   the 2^40 byte representation limit after conversion. LLVM needs the generated Rust bindings
   for these methods. Standalone LLVM object and executable targets report `codegen/foreign_target`.
+  Besides UTF-8 validity and that only empty input gives an empty result, the verifier knows three facts
+  about the bytes of `s.to_lowercase()`, and none of them about `to_uppercase`:
+  `2 * len(result) <= 3 * len(s)` (U+0130 grows from two bytes to three); an ASCII byte that is not a letter is in the
+  result exactly when it is in `s`, with nothing said about where or how often; and when every byte of `s` is below
+  128, `len(result) == len(s)` and `result[k]` is the ASCII lowercase of `s[k]`. About letters nothing is said on
+  other input, because U+0130 lower-cases to text holding `i` and U+212A to `k`. The compiler's unit test
+  `lowercase_byte_facts` checks the premises over every `char` of the toolchain that runs it, including next to `Σ`;
+  the proof assumes that the toolchain compiling the output keeps them.
+  [Facts](tests/spec/b09str_lower_bytes.pruv), unproved: [`i`](tests/spec/b09str_lower_letter.pruv),
+  [`k`](tests/spec/b09str_lower_kelvin.pruv), [equal length](tests/spec/b09str_lower_len.pruv),
+  [no growth](tests/spec/b09str_lower_grow.pruv), [same position](tests/spec/b09str_lower_position.pruv).
   `s.nfc() -> String` borrows a UTF-8 `str` or `String` and requires `! alloc`. It returns an
   owned canonical composition (NFC, Unicode 17.0, matching Node 26.4.0 on scalar strings).
   Both backends copy ASCII directly. For programs using NFC the Rust output or LLVM Rust

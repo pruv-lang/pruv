@@ -1,0 +1,7 @@
+// spec: R-6q-6d reject
+// Letters are left open: U+0130 lower-cases to `i` and a combining dot, though the input holds no `i` or `I`.
+fn no_i(p: str) -> String ! alloc
+  ensures (forall k in 0..len(p): p[k] != 105 && p[k] != 73) ==> (forall k in 0..len(result): result[k] != 105)
+{
+  return p.to_lowercase();
+}

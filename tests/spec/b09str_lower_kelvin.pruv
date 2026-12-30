@@ -1,0 +1,7 @@
+// spec: R-6q-6d reject
+// U+212A (Kelvin) lower-cases to `k`, though the input holds no `k` or `K`.
+fn no_k(p: str) -> String ! alloc
+  ensures (forall k in 0..len(p): p[k] != 107 && p[k] != 75) ==> (forall k in 0..len(result): result[k] != 107)
+{
+  return p.to_lowercase();
+}

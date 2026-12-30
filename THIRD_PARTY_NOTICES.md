@@ -4,9 +4,10 @@ Pruv is licensed under MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE). This fil
 code and data in this repository that come from other projects, with their licences.
 Libraries that Cargo downloads at build time are not copied here and keep their own licences.
 
-Three bridges carry their own notices:
+Four bridges carry their own notices:
 
 - bridge/regex/NOTICE.md: regress (MIT OR Apache-2.0), modified.
+- bridge/text/NOTICE.md: url (MIT OR Apache-2.0), modified.
 - bridge/collate/NOTICE.md: ICU4X and compiled Unicode data (Unicode-3.0).
 - bridge/ocr/NOTICE.md: Tesseract, Leptonica, libjpeg, libpng, zlib, giflib, libtiff, libwebp
   and musl's smoothsort.
