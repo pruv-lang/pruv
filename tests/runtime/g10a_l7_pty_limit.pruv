@@ -1,0 +1,67 @@
+// R-6l-10, R-6n-6: a terminal that prompts and then stays silent, answered once and ended by a time limit or a stop flag.
+// Also built as a Node entry by tests/napi/cancel.py.
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+
+// end: 1 time limit, 2 stopped, 3 the terminal ended, 0 failed. gone: the child no longer exists after the loop
+pub struct Session { end: i64, answered: bool, gone: bool }
+
+pub fn session(stop: Stop, file: str, a1: str, a2: str, system_root: str, prompt: [u8], answer: [u8], limit_ms: i64)
+  -> Session ! async, net, proc, alloc
+ requires 1 <= len(prompt) && len(prompt) <= 100 && len(answer) <= 1000 && 0 <= limit_ms && limit_ms <= 86400000
+{
+ let mut args: ProcessArgs = proc_args_push(proc_args_new(), a1);
+ if len(a2) > 0 { args = proc_args_push(move args, a2); }
+ let mut names: ProcessArgs = proc_args_new();
+ let mut values: ProcessArgs = proc_args_new();
+ if len(system_root) > 0 {
+  names = proc_args_push(move names, "SystemRoot");
+  values = proc_args_push(move values, system_root);
+ }
+ let p: Process = proc_spawn_pty(file, args, "", names, values, 160, 30);
+ let pid: i64 = proc_pid(p);
+ if !proc_ok(p) {
+  let r: Result<i64> = proc_kill(move p);
+  return Session { end: 0, answered: false, gone: false };
+ }
+ let mut l: Loop = ev_new(3);
+ l = ev_add_process(move l, move p);
+ if ev_ok(l) { l = ev_add_timer(move l, limit_ms); }
+ if ev_ok(l) { l = ev_add_stop(move l, stop); }
+ let mut end: i64 = 0;
+ let mut answered: bool = false;
+ let mut matched: i64 = 0; // bytes of the prompt seen so far
+ let mut rounds: i64 = 100000;
+ while ev_ok(l) && end == 0 && rounds > 0
+  invariant 0 <= matched && matched <= len(prompt)
+  decreases rounds
+ {
+  l = ev_wait(move l, -1);
+  let kind: i64 = ev_event_kind(l);
+  if kind == 1 && ev_event_slot(l) == 0 && ev_ok(l) && ev_kind(l, 0) == 3 {
+   l = ev_proc_read(move l, 0, 1, 4096);
+   let n: i64 = ev_size(l);
+   for k in 0..n
+    invariant 0 <= matched && matched <= len(prompt) && n == ev_size(l)
+   {
+    if matched < len(prompt) {
+     let b: i64 = ev_byte(l, k);
+     if b == prompt[matched] { matched = matched + 1; }
+     else if b == prompt[0] { matched = 1; }
+     else { matched = 0; }
+    }
+   }
+   if matched == len(prompt) && !answered && ev_ok(l) && ev_write_open(l, 0) {
+    l = ev_proc_write(move l, 0, answer);
+    answered = true;
+   }
+  }
+  if kind == 4 { end = 1; }
+  if kind == 7 { end = 2; }
+  if kind == 3 || kind == 5 { end = 3; }
+  rounds = rounds - 1;
+ }
+ // ends every slot: a child that still runs is killed and reaped
+ let r: Result<i64> = ev_close(move l);
+ let gone: bool = pid > 0 && !proc_alive(pid);
+ return Session { end: end, answered: answered, gone: gone };
+}

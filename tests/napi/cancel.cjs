@@ -108,6 +108,42 @@ async function check(dir) {
   }
   assert.equal(atOnce, 4);
   assert.deepEqual(await group, { a: 9, b: 9, c: 9, d: 9 });
+
+  await terminal(dir);
+}
+
+// R-6l-10: a terminal that prompts and then stays silent, ended by a time limit and by an AbortSignal.
+async function terminal(dir) {
+  // The child touches its file once the answer arrives, then says nothing more.
+  const child = file => `
+    process.stdout.write('ready\\n');
+    process.stdin.once('data', () => require('node:fs').writeFileSync(${JSON.stringify(file)}, ''));
+    setInterval(() => {}, 1000);
+  `;
+  const session = (signal, file, limit) => m.session(signal, process.execPath, '-e', child(file),
+    process.env.SystemRoot || '', Buffer.from('ready'), Buffer.from('x\r'), limit);
+
+  assert.deepEqual(await session(new m.PruvCancel(), path.join(dir, 'limit'), 5000),
+    { end: 1, answered: true, gone: true });
+
+  // Two sessions run at once, as a tunnel held open beside a second command does.
+  const controller = new AbortController();
+  const files = ['first', 'second'].map(name => path.join(dir, name));
+  const running = files.map(file => session(controller.signal, file, 60000));
+  const limit = Date.now() + 30000;
+  let atOnce = false;
+  try {
+    while (!atOnce && Date.now() < limit) {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      atOnce = files.every(file => fs.existsSync(file));
+    }
+  } finally {
+    controller.abort();
+  }
+  assert.ok(atOnce);
+  const stopped = { end: 2, answered: true, gone: true };
+  assert.deepEqual(await Promise.all(running), [stopped, stopped]);
+  assert.equal((await session(controller.signal, path.join(dir, 'late'), 60000)).end, 2);
 }
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pruv-cancel-'));
