@@ -678,7 +678,7 @@ match e {                                  // statement; every variant exactly o
   "... for inout P at exit"); a partial operation in a clause proved at a handoff (index, `/`, `some_val`, ...) is
   checked under the same code and message. R-6f-20 permits a read or take parameter of a sealed struct.
   A host entry may not take a parameter of an unsealed struct with an effective invariant
-  (`type/entry_signature`). In legacy single-file mode every function is public, so every ordinary function (not a
+  (`type/entry_signature`). The one exception is the first parameter of a Node state (R-7-9m). In legacy single-file mode every function is public, so every ordinary function (not a
   `pred`, not a foreign declaration) counts as a host entry for this rule: one with a parameter of such a struct (by
   value, `inout` or `take`) is `type/entry_signature` with the same message; returning it stays allowed. To
   keep such functions, write the program in explicit mode, where unmarked functions are private.
@@ -10882,6 +10882,7 @@ In a verified build, a Node call does not recheck the length bounds inside the s
 Pruv entries create and change it. This also holds when trusted functions make assumptions under
 `--foreign-checks requires` or `all`, which keep every growth check at run time. With such functions and
 `--foreign-checks off`, every call checks the whole state. The ordinary Rust entry always does.
+A state with a struct invariant has no ordinary Rust entry (R-7-9m).
 A synchronous `inout` state entry can take JS string pieces through a read-only `[u16]` (R-7-9k).
 The usual parameter rules still apply. For example, the map-backed Tracker below can be read or
 updated in place, while the Registry with a vector of records also supports a consuming parameter.
@@ -10901,6 +10902,31 @@ failed. A cancellation that skips the call leaves the state unchanged.
 A borrow always leaves the state usable. A take consumes the state when it is submitted; only a cancellation
 that skips the call gives the state back. Two state types with the same JS class name, or one named like
 another export, fail with `codegen/napi_glue`.
+
+R-7-9m A Node state may have an effective struct invariant (§6a), and the invariant then holds between host calls.
+An exported entry may take such a struct as its first parameter (read, `inout` or `take`) when it is selected with
+`--napi-state`. The entry assumes the invariant there because every object comes from a proved Pruv result, only
+proved Pruv entries change it, and a call that fails or is cancelled after it received a mutable borrow leaves the
+state failed (R-7-9d). Every return path of an `inout` entry, early returns included, proves the invariant again.
+The host cannot pass a value of its own. The generated Rust file has no safe function that a host can call with such a state:
+each entry that does exists only as `pub(super) unsafe fn pruv_napi_lease_<name>`. Its contract is that the argument
+is a value that verified entries made and kept, not one that a panicked call left. This holds under every host
+style, a crate-root `include!` included. The state classes carry a type tag derived from the generated program, so
+an object from a build whose generated Rust differs is not accepted, also when package, module and class names are the
+same. A `--no-verify` build proves no invariant and keeps the ordinary entries. The addon must enable `napi8` for
+these object type tags (the file does not compile without it), and napi-derive must accept `type_tag` (3.8.0 is
+tested). Entries that only return the struct stay public. Everything else keeps the `type/entry_signature` rejection:
+other parameter positions, nesting in another parameter, a Rust, C or wasm host, a legacy single-file or `raw_entries`
+program, and a record that is not selected. Once some entry takes such a state back, no entry may return it as
+`Result<S, i64>`, whose Ok value is not checked. Return `Result<S, E>` with a plain enum error. A sealed record is not
+a Node state and gets no `inout` host entry. The state may own a `LiveProcess`, so a fact about an unfinished line can
+be kept next to the child that writes it. See the [entries](tests/spec/r7_9m_state_invariant.pruv), the
+[Node test](tests/napi/state_invariant.cjs) and the rejects for [a broken exit](tests/must_reject/r7_9m_state_body.pruv),
+[a Rust host](tests/spec/r7_9m_state_rust_host.pruv),
+[a second parameter](tests/must_reject/r7_9m_state_second.pruv),
+[a nested record](tests/must_reject/r7_9m_state_nested.pruv),
+[an unchecked result](tests/must_reject/r7_9m_state_result.pruv) and
+[a sealed record](tests/must_reject/r7_9m_state_sealed.pruv).
 
 R-7-9e With `--rust-extern pruv_fs=PATH`, an asynchronous effectful Node entry may
 borrow a handle declared as `"::pruv_fs::Cancel"` as its first parameter, or immediately

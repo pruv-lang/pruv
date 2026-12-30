@@ -1,0 +1,10 @@
+// spec: R-7-9m reject
+// Without a Node state object the host owns the fields and can change them between calls.
+pub struct Lines { line: [u8], used: i64,
+  invariant 0 <= used && used <= len(line),
+  invariant forall k in 0..used: line[k] != 10 }
+pub fn open_lines() -> Lines ! alloc {
+  let line: [u8] = alloc(16, 0);
+  return Lines { line: move line, used: 0 };
+}
+pub fn lines_next(inout s: Lines) -> () { }

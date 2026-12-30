@@ -5,6 +5,7 @@
 //! Places where Python raises an Exception return Err(str(e)) (an AST printed with %r becomes {:?} — an unreachable path).
 
 mod catalog;
+mod lease;
 mod parallel;
 mod slice_ops;
 use parallel::uses_budget;
@@ -2473,6 +2474,7 @@ struct Gen<'a> {
     lazy_elems: HashSet<(String, String)>,
     napi_streams: HashMap<String, String>,
     napi_states: HashSet<String>,
+    sealed: HashSet<String>,
     /// R-6f-9b: the read parts of record / enum entry parameters (missing = no entry walk)
     touch: HashMap<(String, String), crate::elem_touch::Touch>,
     /// R-6f-9a: lazy pairs whose equality-only reads need no length check.
@@ -2807,6 +2809,7 @@ impl<'a> Gen<'a> {
             lazy_elems: HashSet::new(),
             napi_streams: HashMap::new(),
             napi_states: HashSet::new(),
+            sealed: HashSet::new(),
             touch: HashMap::new(),
             eq_elems: HashSet::new(),
             body_named: HashSet::new(),
@@ -4272,32 +4275,10 @@ impl<'a> Gen<'a> {
         let name = name.unwrap_or(f.name.as_str());
         let is_pub = is_pub.unwrap_or_else(|| !self.legacy_private(f));
         let checked = checked.unwrap_or(!self.trust);
-        // The opaque Node state is created and mutated only by verified entries.
-        // Keep the ordinary Rust boundary fully checked. The sibling adapter
-        // alone can vouch for the first argument's representation on reentry.
-        let state = is_pub
-            && self.explicit
-            && f.params
-                .first()
-                .is_some_and(|p| self.napi_states.contains(&p.ty));
-        if state && name == f.name {
-            let alias = format!("pruv_napi_lease_{}", f.name);
-            self.entry(
-                f,
-                ps,
-                param_types,
-                ret,
-                body_name,
-                Some(&alias),
-                Some(true),
-                Some(checked),
-            )?;
-        }
-        let leased = state && name != f.name && name == format!("pruv_napi_lease_{}", f.name);
-        if leased {
-            self.emit(0, "/// # Safety");
-            self.emit(0, "/// The first argument must be opaque state produced and maintained by verified entries.");
-        }
+        let lease = self.lease(f, ps, param_types, ret, body_name, name, is_pub, checked)?;
+        let Some((leased, vouched)) = lease else {
+            return Ok(());
+        };
         let allow = self.allow;
         self.emit(0, allow);
         self.emit_inline(f);
@@ -4332,7 +4313,7 @@ impl<'a> Gen<'a> {
             Vec::new()
         };
         let mut owned = if is_pub && host_entry {
-            owned_len_guards_from(f, self, usize::from(leased))
+            owned_len_guards_from(f, self, usize::from(vouched))
         } else {
             Vec::new()
         };
@@ -13160,7 +13141,7 @@ pub fn gen_rust_napi(
         foreign_checks,
         externs,
         asynchronous,
-        &[],
+        (&[], &[]),
     )
     .map(|(s, m, _)| (s, m))
 }
@@ -13173,7 +13154,8 @@ pub fn gen_rust_napi_states(
     foreign_checks: &str,
     externs: &[(String, String)],
     asynchronous: &HashSet<String>,
-    states: &[String],
+    // --napi-state names, and those of them with a struct invariant (napi::sealed_states).
+    (states, sealed): (&[String], &[String]),
 ) -> Result<(String, Option<String>, bool), GenError> {
     gen_rust_concrete_core(
         prog,
@@ -13183,7 +13165,7 @@ pub fn gen_rust_napi_states(
         foreign_checks,
         externs,
         false,
-        Some((asynchronous, states)),
+        Some((asynchronous, states, sealed)),
     )
     .map(|(s, m, trust)| (s, m, trust.uses_proc_run()))
 }
@@ -13197,7 +13179,7 @@ fn gen_rust_concrete_core(
     externs: &[(String, String)],
     proven_entries: bool,
     // Some under --emit napi, with the entries selected by --napi-async.
-    napi: Option<(&HashSet<String>, &[String])>,
+    napi: Option<(&HashSet<String>, &[String], &[String])>,
 ) -> Result<(String, Option<String>, TrustData), GenError> {
     if !matches!(foreign_checks, "requires" | "all" | "off") {
         return Err(GenError::Msg(
@@ -13300,9 +13282,9 @@ fn gen_rust_concrete_core(
     );
     let mut g = Gen::new(prog, verified, trust_callers, budget, foreign_checks);
     g.proven_entries = proven_entries;
-    if let Some((asynchronous, states)) = napi.filter(|_| prog.raw_entries.is_none()) {
-        let leased = crate::napi::select_states(prog, if g.leases() { states } else { &[] });
-        g.napi_states = leased.map_err(GenError::Diag)?.into_keys().collect();
+    if let Some((asynchronous, states, sealed)) = napi.filter(|_| prog.raw_entries.is_none()) {
+        g.node_states(states, sealed)
+            .map_err(|e| GenError::Diag(*e))?;
         if g.unchecked_collections() {
             g.napi_streams = crate::napi::streams(prog, &g.lazy_elems);
             // R-7-9a: a pool task cannot read a JS array, so selected entries convert eagerly.
@@ -14780,12 +14762,14 @@ mod tests {
             .program;
         let asynchronous = HashSet::new();
         let (source, _, uses_proc_run) =
-            gen_rust_napi_states(&p, true, 100, "requires", &[], &asynchronous, &[]).unwrap();
+            gen_rust_napi_states(&p, true, 100, "requires", &[], &asynchronous, (&[], &[]))
+                .unwrap();
         assert!(uses_proc_run);
         let options = crate::napi::Options {
             sync: &Default::default(),
             asynchronous: &asynchronous,
             states: &[],
+            sealed: &[],
             owned_output: false,
             external_string: true,
             uses_proc_run,

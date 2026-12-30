@@ -15,14 +15,18 @@ impl Emitter<'_> {
         if self.emitted.insert(class.clone()) {
             if self.emitted.insert("#state".into()) {
                 self.records.push_str(STATE);
+                if !self.seal.tag.is_empty() {
+                    self.records.push_str(invariant::NAPI8);
+                }
             }
             writeln!(
                 self.records,
                 r#"
-    #[napi(js_name = {js:?})]
+    #[napi(js_name = {js:?}{tag})]
     pub struct {class} {{
         slot: pruv_state::Shared<super::pruv_impl::{inner}>,
-    }}"#
+    }}"#,
+                tag = self.seal.tag
             )
             .unwrap();
         }

@@ -2517,6 +2517,11 @@ must_reject|must_reject/r7_9i_lane_key.pruv	2 cases: exit 2	llvm=20d48c5a48be	ru
 must_reject|must_reject/r7_9i_state_key.pruv	2 cases: exit 2	llvm=156d3075529f	rust=f77847e73452
 must_reject|must_reject/r7_9i_state_position.pruv	2 cases: exit 2	llvm=db47ef14116a	rust=213b15add3dc
 must_reject|must_reject/r7_9k_inout_units.pruv	2 cases: exit 2	llvm=9ba2541815d6	rust=773f4714bdc0
+must_reject|must_reject/r7_9m_state_body.pruv	2 cases: exit 2	llvm=57aa7a261aa3	rust=57aa7a261aa3
+must_reject|must_reject/r7_9m_state_nested.pruv	2 cases: exit 2	llvm=f20c69beb376	rust=f20c69beb376
+must_reject|must_reject/r7_9m_state_result.pruv	2 cases: exit 2	llvm=4a7d3a2bbcda	rust=4a7d3a2bbcda
+must_reject|must_reject/r7_9m_state_sealed.pruv	2 cases: exit 2	llvm=26d6c569a087	rust=26d6c569a087
+must_reject|must_reject/r7_9m_state_second.pruv	2 cases: exit 2	llvm=a1a59428e90a	rust=a1a59428e90a
 must_reject|must_reject/record_list_copy_range_oob.pruv	2 cases: exit 2	llvm=051df6a04309	rust=051df6a04309
 must_reject|must_reject/record_list_copy_within_stale.pruv	2 cases: exit 2	llvm=e0bf1c6b7804	rust=e0bf1c6b7804
 must_reject|must_reject/record_list_fill_stale.pruv	2 cases: exit 2	llvm=82700ea2d771	rust=82700ea2d771

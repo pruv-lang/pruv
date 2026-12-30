@@ -1292,9 +1292,16 @@ mod tests {
             .unwrap()
             .program;
         let asynchronous = HashSet::new();
-        let (mut rs, _, uses_proc_run) =
-            codegen::gen_rust_napi_states(&program, true, 100, "requires", &[], &asynchronous, &[])
-                .unwrap();
+        let (mut rs, _, uses_proc_run) = codegen::gen_rust_napi_states(
+            &program,
+            true,
+            100,
+            "requires",
+            &[],
+            &asynchronous,
+            (&[], &[]),
+        )
+        .unwrap();
         let glue = napi::node_glue(
             &mut rs,
             &program,
@@ -1302,6 +1309,7 @@ mod tests {
                 sync: &Default::default(),
                 asynchronous: &asynchronous,
                 states: &[],
+                sealed: &[],
                 owned_output: false,
                 external_string: true,
                 uses_proc_run,

@@ -6,9 +6,11 @@
 //! real AST fields (ast.rs); the checker records the instantiation (`inst`) and `enum_ty` on the nodes (Python check.py).
 
 mod dispatch_cycle;
+mod entry_state;
 pub(crate) mod ghost_fields;
 mod par_for;
 mod sealed;
+pub(crate) use entry_state::names_type;
 use sealed::check_sealed;
 mod x_apply;
 
@@ -5975,16 +5977,14 @@ impl Checker {
             if names.is_empty() {
                 return false;
             }
-            let path = crate::napi::source_path(key);
-            names.iter().any(|name| {
-                name == path.as_ref() || Some(name.as_str()) == path.strip_prefix("crate::")
-            }) && self.struct_decl(key).is_some_and(|d| {
-                !d.sealed
-                    && d.host.is_none()
-                    && !d.is_handle()
-                    && d.tparams.is_empty()
-                    && d.fields.iter().all(|f| !f.borrowed)
-            })
+            names_type(names, key)
+                && self.struct_decl(key).is_some_and(|d| {
+                    !d.sealed
+                        && d.host.is_none()
+                        && !d.is_handle()
+                        && d.tparams.is_empty()
+                        && d.fields.iter().all(|f| !f.borrowed)
+                })
         })
     }
 
@@ -6027,6 +6027,7 @@ impl Checker {
                 || crate::llvmgen::host_opt_vec_ret(key)
                 || crate::llvmgen::owning_record_option(&self.tt, key)
         };
+        let kept = self.kept_states(prog, state);
         for (i, f) in prog.functions.iter().enumerate() {
             if !self.host_entry.get(i).copied().unwrap_or(false) {
                 continue;
@@ -6048,22 +6049,8 @@ impl Checker {
                     "",
                 ));
             }
-            // A host entry cannot take a struct with an invariant (its callers are not proved)
-            if let Some((p, owner)) = f.params.iter().find_map(|p| {
-                self.invariant_owner(&p.ty)
-                    .filter(|owner| !owner.sealed || p.ty != owner.name)
-                    .map(|owner| (p, owner))
-            }) {
-                return Err(terr(
-                    f.line,
-                    f.col,
-                    "entry_signature",
-                    format!(
-                        "host entry {} cannot take parameter {} of struct {} with an invariant",
-                        f.name, p.name, owner.name
-                    ),
-                    "",
-                ));
+            if let Some(error) = self.entry_invariant_error(f, &kept) {
+                return Err(error);
             }
             if let Some(p) = f.params.iter().find(|p| {
                 p.mode_pos.is_some()
@@ -6267,9 +6254,9 @@ impl Checker {
                     && (matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)))
                         || crate::llvmgen::option_state(&self.tt, p))
             };
+            let ret = GType::from_key(&f.ret);
             // R-6f-8: an owned `Option<String>`, `Result<String, E>` or `Result<Option<String>, E>` result
             // moves to the host by value (Rust `-> Option<String>`); E must be a plain host value.
-            let ret = GType::from_key(&f.ret);
             let record = self.entry_record_payload(&ret).unwrap_or(&ret);
             let string_result = ret.has_string_value() && !ret.has_string_error()
                 // R-6f-23: an owned `Option<Vec<String|i64|bool|wide>>` result (Rust `-> Option<Vec<T>>`)

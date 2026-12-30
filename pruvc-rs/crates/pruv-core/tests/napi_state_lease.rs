@@ -31,7 +31,7 @@ fn napi_state_lease_survives_trusted_assumptions() {
         "requires",
         &[],
         &std::collections::HashSet::new(),
-        &states,
+        (&states, &[]),
     )
     .unwrap();
     let body = |header: &str| {
@@ -61,7 +61,7 @@ fn napi_state_lease_survives_trusted_assumptions() {
         "off",
         &[],
         &std::collections::HashSet::new(),
-        &states,
+        (&states, &[]),
     )
     .unwrap();
     assert!(!off.contains("pruv_napi_lease_"));

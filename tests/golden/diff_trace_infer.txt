@@ -2436,6 +2436,11 @@ must_reject|tests/must_reject/r7_9i_lane_key.pruv	1 case: obl=0 1	--infer=a887fd
 must_reject|tests/must_reject/r7_9i_state_key.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/r7_9i_state_position.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/r7_9k_inout_units.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+must_reject|tests/must_reject/r7_9m_state_body.pruv	1 case: obl=0 1	--infer=1dce4e24444c
+must_reject|tests/must_reject/r7_9m_state_nested.pruv	1 case: obl=0 1	--infer=7991fb2ea1c3
+must_reject|tests/must_reject/r7_9m_state_result.pruv	1 case: obl=0 1	--infer=abd36313bd33
+must_reject|tests/must_reject/r7_9m_state_sealed.pruv	1 case: obl=0 1	--infer=e3adcd1e9116
+must_reject|tests/must_reject/r7_9m_state_second.pruv	1 case: obl=0 1	--infer=c5c0b2aa75eb
 must_reject|tests/must_reject/record_list_copy_range_oob.pruv	1 case: obl=5 1	--infer=5d333c1cddc6
 must_reject|tests/must_reject/record_list_copy_within_stale.pruv	1 case: obl=9 1	--infer=c2bbeb32a47f
 must_reject|tests/must_reject/record_list_fill_stale.pruv	1 case: obl=3 1	--infer=44f753c37245

@@ -1,0 +1,13 @@
+// R-7-9m: the Ok value of Result<Lines, i64> is not checked.
+pub struct Lines { line: [u8], used: i64,
+  invariant 0 <= used && used <= len(line),
+  invariant forall k in 0..used: line[k] != 10 }
+pub fn open_lines() -> Lines ! alloc {
+  let line: [u8] = alloc(16, 0);
+  return Lines { line: move line, used: 0 };
+}
+pub fn make() -> Result<Lines> ! alloc {
+  let line: [u8] = alloc(0, 0);
+  return Ok(Lines { line: move line, used: 5 });
+}
+pub fn peek(s: Lines) -> i64 { return s.used; }

@@ -1,0 +1,11 @@
+// R-7-9m: an early return leaves a line end in the kept state.
+pub struct Lines { line: [u8], used: i64,
+  invariant 0 <= used && used <= len(line),
+  invariant forall k in 0..used: line[k] != 10 }
+pub fn open_lines() -> Lines ! alloc {
+  let line: [u8] = alloc(16, 0);
+  return Lines { line: move line, used: 0 };
+}
+pub fn mark(inout s: Lines, bail: bool) -> () {
+  if bail && len(s.line) > 0 { s.line[0] = 10; s.used = 1; return; }
+}
