@@ -1,0 +1,45 @@
+// spec: R-6b-1a accept
+// On any bytes an ASCII byte of the result is a byte of the input: replacement adds only U+FFFD (EF BF BD).
+fn no_line_end(b: [u8]) -> String ! alloc
+  ensures (forall k in 0..len(b): b[k] != 10) ==> (forall k in 0..len(result): result[k] != 10)
+{
+  return string_from_utf8_lossy(b);
+}
+
+fn from_input(b: [u8]) -> String ! alloc
+  ensures forall k in 0..len(result): result[k] < 128 ==> (exists j in 0..len(b): b[j] == result[k])
+{
+  return string_from_utf8_lossy(b);
+}
+
+fn absent(b: [u8], c: i64) -> String ! alloc
+  requires 0 <= c && c < 128 && (forall k in 0..len(b): b[k] != c)
+  ensures forall k in 0..len(result): result[k] != c
+{
+  return string_from_utf8_lossy(b);
+}
+
+fn twice(b: [u8]) -> String ! alloc
+  requires forall k in 0..len(b): b[k] != 10
+  ensures forall k in 0..len(result): result[k] != 10
+{
+  let once: str = string_into_str(string_from_utf8_lossy(b));
+  return string_from_utf8_lossy(str_bytes(once));
+}
+
+fn again(b: [u8], n: i64) -> str ! alloc
+  requires n >= 0 && (forall k in 0..len(b): b[k] != 10)
+  ensures forall k in 0..len(result): result[k] != 10
+{
+  let mut text: str = string_into_str(string_from_utf8_lossy(b));
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant forall k in 0..len(text): text[k] != 10
+    decreases n - i
+  {
+    text = string_into_str(string_from_utf8_lossy(str_bytes(text)));
+    i = i + 1;
+  }
+  return move text;
+}

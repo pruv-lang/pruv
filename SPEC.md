@@ -798,9 +798,16 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   For an owned `String` with replacement semantics, `string_from_utf8_lossy(b: [u8]) -> String ! alloc`
   uses Rust's `String::from_utf8_lossy` replacement boundaries (U+FFFD). The output is empty exactly for
   empty input and must fit the string representation limit. When `utf8_valid(b)` holds (always for the bytes of a
-  `str`), the result has the input's bytes: `len(result) == len(b)` and `result[k] == b[k]`. Otherwise only the
-  emptiness and length-limit facts are known
-  ([valid input](tests/spec/b09str_lossy_valid.pruv), [unproved without it](tests/spec/b09str_lossy_invalid.pruv)). LLVM counts output bytes before allocation, then
+  `str`), the result has the input's bytes: `len(result) == len(b)` and `result[k] == b[k]`
+  ([valid input](tests/spec/b09str_lossy_valid.pruv), [unproved without it](tests/spec/b09str_lossy_invalid.pruv)).
+  For any input, valid or not, two more facts are known, because the output is made only of valid runs copied from
+  the input and of U+FFFD (the bytes `239 191 189`, none of them ASCII), each standing for at least one input byte.
+  First, `len(result) <= 3 * len(b)` ([bound](tests/spec/b09str_lossy_len.pruv),
+  [twice is too small](tests/spec/b09str_lossy_len_two.pruv)). Second, every byte `result[k] < 128` equals some
+  `b[j]`, so an ASCII byte that is absent from the input is absent from the result, such as a line end
+  ([absent bytes](tests/spec/b09str_lossy_ascii.pruv)). Nothing is said about where it is or how often it occurs, and
+  a byte `>= 128` that is absent from the input can appear
+  ([non-ASCII byte](tests/spec/b09str_lossy_ascii_high.pruv)). LLVM counts output bytes before allocation, then
   copies valid runs and writes replacement characters directly into the final runtime buffer. This works in
   [standalone objects and executables](tests/standalone/s18_lang55_lossy.pruv) without Rust bindings.
   Tests cover [valid and invalid bytes, subviews and empty aliases](tests/spec/lang54.pruv),
