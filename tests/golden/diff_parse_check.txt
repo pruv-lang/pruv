@@ -5987,7 +5987,7 @@ mutate|tests/runtime/g10a_a3l1_core.pruv	6 cases: error parse/syntax 3, ok 2, er
 mutate|tests/runtime/g10a_a3l1_end_race.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/unknown_t	0/check=130189a1b0d0	1/check=4a114c3a1c10	2/check=7d5632a8b9aa	3/check=68a8e397a359	4/check=fd914019f86a	5/check=6fd8d37fd03e
 mutate|tests/runtime/g10a_a3l1_stale_wait.pruv	6 cases: error parse/syntax 3, ok 3	0/check=1cac8950ed73	1/check=ad989be96c9e	2/check=ad0603a629bd	3/check=b316fdd77806	4/check=d69b18e3a20a	5/check=ea95164fb241
 mutate|tests/runtime/g10a_l3_io.pruv	6 cases: error parse/syntax 5, ok 1	0/check=7b44c4d66f19	1/check=e99f4e8a71f1	2/check=24bbe8fe5748	3/check=79946447c019	4/check=fd914019f86a	5/check=72a6887005bd
-mutate|tests/runtime/g10a_l4_pty.pruv	6 cases: error parse/syntax 4, error type/unknown_fn 1, ok 1	0/check=2e904c6d3746	1/check=fd914019f86a	2/check=566b6bfea517	3/check=fd2373362acb	4/check=3f4125fc71c8	5/check=8ccb9cdd68b0
+mutate|tests/runtime/g10a_l4_pty.pruv	6 cases: error parse/syntax 5, ok 1	0/check=1babcc017000	1/check=fd914019f86a	2/check=2e1d1ef0177d	3/check=fd2373362acb	4/check=3f4125fc71c8	5/check=8ccb9cdd68b0
 mutate|tests/runtime/g10a_l5_stop.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, error parse/generic_	0/check=795e7d09b52d	1/check=2b46c986f829	2/check=df2042353e9b	3/check=ac781290b7f9	4/check=148649e7fa88	5/check=3dd1d9c4ce6b
 mutate|tests/runtime/g10a_l5_wake.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/check=62d5ae2f845c	1/check=4d5ef4b68b09	2/check=c21ddd4c313e	3/check=4b5ce0894b24	4/check=28be76182c7b	5/check=1edf8af62f52
 mutate|tests/runtime/g10a_r01_timer.pruv	6 cases: error parse/syntax 5, error type/unknown_fn 1	0/check=d1296701a50b	1/check=793076f7fb72	2/check=fb8357a58ffa	3/check=e54bd24dba85	4/check=302b5b8ccf9a	5/check=2d79fe1bec1f
@@ -7089,7 +7089,7 @@ runtime|tests/runtime/g10a_a3l1_core.pruv	1 case: ok 1	check=70acbb568fb0
 runtime|tests/runtime/g10a_a3l1_end_race.pruv	1 case: ok 1	check=d256eebdc7d9
 runtime|tests/runtime/g10a_a3l1_stale_wait.pruv	1 case: ok 1	check=b7e134e15557
 runtime|tests/runtime/g10a_l3_io.pruv	1 case: ok 1	check=3543c7572b3f
-runtime|tests/runtime/g10a_l4_pty.pruv	1 case: ok 1	check=0ad2727a9d97
+runtime|tests/runtime/g10a_l4_pty.pruv	1 case: ok 1	check=e0d2f302acde
 runtime|tests/runtime/g10a_l5_stop.pruv	1 case: error type/foreign_path 1	check=2eb03a377639
 runtime|tests/runtime/g10a_l5_wake.pruv	1 case: ok 1	check=417fb2ec071d
 runtime|tests/runtime/g10a_r01_timer.pruv	1 case: ok 1	check=b1a987b4bbc1

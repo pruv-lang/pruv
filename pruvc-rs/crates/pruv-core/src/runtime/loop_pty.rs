@@ -52,6 +52,7 @@ fn pruv_ev_console_read(_p: &mut pruv_Process) {}
 fn pruv_ev_pty_end(l: &mut pruv_Loop, p: &mut pruv_Process, kill: bool) {
     p.stdin = None;
     p.stdin_open = false;
+    if let Some(s) = p.session.as_mut() { s.close_stdin(); }
     if let Some(q) = p.outq.as_ref() { pruv_proc_discard(q); q.rx.detach(); }
     if kill { p.outq = None; if let Some(s) = p.session.as_mut() { s.hang_up(); } return; }
     let mut step = 1u64;

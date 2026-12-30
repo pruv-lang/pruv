@@ -22,5 +22,15 @@ fn main() {
     assert_eq!(sol::terminal_dropped(&file), 11, "terminal removed and closed");
     assert_eq!(sol::failed_exit(&file, b"x"), 1, "exit event of a failed slot");
     assert!(sol::terminal_polled(&file), "terminal read without a wait");
+    // Windows adds console control sequences to the 20 bytes of each child
+    // XOFF: only macOS lets the child end with its output stopped
+    let xoff: &[u8] = if cfg!(target_os = "macos") { b"\x13" } else { b"" };
+    let late = sol::terminal_late(&file, xoff);
+    assert!(if cfg!(windows) { late > 0 } else { late == 40 }, "terminal read late: {late}");
+    if cfg!(unix) {
+        let t = std::time::Instant::now();
+        let n = sol::terminal_orphan(&file);
+        assert!(n >= 10 && t.elapsed().as_secs() < 8, "terminal end with a grandchild: {n} {:?}", t.elapsed());
+    }
     println!("async runtime ok");
 }

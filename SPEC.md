@@ -6532,6 +6532,19 @@ whatever a descendant holds (R-6l-5).
   without eager output collectors. Reads stop when the consumer stops. A blocking
   single-stream read or write can stall if the peer needs the other stream serviced.
   `proc_close_stdin` disables further writes without injecting EOF on a PTY.
+  A terminal keeps the output not yet read also after its child ends, and end of file
+  follows that output. On macOS it comes also when a descendant keeps the terminal open.
+  On Linux it comes once every holder has closed the terminal: the exit of the child sends
+  SIGHUP to its foreground group, so a descendant that ignores it or left that group delays
+  the end. macOS drops unread output soon after the last close of a terminal, so there the
+  parent keeps the terminal side open and the exit of the child completes only once its
+  output has been read or the handle ends. Until then `proc_alive` of the child is true, no
+  child exit event (R-6n-5) is reported, `poll()` of a Node handle is false and a blocking
+  write can stall as to a child that reads no input. `proc_read`, `proc_read_all`,
+  `proc_wait`, `ev_proc_wait`, `ev_proc_wait_for` and a Loop wait on a slot that is not
+  paused read that output. Closing stdin, `proc_wait` and `ev_proc_wait` restart output
+  stopped by XOFF there; `ev_proc_wait_for` and a Loop wait do not. On macOS end of file
+  comes when the child exits, not earlier when it only closes its standard streams.
   Unix PTYs share one bidirectional device. Windows keeps the ConPTY input pipe open
   until console teardown after leader exit. `proc_read_all` services both streams
   until EOF. Wait discards output while waiting for the leader. Kill cancels the group
@@ -7136,7 +7149,8 @@ Wait scans round-robin, reports one event, and frees fired timers. End and error
   `ev_write_open`. `ev_interest` changes no slot kind or flag and does not set the loop error. A wait with limit -1
   on a loop whose slots are all paused waits until something else is ready. Tests: [accept](tests/spec/r6n_4_interest_ok.pruv), [reject closed write side](tests/spec/r6n_4_interest_closed.pruv).
 - R-6n-5 **Child exit event.** `ev_watch_exit` requires `ev_ok(l)` and a process slot. After it a wait reports event 8
-  for that slot once when the child has exited, also while its outputs are still open (a grandchild may hold them).
+  for that slot once when the child has exited, also while its outputs are still open (a grandchild may hold them;
+  for a terminal child on macOS see R-6l-10).
   The slot stays kind 3: reading and `ev_proc_wait_for` work as before, and the end event of R-6n-2 is separate. The
   loop error stays 0. Tests: [accept](tests/spec/r6n_5_watch_exit_ok.pruv), [reject socket slot](tests/spec/r6n_5_watch_exit_socket.pruv).
 - R-6n-6 **Waking a wait.** `ev_add_stop(take l: Loop, flag)` takes the `::pruv_fs::Cancel` of R-6m-2 (so it needs
@@ -10986,6 +11000,8 @@ For ordered terminal delivery, decode stream 1 incrementally, flush the decoder 
 EOF and then consume the handle with `wait()`. A successful wait yields a single
 exit result. A negative Unix status denotes a signal by its absolute value.
 A leader's `poll()` result is not EOF and an early wait discards unread output.
+On macOS `poll()` stays false while a terminal child has unread output (R-6l-10): read
+until EOF instead of waiting for `poll()`.
 Keep stdin open across writes, including while reading is paused.
 
 For cancellation without a status use `close()`. To receive a status after
