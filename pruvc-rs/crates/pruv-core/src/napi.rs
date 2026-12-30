@@ -923,7 +923,7 @@ impl Emitter<'_> {
             if let Some((class, access, arg)) = self.state_param(&ty) {
                 if i != 0 || worker && !proc_state {
                     return Err(format!(
-                        "{ty} (a native state must be the first parameter of a pure, proc or cancellable fs entry)"
+                        "{ty} (a native state must be the first parameter of a pure, proc, net or cancellable fs entry)"
                     ));
                 }
                 params.push(format!("a0: &{class}"));
@@ -1803,19 +1803,19 @@ fn emit_glue(
         let worker = !inline && f.effects.iter().any(|e| e != "alloc");
         workers += usize::from(worker);
         let cancel = f.params.get(1).is_some_and(|p| emitter.cancel(&p.ty));
-        // A cancellable fs state entry leases its state on the JS thread, so a
-        // second call on the same state is refused there. Only proc entries
-        // keep FIFO order through their per-export queue; fs entries on
-        // different states run in parallel (R-7-9e).
-        let serial = proc;
-        let stateful = cancel
-            && f.params
-                .first()
-                .is_some_and(|p| emitter.states.contains_key(&p.ty));
-        let proc_state = (proc || stateful)
+        // Only proc entries and net entries with a native state queue per export (R-7-9d).
+        // Stateless net calls may overlap; a busy fs state is refused at the call (R-7-9e).
+        let waits = crate::napi_exec::waits(f);
+        let state = f
+            .params
+            .first()
+            .is_some_and(|p| emitter.states.contains_key(&p.ty));
+        let serial = proc || waits && state;
+        let stateful = cancel && state;
+        let proc_state = (waits || stateful)
             && f.effects
                 .iter()
-                .all(|e| matches!(e.as_str(), "proc" | "alloc") || cancel && e == "fs");
+                .all(|e| matches!(e.as_str(), "proc" | "net" | "alloc") || cancel && e == "fs");
         wrappers.push_str(
             &emitter
                 .wrapper(
@@ -2885,7 +2885,7 @@ const COOPERATIVE: &str = r#"
         }
 "#;
 
-// Hold a derived signal only on the JS thread until the proc lane is free.
+// Hold a derived signal only on the JS thread until the entry's lane is free.
 // Install napi-rs's cancellation handler only when libuv receives the work.
 const SERIAL_STATE: &str = r#"
         struct PendingSignal(sys::napi_env, sys::napi_ref);

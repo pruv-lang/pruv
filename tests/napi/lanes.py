@@ -1,4 +1,4 @@
-"""Exercise selected proc workers in the existing async addon crate."""
+"""Exercise selected proc and net workers in the existing async addon crate."""
 import json
 import os
 from pathlib import Path
@@ -50,7 +50,19 @@ def check_lanes(work, compile_entry, gate):
     subprocess.run(["node", HERE / "lanes.cjs", addon], check=True, timeout=60,
                    env={**os.environ, "UV_THREADPOOL_SIZE": "1"})
 
+    check_net(work, compile_entry)
     check_live(work, compile_entry, gate)
+
+
+def check_net(work, compile_entry):
+    fixture = HERE.parent / "spec/r7_9_net"
+    flags = json.loads(fixture.with_suffix(".json").read_text(encoding="utf-8"))["flags"][2:]
+    result = compile_entry(fixture.with_suffix(".pruv"), *flags, dest=work / "src/lib.rs")
+    assert result.returncode == 0, result
+    addon = build_addon(work, "net")
+    result = subprocess.run(["node", HERE / "net.cjs", addon], check=True, timeout=60, stdout=subprocess.PIPE,
+                            env={**os.environ, "UV_THREADPOOL_SIZE": "2"})
+    assert b"PASS net" in result.stdout.splitlines(), result.stdout
 
 
 def build_addon(work, name):

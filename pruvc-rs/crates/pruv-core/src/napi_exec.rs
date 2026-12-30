@@ -1,5 +1,5 @@
 //! Node worker mode selection. Group identity is distinct from an implicit entry key.
-use crate::ast::{Program, TypeDecl};
+use crate::ast::{Function, Program, TypeDecl};
 use crate::diagnostic::PruvError;
 use std::collections::{HashMap, HashSet};
 
@@ -27,6 +27,12 @@ pub enum Lane {
         group: String,
         integer: bool,
     },
+}
+
+/// R-7-9: a call that can wait on another party, a child process or a network peer.
+/// Such a worker entry may take a parallel lane and a native state.
+pub(crate) fn waits(f: &Function) -> bool {
+    f.effects.iter().any(|e| e == "proc" || e == "net")
 }
 
 pub fn select_lanes(
@@ -78,11 +84,11 @@ pub fn select_lanes(
             return Err(fail("conflicts with --napi-sync or --napi-async"));
         }
         if !f.effects.iter().any(|e| e != "alloc")
-            || (!keyed && !f.effects.iter().any(|e| e == "proc"))
+            || (!keyed && !waits(f))
             || f.ret == "process"
         {
             return Err(fail(
-                "requires a worker without a Process result, parallel requires proc",
+                "requires a worker without a Process result, parallel requires proc or net",
             ));
         }
         let mut cancel_index = 0;

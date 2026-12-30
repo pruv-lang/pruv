@@ -10635,14 +10635,14 @@ wrapper reads up to 59 UTF-8 bytes into a 64-byte stack buffer and allocates no
 string. Longer text is converted to an owned string first. Owned `String`
 parameters and asynchronous or worker entries always use an owned string.
 
-An asynchronous, stateless `! proc` (optionally `alloc`) entry returning
+An asynchronous, stateless `! proc` or `! net` (optionally `alloc`) entry returning
 `Option<Vec<R>>` with plain owned `i64`, `f64`, `bool` and `String` fields
 transfers the vector to the JS thread. It consumes each row once in order,
 moving each String into Node-API's UTF-8 conversion. No second row vector
 is built. None maps to null and Some(empty) to an empty array. Integer
 range checks and field names follow the ordinary record rules.
 
-For a verified explicit module of these table producers, `--emit napi -o rust.rs
+For a verified explicit module of `! proc` (optionally `alloc`) table producers, `--emit napi -o rust.rs
 --also-llvm table.ll typed.rs` emits two alternative Node addons. Link the
 typed host with the LLVM object and the Rust-allocator runtime. This mode
 requires total entries without `requires`, cost clauses, state, sync or async
@@ -10672,6 +10672,10 @@ in submission order after argument conversion, one at a time, including after re
 entries are independent. Calls from inside Pruv remain ordinary calls. No separate queue annotation is
 needed. Each active call occupies a libuv worker for its duration. Waiting calls hold their
 converted arguments in memory and do not occupy pool threads. The queue has no built-in size limit.
+The `net` effect alone selects no queue: calls of a `! net` entry without native state are independent libuv
+tasks that may overlap, and each can hold a libuv worker for as long as its peer likes. To keep such waits off
+the libuv pool that serves Node's file reads, select a worker lane (R-7-9i). A `net` entry with a native state
+queues as in R-7-9d. See the [net entries](tests/spec/r7_9_net.pruv) and [Node test](tests/napi/net.cjs).
 
 With `--napi-external-string`, a module containing `proc_run` uses napi-rs
 3.17.0's promise settlement mode for ordinary `proc` workers returning an
@@ -10750,7 +10754,7 @@ independently on the libuv pool. Names follow `--napi-sync`. The option adds no 
 idempotent. Conflicting or ineligible selections fail with `codegen/napi_glue`.
 The entry returns a Promise and keeps the checked call and result conversions of R-7-9: a contract failure
 rejects with `InvalidArg`, an outer Err with `GenericFailure`, and None resolves to null. Calls bypass the
-`proc` queue and handle queues. A `Vec<String>` input converts eagerly instead of streaming from the JS array.
+per-entry queue and handle queues. A `Vec<String>` input converts eagerly instead of streaming from the JS array.
 Like other options, the flag without `--emit napi` is a usage error (exit 2).
 
 R-7-9b An explicitly asynchronous entry accepts immutable native `PruvBytes` for each borrowed byte slice.
@@ -10798,8 +10802,9 @@ A synchronous `inout` state entry can take JS string pieces through a read-only 
 The usual parameter rules still apply. For example, the map-backed Tracker below can be read or
 updated in place, while the Registry with a vector of records also supports a consuming parameter.
 
-An asynchronous `! proc` or `! proc, alloc` entry may use a native state as its first parameter.
-It uses the same per-entry FIFO as other process calls. It accepts an optional final AbortSignal
+An asynchronous entry with `proc`, `net` or both (optionally `alloc`) may use a native state as its first parameter.
+It uses the same per-entry FIFO as process calls, also when its only
+such effect is `net`. It accepts an optional final AbortSignal
 as in R-7-9c, without an explicit `--napi-async` selection. The state is reserved at submission,
 including time spent in the FIFO. A queued cancellation skips the checked call when its turn arrives.
 One call may use a state at a time. Another throws `state busy`
@@ -10815,7 +10820,7 @@ another export, fail with `codegen/napi_glue`.
 
 R-7-9e With `--rust-extern pruv_fs=PATH`, an asynchronous effectful Node entry may
 borrow a handle declared as `"::pruv_fs::Cancel"` as its first parameter, or immediately
-after a native state. In that position the entry may declare `fs` with optional `alloc` and `proc`. Use the default worker mode. A synchronous export, a consuming input or a
+after a native state. In that position the entry may declare `fs` with optional `alloc`, `proc` and `net`. Use the default worker mode. A synchronous export, a consuming input or a
 returned Cancel is rejected (`codegen/napi_glue` or an earlier `type/entry_signature`
 for an invalid handle signature). The required JS argument is an AbortSignal or a PruvCancel from this module.
 Constructing `new PruvCancel()` creates one shared atomic stop flag. Its `cancel()`
@@ -10825,8 +10830,8 @@ controls cooperation only. For an AbortSignal, use napi-rs 3.17.0 for its
 standalone abort callbacks, including immediate notification for an already aborted signal.
 The worker receives its own flag. Aborting sets the flag on the JS thread, observable
 at the next `cancelled` check. An already aborted input starts set. This signal alone
-neither skips the call nor changes its settlement. The waits in R-6l-11, R-6l-12
-and `proc_live_read` wake directly on cancellation. Other blocking operations must finish
+neither skips the call nor changes its settlement. The waits in R-6l-11, R-6l-12,
+R-6m-2 and `proc_live_read` wake directly on cancellation. Other blocking operations must finish
 before the next check. For private sequential reads, `pruv_fs::read_next` may return a
 short prefix even before EOF. Callers poll between calls. Outside a scope the full
 buffer is offered to the OS. Within an `enter_cancel` scope, `read_next` limits
@@ -10850,7 +10855,7 @@ tests](bridge/fs/tests/cancel.rs).
 A separate optional final signal still controls delivery as in
 R-7-9c. Passing the same signal twice requests both behaviors, including AbortError
 on cancelled delivery. State reservations, FIFO order and failure rules follow R-7-9d.
-By default, FIFO order covers only entries that also declare `proc`. An fs-only state entry leases its state when called, so calls on different states run at the same time and a second call on the same state is refused as busy.
+By default, FIFO order covers only entries that also declare `proc`, and state entries that declare `net`. An fs-only state entry leases its state when called, so calls on different states run at the same time and a second call on the same state is refused as busy.
 Each call releases its derived listeners on completion, rejection or skipped submission.
 Later aborts have no effect. Tests cover [workers and state](tests/spec/r7_9e_cancel.pruv),
 [sync rejection](tests/spec/r7_9e_sync.pruv), [settlement](tests/napi/check_async.cjs) and
@@ -10858,7 +10863,7 @@ Later aborts have no effect. Tests cover [workers and state](tests/spec/r7_9e_ca
 [`check_each` declaration](tests/napi/cancel.pruv).
 
 R-7-9f An asynchronous Node entry without native state may borrow Cancel as
-its first parameter with effects `proc, fs, alloc`. Cancellation during `proc_run`
+its first parameter with effects `proc`, `net`, `fs` and `alloc`. Cancellation during `proc_run`
 is observable at the next check after the child returns. See the
 [entry](tests/spec/r7_9f_cancel_proc.pruv), [invalid position](tests/spec/r7_9f_cancel_position.pruv)
 and [Node test](tests/napi/cancel.cjs).
@@ -10873,7 +10878,7 @@ Tests [selection](tests/spec/r7_9a_select.pruv), [JS name](tests/spec/r7_9a_name
 [engine import](tests/napi/engineimport/check.py) (`inspect` and the incremental session-log reader).
 
 R-7-9i [Worker lanes](tests/spec/r7_9i_lanes.pruv) are local to a Node environment.
-With `--emit napi`, `--napi-parallel NAME` removes the per-entry FIFO of a proc worker.
+With `--emit napi`, `--napi-parallel NAME` moves a `proc` or `net` worker to the R-7-9j pool and removes its per-entry FIFO, if it has one.
 It permits one native state as the first parameter, borrowed, `inout` or taken
 under R-7-9d. A borrowed cooperative Cancel may immediately follow the state.
 The entry leases the state before queueing. A busy state throws `state busy`
@@ -10888,8 +10893,8 @@ of the previous call precede dispatch of its successor, including after failure.
 Empty lanes are removed. Unlike the default R-7-9d FIFO, an optional delivery
 AbortSignal aborting while queued rejects immediately with AbortError and
 skips execution. Running calls finish before delivery is rejected. The first
-cooperative Cancel keeps its ordinary R-7-9e meaning, with R-6l-11, R-6l-12
-and `proc_live_read` waking directly on cancellation. Identical flags are idempotent. Conflicting modes,
+cooperative Cancel keeps its ordinary R-7-9e meaning, with R-6l-11, R-6l-12,
+R-6m-2 and `proc_live_read` waking directly on cancellation. Identical flags are idempotent. Conflicting modes,
 mixed group key types, missing entries or parameters, non-workers, native state
 inputs to `--napi-key`, native states outside the first parameter,
 other handle inputs and Process results are `codegen/napi_glue` errors.
