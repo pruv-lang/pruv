@@ -1690,9 +1690,46 @@ fn replace(from: &str, to: &str, write_through: bool) -> io::Result<()> {
     move_file(from, to, MOVEFILE_REPLACE_EXISTING | flush)
 }
 
+/// `sync_all`, which asks Apple systems for F_FULLFSYNC. macOS volumes such as SMB do not support it.
+fn flush(file: &File) -> io::Result<()> {
+    let synced = file.sync_all();
+    #[cfg(target_os = "macos")]
+    if matches!(&synced, Err(error) if unsupported(error)) {
+        return flush_weaker(file);
+    }
+    synced
+}
+
+#[cfg(target_os = "macos")]
+fn unsupported(error: &io::Error) -> bool {
+    use rustix::io::Errno;
+    [Errno::NOTSUP, Errno::OPNOTSUPP, Errno::NOTTY, Errno::INVAL]
+        .iter()
+        .any(|code| error.raw_os_error() == Some(code.raw_os_error()))
+}
+
+/// F_BARRIERFSYNC, else fsync, in libuv's order. A failure that is not "unsupported" stands.
+#[cfg(target_os = "macos")]
+fn flush_weaker(file: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    extern "C" {
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    const F_BARRIERFSYNC: i32 = 85;
+    // SAFETY: the command takes no argument and `file` keeps the descriptor open.
+    if unsafe { fcntl(file.as_raw_fd(), F_BARRIERFSYNC) } == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if !unsupported(&error) {
+        return Err(error);
+    }
+    rustix::fs::fsync(file).map_err(io::Error::from)
+}
+
 /// Flushes the file's data and metadata to storage.
 pub fn sync_file(file: &mut WriteFile, err: &mut i64) {
-    output(file.0.sync_all(), err);
+    output(flush(&file.0), err);
 }
 
 /// Flushes a directory entry change (such as a rename) to storage on Unix.
@@ -1700,7 +1737,7 @@ pub fn sync_file(file: &mut WriteFile, err: &mut i64) {
 /// durability is not guaranteed there (see SPEC).
 pub fn sync_dir(path: &str, err: &mut i64) {
     #[cfg(unix)]
-    output(File::open(path).and_then(|d| d.sync_all()), err);
+    output(File::open(path).and_then(|d| flush(&d)), err);
     #[cfg(windows)]
     output(fs::metadata(&*native(path)).map(|_| ()), err);
 }
