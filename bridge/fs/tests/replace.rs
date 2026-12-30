@@ -1,6 +1,15 @@
 use pruv_fs::*;
 use std::fs;
 
+// The /dev folder refuses F_FULLFSYNC with ENOTSUP, as a folder on an SMB volume does.
+#[cfg(target_os = "macos")]
+#[test]
+fn sync_where_the_full_flush_is_refused() {
+    let mut err = -1;
+    sync_dir("/dev", &mut err);
+    assert_eq!(err, 0);
+}
+
 #[test]
 fn replace_and_sync() {
     let dir = std::env::temp_dir().join(format!("pruv_fs_replace_{}", std::process::id()));

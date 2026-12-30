@@ -1876,10 +1876,11 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
 - Nothing is durable until it is synced. To publish a file durably, write a sibling temporary,
   call `sync_file`, close it, `rename_replace` it over the target and `sync_dir` the parent.
   `sync_file` flushes data and metadata of the write handle (F_FULLFSYNC on Apple systems).
-  `sync_dir` opens the directory and flushes it on Unix. A file system that refuses the flush
-  gives 2 even though an earlier `rename_replace` already took effect. On Windows `sync_dir`
-  only checks that the path exists: the durability of the directory entry is not guaranteed
-  there.
+  `sync_dir` opens the directory and flushes it on Unix. Some macOS volumes, such as SMB, do
+  not support F_FULLFSYNC; both calls then use F_BARRIERFSYNC, else `fsync`, which may leave
+  the data in the drive's cache. A flush that fails otherwise gives 2 even though an earlier
+  `rename_replace` already took effect. On Windows `sync_dir` only checks that the path
+  exists: the durability of the directory entry is not guaranteed there.
 - `remove_tree` unlinks files and links (including a final directory link with trailing
   separators) and uses Rust's recursive directory removal without following links in
   the tree. Force suppresses a missing path. Supply a specific owned entry below a
