@@ -2704,6 +2704,10 @@ must_reject|tests/must_reject/sdl38_f64_foreign_optf_param.pruv	1 case: obl=0 1	
 must_reject|tests/must_reject/sdl38_f64_foreign_resf_ensures.pruv	1 case: obl=0 1	default=10ade8667673
 must_reject|tests/must_reject/sdl38_f64_nested17_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/sdl38_f64_raw_c_ident_ensures.pruv	1 case: obl=1 1	default=115dd70671f0
+must_reject|tests/must_reject/sdl39_ev_add_may_fail.pruv	1 case: obl=4 1	default=4073a5a8ec4b
+must_reject|tests/must_reject/sdl39_ev_interest_after_shutdown.pruv	1 case: obl=9 1	default=db431c66ff3f
+must_reject|tests/must_reject/sdl39_ev_resolve_effect.pruv	1 case: obl=0 1	default=62bbcbba4d1c
+must_reject|tests/must_reject/sdl39_unix_listener_live_path.pruv	1 case: obl=2 1	default=0eb7811a3643
 must_reject|tests/must_reject/sdl4_loop_decreases.pruv	1 case: obl=5 1	default=8794618ea5f4
 must_reject|tests/must_reject/sdl4_loop_labeled_exit.pruv	1 case: obl=0 1	default=6c6728e52c02
 must_reject|tests/must_reject/sdl5_loop_entry.pruv	1 case: obl=5 1	default=9b71f2b240f6
@@ -2865,6 +2869,10 @@ runtime|tests/runtime/g10a_a3l1_blocked.pruv	1 case: obl=88 1	default=1fc2602855
 runtime|tests/runtime/g10a_a3l1_core.pruv	1 case: obl=162 1	default=8d7dd2f8c274
 runtime|tests/runtime/g10a_a3l1_end_race.pruv	1 case: obl=40 1	default=955ca1ed56fd
 runtime|tests/runtime/g10a_a3l1_stale_wait.pruv	1 case: obl=64 1	default=760f1d8d2422
+runtime|tests/runtime/g10a_l3_io.pruv	1 case: obl=595 1	default=8e7ef221190b
+runtime|tests/runtime/g10a_l4_pty.pruv	1 case: obl=746 1	default=302bf10bd4d3
+runtime|tests/runtime/g10a_l5_stop.pruv	1 case: obl=0 1	default=f53fee784f77
+runtime|tests/runtime/g10a_l5_wake.pruv	1 case: obl=236 1	default=35cd9decb56a
 runtime|tests/runtime/g10a_r01_timer.pruv	1 case: obl=142 1	default=148a90e9c583
 runtime|tests/runtime/g10a_r02_echo.pruv	1 case: obl=142 1	default=148a90e9c583
 runtime|tests/runtime/g10a_r03_cancel.pruv	1 case: obl=147 1	default=c088a6ae0c73
@@ -2932,6 +2940,7 @@ runtime|tests/runtime/g10n_r17_copy_contract.pruv	1 case: obl=18 1	default=fd931
 runtime|tests/runtime/g10n_r18_stop.pruv	1 case: obl=0 1	default=ab23372d354b
 runtime|tests/runtime/g10n_r19_write_some.pruv	1 case: obl=112 1	default=d2de66b92602
 runtime|tests/runtime/g10n_r20_write_some_stop.pruv	1 case: obl=0 1	default=b5bedb08cfa3
+runtime|tests/runtime/g10n_r21_readable.pruv	1 case: obl=2475 1	default=ffc82ff93cf6
 runtime|tests/runtime/g10n_self_connect.pruv	1 case: obl=0 1	default=589474913be7
 runtime|tests/runtime/g10p_exec.pruv	1 case: obl=0 1	default=fe3a9541bd55
 runtime|tests/runtime/g10p_exec_tail.pruv	1 case: obl=0 1	default=3c3024e7c90f

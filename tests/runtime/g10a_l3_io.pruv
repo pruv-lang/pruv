@@ -1,0 +1,290 @@
+// R-6n-3, R-6n-4, R-6n-9, R-6m-5: partial writes, the writable event, paused slots, peer user id, Unix sockets (named
+// pipes on Windows)
+
+// data `copies` times with ev_write_some and event 6; 1 when some write took less than the rest (it never waited for
+// room). Many small pieces, because Windows takes any one buffer whole and only a later call finds no room
+fn send_all(port: i64, data: [u8], copies: i64) -> i64 ! async, net, proc, alloc {
+ let s: Socket = net_connect("127.0.0.1", port);
+ let mut l: Loop = ev_new(1);
+ l = ev_add_socket(move l, move s);
+ l = ev_interest(move l, 0, true, true);
+ let mut sent: i64 = 0;
+ let mut short: i64 = 0;
+ let mut events: i64 = 0;
+ let mut rounds: i64 = 100000;
+ while ev_ok(l) && sent < copies * len(data) && ev_write_open(l, 0) && rounds > 0 decreases rounds {
+  let at: i64 = sent % len(data);
+  let mut n: i64 = 0;
+  l = ev_write_some(move l, 0, data, at, inout n);
+  sent = sent + n;
+  if n < len(data) - at && ev_write_open(l, 0) {
+   short = short + 1;
+   l = ev_wait(move l, 5000);
+   if ev_event_kind(l) == 6 { events = events + 1; } else { rounds = 1; }
+  }
+  rounds = rounds - 1;
+ }
+ let mut res: i64 = 0;
+ if sent == copies * len(data) && short > 0 && events > 0 { res = 1; }
+ let r: Result<i64> = ev_close(move l);
+ match r { Ok(n) => { return res; } Err(e) => { return -e; } }
+}
+
+// 1 when a failed write closed the write side, set n to 0 and left the loop error 0 (no wait in between, so the loop
+// does not see the reset on the read side first)
+fn broken(port: i64, data: [u8]) -> i64 ! async, net, proc, alloc {
+ let s: Socket = net_connect("127.0.0.1", port);
+ let mut l: Loop = ev_new(1);
+ l = ev_add_socket(move l, move s);
+ let mut rounds: i64 = 10000000;
+ let mut n: i64 = 0;
+ while ev_ok(l) && ev_write_open(l, 0) && rounds > 0 decreases rounds {
+  l = ev_write_some(move l, 0, data, 0, inout n);
+  rounds = rounds - 1;
+ }
+ let mut res: i64 = 0;
+ if ev_ok(l) && !ev_write_open(l, 0) && n == 0 { res = 1; }
+ let r: Result<i64> = ev_close(move l);
+ return res;
+}
+
+// the peer has written and closed: a paused slot reports nothing, then all of it once reading resumes
+fn paused(port: i64) -> i64 ! async, net, proc, alloc {
+ let s: Socket = net_connect("127.0.0.1", port);
+ let mut l: Loop = ev_new(1);
+ l = ev_add_socket(move l, move s);
+ l = ev_interest(move l, 0, false, false);
+ l = ev_wait(move l, 500);
+ if ev_event_kind(l) != 0 { let r: Result<i64> = ev_close(move l); return -1; }
+ l = ev_interest(move l, 0, true, false);
+ let mut total: i64 = 0;
+ let mut done: bool = false;
+ let mut rounds: i64 = 10000;
+ while ev_ok(l) && !done && rounds > 0 decreases rounds {
+  l = ev_wait(move l, 5000);
+  if ev_event_kind(l) == 1 {
+   l = ev_read(move l, 0, 65536);
+   total = total + ev_size(l);
+  } else { done = true; }
+  rounds = rounds - 1;
+ }
+ if ev_event_kind(l) != 3 { total = -2; }
+ let r: Result<i64> = ev_close(move l);
+ return total;
+}
+
+// reading switched on again while the slot waits for room: what the peer sent is still reported. Event 6 comes at once
+// each time, so the rounds allow for the time the peer needs
+fn resumed(port: i64) -> i64 ! async, net, proc, alloc {
+ let s: Socket = net_connect("127.0.0.1", port);
+ let mut l: Loop = ev_new(1);
+ l = ev_add_socket(move l, move s);
+ l = ev_interest(move l, 0, false, true);
+ l = ev_wait(move l, 5000);
+ if ev_event_kind(l) != 6 { let r: Result<i64> = ev_close(move l); return -1; }
+ l = ev_interest(move l, 0, true, true);
+ let mut res: i64 = 0;
+ let mut rounds: i64 = 2000000;
+ while ev_ok(l) && res == 0 && rounds > 0 decreases rounds {
+  l = ev_wait(move l, 5000);
+  if ev_event_kind(l) == 1 {
+   l = ev_read(move l, 0, 65536);
+   res = ev_size(l);
+  }
+  rounds = rounds - 1;
+ }
+ let r: Result<i64> = ev_close(move l);
+ return res;
+}
+
+// a peer that closed its write side but goes on reading: the writable event does not hide the end
+fn ended(port: i64) -> i64 ! async, net, proc, alloc {
+ let s: Socket = net_connect("127.0.0.1", port);
+ let mut l: Loop = ev_new(1);
+ l = ev_add_socket(move l, move s);
+ l = ev_interest(move l, 0, true, true);
+ let mut res: i64 = 0;
+ let mut rounds: i64 = 2000000;
+ while ev_ok(l) && res == 0 && rounds > 0 decreases rounds {
+  l = ev_wait(move l, 5000);
+  if ev_event_kind(l) == 3 { res = 1; }
+  rounds = rounds - 1;
+ }
+ let r: Result<i64> = ev_close(move l);
+ return res;
+}
+
+// what ev_proc_write_some counted reaches the child although a wait for its end follows at once
+fn counted(program: str, file: str, data: [u8]) -> i64 ! async, net, proc, alloc {
+ let mut a: ProcessArgs = proc_args_new();
+ a = proc_args_push(move a, "take");
+ a = proc_args_push(move a, "1000");
+ a = proc_args_push(move a, file);
+ let p: Process = proc_spawn(program, a, "");
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ let mut n: i64 = 0;
+ if ev_ok(l) && ev_write_open(l, 0) { l = ev_proc_write_some(move l, 0, data, 0, inout n); }
+ if ev_ok(l) { l = ev_proc_wait(move l, 0); }
+ let r: Result<i64> = ev_close(move l);
+ return n;
+}
+
+fn tcp_uid(port: i64) -> i64 ! async, net, proc, alloc {
+ let s: Socket = net_connect("127.0.0.1", port);
+ let mut l: Loop = ev_new(1);
+ l = ev_add_socket(move l, move s);
+ let u: i64 = ev_peer_uid(l, 0);
+ let r: Result<i64> = ev_close(move l);
+ return u;
+}
+
+// a server and a client in one loop; the peer user id of the accepted socket, or a negative step number
+fn served(path: str, msg: [u8]) -> i64 ! async, net, fs, proc, alloc {
+ let x: Listener = net_listen_unix(path, 384);
+ if !net_listener_ok(x) || net_listener_port(x) != 0 { let q: Result<i64> = net_listener_close(move x); return -2; }
+ let mut l: Loop = ev_new(3);
+ l = ev_add_listener(move l, move x);
+ let c: Socket = net_connect_unix(path);
+ l = ev_add_socket(move l, move c);
+ let mut peer: i64 = -1;
+ let mut got: i64 = 0;
+ let mut step: i64 = 0;
+ if ev_ok(l) { l = ev_write(move l, 1, msg); }
+ let mut rounds: i64 = 1000;
+ while ev_ok(l) && got < len(msg) && rounds > 0 decreases rounds {
+  l = ev_wait(move l, 5000);
+  let k: i64 = ev_event_kind(l);
+  let w: i64 = ev_event_slot(l);
+  if k == 2 {
+   l = ev_accept(move l, w);
+   peer = ev_last(l);
+  } else {
+   if k == 1 && w == peer {
+    l = ev_read(move l, w, 65536);
+    let back: [u8] = ev_bytes(l);
+    let mut n: i64 = 0;
+    l = ev_write_some(move l, w, back, 0, inout n);
+    if n != len(back) { rounds = 1; }
+   } else {
+    if k == 1 && w == 1 {
+     l = ev_read(move l, 1, 65536);
+     got = got + ev_size(l);
+    } else { rounds = 1; }
+   }
+  }
+  rounds = rounds - 1;
+ }
+ let mut uid: i64 = -3;
+ if ev_ok(l) && got == len(msg) && peer >= 0 { uid = ev_peer_uid(l, peer); }
+ let r: Result<i64> = ev_close(move l);
+ match r { Ok(n) => { return uid; } Err(e) => { return -4; } }
+}
+
+// the blocking operations over the same two calls; the client closes and the server reads the end
+fn blocking(path: str) -> i64 ! net, fs, alloc {
+ let x: Listener = net_listen_unix(path, 384);
+ if !net_listener_ok(x) { let q: Result<i64> = net_listener_close(move x); return -1; }
+ let mut c: Socket = net_connect_unix(path);
+ let mut s: Socket = net_accept(x);
+ if net_ok(c) && net_write_open(c) { c = net_write_str(move c, "hello"); }
+ let q: Result<i64> = net_close(move c);
+ let mut total: i64 = 0;
+ let mut rounds: i64 = 100;
+ while net_ok(s) && !net_eof(s) && rounds > 0 decreases rounds {
+  s = net_read(move s, 100);
+  if net_ok(s) { total = total + net_size(s); }
+  rounds = rounds - 1;
+ }
+ let q2: Result<i64> = net_close(move s);
+ let q3: Result<i64> = net_listener_close(move x);
+ return total;
+}
+
+fn listen_error(path: str) -> i64 ! net, fs, alloc {
+ let x: Listener = net_listen_unix(path, 384);
+ let mut e: i64 = 0;
+ if !net_listener_ok(x) { e = net_listener_error(x); }
+ let q: Result<i64> = net_listener_close(move x);
+ return e;
+}
+
+// a second listener on a path that is in use
+fn taken(path: str) -> i64 ! net, fs, alloc {
+ let x: Listener = net_listen_unix(path, 384);
+ let mut e: i64 = -1;
+ if net_listener_ok(x) { e = listen_error(path); }
+ let q: Result<i64> = net_listener_close(move x);
+ return e;
+}
+
+fn connect_error(path: str) -> i64 ! net, alloc {
+ let c: Socket = net_connect_unix(path);
+ let mut e: i64 = 0;
+ if !net_ok(c) { e = net_error(c); }
+ let q: Result<i64> = net_close(move c);
+ return e;
+}
+
+// the echo child gets data with ev_proc_write_some while its output is read; 1 when all of it came back
+fn echo(program: str, data: [u8]) -> i64 ! async, net, proc, alloc {
+ let mut a: ProcessArgs = proc_args_new();
+ a = proc_args_push(move a, "echo");
+ let p: Process = proc_spawn(program, a, "");
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ if ev_ok(l) { l = ev_interest(move l, 0, true, true); }
+ let mut sent: i64 = 0;
+ let mut got: i64 = 0;
+ let mut short: i64 = 0;
+ let mut rounds: i64 = 100000;
+ while ev_ok(l) && got < len(data) && rounds > 0 decreases rounds {
+  l = ev_wait(move l, 5000);
+  let k: i64 = ev_event_kind(l);
+  if k == 6 {
+   if sent < len(data) {
+    let mut n: i64 = 0;
+    l = ev_proc_write_some(move l, 0, data, sent, inout n);
+    sent = sent + n;
+    if sent < len(data) { short = short + 1; }
+   }
+   if sent == len(data) && ev_write_open(l, 0) { l = ev_proc_close_stdin(move l, 0); }
+  } else {
+   if k == 1 {
+    l = ev_proc_read(move l, 0, 1, 65536);
+    got = got + ev_size(l);
+    l = ev_proc_read(move l, 0, 2, 65536);
+   } else { rounds = 1; }
+  }
+  rounds = rounds - 1;
+ }
+ let mut res: i64 = 0;
+ if got == len(data) && sent == len(data) && short > 0 { res = 1; }
+ let r: Result<i64> = ev_close(move l);
+ return res;
+}
+
+// a paused process slot reports no data and no end; 1 when it does so only after reading resumes
+fn held(program: str, data: [u8]) -> i64 ! async, net, proc, alloc {
+ let mut a: ProcessArgs = proc_args_new();
+ a = proc_args_push(move a, "echo");
+ let p: Process = proc_spawn(program, a, "");
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ if ev_ok(l) { l = ev_interest(move l, 0, false, false); }
+ let mut n: i64 = 0;
+ if ev_ok(l) && ev_write_open(l, 0) { l = ev_proc_write_some(move l, 0, data, 0, inout n); }
+ if ev_ok(l) && ev_write_open(l, 0) { l = ev_proc_close_stdin(move l, 0); }
+ let mut res: i64 = 0;
+ if ev_ok(l) { l = ev_wait(move l, 500); }
+ if ev_ok(l) && ev_event_kind(l) == 0 {
+  l = ev_interest(move l, 0, true, false);
+  l = ev_wait(move l, 5000);
+  if ev_event_kind(l) == 1 {
+   l = ev_proc_read(move l, 0, 1, 65536);
+   if ev_size(l) > 0 && n == len(data) { res = 1; }
+  }
+ }
+ let r: Result<i64> = ev_close(move l);
+ return res;
+}

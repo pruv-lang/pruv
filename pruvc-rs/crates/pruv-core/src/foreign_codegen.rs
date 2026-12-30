@@ -126,10 +126,14 @@ fn idx_err() -> String {
 }
 
 mod live;
+mod loop_ops;
 mod net;
 mod windows_pipe;
 pub(crate) use live::{capture_runtime, loop_live};
-pub(crate) use net::{add_net_stop, add_net_write, net_hooked};
+pub(crate) use loop_ops::{
+    llvm_handle, llvm_observer, loop_adapter, push_loop_runtime, rewrite_loop_runtime, unix_adapter,
+};
+pub(crate) use net::{add_net_readable, add_net_stop, add_net_write, net_hooked};
 use windows_pipe::WINDOWS_PIPE;
 
 pub struct ForeignGen {
@@ -536,7 +540,7 @@ impl ForeignGen {
             "ev_eof"=>("l: &pruv_Loop, slot: i64","bool","slot >= 0 && slot < l.public.len() as i64","l.public[pruv_cev_slot(l, slot as i128)].eof",""),
             "ev_write_open"=>("l: &pruv_Loop, slot: i64","bool","slot >= 0 && slot < l.public.len() as i64","l.public[pruv_cev_slot(l, slot as i128)].open",""),
             "ev_byte"=>("l: &pruv_Loop, i: i64","i64","i >= 0 && i < l.buf.len() as i64","if i >= 0 && i < l.buf.len() as i64 { l.buf[i as usize] as i64 } else { pruv_ud(\"loop byte out of range\") }",""),
-            _=>return Err(format!("unknown async operation {}",op)),
+            _=>match loop_ops::wrapper(op) { Some(w)=>w, None=>return Err(format!("unknown async operation {}",op)) },
         };
         let mut body = if req.is_empty() {
             Vec::new()
@@ -594,7 +598,7 @@ impl ForeignGen {
             return self.async_text(op, name);
         }
         if op.starts_with("net_") {
-            return self.net_text(op, name);
+            return self.socket_text(op, name);
         }
         const STRING: &str = "::std::string::String";
         let g = |i: usize| low.get(i).ok_or_else(idx_err);
@@ -1822,6 +1826,12 @@ impl ForeignGen {
                 &format!("s: &{}", S),
                 Some("bool"),
                 &["s.write_open".to_string()],
+            )),
+            "net_readable" => Ok(self.fn_text(
+                name,
+                &format!("s: &{}", S),
+                Some("bool"),
+                &["pruv_net_readable(s)".to_string()],
             )),
             "net_eof" => Ok(self.fn_text(
                 name,

@@ -1,0 +1,12 @@
+// spec: R-6n-3 reject
+// start past the end of data
+fn send(take l: Loop, s: i64, data: [u8], start: i64) -> Loop ! async, net, alloc
+  requires ev_ok(l)
+  requires 0 <= s && s < ev_cap(l)
+  requires ev_kind(l, s) == 1
+  requires ev_write_open(l, s)
+  requires 0 <= start
+{
+  let mut n: i64 = 0;
+  return ev_write_some(move l, s, data, start, inout n);
+}

@@ -68,6 +68,11 @@ impl FnVerifier<'_> {
                 let l = arg(0)?.try_lis()?.clone();
                 self.proc_need(st, g, e, code, &what, l.error.raw_eq(&z.int(0)));
             }
+            "net_listen_unix" => {
+                let mode = arg(1)?.try_ast()?.clone();
+                let range = z.and(&[mode.ge_i(0), mode.le_i(511)]);
+                self.proc_need(st, g, e, code, &what, range);
+            }
             "net_connect" => {
                 let port = arg(1)?.try_ast()?.clone();
                 self.proc_need(
@@ -155,6 +160,9 @@ impl FnVerifier<'_> {
         if let Some(w) = self.wf_of_val(&rt, &res)? {
             self.assume(st, g, w);
         }
+        if n == "net_readable" {
+            return Ok(res); // asked the OS: nothing is known, now or about later bytes
+        }
         if n == "net_close" || n == "net_listener_close" {
             // 4.7: the existing Result<i64> encoding; Ok(0) exactly when there is no entry error
             let perr = if n == "net_close" {
@@ -178,13 +186,8 @@ impl FnVerifier<'_> {
             return Ok(res);
         }
         let mut facts: Vec<Ast> = Vec::new();
-        if n == "net_listen" {
-            let rl = res.try_lis()?.clone();
-            let ok = rl.error.raw_eq(&z.int(0));
-            facts.push(
-                ok.not()
-                    .implies(&z.or(&[rl.error.raw_eq(&z.int(1)), rl.error.raw_eq(&z.int(2))])),
-            );
+        if n == "net_listen" || n == "net_listen_unix" {
+            facts = self.net_listen_facts(n, res.try_lis()?);
         } else {
             let rp = res.try_sock()?.clone();
             let ok = rp.error.raw_eq(&z.int(0));
@@ -205,7 +208,7 @@ impl FnVerifier<'_> {
                         rp.eof.not(),
                     ])));
                 }
-                "net_connect" => {
+                "net_connect" | "net_connect_unix" => {
                     facts.push(ok.implies(&empty_fresh()));
                     facts.push(fail.implies(&z.and(&[
                         z.or(&[rp.error.raw_eq(&z.int(1)), rp.error.raw_eq(&z.int(2))]),
@@ -299,6 +302,21 @@ impl FnVerifier<'_> {
             self.assume(st, g, f);
         }
         Ok(res)
+    }
+
+    /// 4.7 for the two listens: a failure is error 1 or 2; a Unix listener has no port (R-6m-5).
+    fn net_listen_facts(&self, n: &str, rl: &LisV) -> Vec<Ast> {
+        let z = &self.z;
+        let ok = rl.error.raw_eq(&z.int(0));
+        let mut facts = vec![ok
+            .not()
+            .implies(&z.or(&[rl.error.raw_eq(&z.int(1)), rl.error.raw_eq(&z.int(2))]))];
+        if n == "net_listen_unix" {
+            facts.push(rl.port.raw_eq(&z.int(0)));
+        } else if self.program.unix_listen {
+            facts.push(ok.implies(&rl.port.ge_i(1))); // wf no longer says this
+        }
+        facts
     }
 
     /// The inout count of a partial write or read, with the length of the array it counts into; net_read_into also

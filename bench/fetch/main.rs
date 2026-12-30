@@ -1,14 +1,17 @@
 //! One side of bench/fetch in one process: the loopback server, or a client that makes `count` requests with
 //! pkgs/fetch or with the hand Rust of tests/fetch.
-//! Arguments: "serve", or "pruv"|"hand" "http"|"https" port ca-file target count.
+//! Arguments: "serve", or "pruv"|"hand"|"pruv-kept"|"hand-kept" "http"|"https" port ca-file target count. The
+//! "-kept" sides make all the requests on one kept connection. The server answers "/stats" with the number of
+//! connections it has accepted.
 mod generated;
 mod hand;
+mod kept;
 mod pki;
 
 use rustls::{ServerConnection, StreamOwned};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,6 +19,7 @@ use std::time::{Duration, Instant};
 const BIG: usize = 256 << 20;
 const SMALL: usize = 200;
 const BLOCK: usize = 65536;
+static ACCEPTED: AtomicUsize = AtomicUsize::new(0);
 
 fn length_of(target: &str) -> usize {
     if target == "/small" {
@@ -55,25 +59,34 @@ fn reply(wire: &mut impl Write, target: &str) -> std::io::Result<()> {
     wire.flush()
 }
 
+/// Requests of one connection until the client closes it; a client that asked for that reads its reply first.
 fn serve_one(mut wire: impl Read + Write) {
     let mut got = Vec::new();
     let mut buf = [0; 4096];
-    while !got.windows(4).any(|w| w == b"\r\n\r\n") {
-        match wire.read(&mut buf) {
-            Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
-            _ => return,
+    loop {
+        got.clear();
+        while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+            match wire.read(&mut buf) {
+                Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
+                _ => return,
+            }
+        }
+        let target = String::from_utf8_lossy(&got)
+            .split(' ')
+            .nth(1)
+            .unwrap_or("/small")
+            .to_string();
+        let sent = if target == "/stats" {
+            let count = ACCEPTED.load(Ordering::SeqCst).to_string();
+            write!(wire, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{count}", count.len())
+                .and_then(|()| wire.flush())
+        } else {
+            reply(&mut wire, &target)
+        };
+        if sent.is_err() {
+            return;
         }
     }
-    let target = String::from_utf8_lossy(&got)
-        .split(' ')
-        .nth(1)
-        .unwrap_or("/small")
-        .to_string();
-    if reply(&mut wire, &target).is_err() {
-        return;
-    }
-    // the client closes first
-    while let Ok(1..) = wire.read(&mut buf) {}
 }
 
 fn serve() {
@@ -91,6 +104,7 @@ fn serve() {
         for sock in plain.incoming().flatten() {
             // a server that lets Nagle hold its second small write would time the delayed ACK, not the client
             sock.set_nodelay(true).unwrap();
+            ACCEPTED.fetch_add(1, Ordering::SeqCst);
             thread::spawn(move || serve_one(sock));
         }
     });
@@ -98,6 +112,7 @@ fn serve() {
     thread::spawn(move || {
         for sock in sealed.incoming().flatten() {
             sock.set_nodelay(true).unwrap();
+            ACCEPTED.fetch_add(1, Ordering::SeqCst);
             let config = Arc::clone(&config);
             thread::spawn(move || {
                 let conn = ServerConnection::new(config).unwrap();
@@ -148,7 +163,28 @@ fn main() {
     };
     let stop = pruv_fs::new_cancel(-1);
     let never = AtomicBool::new(false);
+    let mut slot = None;
     let started = Instant::now();
+    if args[1] == "pruv-kept" {
+        let request = kept::pruv_p_t_2_5_fetch_7_Request {
+            secure,
+            host: "127.0.0.1".to_string(),
+            port: i64::from(port),
+            method: "GET".to_string(),
+            target: target.clone(),
+            headers: Vec::new(),
+            body: Vec::new(),
+            range_from: -1,
+            proxy_host: String::new(),
+            proxy_port: 0,
+            proxy_auth: String::new(),
+            extra_ca: ca.clone(),
+            max_body: BIG as i64,
+        };
+        assert_eq!(kept::many(&stop, &request, count as i64), (want * count) as i64);
+        println!("{}", started.elapsed().as_nanos() / count as u128);
+        return;
+    }
     for _ in 0..count {
         let length = if args[1] == "pruv" {
             let reply = generated::fetch(&stop, &request, 600_000);
@@ -165,7 +201,12 @@ fn main() {
             );
             reply.body.len()
         } else {
-            let got = hand::fetch(&call, Duration::from_secs(600), &never).unwrap();
+            let got = if args[1] == "hand-kept" {
+                hand::fetch_kept(&mut slot, &call, Duration::from_secs(600), &never)
+            } else {
+                hand::fetch(&call, Duration::from_secs(600), &never)
+            }
+            .unwrap();
             assert_eq!(got.status, 200);
             got.body.len()
         };

@@ -1,0 +1,6 @@
+// R-6n-7: ev_resolve needs the net effect
+fn f(take l: Loop, host: str) -> Loop ! async, alloc
+  requires ev_ok(l) && ev_count(l) < ev_cap(l)
+{
+  return ev_resolve(move l, host);
+}

@@ -1,0 +1,25 @@
+// spec: R-6m-5 accept
+// A Unix listener and socket are the net handles
+fn serve(path: str) -> Result<i64> ! net, fs, alloc
+{
+  let x: Listener = net_listen_unix(path, 384);
+  if !net_listener_ok(x) { return net_listener_close(move x); }
+  assert net_listener_port(x) == 0;
+  let mut s: Socket = net_connect_unix(path);
+  if !net_ok(s) {
+    let a: Result<i64> = net_close(move s);
+    return net_listener_close(move x);
+  }
+  assert net_write_open(s) && net_size(s) == 0;
+  let b: Result<i64> = net_close(move s);
+  return net_listener_close(move x);
+}
+
+fn tcp(host: str) -> Result<i64> ! net, alloc
+{
+  let x: Listener = net_listen(host, 0);
+  if net_listener_ok(x) {
+    assert net_listener_port(x) >= 1;
+  }
+  return net_listener_close(move x);
+}

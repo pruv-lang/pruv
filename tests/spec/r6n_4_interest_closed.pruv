@@ -1,0 +1,12 @@
+// spec: R-6n-4 reject
+// write interest on a closed write side
+fn pause(take l0: Loop, s: i64) -> Loop ! async, net, alloc
+  requires ev_ok(l0)
+  requires 0 <= s && s < ev_cap(l0)
+  requires ev_kind(l0, s) == 1
+  requires ev_write_open(l0, s)
+{
+  let mut l: Loop = move l0;
+  l = ev_shutdown_write(move l, s);
+  return ev_interest(move l, s, true, true);
+}

@@ -1,0 +1,290 @@
+// A connection kept from one request to the next, for `fetch` and for a body read piece by piece.
+//
+// The Socket is a value of its own, as a Socket cannot be a struct field: it is passed in and the one to use next
+// is returned. Everything else of the connection is in Conn: the TLS connection, the buffers, where the socket
+// leads and how the last exchange on it ended.
+//
+//   let mut conn: Conn = conn_new(4000);      // do not use it again after 4 s without a request
+//   let mut s: Socket = no_socket(stop);
+//   s = conn_fetch(move s, inout conn, stop, first, 20000);    // conn.st.reply, its body included
+//   s = conn_fetch(move s, inout conn, stop, second, 20000);   // on the same connection if it may be
+//   let closed: Result<i64> = net_close(move s);
+//
+// conn_open is stream_open: it returns once the head is in conn.st.reply, and the body is read with
+// stream_read(move s, inout conn.st, ..). Pass each call the socket the one before it returned for this `conn`;
+// no other socket (its bytes would be taken for the replies, and the requests would go to its peer).
+//
+// A socket on which bytes or a close from the server arrived while it was idle (net_readable) is not used again:
+// a 408 before closing, or a second reply, is never read as the reply to the next request. What the server sends on
+// its own while that request is already on its way cannot be told from the reply. After a failure or
+// `connection: close` the old connection stays open until the next request or net_close.
+
+// Where the socket leads and what else its connection was made with.
+pub struct Conn {
+  st: crate::stream::Stream,   // the last exchange and, once one has ended, its reply
+  secure: bool,
+  host: [u8],
+  port: i64,
+  proxy_host: [u8],
+  proxy_port: i64,
+  proxy_auth: [u8],
+  extra_ca: [u8],
+  flag: i64,                   // the stop flag the socket's waits watch
+  idle_ms: i64,                // the longest pause after which the connection is still used
+}
+
+pub pred fn conn_ok(conn: Conn) -> bool {
+  return crate::stream::stream_ok(conn.st) && 1 <= conn.idle_ms && conn.idle_ms <= 86400000;
+}
+
+// Holds no connection yet. One that has been idle for idle_ms is not used again: set it below the time after which
+// the server closes (Node: 5 seconds).
+pub fn conn_new(idle_ms: i64) -> Conn ! alloc
+  requires 1 <= idle_ms && idle_ms <= 86400000
+  ensures conn_ok(result) && result.st.call.phase == 3
+{
+  let st: crate::stream::Stream = crate::stream::stream_new();
+  let host: [u8] = alloc(0, 0);
+  let proxy_host: [u8] = alloc(0, 0);
+  let proxy_auth: [u8] = alloc(0, 0);
+  let extra_ca: [u8] = alloc(0, 0);
+  return Conn { st: move st, secure: false, host: move host, port: 0, proxy_host: move proxy_host, proxy_port: 0,
+    proxy_auth: move proxy_auth, extra_ca: move extra_ca, flag: 0, idle_ms: idle_ms };
+}
+
+// A socket that is not connected to anything, for the first request of a Conn. A limit of 0 makes no socket.
+pub fn no_socket(stop: crate::tls::Stop) -> Socket ! net, alloc
+  ensures net_ok(result) ==> net_write_open(result)
+{
+  return net_connect_for("127.0.0.1", 1, 0, stop);
+}
+
+pred fn holds(kept: [u8], text: str) -> bool {
+  return len(kept) == len(text) && eq_range(kept, 0, text, 0, len(text));
+}
+
+fn is_text(kept: [u8], text: str) -> bool
+  ensures result == holds(kept, text)
+{
+  return len(kept) == len(text) && eq_range(kept, 0, text, 0, len(text));
+}
+
+// Scheme, host, port, proxy, proxy credentials and extra CA certificates of the connection are those of `request`.
+pub pred fn leads_to(conn: Conn, request: crate::Request) -> bool {
+  return conn.secure == request.secure && conn.port == request.port && holds(conn.host, request.host)
+    && conn.proxy_port == request.proxy_port && holds(conn.proxy_host, request.proxy_host)
+    && holds(conn.proxy_auth, request.proxy_auth) && len(conn.extra_ca) == len(request.extra_ca)
+    && eq_range(conn.extra_ca, 0, request.extra_ca, 0, len(request.extra_ca));
+}
+
+fn on_target(conn: Conn, request: crate::Request) -> bool
+  ensures result == leads_to(conn, request)
+{
+  return conn.secure == request.secure && conn.port == request.port && is_text(conn.host, request.host)
+    && conn.proxy_port == request.proxy_port && is_text(conn.proxy_host, request.proxy_host)
+    && is_text(conn.proxy_auth, request.proxy_auth) && len(conn.extra_ca) == len(request.extra_ca)
+    && eq_range(conn.extra_ca, 0, request.extra_ca, 0, len(request.extra_ca));
+}
+
+fn copy_of(inout kept: [u8], text: str) -> () ! alloc
+  ensures holds(kept, text)
+{
+  arr_truncate(inout kept, 0);
+  arr_append(inout kept, text, 0, len(text));
+}
+
+fn remember(inout conn: Conn, stop: crate::tls::Stop, request: crate::Request) -> () ! alloc, fs
+  ensures leads_to(conn, request) && conn.idle_ms == old(conn.idle_ms)
+{
+  conn.secure = request.secure;
+  conn.port = request.port;
+  conn.proxy_port = request.proxy_port;
+  copy_of(inout conn.host, request.host);
+  copy_of(inout conn.proxy_host, request.proxy_host);
+  copy_of(inout conn.proxy_auth, request.proxy_auth);
+  arr_truncate(inout conn.extra_ca, 0);
+  arr_append(inout conn.extra_ca, request.extra_ca, 0, len(request.extra_ca));
+  conn.flag = crate::link::flag_of(stop);
+}
+
+// Whether `socket` may carry `request` as far as can be told without the TLS connection: the last exchange left it
+// clean, it leads to the same place, its waits watch `stop`, it has not been idle too long and nothing has arrived
+// on it since (over TLS this drops a connection for any record that waits, whatever it holds).
+fn may_carry(conn: Conn, socket: Socket, stop: crate::tls::Stop, request: crate::Request) -> bool ! net, fs
+  requires conn_ok(conn)
+  ensures result ==> net_ok(socket) && net_write_open(socket) && !net_eof(socket) && leads_to(conn, request)
+  ensures result ==> conn.st.call.phase == 2 && conn.st.call.kept && conn.st.call.res.keep_alive
+    && !conn.st.call.eof && !conn.st.call.extra
+  ensures result ==> conn.st.link.pos == conn.st.link.have
+{
+  if !net_ok(socket) || !net_write_open(socket) || net_eof(socket) { return false; }
+  if !crate::call::call_clean(conn.st.call) || conn.st.link.pos != conn.st.link.have { return false; }
+  if !on_target(conn, request) || conn.flag != crate::link::flag_of(stop) { return false; }
+  if conn.st.ended_ns < 0 || crate::tls::left_ms(conn.st.ended_ns, conn.idle_ms) <= 0 { return false; }
+  return !net_readable(socket);
+}
+
+// Nothing waits in the TLS connection of an https one: no more plaintext and no close from the server.
+fn tls_quiet(secure: bool, inout tls: Option<crate::tls::handle::Tls>, inout scratch: [u8]) -> bool
+  requires len(scratch) >= 1
+  ensures len(scratch) == old(len(scratch))
+{
+  let mut quiet: bool = !secure;
+  if let Some(t) = inout tls {
+    quiet = crate::tls::handle::error(t) == 0 && !crate::tls::handle::handshaking(t);
+    if quiet {
+      quiet = crate::tls::handle::read(inout t, inout scratch, 0) == 0;
+    }
+  }
+  return quiet;
+}
+
+// A request that may be sent a second time (RFC 9110 §9.2.2).
+pub pred fn repeatable(method: str) -> bool {
+  return string_eq(method, "GET") || string_eq(method, "HEAD") || string_eq(method, "OPTIONS")
+    || string_eq(method, "TRACE") || string_eq(method, "PUT") || string_eq(method, "DELETE");
+}
+
+// The server had closed the kept connection: nothing of a reply came back, and the request may be sent again.
+fn stale(c: crate::call::Call, method: str) -> bool
+  ensures result ==> c.phase == 3 && !c.heard && repeatable(method)
+{
+  if c.phase != 3 || c.heard { return false; }
+  if c.failure != (crate::Failure::Net) && c.failure != (crate::Failure::Truncated) { return false; }
+  return string_eq(method, "GET") || string_eq(method, "HEAD") || string_eq(method, "OPTIONS")
+    || string_eq(method, "TRACE") || string_eq(method, "PUT") || string_eq(method, "DELETE");
+}
+
+// The call, buffers and target of the next exchange.
+fn prepare(inout conn: Conn, stop: crate::tls::Stop, request: crate::Request, reused: bool) -> () ! alloc, fs
+  requires conn_ok(conn)
+  ensures conn_ok(conn)
+  ensures conn.st.call.taken == 0 && conn.st.call.range_from == request.range_from
+  ensures 0 <= request.max_body ==> conn.st.call.sink.max <= request.max_body
+{
+  if reused {
+    let tls: Option<crate::tls::handle::Tls> = replace(inout conn.st.call.tls, None::<crate::tls::handle::Tls>);
+    conn.st.call = crate::call::call_start_on(request, move tls);
+    // the buffers are kept, unless a large upload needs the larger one
+    if len(request.body) > 16384 && len(conn.st.link.out) < 65536 {
+      conn.st.link = crate::link::link_new(len(request.body));
+    }
+  } else {
+    // first: a callee given all of `conn` leaves nothing known of the call set before it
+    remember(inout conn, stop, request);
+    conn.st.call = crate::call::call_start_kept(request);
+    conn.st.link = crate::link::link_new(len(request.body));
+  }
+}
+
+// Closes `old_socket` and connects for `request` with `left` milliseconds; 0 (the call has ended) connects nowhere.
+fn redial(take old_socket: Socket, stop: crate::tls::Stop, request: crate::Request, left: i64) -> Socket ! net, alloc
+  requires 0 <= left && left <= 86400000
+  requires left > 0 ==> 1 <= crate::link::port_of(request) && crate::link::port_of(request) <= 65535
+  ensures net_ok(result) ==> net_write_open(result)
+{
+  let shut: Result<i64> = net_close(move old_socket);
+  if left == 0 { return no_socket(stop); }
+  return crate::link::connect(request, left, stop);
+}
+
+// One try: on the kept connection, or with `reused` false on a new one in place of `input_socket`.
+fn attempt(take input_socket: Socket, inout conn: Conn, stop: crate::tls::Stop, request: crate::Request, start_ns: i64,
+           timeout_ms: i64, to_head: bool, reused: bool, inout net: i64) -> Socket ! net, alloc, fs
+  requires net_ok(input_socket) ==> net_write_open(input_socket)
+  requires conn_ok(conn) && 0 <= start_ns && 1 <= timeout_ms && timeout_ms <= 86400000
+  ensures net_ok(result) ==> net_write_open(result)
+  ensures conn_ok(conn)
+  ensures conn.st.call.taken == 0 && conn.st.call.range_from == request.range_from
+  ensures 0 <= request.max_body ==> conn.st.call.sink.max <= request.max_body
+  ensures conn.st.call.phase >= 2 || (to_head && conn.st.call.have_head)
+{
+  let mut s: Socket = move input_socket;
+  prepare(inout conn, stop, request, reused);
+  let left: i64 = crate::link::begin(inout conn.st.call, stop, request, start_ns, timeout_ms);
+  if !reused { s = redial(move s, stop, request, left); }
+  s = crate::link::drive(move s, inout conn.st.call, inout conn.st.link, request, stop, start_ns, timeout_ms, to_head);
+  net = crate::link::net_fault(s, inout conn.st.call);
+  // a call that ended before the socket was touched says nothing about it
+  if left == 0 { net = 0; }
+  return move s;
+}
+
+// Sends `request` on the kept connection if it may carry it, else on a new one, and reads up to the end of the
+// reply head (to_head) or of the reply. A request on a connection that the server had closed is sent once more on a
+// new one if it is repeatable and nothing of a reply came back; any other is never sent twice.
+fn exchange(take input_socket: Socket, inout conn: Conn, stop: crate::tls::Stop, request: crate::Request, timeout_ms: i64,
+            to_head: bool) -> Socket ! net, alloc, fs
+  requires net_ok(input_socket) ==> net_write_open(input_socket)
+  requires conn_ok(conn)
+  ensures net_ok(result) ==> net_write_open(result)
+  ensures conn_ok(conn)
+  ensures conn.st.call.taken == 0 && conn.st.call.range_from == request.range_from
+  ensures 0 <= request.max_body ==> conn.st.call.sink.max <= request.max_body
+  ensures conn.st.call.phase >= 2 || (to_head && conn.st.call.have_head)
+  ensures conn.st.reply.error == conn.st.call.failure && len(conn.st.reply.body) == 0
+  ensures conn.st.reply.range_lo == conn.st.call.range_lo && conn.st.reply.range_hi == conn.st.call.range_hi
+  ensures conn.st.call.have_head ==> conn.st.reply.status == conn.st.call.res.status
+{
+  let start: i64 = crate::tls::now_ns();
+  let mut s: Socket = move input_socket;
+  // the reply before this one is given up first, so two bodies are never held at once
+  conn.st.reply.body = alloc(0, 0);
+  // a timeout out of range is refused below, before anything is sent or connected
+  let mut reused: bool = 1 <= timeout_ms && timeout_ms <= 86400000 && may_carry(conn, s, stop, request);
+  if reused { reused = tls_quiet(conn.secure, inout conn.st.call.tls, inout conn.st.link.out); }
+  let mut net: i64 = 0;
+  if timeout_ms < 1 || timeout_ms > 86400000 {
+    conn.st.call = crate::call::call_start(request);
+    crate::call::call_abort(inout conn.st.call, crate::Failure::BadRequest);
+  } else {
+    s = attempt(move s, inout conn, stop, request, start, timeout_ms, to_head, reused, inout net);
+    if reused && stale(conn.st.call, request.method) {
+      s = attempt(move s, inout conn, stop, request, start, timeout_ms, to_head, false, inout net);
+    }
+  }
+  let reply: crate::Reply = crate::call::call_head(inout conn.st.call);
+  conn.st.reply = move reply;
+  conn.st.reply.net = net;
+  conn.st.ended_ns = crate::tls::now_ns();
+  return move s;
+}
+
+// `fetch` on a kept connection: the reply, body and all, is conn.st.reply. The socket returned belongs to this
+// `conn`: pass it to the next request and in the end to net_close. The proofs of `fetch` hold of the reply.
+// timeout_ms covers the whole call, a second try included. The same `stop` flag has to be passed from request to
+// request: with another one a new connection is made.
+pub fn conn_fetch(take input_socket: Socket, inout conn: Conn, stop: crate::tls::Stop, request: crate::Request,
+                  timeout_ms: i64) -> Socket ! net, alloc, fs
+  requires net_ok(input_socket) ==> net_write_open(input_socket)
+  requires conn_ok(conn)
+  ensures net_ok(result) ==> net_write_open(result)
+  ensures conn_ok(conn) && conn.st.call.phase >= 2
+  ensures 0 <= request.max_body ==> len(conn.st.reply.body) <= request.max_body
+  ensures conn.st.reply.error == (crate::Failure::No) && conn.st.reply.status == 206 ==>
+    conn.st.reply.range_lo == request.range_from
+      && len(conn.st.reply.body) == conn.st.reply.range_hi - conn.st.reply.range_lo
+{
+  let mut s: Socket = move input_socket;
+  s = exchange(move s, inout conn, stop, request, timeout_ms, false);
+  crate::call::call_take(inout conn.st.call, inout conn.st.reply.body);
+  return move s;
+}
+
+// stream_open on a kept connection (idle_ms counts from when the end of the body is read here, which may be after
+// the server sent it): returns once the head is in conn.st.reply (or conn.st.reply.error says why
+// there is none). Read the body with stream_read(move s, inout conn.st, ..) until a piece is empty; a body left
+// unread closes the connection with the next request.
+pub fn conn_open(take input_socket: Socket, inout conn: Conn, stop: crate::tls::Stop, request: crate::Request,
+                 timeout_ms: i64) -> Socket ! net, alloc, fs
+  requires net_ok(input_socket) ==> net_write_open(input_socket)
+  requires conn_ok(conn)
+  ensures net_ok(result) ==> net_write_open(result)
+  ensures conn_ok(conn) && conn.st.call.taken == 0 && conn.st.call.range_from == request.range_from
+  ensures 0 <= request.max_body ==> conn.st.call.sink.max <= request.max_body
+  ensures conn.st.call.phase >= 2 || conn.st.call.have_head
+{
+  let mut s: Socket = move input_socket;
+  s = exchange(move s, inout conn, stop, request, timeout_ms, true);
+  return move s;
+}

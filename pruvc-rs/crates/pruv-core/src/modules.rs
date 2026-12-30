@@ -15,7 +15,6 @@
 
 use crate::ast::*;
 use crate::diagnostic::{set_files, tagged_line, PruvError};
-use crate::foreign::is_catalog;
 use crate::gtype::{decl_owner, dependencies, fn_owner, GType};
 use crate::pyio::{io_error_message, utf8_error_message};
 use std::collections::{HashMap, HashSet};
@@ -1168,7 +1167,7 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
                 }
                 if BUILTIN_FNS.contains(&f.name.as_str())
                     || crate::check::contract_only(&f.name).is_some()
-                    || is_catalog(&f.name) && !crate::foreign::shadowable_catalog(&f.name)
+                    || crate::foreign::reserved_in_modules(&f.name)
                 {
                     return Err(err(
                         f.line,

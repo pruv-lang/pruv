@@ -3271,6 +3271,8 @@ impl<'a> Gen<'a> {
         }
         crate::foreign_codegen::add_net_stop(&mut self.out, self.prog, self.ev, self.proc);
         crate::foreign_codegen::add_net_write(&mut self.out, self.prog, &self.net_hook);
+        crate::foreign_codegen::add_net_readable(&mut self.out, self.prog);
+        crate::foreign_codegen::push_loop_runtime(&mut self.out, self.prog, &self.async_hook);
         if self.proc {
             self.out
                 .extend(crate::foreign_codegen::capture_runtime(self.prog));
@@ -10402,9 +10404,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     || x.name == "proc_write_bytes"
                     || x.name == "net_write_bytes"
                     || x.name == "net_write_some"
-                    || x.name == "ev_write"
-                    || x.name == "ev_proc_write"
-                    || x.name == "ev_proc_write_for"
+                    || x.name.starts_with("ev_write")
+                    || x.name.starts_with("ev_proc_write")
                     || x.name == "proc_live_write")
                     && p.ty == GType::new("array_u8", vec![]))
             {
@@ -13574,7 +13575,7 @@ fn gen_rust_concrete_core(
     crate::emit_common::insert_f64_libm(&mut g.out, mark); // R-6z1-15
     let mut s = g.out.join("\n");
     s.push('\n');
-    let mut text = inline_policy(s);
+    let mut text = inline_policy(crate::foreign_codegen::rewrite_loop_runtime(s, g.prog));
     if let Some(raw) = &g.raw {
         // After inline_policy, so the module never changes an inlining decision
         text.push_str(&raw_module_with(

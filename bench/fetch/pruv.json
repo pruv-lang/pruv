@@ -1,0 +1,4 @@
+{"name":"kept","version":"0.1.0","root":"kept.pruv","dependencies":{
+  "tls":{"path":"../../pkgs/tls","version":"0.1.0"},
+  "fetch":{"path":"../../pkgs/fetch","version":"0.1.0"}
+}}

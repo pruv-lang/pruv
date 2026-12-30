@@ -191,6 +191,7 @@ pub(crate) fn keys(
     infer: bool,
     g9model: bool,
 ) -> Vec<Key> {
+    let loop_lines = pruv_core::foreign::proof_key_lines(prog);
     let mut names = Names::default();
     let mut known = HashSet::new();
     for (i, f) in prog.functions.iter().enumerate() {
@@ -255,6 +256,7 @@ pub(crate) fn keys(
             if prog.has_ghost_handles() {
                 hash.update(b"ghost handles\n");
             }
+            hash.update(&loop_lines);
             for j in order {
                 hash.update(&items[j].line);
             }

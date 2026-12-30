@@ -1,0 +1,227 @@
+// R-6n-5, R-6n-8, R-6l-10: child exit and terminals in the loop
+
+// The grandchild keeps both outputs open: event 8 comes alone and once. The exit code, or what went wrong
+fn held(file: str, pause: bool) -> i64 ! async, net, proc, alloc {
+ let p: Process = proc_spawn(file, proc_args_push(proc_args_push(proc_args_new(), "orphan"), "3000"), "");
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ if pause { l = ev_interest(move l, 0, false, false); }
+ l = ev_watch_exit(move l, 0);
+ l = ev_wait(move l, 30000);
+ if ev_event_kind(l) != 8 || ev_event_slot(l) != 0 { let k: i64 = ev_event_kind(l); let r: Result<i64> = ev_close(move l); return -10 - k; }
+ if ev_eof(l, 0) { let r: Result<i64> = ev_close(move l); return -2; }
+ l = ev_watch_exit(move l, 0);
+ l = ev_wait(move l, 100);
+ if ev_event_kind(l) != 0 { let k: i64 = ev_event_kind(l); let r: Result<i64> = ev_close(move l); return -20 - k; }
+ l = ev_proc_wait(move l, 0);
+ let code: i64 = ev_exit(l);
+ let r: Result<i64> = ev_close(move l);
+ return code;
+}
+
+// 100 * the events 8 + the exit code, for a child that has exited before the watch (pause_ms) or exits after it
+fn counted(file: str, mode: str, arg: str, pause_ms: i64) -> i64 ! async, net, proc, alloc
+ requires 0 <= pause_ms && pause_ms <= 1000
+{
+ let p: Process = proc_spawn(file, proc_args_push(proc_args_push(proc_args_new(), mode), arg), "");
+ proc_pause(pause_ms);
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ l = ev_watch_exit(move l, 0);
+ let mut eights: i64 = 0;
+ let mut rounds: i64 = 20;
+ while ev_ok(l) && rounds > 0 decreases rounds {
+  l = ev_wait(move l, 2000);
+  if ev_event_kind(l) == 8 { eights = eights + 1; }
+  if ev_event_kind(l) == 1 { l = ev_proc_read(move l, 0, 1, 65536); }
+  if ev_event_kind(l) == 0 { rounds = 0; } else { rounds = rounds - 1; }
+ }
+ l = ev_proc_wait(move l, 0);
+ let code: i64 = ev_exit(l);
+ let r: Result<i64> = ev_close(move l);
+ return 100 * eights + code;
+}
+
+// a watched child that is removed while it runs
+fn removed(file: str) -> i64 ! async, net, proc, alloc {
+ let p: Process = proc_spawn(file, proc_args_push(proc_args_new(), "sleep"), "");
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ l = ev_watch_exit(move l, 0);
+ l = ev_wait(move l, 100);
+ let k: i64 = ev_event_kind(l);
+ l = ev_remove(move l, 0);
+ let n: i64 = ev_count(l);
+ let r: Result<i64> = ev_close(move l);
+ match r { Ok(x) => { return 10 * k + n; } Err(e) => { return -e; } }
+}
+
+// a piped child has no terminal to resize
+fn resize_pipes(file: str) -> bool ! async, net, proc, alloc {
+ let p: Process = proc_spawn(file, proc_args_push(proc_args_new(), "sleep"), "");
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ let mut ok: bool = true;
+ l = ev_proc_resize(move l, 0, 80, 24, inout ok);
+ let good: bool = ev_ok(l);
+ let r: Result<i64> = ev_close(move l);
+ return good && !ok;
+}
+
+// a stream handle stays outside the loop: the loop error of the refused registration
+fn stream_refused(file: str) -> i64 ! async, net, proc, alloc {
+ let p: Process = proc_spawn_stream(file, proc_args_push(proc_args_new(), "sleep"), "", proc_args_new(), proc_args_new());
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ let e: i64 = ev_error(l);
+ let r: Result<i64> = ev_close(move l);
+ return e;
+}
+
+// the fixture's terminal mode reads a line, checks the size 91 x 34 and exits 22. `how` picks the write
+fn terminal(file: str, data: [u8], how: i64) -> i64 ! async, net, proc, alloc
+ requires len(data) <= 100
+{
+ let p: Process = proc_spawn_pty(file, proc_args_push(proc_args_new(), "terminal"), "",
+   proc_args_push(proc_args_new(), "PRUV_TERM"), proc_args_push(proc_args_new(), "tty"), 80, 24);
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ if !ev_ok(l) || !ev_write_open(l, 0) { let r: Result<i64> = ev_close(move l); return -1; }
+ let mut ok: bool = false;
+ l = ev_proc_resize(move l, 0, 91, 34, inout ok);
+ if !ok { let r: Result<i64> = ev_close(move l); return -2; }
+ l = ev_proc_resize(move l, 0, 0, 1, inout ok);
+ if ok || !ev_ok(l) { let r: Result<i64> = ev_close(move l); return -3; }
+ l = ev_watch_exit(move l, 0);
+ if how == 0 { l = ev_proc_write(move l, 0, data); }
+ if how == 1 { l = ev_proc_write_for(move l, 0, data, 10000); }
+ if how == 2 {
+  let mut at: i64 = 0;
+  let mut tries: i64 = 100;
+  while ev_ok(l) && ev_write_open(l, 0) && at < len(data) && tries > 0
+   invariant 0 <= at && at <= len(data)
+   decreases tries
+  {
+   let mut n: i64 = 0;
+   l = ev_proc_write_some(move l, 0, data, at, inout n);
+   at = at + n;
+   tries = tries - 1;
+  }
+ }
+ l = ev_proc_close_stdin(move l, 0);
+ if !ev_ok(l) || ev_write_open(l, 0) { let r: Result<i64> = ev_close(move l); return -4; }
+ let mut total: i64 = 0;
+ let mut eights: i64 = 0;
+ let mut ends: i64 = 0;
+ let mut rounds: i64 = 1000;
+ while ev_ok(l) && rounds > 0 && (ends == 0 || eights == 0) decreases rounds {
+  l = ev_wait(move l, 30000);
+  let k: i64 = ev_event_kind(l);
+  if k == 1 { l = ev_proc_read(move l, 0, 1, 65536); total = total + ev_size(l); }
+  if k == 3 { ends = ends + 1; }
+  if k == 8 { eights = eights + 1; }
+  if k == 0 || k == 5 { rounds = 0; } else { rounds = rounds - 1; }
+ }
+ l = ev_proc_read(move l, 0, 1, 16);
+ if total == 0 || ends != 1 || eights != 1 || !ev_eof(l, 0) {
+  let r: Result<i64> = ev_close(move l);
+  return -100 - 10 * ends - eights;
+ }
+ l = ev_proc_wait(move l, 0);
+ let code: i64 = ev_exit(l);
+ let r: Result<i64> = ev_close(move l);
+ return code;
+}
+
+// ev_proc_wait on a terminal whose output nothing has read: the wait reads it away
+fn terminal_wait(file: str, mode: str, arg: str, data: [u8]) -> i64 ! async, net, proc, alloc {
+ let a: ProcessArgs = proc_args_push(proc_args_push(proc_args_push(proc_args_new(), mode), arg), arg);
+ let p: Process = proc_spawn_pty(file, a, "",
+   proc_args_push(proc_args_new(), "PRUV_TERM"), proc_args_push(proc_args_new(), "tty"), 91, 34);
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ if len(data) > 0 { l = ev_proc_write(move l, 0, data); }
+ l = ev_proc_wait(move l, 0);
+ let code: i64 = ev_exit(l);
+ let n: i64 = ev_count(l);
+ let r: Result<i64> = ev_close(move l);
+ return code + 1000 * n;
+}
+
+// the bytes a terminal delivers up to its end
+fn terminal_output(file: str, size: str) -> i64 ! async, net, proc, alloc {
+ let p: Process = proc_spawn_pty(file, proc_args_push(proc_args_push(proc_args_push(proc_args_new(), "ascii"), size), size), "",
+   proc_args_new(), proc_args_new(), 80, 24);
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ let mut total: i64 = 0;
+ let mut rounds: i64 = 100000;
+ while ev_ok(l) && rounds > 0 decreases rounds {
+  l = ev_wait(move l, 30000);
+  if ev_event_kind(l) == 1 {
+   l = ev_proc_read(move l, 0, 1, 65536);
+   total = total + ev_size(l);
+   rounds = rounds - 1;
+  } else {
+   if ev_event_kind(l) != 3 { total = -1; }
+   rounds = 0;
+  }
+ }
+ l = ev_proc_wait(move l, 0);
+ if ev_exit(l) != 0 { total = -2; }
+ let r: Result<i64> = ev_close(move l);
+ return total;
+}
+
+// running terminal children ended by ev_remove and by ev_close
+fn terminal_dropped(file: str) -> i64 ! async, net, proc, alloc {
+ let p: Process = proc_spawn_pty(file, proc_args_push(proc_args_new(), "hold"), "", proc_args_new(), proc_args_new(), 80, 24);
+ let q: Process = proc_spawn_pty(file, proc_args_push(proc_args_new(), "hold"), "", proc_args_new(), proc_args_new(), 80, 24);
+ let mut l: Loop = ev_new(2);
+ l = ev_add_process(move l, move p);
+ l = ev_add_process(move l, move q);
+ l = ev_wait(move l, 30000);
+ let k: i64 = ev_event_kind(l);
+ l = ev_remove(move l, 0);
+ let n: i64 = ev_count(l);
+ let r: Result<i64> = ev_close(move l);
+ match r { Ok(x) => { return 10 * k + n; } Err(e) => { return -e; } }
+}
+
+// a failed write does not take the exit event away: the events 8 of the failed slot
+fn failed_exit(file: str, data: [u8]) -> i64 ! async, net, proc, alloc {
+ let p: Process = proc_spawn(file, proc_args_push(proc_args_new(), "quick"), "");
+ proc_pause(500);
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ l = ev_watch_exit(move l, 0);
+ l = ev_proc_write(move l, 0, data);
+ let mut seen: i64 = 0;
+ let mut rounds: i64 = 10;
+ while ev_ok(l) && rounds > 0 decreases rounds {
+  l = ev_wait(move l, 2000);
+  if ev_event_kind(l) == 8 { seen = seen + 1; }
+  if ev_event_kind(l) == 0 { rounds = 0; } else { rounds = rounds - 1; }
+ }
+ let r: Result<i64> = ev_close(move l);
+ return seen;
+}
+
+// a terminal that is only read, never waited for, still ends
+fn terminal_polled(file: str) -> bool ! async, net, proc, alloc {
+ let p: Process = proc_spawn_pty(file, proc_args_push(proc_args_push(proc_args_push(proc_args_new(), "ascii"), "10"), "10"), "",
+   proc_args_new(), proc_args_new(), 80, 24);
+ let mut l: Loop = ev_new(1);
+ l = ev_add_process(move l, move p);
+ let mut total: i64 = 0;
+ let mut rounds: i64 = 2000;
+ while ev_ok(l) && !ev_eof(l, 0) && rounds > 0 decreases rounds {
+  l = ev_proc_read(move l, 0, 1, 65536);
+  total = total + ev_size(l);
+  proc_pause(5);
+  rounds = rounds - 1;
+ }
+ let ended: bool = ev_eof(l, 0);
+ let r: Result<i64> = ev_close(move l);
+ return ended && total > 0;
+}

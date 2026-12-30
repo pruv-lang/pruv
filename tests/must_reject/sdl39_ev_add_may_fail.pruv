@@ -1,0 +1,7 @@
+// R-6n-7: an add may set the loop error, so ok is not promised
+fn f(take l: Loop) -> Loop ! async, net, alloc
+  requires ev_ok(l) && ev_count(l) < ev_cap(l)
+  ensures ev_ok(result)
+{
+  return ev_connect(move l, "127.0.0.1", 80);
+}

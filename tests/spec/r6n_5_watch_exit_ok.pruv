@@ -1,0 +1,16 @@
+// spec: R-6n-5 accept
+// Event 8 names a process slot
+fn watch(take l0: Loop, s: i64) -> Loop ! async, proc, alloc
+  requires ev_ok(l0)
+  requires 0 <= s && s < ev_cap(l0)
+  requires ev_kind(l0, s) == 3
+{
+  let mut l: Loop = move l0;
+  l = ev_watch_exit(move l, s);
+  l = ev_wait(move l, -1);
+  if ev_ok(l) && ev_event_kind(l) == 8 {
+    let e: i64 = ev_event_slot(l);
+    l = ev_proc_wait_for(move l, e, 1000);
+  }
+  return move l;
+}

@@ -1361,6 +1361,12 @@ pub fn cancel_wake_handle(flag: &Cancel) -> io::Result<std::os::windows::io::Raw
     Ok(flag.wake()?.event.as_raw_handle())
 }
 
+/// Which flag a handle refers to: equal for all handles of one flag, and not
+/// reused while any of them lives.
+pub fn cancel_id(flag: &Cancel) -> i64 {
+    Arc::as_ptr(&flag.state) as usize as i64
+}
+
 /// A second handle to the same flag that a runtime object can keep. It never
 /// counts checks, so only the original handle moves a fixture count.
 pub fn share_cancel(flag: &Cancel) -> Cancel {

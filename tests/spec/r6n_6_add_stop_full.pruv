@@ -1,0 +1,7 @@
+// spec: R-6n-6 reject
+// an add needs a free slot
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+
+fn wake(take l: Loop, stop: Stop) -> Loop ! async, alloc
+  requires ev_ok(l)
+{ return ev_add_stop(move l, stop); }

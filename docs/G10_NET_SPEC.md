@@ -177,7 +177,16 @@ not return the public buffer; copy it first with `net_bytes`.
 | `net_byte(s: Socket, i: i64) -> i64` | none | requires `0 <= i && i < net_size(s)`; ensures `0 <= result && result <= 255` |
 | `net_listener_ok(l: Listener) -> bool` | none | `net_listener_error(l) == 0` |
 | `net_listener_error(l: Listener) -> i64` | none | `0 <= result && result <= 2` |
-| `net_listener_port(l: Listener) -> i64` | none | ok implies `1 <= result && result <= 65535`; failed implies `result == 0` |
+| `net_listener_port(l: Listener) -> i64` | none | ok implies `1 <= result && result <= 65535`; failed implies `result == 0`. In a program that calls `net_listen_unix`, ok implies only `0 <= result`, and the result of `net_listen` still has `1 <= result` |
+
+**Unix sockets** (SPEC R-6m-5). `net_listen_unix(path: str, mode: i64) -> Listener ! net, fs, alloc` requires
+`0 <= mode <= 511` and gives an ok listener with port 0, or error 1 or 2. `net_connect_unix(path: str) ->
+Socket ! net, alloc` gives an ok, write-open socket, or error 1 or 2. The handles are the TCP handle types, so
+every other operation applies to them.
+
+On Windows the two calls open a named pipe (`\\.\pipe\NAME`). The handle is one end of a loopback TCP pair and two
+threads copy between it and the pipe, so reads, writes, timeouts and the event loop work as on any socket. A pipe has
+no half-close: `net_shutdown_write` is not seen by the other end before the close.
 
 Observers are allowed in code and contracts. **Observers never query the OS.** The same Pruv value always
 gives the same observer results, whatever the peer does in the meantime. Data becomes public only at the next
@@ -754,7 +763,6 @@ Measured: 1 MiB with exact totals on both sides; bulk copy 0.97-1.00x and per by
 - TLS.
 - UDP.
 - HTTP clients and servers, and verified framing or protocol libraries.
-- Unix domain sockets.
 - A DNS API (explicit resolution, address lists).
 - Socket options beyond the timeout (keep-alive, buffer sizes, `TCP_NODELAY` control).
 - Peer and local address observers.

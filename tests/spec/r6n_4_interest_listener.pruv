@@ -1,0 +1,5 @@
+// spec: R-6n-4 reject
+// A listener has no write interest
+fn want(take l: Loop, s: i64) -> Loop ! async
+  requires ev_ok(l) && 0 <= s && s < ev_cap(l) && ev_kind(l, s) == 2
+{ return ev_interest(move l, s, true, true); }

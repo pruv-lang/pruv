@@ -484,7 +484,7 @@ fn rty_t(t: &GType) -> String {
     rty_g(t, false)
 }
 
-fn fn_text(sym: &str, params: &str, ret: Option<&str>, body: &str) -> String {
+pub(crate) fn fn_text(sym: &str, params: &str, ret: Option<&str>, body: &str) -> String {
     let r = match ret {
         None => String::new(),
         Some(r) => format!(" -> {}", r),
@@ -647,7 +647,8 @@ fn cat_adapter(helper: &str, op: &str, low: &[GType]) -> R<String> {
         return async_adapter(&s, helper, op);
     }
     if op.starts_with("net_") {
-        return net_adapter(&s, helper, op);
+        return crate::foreign_codegen::unix_adapter(&s, helper, op)
+            .map_or_else(|| net_adapter(&s, helper, op), Ok);
     }
     let mut t: Option<&GType> = None;
     let mut k: Option<&GType> = None;
@@ -1107,7 +1108,13 @@ fn net_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
     };
     if matches!(
         op,
-        "net_ok" | "net_error" | "net_write_open" | "net_eof" | "net_size" | "net_byte"
+        "net_ok"
+            | "net_error"
+            | "net_write_open"
+            | "net_eof"
+            | "net_size"
+            | "net_byte"
+            | "net_readable"
     ) {
         return Ok(fn_text(
             sym,
@@ -1393,11 +1400,17 @@ pub fn build_shim(
         prog,
         &std::env::var("PRUV_NET_TEST_HOOK").unwrap_or_default(),
     );
+    crate::foreign_codegen::add_net_readable(&mut out, prog);
     if crate::foreign::first_async_use(prog).is_some() {
         out.push(crate::codegen::async_prelude(
             &std::env::var("PRUV_ASYNC_TEST_HOOK").unwrap_or_default(),
         ));
     }
+    crate::foreign_codegen::push_loop_runtime(
+        &mut out,
+        prog,
+        &std::env::var("PRUV_ASYNC_TEST_HOOK").unwrap_or_default(),
+    );
     out.push(contract_prelude_g6());
     if uses_array_type(prog, "array_u8") || g10 {
         out.push(CONTRACT_PRELUDE_U8.to_string());
@@ -1569,7 +1582,7 @@ pub fn build_shim(
     }
     let mut s = out.join("\n");
     s.push('\n');
-    Ok(s)
+    Ok(crate::foreign_codegen::rewrite_loop_runtime(s, prog))
 }
 
 fn async_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
@@ -1759,7 +1772,7 @@ fn async_adapter(sym: &str, helper: &str, op: &str) -> R<String> {
             Some("i64"),
             r#"pruv_g6_guard(|| { {helper}(pruv_g6_ref::<pruv_Loop>(a0)) as i64 })"#,
         ),
-        _ => return Err(format!("unknown async adapter {}", op)),
+        _ => return crate::foreign_codegen::loop_adapter(sym, helper, op),
     };
     Ok(fn_text(sym, params, ret, &body.replace("{helper}", helper)))
 }

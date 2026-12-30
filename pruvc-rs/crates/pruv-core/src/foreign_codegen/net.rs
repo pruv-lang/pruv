@@ -168,6 +168,13 @@ pub(crate) fn add_net_write(out: &mut Vec<String>, prog: &Program, hook: &str) {
     }
 }
 
+/// Append the net_readable runtime after the socket prelude.
+pub(crate) fn add_net_readable(out: &mut Vec<String>, prog: &Program) {
+    if crate::foreign::calls_any(prog, &["net_readable"]) {
+        out.push(include_str!("../runtime/net_readable.rs").replace("    //@polling\n", polling()));
+    }
+}
+
 impl ForeignGen {
     /// The checked wrappers of net_write_some and net_read_into. `snap`: the entry state taken in mode all;
     /// `keep`: the ensures that the buffer and EOF are unchanged.
