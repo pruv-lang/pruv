@@ -2785,6 +2785,10 @@ must_reject|must_reject/sdl38_f64_foreign_optf_param.pruv	2 cases: exit 2	llvm=e
 must_reject|must_reject/sdl38_f64_foreign_resf_ensures.pruv	2 cases: exit 2	llvm=eeeb63825591	rust=eeeb63825591
 must_reject|must_reject/sdl38_f64_nested17_llvm.pruv	2 cases: exit 2	llvm=b47318659d17	rust=4bf500017df3
 must_reject|must_reject/sdl38_f64_raw_c_ident_ensures.pruv	2 cases: exit 2	llvm=fa7509ff2caa	rust=fa7509ff2caa
+must_reject|must_reject/sdl39_ev_add_may_fail.pruv	2 cases: exit 2	llvm=af9ab16a8cc8	rust=af9ab16a8cc8
+must_reject|must_reject/sdl39_ev_interest_after_shutdown.pruv	2 cases: exit 2	llvm=bca7dff5581d	rust=bca7dff5581d
+must_reject|must_reject/sdl39_ev_resolve_effect.pruv	2 cases: exit 2	llvm=b9713494ff59	rust=b9713494ff59
+must_reject|must_reject/sdl39_unix_listener_live_path.pruv	2 cases: exit 2	llvm=0ff9a0616c24	rust=0ff9a0616c24
 must_reject|must_reject/sdl4_loop_decreases.pruv	2 cases: exit 2	llvm=450c5d3f5c6f	rust=450c5d3f5c6f
 must_reject|must_reject/sdl4_loop_labeled_exit.pruv	2 cases: exit 2	llvm=49b6759f1691	rust=49b6759f1691
 must_reject|must_reject/sdl5_loop_entry.pruv	2 cases: exit 2	llvm=93dd7a111ee4	rust=93dd7a111ee4
@@ -3009,6 +3013,14 @@ runtime|runtime/g10a_a3l1_end_race [--no-verify --foreign-checks all]	2 cases: e
 runtime|runtime/g10a_a3l1_end_race [--no-verify]	2 cases: exit 2	llvm=2ac9678b8c02	rust=3863316ad904
 runtime|runtime/g10a_a3l1_stale_wait [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=12f6be9a4fb3	rust=b483a1e35514
 runtime|runtime/g10a_a3l1_stale_wait [--no-verify]	2 cases: exit 2	llvm=0096fe5f2a6b	rust=018794c25af5
+runtime|runtime/g10a_l3_io [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=21d41195ed8f	rust=8a14958e6685
+runtime|runtime/g10a_l3_io [--no-verify]	2 cases: exit 2	llvm=bc848ad72f8e	rust=c1754b5ab52f
+runtime|runtime/g10a_l4_pty [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=ddc61ac7011b	rust=884d884706bd
+runtime|runtime/g10a_l4_pty [--no-verify]	2 cases: exit 2	llvm=a91816ec62fc	rust=6db1f76a6720
+runtime|runtime/g10a_l5_stop [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=12f431df7f1c	rust=12f431df7f1c
+runtime|runtime/g10a_l5_stop [--no-verify]	2 cases: exit 2	llvm=12f431df7f1c	rust=12f431df7f1c
+runtime|runtime/g10a_l5_wake [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=8062002fbb07	rust=7cf01bcc9d5f
+runtime|runtime/g10a_l5_wake [--no-verify]	2 cases: exit 2	llvm=662c600efc8c	rust=74cc37daa6cd
 runtime|runtime/g10a_r01_timer [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=90925a1ce154	rust=800e481f26dc
 runtime|runtime/g10a_r01_timer [--no-verify]	2 cases: exit 2	llvm=f602421e895e	rust=d1c0b8d4a79b
 runtime|runtime/g10a_r02_echo [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=90925a1ce154	rust=800e481f26dc
@@ -3186,6 +3198,12 @@ runtime|runtime/g10n_r20_write_some_stop [--foreign-checks all]	2 cases: exit 2	
 runtime|runtime/g10n_r20_write_some_stop [--foreign-checks off]	2 cases: exit 2	llvm=f7d3ec039de9	rust=f7d3ec039de9
 runtime|runtime/g10n_r20_write_some_stop [--no-verify]	2 cases: exit 2	llvm=f7d3ec039de9	rust=f7d3ec039de9
 runtime|runtime/g10n_r20_write_some_stop [default]	2 cases: exit 2	llvm=f7d3ec039de9	rust=f7d3ec039de9
+runtime|runtime/g10n_r21_readable [--foreign-checks all]	2 cases: exit 2	llvm=bd360b14f39d	rust=d4c5137dfbdc
+runtime|runtime/g10n_r21_readable [--foreign-checks off]	2 cases: exit 2	llvm=30ccc1da7a8f	rust=462e0f129776
+runtime|runtime/g10n_r21_readable [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=eacb4cec836e	rust=7f2381214c3a
+runtime|runtime/g10n_r21_readable [--no-verify]	2 cases: exit 2	llvm=252e5b91867a	rust=d39d6682c4d5
+runtime|runtime/g10n_r21_readable [--trust-callers]	2 cases: exit 2	llvm=613804ebc14d	rust=5e3f68b58dd0
+runtime|runtime/g10n_r21_readable [default]	2 cases: exit 2	llvm=809061bb3155	rust=1eadd8e5bde8
 runtime|runtime/g10n_self_connect [default]	2 cases: exit 2	llvm=d1751469ffd2	rust=d1751469ffd2
 runtime|runtime/g10p_live [--foreign-checks all]	2 cases: exit 2	llvm=f62eb78d42f5	rust=4d3e4071981f
 runtime|runtime/g10p_live [default]	2 cases: exit 2	llvm=f62eb78d42f5	rust=546e284238de
