@@ -3,6 +3,7 @@ import functools
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess
@@ -562,6 +563,11 @@ fn main() {
                      ("let size = info.size as u64;", "let size = info.size as u64; crate::pruv_read_gate::pass();")]:
         assert text.count(old) == 1, old
         text = text.replace(old, new)
+    if streams:
+        # run_progress queues, so it runs on the worker pool rather than in the libuv task above.
+        text, count = re.subn(r"let answer = checked\(\|\|[^\n]*run_progress\([^\n]*;",
+                              r"crate::pruv_gate::enter(); \g<0> crate::pruv_gate::leave();", text)
+        assert count == 1
     out.write_text(text + GATE, encoding="utf-8")
     write_crate(out.parents[1])
     target = Path(os.environ.get("CARGO_TARGET_DIR", work / "target")).resolve()
@@ -619,7 +625,8 @@ pub fn exec_capped_sync(file: str, args: Vec<String>, cap: i64) -> Result<String
                            "--napi-state", "Session", "--rust-extern", "pruv_fs=adapter", dest=out)
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
-    assert "fn submit<" not in text and "Box::new(run)" not in text
+    # pruv_exec::submit, for exec_cancel, is a different function.
+    assert "fn submit<T" not in text and "Box::new(run)" not in text
     # One napi-rs worker specialization serves both main and worker threads.
     submission = text.split("fn submit_output<", 1)[1].split("\n    }", 1)[0]
     assert submission.count("env.spawn(") == 1 and "env.spawn(OutputJob" in submission

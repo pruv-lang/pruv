@@ -558,10 +558,11 @@ async function cooperative() {
       assert.throws(() => m.progressCount(b), busy);
       stop.abort();
       skip.abort();
+      // A queued delivery abort rejects before the running call ends.
+      await skipped;
       m.gateRelease();
       assert.equal(await first, 8);
       assert.equal(await queued, 0);
-      await skipped;
       assert.equal(m.progressCount(a), 8);
       assert.equal(m.progressCount(b), 0);
       assert.equal(m.progressCount(c), 0);

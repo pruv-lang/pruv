@@ -18,12 +18,27 @@ def check_lanes(work, compile_entry, gate):
     for name in ("g10p_exec", "g10p_exec_tail"):
         process = (HERE.parent / f"runtime/{name}.pruv").read_text(encoding="utf-8")
         entries += "\n" + process.split('pub trusted rust type Stop = "::pruv_fs::Cancel";', 1)[1]
+    # Entries in the default single-flight queue, for environment teardown.
+    entries += """
+pub fn single_job(flag: Stop, file: str, mode: [u8], script: [u8], system_root: str) -> bool ! proc, fs, alloc {
+  let seen: Observation = execute(flag, file, mode, script, str_bytes(""), 4096, false, 60000, 2000, 100,
+                                  false, system_root);
+  return seen.cancelled;
+}
+pub fn single_plain(file: str, args: Vec<String>) -> bool ! proc, alloc {
+  match proc_run(file, args, "", proc_args_new(), proc_args_new(), 60000, 4096, false, false) {
+    Ok(text) => { return true; }
+    Err(code) => { return false; }
+  }
+}
+"""
     src.write_text(entries, encoding="utf-8")
     result = compile_entry(src, *flags, "--napi-key", "execute=file", "--napi-key", "execute_tail=file",
                            "--napi-key", "next_job=store@git", dest=out)
     assert result.returncode == 0, result
     text = out.read_text(encoding="utf-8")
-    assert "pruv_exec::submit" in text and "static QUEUE:" not in text
+    # Only single_plain keeps a libuv FIFO: a cancellable entry must be stoppable at teardown.
+    assert "pruv_exec::submit" in text and text.count("static QUEUE:") == 1
     assert text.count("mod pruv_exec_capture {") == 1
     capture = text.split("mod pruv_exec_capture {", 1)[1].split("\n}", 1)[0]
     assert capture.index("pruv_proc_sigpipe();") < capture.index("pruv_tree::spawn(")

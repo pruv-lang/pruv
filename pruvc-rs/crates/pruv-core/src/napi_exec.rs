@@ -786,8 +786,11 @@ const EXECUTOR_TAIL: &str = r##"            // Keep the head and pending count i
             if pending == 0 {
                 unsafe { sys::napi_unref_threadsafe_function(self.env, self.tsfn) };
             }
+            // A promise cannot be settled once teardown has begun, while libuv
+            // still drains. Queued calls stay parked for cleanup to discard.
             if let Err(error) = settled {
                 let _ = env.fatal_exception(error);
+                return None;
             }
             next
         }
