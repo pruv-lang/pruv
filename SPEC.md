@@ -8449,6 +8449,17 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `s`. Both backends check
   the 2^40 byte representation limit after conversion. LLVM needs the generated Rust bindings
   for these methods. Standalone LLVM object and executable targets report `codegen/foreign_target`.
+  Besides UTF-8 validity and that only empty input gives an empty result, the verifier knows three facts
+  about the bytes of `s.to_lowercase()`, and none of them about `to_uppercase`:
+  `2 * len(result) <= 3 * len(s)` (U+0130 grows from two bytes to three); an ASCII byte that is not a letter is in the
+  result exactly when it is in `s`, with nothing said about where or how often; and when every byte of `s` is below
+  128, `len(result) == len(s)` and `result[k]` is the ASCII lowercase of `s[k]`. About letters nothing is said on
+  other input, because U+0130 lower-cases to text holding `i` and U+212A to `k`. The compiler's unit test
+  `lowercase_byte_facts` checks the premises over every `char` of the toolchain that runs it, including next to `Σ`;
+  the proof assumes that the toolchain compiling the output keeps them.
+  [Facts](tests/spec/b09str_lower_bytes.pruv), unproved: [`i`](tests/spec/b09str_lower_letter.pruv),
+  [`k`](tests/spec/b09str_lower_kelvin.pruv), [equal length](tests/spec/b09str_lower_len.pruv),
+  [no growth](tests/spec/b09str_lower_grow.pruv), [same position](tests/spec/b09str_lower_position.pruv).
   `s.nfc() -> String` borrows a UTF-8 `str` or `String` and requires `! alloc`. It returns an
   owned canonical composition (NFC, Unicode 17.0, matching Node 26.4.0 on scalar strings).
   Both backends copy ASCII directly. For programs using NFC the Rust output or LLVM Rust

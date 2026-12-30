@@ -1,0 +1,82 @@
+// spec: R-6q-6d accept
+// An ASCII byte that is not a letter is in the result of `to_lowercase` exactly when it is in the input.
+pub fn no_dot(p: str) -> String ! alloc
+  ensures (forall i in 0..len(p): p[i] != 46) ==> (forall i in 0..len(result): result[i] != 46)
+{
+  return p.to_lowercase();
+}
+
+fn kept(p: str) -> String ! alloc
+  ensures (exists i in 0..len(p): p[i] == 46) ==> (exists k in 0..len(result): result[k] == 46)
+{
+  return p.to_lowercase();
+}
+
+fn any_non_letter(p: str, c: i64) -> String ! alloc
+  requires 0 <= c && c < 128 && !(65 <= c && c <= 90) && !(97 <= c && c <= 122)
+  requires forall i in 0..len(p): p[i] != c
+  ensures forall k in 0..len(result): result[k] != c
+{
+  let once: str = string_into_str(p.to_lowercase());
+  return once.to_lowercase();
+}
+
+fn again(p: str, n: i64) -> str ! alloc
+  requires n >= 0 && (forall i in 0..len(p): p[i] != 46)
+  ensures forall k in 0..len(result): result[k] != 46
+{
+  let mut text: str = string_into_str(p.to_lowercase());
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant forall k in 0..len(text): text[k] != 46
+    decreases n - i
+  {
+    text = string_into_str(text.to_lowercase());
+    i = i + 1;
+  }
+  return move text;
+}
+
+// ASCII input keeps its length and lowers byte by byte.
+fn ascii_bytes(p: str) -> String ! alloc
+  requires forall i in 0..len(p): p[i] < 128
+  ensures len(result) == len(p)
+  ensures forall i in 0..len(p): (65 <= p[i] && p[i] <= 90) ==> result[i] == p[i] + 32
+  ensures forall i in 0..len(p): (p[i] < 65 || p[i] > 90) ==> result[i] == p[i]
+  ensures forall i in 0..len(result): result[i] < 128 && !(65 <= result[i] && result[i] <= 90)
+{
+  return p.to_lowercase();
+}
+
+fn ascii_twice(p: str) -> String ! alloc
+  requires forall i in 0..len(p): p[i] < 128
+  ensures len(result) == len(p)
+  ensures forall i in 0..len(p): p[i] == 75 ==> result[i] == 107
+{
+  let once: str = string_into_str(p.to_lowercase());
+  return once.to_lowercase();
+}
+
+// U+0130, U+023A and U+023E grow from two bytes to three; nothing grows more.
+fn bounded(p: str) -> String ! alloc
+  ensures 2 * len(result) <= 3 * len(p)
+{
+  return p.to_lowercase();
+}
+
+// A trimmed text and a subview are views of their input, and the facts hold for them too.
+fn trimmed(p: str) -> String ! alloc
+  requires forall i in 0..len(p): p[i] != 46
+  ensures forall k in 0..len(result): result[k] != 46
+{
+  return p.trim().to_lowercase();
+}
+
+fn part(p: str) -> String ! alloc
+  requires forall i in 0..len(p): p[i] < 128
+  ensures len(result) == len(p)
+  ensures forall i in 0..len(p): p[i] == 46 ==> result[i] == 46
+{
+  return subview(p, 0, len(p)).to_lowercase();
+}

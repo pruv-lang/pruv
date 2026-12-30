@@ -316,3 +316,38 @@ pub extern "C" fn {sym}(scalar: u32{arg}) -> u32 {{
 "#
     ));
 }
+
+#[cfg(test)]
+mod tests {
+    /// The premises of the `to_lowercase` facts the verifier assumes (`assume_lowercase` in pruv-proof), over every
+    /// `char` of this toolchain: what holds for each character's own output holds for a whole string, because context
+    /// changes only which of `σ` and `ς` a `Σ` becomes.
+    #[test]
+    fn lowercase_byte_facts() {
+        fn non_letters(s: &str) -> Vec<u8> {
+            s.bytes()
+                .filter(|b| b.is_ascii() && !b.is_ascii_alphabetic())
+                .collect()
+        }
+        // Longer than the chunk `str::to_lowercase` converts at once while its input is ASCII.
+        let pad = "A.".repeat(40);
+        for c in '\0'..=char::MAX {
+            let text = c.to_string();
+            let own: String = c.to_lowercase().collect();
+            assert!(!own.is_empty() && 2 * own.len() <= 3 * text.len(), "{c:?}");
+            assert_eq!(non_letters(&own), non_letters(&text), "{c:?}");
+            if c.is_ascii() {
+                assert_eq!(own.as_bytes(), [(c as u8).to_ascii_lowercase()]);
+            }
+            for s in [
+                format!("{pad}{c}{pad}"),
+                format!("{c}Σ"),
+                format!("A{c}Σ"),
+                format!("AΣ{c}"),
+            ] {
+                let each: String = s.chars().flat_map(char::to_lowercase).collect();
+                assert_eq!(s.to_lowercase().replace('ς', "σ"), each.replace('ς', "σ"));
+            }
+        }
+    }
+}
