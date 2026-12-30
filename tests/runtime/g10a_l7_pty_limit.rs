@@ -15,9 +15,9 @@ fn main() {
         (s.end, s.answered, t.elapsed())
     };
 
-    let (end, answered, took) = run(&flag(), 3000);
+    let (end, answered, took) = run(&flag(), 10000);
     assert_eq!((end, answered), (1, true), "time limit");
-    assert!(took >= Duration::from_millis(3000) && took < Duration::from_secs(30), "limit after {took:?}");
+    assert!(took >= Duration::from_millis(10000) && took < Duration::from_secs(30), "limit after {took:?}");
 
     let stop = flag();
     let other = stop.clone();

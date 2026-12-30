@@ -123,7 +123,7 @@ async function terminal(dir) {
   const session = (signal, file, limit) => m.session(signal, process.execPath, '-e', child(file),
     process.env.SystemRoot || '', Buffer.from('ready'), Buffer.from('x\r'), limit);
 
-  assert.deepEqual(await session(new m.PruvCancel(), path.join(dir, 'limit'), 5000),
+  assert.deepEqual(await session(new m.PruvCancel(), path.join(dir, 'limit'), 10000),
     { end: 1, answered: true, gone: true });
 
   // Two sessions run at once, as a tunnel held open beside a second command does.
