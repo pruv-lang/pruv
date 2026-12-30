@@ -1546,6 +1546,7 @@ fn collection_catalog(name: &str) -> bool {
             | "vec_sort_by_key"
             | "vec_sort_unstable_by"
             | "vec_sort_unstable_by_key"
+            | "vec_retain"
             | "vec_drain"
             | "vec_remove"
             | "vec_insert"
@@ -1657,6 +1658,7 @@ pub fn vec_resize_builtin(name: &str) -> bool {
             | "vec_sort_by_key"
             | "vec_sort_unstable_by"
             | "vec_sort_unstable_by_key"
+            | "vec_retain"
             | "vec_drain"
             | "vec_remove"
             | "vec_insert"
@@ -3015,7 +3017,9 @@ impl Checker {
                         // (lex::ascii_block's fact made validate_utf8's invariant query time out)
                         if (!f.pred || f.opaque)
                             && ((fi.ret == boolt() && f.requires.is_empty()) || !x_has_bit(&xa))
+                            // R-6e-36: a closure has no `ensures`, so its body is all a retain can know
                             && (f.opaque
+                                || is_sort_literal(&f.name)
                                 || !(x_has_quant(&xa)
                                     || fi.params.iter().any(|p| x_record(p, &self.decls))))
                         {
@@ -6538,7 +6542,7 @@ impl Checker {
                 if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = node {
                     if let Some(t) = self.closure_targets.get(&unq(&c.name)) {
                         found.push((c.line, c.col, t.clone()));
-                    } else if crate::foreign::is_vec_sort(&c.name)
+                    } else if crate::foreign::is_vec_callback(&c.name)
                         || crate::closures::iter_consumer(&c.name)
                     {
                         match c.args.get(1) {
@@ -15591,108 +15595,6 @@ impl Checker {
         Ok(())
     }
 
-    fn check_sort_callback(
-        &mut self,
-        arg: &mut Expr,
-        elem: &GType,
-        keyed: bool,
-        scope: &Scope,
-    ) -> Res<()> {
-        let (line, col) = (arg.line(), arg.col());
-        let count = if keyed { 1 } else { 2 };
-        let signature = || {
-            terr(line, col, "closure_kind",
-            format!("expected a non-generic function name or a closure literal with {count} read {} parameter(s) and an i64 result", tn(elem)), "")
-        };
-        if let Expr::Call(lit) = arg {
-            // A lifted comparator closure `pruv_cls<n>_<caller>(captures..)` (closures.rs sort_literal);
-            // the captures are its first parameters (so the partial call maps onto them by position in every
-            // analysis) and the sort passes the elements after them
-            let f = self
-                .funcs
-                .get(&lit.name)
-                .filter(|_| is_sort_literal(&lit.name))
-                .ok_or_else(signature)?
-                .clone();
-            let caps = lit.args.len();
-            if f.params.len() != count + caps
-                || f.params[caps..].iter().any(|ty| ty != elem)
-                || f.ret != i64t()
-                || f.inout.iter().any(|mode| *mode)
-                || self.takes[&lit.name].iter().any(|take| *take)
-            {
-                return Err(signature());
-            }
-            if self.invariant_owner(&elem.to_key()).is_some() {
-                return Err(terr(line, col, "callback_contract",
-                    "a comparator sort callback cannot take an element type with a struct invariant: the sort does not prove it per element", ""));
-            }
-            for (k, capture) in lit.args.iter_mut().enumerate() {
-                let want = f.params[k].clone();
-                // the lifted body assumes the invariants of its read parameters, which the sort call does not
-                // prove (an invariant may be broken between field writes)
-                if self.invariant_owner(&want.to_key()).is_some() {
-                    return Err(terr(capture.line(), capture.col(), "callback_contract",
-                        "a comparator sort closure cannot capture a value whose type has a struct invariant", ""));
-                }
-                self.expect(capture, &want, scope, false, None)?;
-            }
-            return Ok(());
-        }
-        let Expr::Var(callback) = arg else {
-            return Err(signature());
-        };
-        if scope.get(&callback.name).is_some() {
-            return Err(signature());
-        }
-        let name = match self.cur_name.rsplit_once("::") {
-            Some((module, _)) => format!("{module}::{}", callback.name),
-            None => callback.name.clone(),
-        };
-        let f = self.funcs.get(&name).ok_or_else(signature)?;
-        if f.foreign
-            || f.pred
-            || f.lemma
-            || !f.tparams.is_empty()
-            || self.excluded_sort_callbacks.contains(&name)
-            || f.params.len() != count
-            || f.params.iter().any(|ty| ty != elem)
-            || f.ret != i64t()
-            || f.inout.iter().any(|mode| *mode)
-            || self.takes[&name].iter().any(|take| *take)
-        {
-            return Err(signature());
-        }
-        if !f.effects.is_empty() {
-            return Err(PruvError::new(
-                "effect",
-                line,
-                col,
-                "missing_effect",
-                "a comparator sort callback must have an empty effect set",
-                "",
-            ));
-        }
-        if self.invariant_owner(&elem.to_key()).is_some() {
-            return Err(terr(line, col, "callback_contract",
-                "a comparator sort callback cannot take an element type with a struct invariant: the sort does not prove it per element", ""));
-        }
-        if self.sort_callbacks_with_contract.contains(&name) {
-            return Err(terr(
-                line,
-                col,
-                "callback_contract",
-                "a comparator sort callback must accept every element without a precondition",
-                "",
-            ));
-        }
-        if keyed {
-            self.sort_keys.push(name.clone());
-        }
-        callback.name = name;
-        Ok(())
-    }
-
     fn exec_arg(
         &mut self,
         name: &str,
@@ -15773,14 +15675,9 @@ impl Checker {
             let want = substitute(&f.params[i], m);
             let pname = f.pnames[i].clone();
             if !f.inout[i] {
-                if i == 1 && crate::foreign::is_vec_sort(&n) {
+                if i == 1 && crate::foreign::is_vec_callback(&n) {
                     let vector = substitute(&f.params[0], m);
-                    self.check_sort_callback(
-                        &mut e.args[i],
-                        &vector.args[0],
-                        n.ends_with("_by_key"),
-                        scope,
-                    )?;
+                    self.check_list_callback(&mut e.args[i], &vector.args[0], &n, scope)?;
                     continue;
                 }
                 if let Expr::InoutArg(a) = &e.args[i] {
@@ -17689,7 +17586,7 @@ impl Checker {
                     "sort a view list in a statement with a named read callback",
                 ));
             }
-            self.check_sort_callback(&mut e.args[1], &elem, n.ends_with("_by_key"), scope)?;
+            self.check_list_callback(&mut e.args[1], &elem, &n, scope)?;
             e.ty = Some(unitt().to_key());
             return Ok(unitt());
         }

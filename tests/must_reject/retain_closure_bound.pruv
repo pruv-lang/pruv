@@ -1,0 +1,6 @@
+pub struct Rec { id: i64 }
+fn f(inout v: Vec<Rec>, cutoff: i64) -> ()
+  ensures forall k in 0..len(v): v[k].id > cutoff
+{
+  v.retain(|r: ref Rec| -> bool { return r.id >= cutoff; });
+}

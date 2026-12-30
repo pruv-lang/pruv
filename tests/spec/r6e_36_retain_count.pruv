@@ -1,0 +1,13 @@
+// spec: R-6e-36 reject
+// retain may drop elements, so the length is not kept.
+fn nonzero(x: i64) -> bool
+  ensures result == (x != 0)
+{
+  return x != 0;
+}
+
+fn f(inout v: Vec<i64>) -> ()
+  ensures len(v) == len(old(v))
+{
+  v.retain(nonzero);
+}

@@ -5,6 +5,89 @@
 use super::*;
 
 impl<'a> FnGen<'a> {
+    /// The callback of a sort or a retain, with its captures lowered once, and the edited list place. The
+    /// captures are read arguments of the callback (its first parameters), passed in front of the elements.
+    pub(super) fn list_callback<'e>(&mut self, e: &'e Call, elem: &str) -> R<(SortCb<'e>, &'e Expr)>
+    where
+        'a: 'e,
+    {
+        let (place, callback, captures) = match e.args.as_slice() {
+            [Expr::InoutArg(place), Expr::Var(callback)] => (place, &callback.name, &[][..]),
+            // A lifted closure with its read captures
+            [Expr::InoutArg(place), Expr::Call(lit)] => (place, &lit.name, lit.args.as_slice()),
+            _ => return Err("invalid list callback arguments".into()),
+        };
+        let funcs = self.funcs;
+        let f = *funcs
+            .get(callback.as_str())
+            .ok_or_else(|| format!("llvmgen: unknown list callback {callback}"))?;
+        let mut extra = Vec::new();
+        for (prm, x) in f.params.iter().zip(captures) {
+            self.read_call_arg(prm, x, &mut extra)?;
+        }
+        let lt = if elem == "bool" {
+            "i8".to_string()
+        } else {
+            lty(elem)
+        };
+        let (size, _) = g9_node_layout(self, &lt)?;
+        let hold = self.g6_out(&lt);
+        let s = SortCb {
+            f,
+            keyed: e.name.ends_with("_by_key"),
+            elem: elem.to_string(),
+            lt,
+            size,
+            hold,
+            extra,
+            captures,
+        };
+        Ok((s, &place.expr))
+    }
+
+    /// R-6e-36: Rust `retain`: a removed element is dropped, a kept one moves down to the next free slot.
+    pub(super) fn vec_retain(&mut self, e: &Call, elem: &str) -> R<V> {
+        let (s, place) = self.list_callback(e, elem)?;
+        let deque = native_vec_call_ty(e).is_some_and(native_deque);
+        let ptr = self.inout_place_ptr(place)?;
+        let header = self.op(format!("load {}, ptr {ptr}", native_vec_header(deque)))?;
+        let vec = NativeVec::unpack(self, &header, deque)?;
+        let kept = self.g6_out("i64");
+        self.ins(format!("store i64 0, ptr {kept}"))?;
+        g9_range_each(self, "0", &vec.len, &mut |g, i| {
+            let slot = vec.slot(g, &s.lt, i)?;
+            let keep = g.sort_callback(&s, &[&slot])?;
+            let yes = g.label("retkeep");
+            let moved = g.label("retmove");
+            let count = g.label("retcount");
+            let gone = g.label("retdrop");
+            let next = g.label("retnext");
+            g.condbr(&keep, &yes, &gone)?;
+            g.place(&gone);
+            if g.is_ext(&s.elem) {
+                g.drop_agg_slot(&s.elem, &slot)?;
+            }
+            g.br(&next)?;
+            g.place(&yes);
+            let w = g.op(format!("load i64, ptr {kept}"))?;
+            let behind = g.op(format!("icmp ne i64 {w}, {i}"))?;
+            g.condbr(&behind, &moved, &count)?;
+            g.place(&moved);
+            let to = vec.slot(g, &s.lt, &w)?;
+            g.sort_move(&s, &to, &slot)?;
+            g.br(&count)?;
+            g.place(&count);
+            let more = g.op(format!("add i64 {w}, 1"))?;
+            g.ins(format!("store i64 {more}, ptr {kept}"))?;
+            g.br(&next)?;
+            g.place(&next);
+            Ok(())
+        })?;
+        let len = self.op(format!("load i64, ptr {kept}"))?;
+        self.list_set_len(deque, elem, &ptr, &vec.data, &len)?;
+        Ok(V::unit())
+    }
+
     /// vec_with_capacity, vec_from_elem and vec_resize: the native list operations that take a count.
     pub(super) fn vec_count_call(&mut self, e: &Call, elem: &str, owned: bool) -> R<V> {
         let deque = native_vec_call_ty(e).is_some_and(native_deque);

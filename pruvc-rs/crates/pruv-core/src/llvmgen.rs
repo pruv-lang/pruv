@@ -5904,45 +5904,15 @@ impl<'a> FnGen<'a> {
     /// every compare is a direct call of the named callback with borrowed elements (`cmp(a, b) < 0`, or
     /// `key(a) < key(b)` with both keys computed per compare, as Rust's `sort_by_key`), and ties keep their order.
     fn vec_sort(&mut self, e: &Call, elem: &str) -> R<V> {
-        let (place, callback, captures) = match e.args.as_slice() {
-            [Expr::InoutArg(place), Expr::Var(callback)] => (place, &callback.name, &[][..]),
-            // A lifted comparator closure with its read captures
-            [Expr::InoutArg(place), Expr::Call(lit)] => (place, &lit.name, lit.args.as_slice()),
-            _ => return Err("invalid comparator sort arguments".into()),
-        };
-        let funcs = self.funcs;
-        let f = *funcs
-            .get(callback.as_str())
-            .ok_or_else(|| format!("llvmgen: unknown sort callback {callback}"))?;
-        // the captures are lowered once, as read arguments of the callback (its first parameters), and passed
-        // in front of the elements to every compare
-        let mut extra = Vec::new();
-        for (prm, x) in f.params.iter().zip(captures) {
-            self.read_call_arg(prm, x, &mut extra)?;
-        }
-        let lt = if elem == "bool" {
-            "i8".to_string()
-        } else {
-            lty(elem)
-        };
-        let ptr = self.inout_place_ptr(&place.expr)?;
+        let (s, place) = self.list_callback(e, elem)?;
+        let ptr = self.inout_place_ptr(place)?;
         let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
         let vec = NativeVec::unpack(self, &header, false)?;
         let (data, n) = (vec.data, vec.len);
-        let (size, align) = g9_node_layout(self, &lt)?;
-        let hold = self.g6_out(&lt);
+        let align = g9_node_layout(self, &s.lt)?.1;
+        let size = s.size.clone();
         // the heap scratch is released through pruv_free_v2, declared in DECLS_U8
         self.m.g6_v2 = true;
-        let s = SortCb {
-            f,
-            keyed: e.name.ends_with("_by_key"),
-            elem: elem.to_string(),
-            lt,
-            size: size.clone(),
-            hold,
-            extra,
-            captures,
-        };
         let small = self.op(format!("icmp ule i64 {n}, 20"))?;
         let short = self.label("sortshort");
         let long = self.label("sortlong");
@@ -6184,7 +6154,8 @@ impl<'a> FnGen<'a> {
             self.cost_call(&s.f.name, &args)?;
         }
         let callee = self.call_target(s.f, s.captures, &mut args);
-        self.op(format!("call i64 {callee}({})", args.join(", ")))
+        let ret = if s.f.ret == "bool" { "i1" } else { "i64" };
+        self.op(format!("call {ret} {callee}({})", args.join(", ")))
     }
 
     /// `elem(a) < elem(b)` under the sort's strict order.
@@ -14427,6 +14398,7 @@ impl<'a> FnGen<'a> {
             | "vec_sort_by_key"
             | "vec_sort_unstable_by"
             | "vec_sort_unstable_by_key" => self.vec_sort(e, elem),
+            "vec_retain" => self.vec_retain(e, elem),
             // `vec_clear` of elements without a `clear` helper is `vec_truncate(v, 0)`
             "vec_reverse" | "vec_truncate" | "vec_clear"
                 if e.name != "vec_clear" || !(deque || owned_slot(elem)) =>
@@ -20242,7 +20214,9 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         }
         // R-6e-10b: any owned element (scalar, String, record, nested owned value); a view list stays
         // rejected by the checker
-        "vec_truncate" | "vec_remove" | "vec_insert" | "vec_pop_owned" if elem != VIEW_ELEM => {
+        "vec_truncate" | "vec_retain" | "vec_remove" | "vec_insert" | "vec_pop_owned"
+            if elem != VIEW_ELEM =>
+        {
             Some(elem)
         }
         "vec_reverse" | "vec_resize" | "vec_from_elem"

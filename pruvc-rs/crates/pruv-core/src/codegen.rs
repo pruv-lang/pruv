@@ -9984,13 +9984,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 ));
             }
         }
-        if crate::foreign::is_vec_sort(&x.name) {
+        if crate::foreign::is_vec_callback(&x.name) {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let (place, callback, captures) = match x.args.as_slice() {
                 [Expr::InoutArg(place), Expr::Var(callback)] => (place, &callback.name, &[][..]),
                 // A lifted comparator closure with its read captures
                 [Expr::InoutArg(place), Expr::Call(lit)] => (place, &lit.name, lit.args.as_slice()),
-                _ => return Err("invalid comparator sort arguments".into()),
+                _ => return Err("invalid list callback arguments".into()),
             };
             let f = self.fmap[callback];
             let name = if self.explicit {
@@ -10025,7 +10025,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
             };
             let method = x.name.trim_start_matches("vec_");
-            if method.ends_with("_by_key") {
+            if method.ends_with("_by_key") || method == "retain" {
                 return Ok(format!(
                     "({p}).{method}(|pruv_e| self::{name}({extra}{}))",
                     operand(0, "pruv_e")

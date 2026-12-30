@@ -3672,7 +3672,7 @@ fn tree_count(t: Tree) -> i64
   `vec_remove` / `P.remove(i)` and `vec_insert` / `P.insert(i, x)` (R-6e-33), `vec_pop` / `P.pop()` (the last
   element, R-6e-33), `vec_truncate` / `P.truncate(n)` (R-6e-10b) and `swap(inout P[i], inout P[j])` /
   `P.swap(i, j)` (two different proved indexes, R-6g9-12; `replace` of a deque element is not supported,
-  `type/inout_argument`). `reverse`, the sorts and `resize` stay vector operations. Rust emits `remove`,
+  `type/inout_argument`). `reverse`, the sorts and `resize` stay vector operations (`retain` is R-6e-36). Rust emits `remove`,
   `insert`, `pop_back`, `truncate` and `swap` of `std::collections::VecDeque`; LLVM moves the shorter side of
   the ring for `remove` and `insert`, like Rust. No element is cloned. Tests:
   [accept on both backends](tests/spec/r6e_35_deque_edit.pruv),
@@ -3680,6 +3680,24 @@ fn tree_count(t: Tree) -> i64
   [unproved index](tests/must_reject/deque_remove_oob.pruv),
   [equal swap indexes](tests/must_reject/deque_swap_same.pruv),
   [element replace](tests/must_reject/deque_element_replace.pruv).
+- R-6e-36 **retain.** `vec_retain::<T>(inout P, keep)` / `P.retain(keep)` is Rust `retain` on a `Vec<T>` or
+  `VecDeque<T>` place (R-6e-10, R-6e-10b): a whole statement and a reserved name. `keep` takes one element by read
+  (`T` or `ref T`) and returns `bool`. It is the name of a non-generic Pruv function or a closure literal, under the
+  callback rules of R-6z2-5 (empty effects, no refinement or `requires` other than literal `true`, no element type
+  with a struct invariant, captures read only and never the edited list; `type/closure_kind`,
+  `type/callback_contract`, `effect/missing_effect`, `type/inout_alias`). Each element is tested once, in order;
+  the elements tested `true` stay in their order and the others are dropped. Afterwards `len(P) <= len(old(P))`,
+  every element is an old one for which the callback's `ensures` holds with `result == true`, in the old order,
+  and every old element tested `true` is present. A named callback states what `result` means in its `ensures`;
+  a closure is known by its body. The proof does not count the kept elements, so it cannot show that all are kept.
+  A predicate on a mutable capture or on the element index is not supported. No element is cloned and nothing is
+  allocated; LLVM moves each kept element at most once. Tests:
+  [accept on both backends](tests/spec/r6e_36_retain.pruv),
+  [length](tests/must_reject/retain_len.pruv), [stale element](tests/must_reject/retain_stale.pruv),
+  [closure bound](tests/must_reject/retain_closure_bound.pruv),
+  [callback precondition](tests/must_reject/retain_requires.pruv),
+  [capture of the list](tests/must_reject/retain_capture_self.pruv),
+  [result type](tests/must_reject/retain_result_type.pruv).
 - R-6e-20 **Recursion through a vector.** A field of a non-generic struct, or a payload field of a
   non-generic enum variant, may have type `Vec<S>` where `S` is a non-generic struct or enum in the same recursive
   group, e.g. `enum Value { Null, Num(n: i64), Arr(items: Vec<Value>), Obj(fields: Vec<Field>) }` with

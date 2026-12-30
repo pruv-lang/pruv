@@ -79,7 +79,7 @@ fn fills(ty: &str) -> bool {
 }
 
 fn is_deque_method(m: &str) -> bool {
-    matches!(m, "truncate" | "remove" | "insert" | "pop")
+    matches!(m, "truncate" | "remove" | "insert" | "pop" | "retain")
 }
 
 /// `v.m(..)` on a `Vec` is the catalog function `vec_m(inout v, ..)`.
@@ -92,6 +92,7 @@ fn is_vec_method(m: &str) -> bool {
             | "sort_by_key"
             | "sort_unstable_by"
             | "sort_unstable_by_key"
+            | "retain"
             | "remove"
             | "insert"
             | "pop"
