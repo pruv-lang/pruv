@@ -78,12 +78,12 @@ Rust나 Node처럼 Pruv 밖의 코드가 부르면 컴파일러가 부르는 쪽
 
 ## 써 보기
 
-[v0.2.0 배포판](https://github.com/pruv-lang/pruv/releases/tag/v0.2.0)에서 자기 컴퓨터에 맞는 파일을 받는다.
+[v0.3.0 배포판](https://github.com/pruv-lang/pruv/releases/tag/v0.3.0)에서 자기 컴퓨터에 맞는 파일을 받는다.
 macOS(Apple 칩), Linux(x64, Ubuntu 24.04처럼 glibc 2.39 이상), Windows(x64,
 [Visual C++ 재배포 패키지](https://aka.ms/vs/17/release/vc_redist.x64.exe) 필요)가 있다. 맥이라면:
 
 ```sh
-curl -LO https://github.com/pruv-lang/pruv/releases/download/v0.2.0/pruvc-aarch64-apple-darwin.tar.gz
+curl -LO https://github.com/pruv-lang/pruv/releases/download/v0.3.0/pruvc-aarch64-apple-darwin.tar.gz
 tar xzf pruvc-aarch64-apple-darwin.tar.gz
 cd pruvc-aarch64-apple-darwin
 ./pruvc bad_index.pruv --emit rs -o bad.rs   # 거절, 반례를 보여 준다
