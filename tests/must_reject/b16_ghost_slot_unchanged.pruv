@@ -1,0 +1,25 @@
+// spec: R-6d-15 reject. Feeding through `inout p.slot` changes the slot.
+trusted rust type Sha = "::pruv_crypto::Sha256" drop ghost { fed: [u8] };
+trusted deterministic rust fn sha256_is(data: [u8], digest: [u8]) -> bool
+  ensures true = "::pruv_crypto::sha256_is";
+trusted rust fn sha256_begin() -> Sha ensures len(result.fed) == 0 = "::pruv_crypto::sha256_begin";
+trusted rust fn sha256_update(inout h: Sha, chunk: [u8]) -> ()
+  ensures len(h.fed) == old(len(h.fed)) + len(chunk)
+  ensures eq_range(h.fed, 0, old(h.fed), 0, old(len(h.fed)))
+  ensures forall i in old(len(h.fed))..len(h.fed): h.fed[i] == chunk[i - old(len(h.fed))]
+  = "::pruv_crypto::sha256_update";
+trusted rust fn sha256_finish(take h: Sha) -> [u8] ! alloc ensures sha256_is(h.fed, result)
+  = "::pruv_crypto::sha256_finish";
+
+
+struct Slot { hash: Option<Sha> }
+pub fn f(data: [u8]) -> bool {
+  let mut p: Slot = Slot { hash: Some(sha256_begin()) };
+  assert is_some(p.hash);
+  assert len(some_val(p.hash).fed) == 0;
+  if let Some(h) = inout p.hash {
+    sha256_update(inout h, data);
+  }
+  assert is_some(p.hash) ==> len(some_val(p.hash).fed) == 0;
+  return true;
+}

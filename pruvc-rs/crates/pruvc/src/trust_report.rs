@@ -146,9 +146,13 @@ pub fn build(
             let pruv_core::ast::TypeDecl::Struct(s) = decl else {
                 continue;
             };
-            let (Some(effects), Some(path)) = (&s.drop_effects, &s.host) else {
+            let Some(path) = &s.host else {
                 continue;
             };
+            // a drop with effects and contract-only state are both taken on trust
+            if s.drop_effects.is_none() && s.ghost_fields.is_empty() {
+                continue;
+            }
             let item = program
                 .explicit
                 .as_ref()
@@ -162,7 +166,7 @@ pub fn build(
                 continue;
             }
             let file = pruv_core::diagnostic::file_of_tag(pruv_core::diagnostic::line_tag(s.line));
-            trusted.push(J::O(vec![
+            let mut entry: Vec<(String, J)> = vec![
                 ("kind".into(), J::s("trusted_rust_type")),
                 ("item".into(), J::s(item)),
                 (
@@ -174,8 +178,15 @@ pub fn build(
                     J::I(pruv_core::diagnostic::plain_line(s.line)),
                 ),
                 ("path".into(), J::s(path)),
-                ("drop_effects".into(), strs(effects)),
-            ]));
+            ];
+            if let Some(effects) = &s.drop_effects {
+                entry.push(("drop_effects".into(), strs(effects)));
+            }
+            if !s.ghost_fields.is_empty() {
+                let names: Vec<String> = s.ghost_fields.iter().map(|g| g.name.clone()).collect();
+                entry.push(("ghost".into(), strs(&names)));
+            }
+            trusted.push(J::O(entry));
         }
         let key = p.key.clone().unwrap_or_default();
         let catalog: Vec<J> = match data.catalog.get(&key) {

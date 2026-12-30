@@ -251,6 +251,10 @@ pub(crate) fn keys(
                 g9model as u8,
                 f.name
             ));
+            // ghost handles anywhere in the program change the encoding of every application
+            if prog.has_ghost_handles() {
+                hash.update(b"ghost handles\n");
+            }
             for j in order {
                 hash.update(&items[j].line);
             }
@@ -294,6 +298,19 @@ fn h() -> i64 { return 0; }";
             parse(&cb, false)[1],
             parse(&cb.replace("return x", "return 0"), false)[1]
         );
+    }
+    #[test]
+    fn ghost_fields_are_part_of_the_interface() {
+        let src = "trusted rust type H = \"::std::ext::H\" ghost { fed: [u8] };
+fn f(inout h: H) -> () {}
+fn g() -> i64 { return 0; }";
+        let a = parse(src, false);
+        let b = parse(&src.replace("fed: [u8]", "seen: [u8]"), false);
+        assert_ne!(a[0], b[0]);
+        assert_eq!(a[1], b[1]);
+        // adding the first ghost handle changes how every application is encoded
+        let plain = parse(&src.replace(" ghost { fed: [u8] }", ""), false);
+        assert_ne!(a[1], plain[1]);
     }
     #[test]
     fn types_and_names() {

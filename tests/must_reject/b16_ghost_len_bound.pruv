@@ -1,0 +1,23 @@
+// Ghost bytes have no 2^40 bound, so a function ensures proved under it says nothing about them.
+trusted rust type Sha = "::pruv_crypto::Sha256" drop ghost { fed: [u8] };
+trusted deterministic rust fn sha256_is(data: [u8], digest: [u8]) -> bool
+  ensures true = "::pruv_crypto::sha256_is";
+trusted rust fn sha256_begin() -> Sha ensures len(result.fed) == 0 = "::pruv_crypto::sha256_begin";
+trusted rust fn sha256_update(inout h: Sha, chunk: [u8]) -> ()
+  ensures len(h.fed) == old(len(h.fed)) + len(chunk)
+  ensures eq_range(h.fed, 0, old(h.fed), 0, old(len(h.fed)))
+  ensures forall i in old(len(h.fed))..len(h.fed): h.fed[i] == chunk[i - old(len(h.fed))]
+  = "::pruv_crypto::sha256_update";
+
+fn small(a: [u8]) -> bool ensures len(a) <= 1099511627776 {
+  let mut i: i64 = 0;
+  while i < 3 invariant 0 <= i && i <= 3 decreases 3 - i {
+    i = i + 1;
+  }
+  return true;
+}
+fn claim(inout h: Sha) -> ()
+  ensures len(h.fed) <= 1099511627776
+{
+  assert small(h.fed) || true;
+}

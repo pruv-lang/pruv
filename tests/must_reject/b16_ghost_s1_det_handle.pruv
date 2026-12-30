@@ -1,0 +1,4 @@
+// spec: R-6d-15 reject. A deterministic fn cannot take a handle.
+
+trusted rust type H = "::pruv_crypto::H" ghost { fed: [u8] };
+trusted deterministic rust fn seen(h: H) -> bool ensures true = "::pruv_crypto::seen";

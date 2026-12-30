@@ -1,0 +1,1 @@
+{"backends": ["rust"], "flags_matrix": [[], ["--foreign-checks", "all"], ["--foreign-checks", "all", "--no-verify"]], "rust_externs": {"sumh": "tests/runtime/b16_ghost_handle_ext.rs"}, "exit": 0, "stdout_lines": ["total 15", "empty 0"]}

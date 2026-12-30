@@ -1,0 +1,17 @@
+// A record field with a ghost field's name is no ghost read: R-6d-14 still applies.
+trusted rust type Sha = "::pruv_crypto::Sha256" drop ghost { fed: [u8] };
+trusted deterministic rust fn sha256_is(data: [u8], digest: [u8]) -> bool
+  ensures true = "::pruv_crypto::sha256_is";
+trusted rust fn sha256_begin() -> Sha ensures len(result.fed) == 0 = "::pruv_crypto::sha256_begin";
+trusted rust fn sha256_update(inout h: Sha, chunk: [u8]) -> ()
+  ensures len(h.fed) == old(len(h.fed)) + len(chunk)
+  ensures eq_range(h.fed, 0, old(h.fed), 0, old(len(h.fed)))
+  ensures forall i in old(len(h.fed))..len(h.fed): h.fed[i] == chunk[i - old(len(h.fed))]
+  = "::pruv_crypto::sha256_update";
+
+trusted rust struct Host { fed: i64, n: i64 } = "::pruv_crypto::Host";
+trusted rust fn rd(r: Host, a: [u8]) -> i64
+  ensures result == r.fed && (sha256_is(a, a) || true) = "::pruv_crypto::rd";
+fn f(r: Host, a: [u8]) -> i64 {
+  return rd(r, a);
+}

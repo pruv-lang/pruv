@@ -1,9 +1,18 @@
 //! pkgs/fetch against HTTP and HTTPS servers and a CONNECT proxy on loopback.
-mod generated;
+// probe.pruv calls back into this crate by that name
+extern crate self as probe_host;
+
 mod hand;
 mod pki;
+mod probe;
+mod stream_host;
 
-use generated::{fetch, Failure, Header, Reply, Request};
+pub use stream_host::{on_head, on_piece};
+
+use probe::{
+    pruv_p_t_2_5_fetch_5_Reply as Reply, pruv_p_t_2_5_fetch_6_Header as Header,
+    pruv_p_t_2_5_fetch_7_Failure as Failure, pruv_p_t_2_5_fetch_7_Request as Request, whole as fetch,
+};
 use pki::{pki_named, Pki};
 use pruv_fs::{new_cancel, share_cancel, Cancel};
 use rustls::{ServerConnection, StreamOwned};
@@ -1131,6 +1140,7 @@ fn main() {
         ("proxy", proxies),
         ("timeouts and cancel", timeouts_and_cancels),
         ("damaged replies", damaged_replies),
+        ("streaming", stream_host::tests),
     ] {
         println!("{name}");
         test();

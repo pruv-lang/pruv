@@ -810,6 +810,8 @@ pub struct StructDecl {
     /// R-6d-4: `trusted rust struct Name { .. } = "::path";` names the host Rust type; the Rust backend
     /// emits `pub use <path> as Name;` instead of a struct item. None for every ordinary struct. Not emitted in the dump.
     pub host: Option<String>,
+    /// Contract-only `[u8]` state of a trusted handle (`ghost { fed: [u8] }`). Empty for every other struct.
+    pub ghost_fields: Vec<FieldDecl>,
 }
 impl StructDecl {
     pub fn is_droppable(&self) -> bool {
@@ -1724,6 +1726,13 @@ pub struct Program {
     pub impls: Vec<(String, i64, i64, usize)>,
     /// The traits of a single-file program and its `impl Trait for Type` pairs. Not emitted in the dump.
     pub traits: crate::traits::Traits,
+}
+
+impl Program {
+    /// Some trusted handle declares ghost fields, which changes how applications are encoded
+    pub fn has_ghost_handles(&self) -> bool {
+        (self.types.iter()).any(|d| matches!(d, TypeDecl::Struct(s) if !s.ghost_fields.is_empty()))
+    }
 }
 
 /// How a method takes its receiver (`self`, `inout self`, `take self`), or none (an associated function).

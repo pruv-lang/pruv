@@ -262,6 +262,13 @@ impl ForeignGen {
                 ),
                 ("reachable".to_string(), J::B(self.called.contains(&f.name))),
             ]));
+            // mode all checks every clause but the ones about ghost fields; those are only assumed
+            let ghost = crate::check::ghost_fields::unchecked(&f.ensures, &prog.types);
+            if let Some(J::O(entry)) = trusted.last_mut().filter(|_| self.ens && !ghost.is_empty())
+            {
+                let shown = ghost.into_iter().map(|e| J::Str(show(e))).collect();
+                entry.push(("unchecked".to_string(), J::A(shown)));
+            }
             if info.deterministic {
                 // R-6d-14: determinism is part of what the reader of this list trusts
                 if let Some(J::O(entry)) = trusted.last_mut() {

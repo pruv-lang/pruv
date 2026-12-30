@@ -153,11 +153,14 @@ pub(crate) fn check_positions(prog: &Program) -> Res<()> {
     if names.is_empty() {
         return Ok(());
     }
-    let reject = |e: &Expr, at: &str| -> Res<()> {
+    // A trusted ensures that reads a ghost field may apply a deterministic trusted fn
+    let check = |e: &Expr, at: &str, det: bool| -> Res<()> {
         let mut found: Option<(i64, i64, String)> = None;
         e.walk(&mut |node| {
             if let Expr::Call(c) = node {
-                if found.is_none() && names.contains_key(c.name.as_str()) {
+                if found.is_none()
+                    && (names.get(c.name.as_str())).is_some_and(|(trusted, _)| !det || !trusted)
+                {
                     found = Some((c.line, c.col, c.name.clone()));
                 }
             }
@@ -190,6 +193,7 @@ pub(crate) fn check_positions(prog: &Program) -> Res<()> {
             None => Ok(()),
         }
     };
+    let reject = |e: &Expr, at: &str| check(e, at, false);
     for f in &prog.functions {
         for r in &f.requires {
             reject(r, "a requires")?;
@@ -201,7 +205,8 @@ pub(crate) fn check_positions(prog: &Program) -> Res<()> {
         loop_measures(&f.body, &|d| reject(d, "a decreases clause"))?;
         if f.trusted() {
             for e in &f.ensures {
-                reject(e, "a contract of a trusted rust fn")?;
+                let det = crate::check::ghost_fields::reads(e, &prog.types);
+                check(e, "a contract of a trusted rust fn", det)?;
             }
         }
         if let (true, Some(x)) = (f.opaque, &f.x_auto) {

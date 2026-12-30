@@ -1,0 +1,23 @@
+// spec: R-6d-15 runtime: clauses about ghost fields are assumed, never run; the other clauses still run.
+trusted rust type Sum = "::sumh::Sum" ghost { fed: [u8] };
+trusted deterministic rust fn sum_is(data: [u8], total: i64) -> bool ensures true = "::sumh::sum_is";
+trusted rust fn begin() -> Sum ensures len(result.fed) == 0 = "::sumh::begin";
+trusted rust fn update(inout h: Sum, chunk: [u8]) -> ()
+  ensures len(chunk) >= 0
+  ensures len(h.fed) == old(len(h.fed)) + len(chunk)
+  ensures eq_range(h.fed, 0, old(h.fed), 0, old(len(h.fed)))
+  ensures forall i in old(len(h.fed))..len(h.fed): h.fed[i] == chunk[i - old(len(h.fed))]
+  = "::sumh::update";
+trusted rust fn finish(take h: Sum) -> i64 ensures sum_is(h.fed, result) = "::sumh::finish";
+
+pub fn total(data: [u8]) -> i64
+  ensures sum_is(data, result)
+{
+  let mut h: Sum = begin();
+  let half: i64 = len(data) / 2;
+  let head: ref [u8] = subview(data, 0, half);
+  let tail: ref [u8] = subview(data, half, len(data));
+  update(inout h, head);
+  update(inout h, tail);
+  return finish(move h);
+}

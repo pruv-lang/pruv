@@ -264,6 +264,8 @@ pub struct TypeDecl {
     pub kind: TypeKind,
     /// Number of type parameters (0 = not generic).
     pub tparams: usize,
+    /// A trusted handle with contract-only `ghost { .. }` fields, which are its only fields here.
+    pub ghost: bool,
 }
 
 fn fields_of(fs: &[(&str, Ty)]) -> Vec<FieldDecl> {
@@ -275,8 +277,8 @@ fn fields_of(fs: &[(&str, Ty)]) -> Vec<FieldDecl> {
         .collect()
 }
 
-fn conv_fields(fs: &[past::FieldDecl]) -> Vec<FieldDecl> {
-    fs.iter()
+fn conv_fields<'f>(fs: impl IntoIterator<Item = &'f past::FieldDecl>) -> Vec<FieldDecl> {
+    fs.into_iter()
         .map(|f| FieldDecl {
             name: f.name.clone(),
             ty: Ty::from_name(&f.ty),
@@ -291,8 +293,10 @@ pub fn decls_from_ast(types: &[past::TypeDecl]) -> Vec<TypeDecl> {
         .map(|d| match d {
             past::TypeDecl::Struct(s) => TypeDecl {
                 name: s.name.clone(),
-                kind: TypeKind::Struct(conv_fields(&s.fields)),
+                // a handle has no fields of its own, so a ghost handle is the record of its ghost fields
+                kind: TypeKind::Struct(conv_fields(s.fields.iter().chain(&s.ghost_fields))),
                 tparams: s.tparams.len(),
+                ghost: !s.ghost_fields.is_empty(),
             },
             past::TypeDecl::Enum(e) => TypeDecl {
                 name: e.name.clone(),
@@ -306,6 +310,7 @@ pub fn decls_from_ast(types: &[past::TypeDecl]) -> Vec<TypeDecl> {
                         .collect(),
                 ),
                 tparams: e.tparams.len(),
+                ghost: false,
             },
         })
         .collect()
@@ -317,6 +322,7 @@ impl TypeDecl {
             name: name.to_string(),
             kind: TypeKind::Struct(fields_of(fields)),
             tparams: 0,
+            ghost: false,
         }
     }
     pub fn new_enum(name: &str, variants: &[(&str, &[(&str, Ty)])]) -> TypeDecl {
@@ -332,6 +338,7 @@ impl TypeDecl {
                     .collect(),
             ),
             tparams: 0,
+            ghost: false,
         }
     }
     /// typeinfo.py `_all_fields`.
@@ -1765,7 +1772,8 @@ impl Model {
             changed: Option<&std::collections::BTreeSet<Vec<String>>>,
             out: &mut Vec<Ast>,
         ) -> Result<(), String> {
-            if changed.is_some_and(|paths| paths.contains(path)) {
+            // a ghost field changes with any `inout` call on its handle: never frame its length
+            if m.is_ghost(ty) || changed.is_some_and(|paths| paths.contains(path)) {
                 return Ok(());
             }
             if ty.is_array() {
@@ -2048,6 +2056,15 @@ impl Model {
     }
     pub fn decl_opt(&self, name: &str) -> Option<&TypeDecl> {
         self.order.iter().find(|d| d.name == name)
+    }
+    /// A trusted handle with ghost fields.
+    /// The program declares a trusted handle with ghost fields
+    pub fn has_ghost(&self) -> bool {
+        self.order.iter().any(|d| d.ghost)
+    }
+
+    pub fn is_ghost(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::User(n) if self.decl_opt(n).is_some_and(|d| d.ghost))
     }
     pub fn struct_fns(&self, name: &str) -> &StructFns {
         &self.structs[name]

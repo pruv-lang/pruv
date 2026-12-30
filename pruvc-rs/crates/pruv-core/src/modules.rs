@@ -1406,10 +1406,10 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
             invariant_lines: vec![],
             tparams: vec![],
             host: None,
+            ghost_fields: Vec::new(),
         }));
     }
-    // one visited set for the whole program: the first leak aborts the check, so every public declaration visited by an
-    // earlier item has a closure without private declarations and need not be walked again
+    // one visited set: the first leak aborts the check, so a public declaration already walked is clean
     let mut iface_seen: HashSet<String> = HashSet::new();
     // function identity -> `pub` (a public contract may expand only public functions)
     let fn_pub: HashMap<String, bool> = prog

@@ -1,0 +1,156 @@
+// spec: R-6d-15 accept
+// Contracts name the bytes fed into a trusted handle through its ghost fields.
+trusted rust type Ed = "::pruv_crypto::Ed25519" ghost { key: [u8], sig: [u8], fed: [u8] };
+trusted deterministic rust fn ed25519_valid(key: [u8], sig: [u8], data: [u8]) -> bool
+  ensures true = "::pruv_crypto::ed25519_valid";
+trusted rust fn ed25519_begin(key: [u8], sig: [u8], inout err: i64) -> Option<Ed>
+  ensures is_some(result) ==> len(some_val(result).fed) == 0
+  ensures is_some(result) ==> len(some_val(result).key) == len(key)
+  ensures is_some(result) ==> eq_range(some_val(result).key, 0, key, 0, len(key))
+  ensures is_some(result) ==> len(some_val(result).sig) == len(sig)
+  ensures is_some(result) ==> eq_range(some_val(result).sig, 0, sig, 0, len(sig))
+  = "::pruv_crypto::ed25519_begin";
+trusted rust fn ed25519_update(inout v: Ed, chunk: [u8]) -> ()
+  ensures len(v.key) == old(len(v.key)) && eq_range(v.key, 0, old(v.key), 0, old(len(v.key)))
+  ensures len(v.sig) == old(len(v.sig)) && eq_range(v.sig, 0, old(v.sig), 0, old(len(v.sig)))
+  ensures len(v.fed) == old(len(v.fed)) + len(chunk)
+  ensures eq_range(v.fed, 0, old(v.fed), 0, old(len(v.fed)))
+  ensures forall i in old(len(v.fed))..len(v.fed): v.fed[i] == chunk[i - old(len(v.fed))]
+  = "::pruv_crypto::ed25519_update";
+trusted rust fn ed25519_finish(take v: Ed) -> bool
+  ensures result == ed25519_valid(v.key, v.sig, v.fed) = "::pruv_crypto::ed25519_finish";
+
+trusted rust type Sha = "::pruv_crypto::Sha256" drop ghost { fed: [u8] };
+trusted deterministic rust fn sha256_is(data: [u8], digest: [u8]) -> bool
+  ensures true = "::pruv_crypto::sha256_is";
+trusted rust fn sha256_begin() -> Sha ensures len(result.fed) == 0 = "::pruv_crypto::sha256_begin";
+trusted rust fn sha256_update(inout h: Sha, chunk: [u8]) -> ()
+  ensures len(h.fed) == old(len(h.fed)) + len(chunk)
+  ensures eq_range(h.fed, 0, old(h.fed), 0, old(len(h.fed)))
+  ensures forall i in old(len(h.fed))..len(h.fed): h.fed[i] == chunk[i - old(len(h.fed))]
+  = "::pruv_crypto::sha256_update";
+trusted rust fn sha256_finish(take h: Sha) -> [u8] ! alloc ensures sha256_is(h.fed, result)
+  = "::pruv_crypto::sha256_finish";
+
+pred fn same(a: [u8], b: [u8]) -> bool { return len(a) == len(b) && eq_range(a, 0, b, 0, len(a)); }
+
+pub fn signed_by(key: [u8], bytes: [u8], sig: [u8]) -> bool
+  ensures result ==> ed25519_valid(key, sig, bytes)
+{
+  let mut err: i64 = 0;
+  let Some(v) = ed25519_begin(key, sig, inout err) else { return false; };
+  ed25519_update(inout v, bytes);
+  return ed25519_finish(move v);
+}
+
+pub fn signed_chunks(key: [u8], message: str, sig: [u8]) -> bool
+  ensures result ==> ed25519_valid(key, sig, str_bytes(message))
+{
+  let mut err: i64 = 0;
+  let Some(v) = ed25519_begin(key, sig, inout err) else { return false; };
+  let bytes: ref [u8] = str_bytes(message);
+  let mut at: i64 = 0;
+  while at < len(bytes)
+    invariant 0 <= at && at <= len(bytes)
+    invariant same(v.key, key) && same(v.sig, sig)
+    invariant len(v.fed) == at && eq_range(v.fed, 0, bytes, 0, at)
+    decreases len(bytes) - at
+  {
+    let end: i64 = if len(bytes) - at > 16384 { at + 16384 } else { len(bytes) };
+    let chunk: ref [u8] = subview(bytes, at, end);
+    ed25519_update(inout v, chunk);
+    at = end;
+  }
+  return ed25519_finish(move v);
+}
+
+pub fn signed_twice(key: [u8], bytes: [u8], sig: [u8]) -> bool
+  requires len(bytes) >= 4
+  ensures result ==> ed25519_valid(key, sig, bytes)
+{
+  let mut err: i64 = 0;
+  let Some(v) = ed25519_begin(key, sig, inout err) else { return false; };
+  let head: ref [u8] = subview(bytes, 0, 4);
+  let tail: ref [u8] = subview(bytes, 4, len(bytes));
+  ed25519_update(inout v, head);
+  ed25519_update(inout v, tail);
+  return ed25519_finish(move v);
+}
+
+fn feed(inout v: Ed, chunk: [u8]) -> ()
+  ensures same(v.key, old(v.key)) && same(v.sig, old(v.sig))
+  ensures len(v.fed) == old(len(v.fed)) + len(chunk)
+  ensures eq_range(v.fed, 0, old(v.fed), 0, old(len(v.fed)))
+  ensures forall i in old(len(v.fed))..len(v.fed): v.fed[i] == chunk[i - old(len(v.fed))]
+{
+  ed25519_update(inout v, chunk);
+}
+
+pub fn signed_by_helper(key: [u8], bytes: [u8], sig: [u8]) -> bool
+  ensures result ==> ed25519_valid(key, sig, bytes)
+{
+  let mut err: i64 = 0;
+  let Some(v) = ed25519_begin(key, sig, inout err) else { return false; };
+  feed(inout v, bytes);
+  return ed25519_finish(move v);
+}
+
+pub fn signed_either(key: [u8], a: [u8], b: [u8], sig: [u8], first: bool) -> bool
+  ensures result && first ==> ed25519_valid(key, sig, a)
+  ensures result && !first ==> ed25519_valid(key, sig, b)
+{
+  let mut err: i64 = 0;
+  let Some(v) = ed25519_begin(key, sig, inout err) else { return false; };
+  if first {
+    ed25519_update(inout v, a);
+  } else {
+    ed25519_update(inout v, b);
+  }
+  return ed25519_finish(move v);
+}
+
+struct Job { hash: Sha, count: i64 }
+
+pub fn fed_in_record(data: [u8]) -> i64 {
+  let mut job: Job = Job { hash: sha256_begin(), count: 0 };
+  sha256_update(inout job.hash, data);
+  assert same(job.hash.fed, data);
+  return job.count;
+}
+
+struct Slot { hash: Option<Sha> }
+
+pub fn digest_in_slot(data: [u8]) -> bool {
+  let mut p: Slot = Slot { hash: Some(sha256_begin()) };
+  if let Some(h) = inout p.hash {
+    sha256_update(inout h, data);
+    assert len(h.fed) == len(data);
+  }
+  assert is_some(p.hash) ==> same(some_val(p.hash).fed, data);
+  return true;
+}
+
+pub fn digest_ok(data: [u8], want: [u8]) -> bool ! alloc
+  ensures result ==> sha256_is(data, want)
+{
+  let mut h: Sha = sha256_begin();
+  sha256_update(inout h, data);
+  let got: [u8] = sha256_finish(move h);
+  return bytes_equal(got, want);
+}
+
+fn bytes_equal(a: [u8], b: [u8]) -> bool
+  ensures result ==> same(a, b)
+{
+  if len(a) != len(b) { return false; }
+  let mut i: i64 = 0;
+  while i < len(a)
+    invariant 0 <= i && i <= len(a)
+    invariant eq_range(a, 0, b, 0, i)
+    decreases len(a) - i
+  {
+    if a[i] != b[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}

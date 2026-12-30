@@ -201,3 +201,12 @@ impl Gen<'_> {
         Ok(())
     }
 }
+
+/// generated text reads the `pruv_budget` variable (a whole identifier, so a function name such
+/// as `has_pruv_budget` in a message does not count)
+pub(super) fn uses_budget(s: &str) -> bool {
+    let b = s.as_bytes();
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    s.match_indices("pruv_budget")
+        .any(|(i, m)| (i == 0 || !word(b[i - 1])) && b.get(i + m.len()).map_or(true, |&c| !word(c)))
+}

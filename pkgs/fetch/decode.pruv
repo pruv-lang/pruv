@@ -58,6 +58,14 @@ pub fn sink_turn(inout s: Sink) -> ()
   s.decoded = 0;
 }
 
+// The caller took n bytes of the body away: they stay counted by lowering what may still be added.
+pub fn sink_give(inout s: Sink, n: i64) -> ()
+  requires 0 <= n && n <= s.max
+  ensures s.max == old(s.max) - n && s.coding == old(s.coding)
+{
+  s.max = s.max - n;
+}
+
 // Whether the body may end here: a compressed stream that began must have ended.
 pub fn sink_whole(s: Sink) -> bool {
   return s.coding == 0 || !s.started || s.done;

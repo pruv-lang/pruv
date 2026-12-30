@@ -1,6 +1,8 @@
 // A blocking HTTP and HTTPS client: one request per connection, one deadline over connect, TLS handshake, send
-// and receive, and a cancel flag. Redirects are returned, never followed. Proxy and extra CA certificates are
-// arguments of the call; no environment variable is read. The exchange itself is in call.pruv.
+// and receive, and a cancel flag. `fetch` returns the whole reply; `stream_open` and `stream_read` hand out the
+// body as it arrives. Redirects are returned, never followed. Proxy and extra CA certificates are
+// arguments of the call; no environment variable is read. The exchange itself is in call.pruv and the loop that
+// drives it over a socket in link.pruv; stream.pruv is the other caller of that loop.
 // Build with --manifest pkgs/fetch/pruv.json and --rust-extern for pruv_fs, pruv_host, pruv_tls, pruv_brotli.
 //
 // Proved for any reply bytes: no panic or out-of-bounds access, the body stays within max_body, and a success
@@ -16,6 +18,8 @@ mod tls;
 mod brotli;
 mod decode;
 mod call;
+mod link;
+mod stream;
 
 pub struct Header { name: String, value: String }
 
@@ -37,7 +41,7 @@ pub struct Request {
 
 pub enum Failure {
   No,
-  BadRequest,   // nothing was sent
+  BadRequest,   // nothing was sent, or a stream_read was given a timeout out of range
   Net,          // Reply.net says which socket fault
   Timeout,
   Cancelled,
@@ -67,122 +71,6 @@ pub struct Reply {
   sent: i64,        // bytes of the request head and body handed to the connection
 }
 
-trusted rust fn cancelled(flag: crate::tls::Stop) -> bool ! fs ensures true = "::pruv_fs::cancelled";
-
-fn dial(host: str, port: i64, timeout_ms: i64, stop: crate::tls::Stop) -> Socket ! net, alloc
-  requires 1 <= port && port <= 65535 && 1 <= timeout_ms && timeout_ms <= 86400000
-  ensures net_ok(result) ==> net_write_open(result)
-{
-  return net_connect_for(host, port, timeout_ms, stop);
-}
-
-// Writes data[0..n]. `stopped` becomes 1 (deadline) or 2 (cancel) if the call must end before all of it has gone.
-fn send(take input: Socket, data: [u8], n: i64, stop: crate::tls::Stop, start_ns: i64, timeout_ms: i64,
-        inout stopped: i64) -> Socket ! net, alloc, fs
-  requires net_ok(input) && net_write_open(input) && 0 <= n && n <= len(data)
-  requires 0 <= start_ns && 1 <= timeout_ms && timeout_ms <= 86400000
-  ensures net_ok(result) ==> net_write_open(result)
-{
-  let mut s: Socket = move input;
-  let mut at: i64 = 0;
-  while at < n && net_ok(s)
-    invariant 0 <= at && at <= n
-    invariant net_ok(s) ==> net_write_open(s)
-    decreases n - at + if net_ok(s) { 1 } else { 0 }
-  {
-    if cancelled(stop) {
-      stopped = 2;
-      break;
-    }
-    let left: i64 = crate::tls::left_ms(start_ns, timeout_ms);
-    if left == 0 {
-      stopped = 1;
-      break;
-    }
-    s = net_set_timeout(move s, left);
-    if !net_ok(s) { break; }
-    let chunk: ref [u8] = subview(data, at, n);
-    let mut k: i64 = 0;
-    s = net_write_some(move s, chunk, inout k);
-    at = at + k;
-  }
-  return move s;
-}
-
-fn drive(take input_socket: Socket, inout c: crate::call::Call, request: Request, stop: crate::tls::Stop,
-         start_ns: i64, timeout_ms: i64) -> Socket ! net, alloc, fs
-  requires net_ok(input_socket) ==> net_write_open(input_socket)
-  requires 0 <= start_ns && 1 <= timeout_ms && timeout_ms <= 86400000
-  ensures c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
-{
-  let mut s: Socket = move input_socket;
-  // input[pos..have] is what came from the network and the call has not taken
-  let mut input: [u8] = alloc(65536, 0);
-  // a TLS record fits in 16 KiB; a large upload is copied through this buffer, so it gets more
-  let room: i64 = if len(request.body) > 16384 { 65536 } else { 16384 };
-  let mut out: [u8] = alloc(room, 0);
-  let mut have: i64 = 0;
-  let mut pos: i64 = 0;
-  // the deadline is the bound that matters; this one only shows that the loop ends
-  let mut fuel: i64 = 1000000000000000;
-  while net_ok(s) && fuel > 0
-    invariant net_ok(s) ==> net_write_open(s)
-    invariant 0 <= pos && pos <= have && have <= len(input) && len(input) == 65536 && len(out) == room && 16384 <= room
-    invariant crate::call::call_ok(c)
-    invariant c.phase == 3 ==> !is_variant(c.failure, crate::Failure::No)
-    invariant c.phase != 3 ==> is_variant(c.failure, crate::Failure::No)
-    invariant c.sink.max == old(c.sink.max) && c.range_from == old(c.range_from)
-    invariant 0 <= fuel
-    decreases fuel
-  {
-    fuel = fuel - 1;
-    if cancelled(stop) {
-      crate::call::call_abort(inout c, Failure::Cancelled);
-      break;
-    }
-    let left: i64 = crate::tls::left_ms(start_ns, timeout_ms);
-    if left == 0 {
-      crate::call::call_abort(inout c, Failure::Timeout);
-      break;
-    }
-    let mut used: i64 = 0;
-    let mut made: i64 = 0;
-    let pending: ref [u8] = subview(input, pos, have);
-    let want: crate::call::Want =
-      crate::call::call_step(inout c, request, pending, inout used, inout out, inout made);
-    pos = pos + used;
-    match want {
-      crate::call::Want::Send => {
-        let mut stopped: i64 = 0;
-        s = send(move s, out, made, stop, start_ns, timeout_ms, inout stopped);
-        if stopped == 1 {
-          crate::call::call_abort(inout c, Failure::Timeout);
-          break;
-        }
-        if stopped == 2 {
-          crate::call::call_abort(inout c, Failure::Cancelled);
-          break;
-        }
-      }
-      crate::call::Want::Read => {
-        s = net_set_timeout(move s, left);
-        if !net_ok(s) { break; }
-        s = net_read_into(move s, inout input, inout have);
-        pos = 0;
-        if !net_ok(s) { break; }
-        if net_eof(s) {
-          crate::call::call_eof(inout c);
-          have = 0;
-        }
-      }
-      crate::call::Want::Again => {}
-      crate::call::Want::Done => { break; }
-      crate::call::Want::Failed => { break; }
-    }
-  }
-  return move s;
-}
-
 // Sends `request` and reads the reply, its head and decoded body, within timeout_ms (1 to 86400000). The call ends
 // early once `stop` is set. A reply of any status is a success
 // (error No): the caller reads the status, and follows a redirect if it wants to.
@@ -194,39 +82,12 @@ pub fn fetch(stop: crate::tls::Stop, request: Request, timeout_ms: i64) -> Reply
 {
   let start: i64 = crate::tls::now_ns();
   let mut c: crate::call::Call = crate::call::call_start(request);
-  if timeout_ms < 1 || timeout_ms > 86400000 {
-    crate::call::call_abort(inout c, Failure::BadRequest);
-    return crate::call::call_reply(move c);
-  }
-  if cancelled(stop) { crate::call::call_abort(inout c, Failure::Cancelled); }
-  if !crate::call::call_live(c) { return crate::call::call_reply(move c); }
-  let mut port: i64 = request.port;
-  if len(request.proxy_host) > 0 { port = request.proxy_port; }
-  if port < 1 || port > 65535 {
-    crate::call::call_abort(inout c, Failure::BadRequest);
-    return crate::call::call_reply(move c);
-  }
-  let left: i64 = crate::tls::left_ms(start, timeout_ms);
-  if left == 0 {
-    crate::call::call_abort(inout c, Failure::Timeout);
-    return crate::call::call_reply(move c);
-  }
-  let mut s: Socket = if len(request.proxy_host) > 0 {
-    dial(request.proxy_host, port, left, stop)
-  } else {
-    dial(request.host, port, left, stop)
-  };
-  s = drive(move s, inout c, request, stop, start, timeout_ms);
-  let net: i64 = net_error(s);
-  if net == 6 {
-    crate::call::call_abort(inout c, Failure::Timeout);
-  } else if net == 7 {
-    crate::call::call_abort(inout c, Failure::Cancelled);
-  } else if net != 0 {
-    crate::call::call_abort(inout c, Failure::Net);
-  }
-  // only a loop that ran out of rounds is still live here
-  crate::call::call_abort(inout c, Failure::Timeout);
+  let left: i64 = crate::link::begin(inout c, stop, request, start, timeout_ms);
+  if left == 0 { return crate::call::call_reply(move c); }
+  let mut link: crate::link::Link = crate::link::link_new(len(request.body));
+  let mut s: Socket = crate::link::connect(request, left, stop);
+  s = crate::link::drive(move s, inout c, inout link, request, stop, start, timeout_ms, false);
+  let net: i64 = crate::link::net_fault(s, inout c);
   let closed: Result<i64> = net_close(move s);
   let mut reply: Reply = crate::call::call_reply(move c);
   reply.net = net;
