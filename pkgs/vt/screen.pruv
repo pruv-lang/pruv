@@ -147,8 +147,14 @@ pub fn cycle_line(inout b: crate::buffer::Buf, from: i64, to: i64, g: u32, wrap:
   requires crate::buffer::ok(b)
   ensures crate::buffer::ok(b) && crate::buffer::same_shape(b, old(b)) && len(b.lines) == len(old(b).lines)
 {
-  crate::buffer::move_line(inout b, from, to);
-  crate::buffer::clear_line(inout b, to, 0, g, wrap);
+  if from < 0 || from >= len(b.lines) || to < 0 || to >= len(b.lines) {
+    crate::buffer::clear_line(inout b, to, 0, g, wrap);
+    return;
+  }
+  let mut line: crate::buffer::Line = vec_remove::<crate::buffer::Line>(inout b.lines, from);
+  line.cells.fill(crate::buffer::blank_cell(0, g));
+  line.wrapped = wrap;
+  vec_insert::<crate::buffer::Line>(inout b.lines, to, move line);
 }
 
 // BufferService.scroll: the region moves up one line; from the top of the screen the line goes to the scrollback.
@@ -728,7 +734,7 @@ pub fn align(inout b: crate::buffer::Buf, f: u32, g: u32, origin: bool) -> ()
     match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
       Some(l) => {
         let c: crate::buffer::Cell = crate::buffer::Cell { content: 4194373, fg: f, bg: g };
-        crate::buffer::fill_cells(inout l, 0, cols, c);
+        l.cells.fill(c);
         l.wrapped = false;
       }
       None => {}

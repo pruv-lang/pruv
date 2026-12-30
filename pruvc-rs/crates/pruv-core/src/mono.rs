@@ -729,7 +729,7 @@ impl<'a> Mono<'a> {
             }
             Expr::Call(x) => {
                 let mut args = self.cp_es(&x.args)?;
-                if crate::foreign::is_vec_sort(&x.name) {
+                if crate::foreign::is_vec_callback(&x.name) {
                     if let Some(Expr::Var(callback)) = args.get_mut(1) {
                         if let Some(stem) = self.rfns.get(&callback.name) {
                             callback.name = stem.clone();

@@ -14,6 +14,8 @@ mod x_apply;
 
 mod live;
 mod resources;
+mod slice_ops;
+use slice_ops::{array_stmt_arity, is_deque_edit, is_vec_statement, whole_name_err};
 
 use crate::ast::*;
 use crate::determinism;
@@ -1544,12 +1546,15 @@ fn collection_catalog(name: &str) -> bool {
             | "vec_sort_by_key"
             | "vec_sort_unstable_by"
             | "vec_sort_unstable_by_key"
+            | "vec_retain"
             | "vec_drain"
             | "vec_remove"
             | "vec_insert"
             | "vec_pop_owned"
             | "vec_reserve"
             | "vec_extend_from_slice"
+            | "vec_resize"
+            | "vec_from_elem"
     )
 }
 
@@ -1653,11 +1658,13 @@ pub fn vec_resize_builtin(name: &str) -> bool {
             | "vec_sort_by_key"
             | "vec_sort_unstable_by"
             | "vec_sort_unstable_by_key"
+            | "vec_retain"
             | "vec_drain"
             | "vec_remove"
             | "vec_insert"
             | "vec_pop_owned"
             | "vec_extend_from_slice"
+            | "vec_resize"
     )
 }
 
@@ -2263,7 +2270,7 @@ fn elem_type(at: &GType) -> GType {
     if let Some((e, _)) = at.fixed_shape() {
         return e.clone(); // [T; N] reads exactly T
     }
-    if at.name == "array" && !at.args.is_empty() {
+    if matches!(at.name.as_str(), "array" | "vec") && !at.args.is_empty() {
         return at.args[0].clone();
     }
     if *at == GType::array_bool() {
@@ -3010,7 +3017,9 @@ impl Checker {
                         // (lex::ascii_block's fact made validate_utf8's invariant query time out)
                         if (!f.pred || f.opaque)
                             && ((fi.ret == boolt() && f.requires.is_empty()) || !x_has_bit(&xa))
+                            // R-6e-36: a closure has no `ensures`, so its body is all a retain can know
                             && (f.opaque
+                                || is_sort_literal(&f.name)
                                 || !(x_has_quant(&xa)
                                     || fi.params.iter().any(|p| x_record(p, &self.decls))))
                         {
@@ -3148,16 +3157,7 @@ impl Checker {
                 .params
                 .iter()
                 .filter(|p| p.name == "result")
-                .find_map(|p| {
-                    self.invariant_owner(&p.ty).or_else(|| {
-                        // A top-level Vec element reaching an invariant struct counts too (check.py vec_elem)
-                        let g = GType::from_key(&p.ty);
-                        match (g.owner.is_none(), g.name.as_str(), g.args.as_slice()) {
-                            (true, "vec" | "vecdeque", [e]) => self.invariant_owner(&e.to_key()),
-                            _ => None,
-                        }
-                    })
-                })
+                .find_map(|p| self.param_invariant_owner(&p.ty))
             {
                 return Err(terr(
                     f.line,
@@ -3347,6 +3347,18 @@ impl Checker {
             &|name| self.decls.get(name),
             &mut HashMap::new(),
         )
+    }
+
+    /// The invariant struct a body may assume about a parameter or result of this type: one the type reaches,
+    /// or one reached by the elements of a top-level `Vec` / `VecDeque` (check.py vec_elem).
+    fn param_invariant_owner(&self, ty: &str) -> Option<&StructDecl> {
+        self.invariant_owner(ty).or_else(|| {
+            let g = GType::from_key(ty);
+            match (g.owner.is_none(), g.name.as_str(), g.args.as_slice()) {
+                (true, "vec" | "vecdeque", [e]) => self.invariant_owner(&e.to_key()),
+                _ => None,
+            }
+        })
     }
 
     fn check_costs(&mut self, prog: &mut Program) -> Res<()> {
@@ -6533,7 +6545,7 @@ impl Checker {
                 if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = node {
                     if let Some(t) = self.closure_targets.get(&unq(&c.name)) {
                         found.push((c.line, c.col, t.clone()));
-                    } else if crate::foreign::is_vec_sort(&c.name)
+                    } else if crate::foreign::is_vec_callback(&c.name)
                         || crate::closures::iter_consumer(&c.name)
                     {
                         match c.args.get(1) {
@@ -8139,25 +8151,16 @@ impl Checker {
                 || crate::foreign::is_capture(&call.name)
                 || array_grow_builtin(&call.name)
                 || crate::foreign::is_loop_op(&call.name)
+                || is_vec_statement(&call.name)
                 || matches!(
                     call.name.as_str(),
                     "set_insert"
                         | "set_remove"
                         | "map_remove"
                         | "map_take"
-                        | "vec_clear"
-                        | "vec_reverse"
-                        | "vec_truncate"
-                        | "vec_sort_by"
-                        | "vec_sort_by_key"
-                        | "vec_sort_unstable_by"
-                        | "vec_sort_unstable_by_key"
-                        | "vec_drain"
                         | "vec_remove"
                         | "vec_insert"
                         | "vec_pop_owned"
-                        | "vec_reserve"
-                        | "vec_extend_from_slice"
                         | "ev_read_into"
                         | "ev_proc_read_into"
                         | "net_write_some"
@@ -11898,7 +11901,7 @@ impl Checker {
             .for_head
             .as_ref()
             .is_some_and(|h| h.kind == ForKind::Shared)
-            && base.name == "vec"
+            && base.is_vector()
             && base.args.first().is_some_and(|e| {
                 self.is_extended(e)
                     && self.is_struct(e)
@@ -11913,11 +11916,7 @@ impl Checker {
         } else if let Some((el, _)) = base.fixed_shape() {
             // A fixed array iterates its N elements like a slice
             el.clone()
-        } else if base.owner.is_none()
-            && base.name == "vec"
-            && k == 0
-            && w.for_head.as_ref().is_some_and(|h| h.mutable)
-        {
+        } else if base.is_vector() && k == 0 && w.for_head.as_ref().is_some_and(|h| h.mutable) {
             return Err(terr(
                 line,
                 col,
@@ -11928,8 +11927,7 @@ impl Checker {
                 ),
                 "iterate a slice or fixed array, or rebuild the Vec in an indexed loop",
             ));
-        } else if base.owner.is_none()
-            && base.name == "vec"
+        } else if base.is_vector()
             && base.args.len() == 1
             && (base.args[0].int_width().is_some() || base.args[0] == boolt() || is_f64(&base.args[0])
                 || base.args[0].to_key() == "string" && w.for_head.as_ref().is_some_and(|h| h.kind == ForKind::Shared)
@@ -11971,7 +11969,7 @@ impl Checker {
             }
         } else if base.is_vector() {
             return Err(terr(line, col, "for_iterable",
-                format!("a for loop over {} is not available: only Vec elements of integer, bool, f64 or plain struct / enum type", tn(&ct)),
+                format!("a for loop over {} is not available: only Vec / VecDeque elements of integer, bool, f64 or plain struct / enum type", tn(&ct)),
                 "iterate the indexes with `for i in 0..len(v)` and read with vec_get"));
         } else {
             return Err(terr(
@@ -15595,108 +15593,6 @@ impl Checker {
         Ok(())
     }
 
-    fn check_sort_callback(
-        &mut self,
-        arg: &mut Expr,
-        elem: &GType,
-        keyed: bool,
-        scope: &Scope,
-    ) -> Res<()> {
-        let (line, col) = (arg.line(), arg.col());
-        let count = if keyed { 1 } else { 2 };
-        let signature = || {
-            terr(line, col, "closure_kind",
-            format!("expected a non-generic function name or a closure literal with {count} read {} parameter(s) and an i64 result", tn(elem)), "")
-        };
-        if let Expr::Call(lit) = arg {
-            // A lifted comparator closure `pruv_cls<n>_<caller>(captures..)` (closures.rs sort_literal);
-            // the captures are its first parameters (so the partial call maps onto them by position in every
-            // analysis) and the sort passes the elements after them
-            let f = self
-                .funcs
-                .get(&lit.name)
-                .filter(|_| is_sort_literal(&lit.name))
-                .ok_or_else(signature)?
-                .clone();
-            let caps = lit.args.len();
-            if f.params.len() != count + caps
-                || f.params[caps..].iter().any(|ty| ty != elem)
-                || f.ret != i64t()
-                || f.inout.iter().any(|mode| *mode)
-                || self.takes[&lit.name].iter().any(|take| *take)
-            {
-                return Err(signature());
-            }
-            if self.invariant_owner(&elem.to_key()).is_some() {
-                return Err(terr(line, col, "callback_contract",
-                    "a comparator sort callback cannot take an element type with a struct invariant: the sort does not prove it per element", ""));
-            }
-            for (k, capture) in lit.args.iter_mut().enumerate() {
-                let want = f.params[k].clone();
-                // the lifted body assumes the invariants of its read parameters, which the sort call does not
-                // prove (an invariant may be broken between field writes)
-                if self.invariant_owner(&want.to_key()).is_some() {
-                    return Err(terr(capture.line(), capture.col(), "callback_contract",
-                        "a comparator sort closure cannot capture a value whose type has a struct invariant", ""));
-                }
-                self.expect(capture, &want, scope, false, None)?;
-            }
-            return Ok(());
-        }
-        let Expr::Var(callback) = arg else {
-            return Err(signature());
-        };
-        if scope.get(&callback.name).is_some() {
-            return Err(signature());
-        }
-        let name = match self.cur_name.rsplit_once("::") {
-            Some((module, _)) => format!("{module}::{}", callback.name),
-            None => callback.name.clone(),
-        };
-        let f = self.funcs.get(&name).ok_or_else(signature)?;
-        if f.foreign
-            || f.pred
-            || f.lemma
-            || !f.tparams.is_empty()
-            || self.excluded_sort_callbacks.contains(&name)
-            || f.params.len() != count
-            || f.params.iter().any(|ty| ty != elem)
-            || f.ret != i64t()
-            || f.inout.iter().any(|mode| *mode)
-            || self.takes[&name].iter().any(|take| *take)
-        {
-            return Err(signature());
-        }
-        if !f.effects.is_empty() {
-            return Err(PruvError::new(
-                "effect",
-                line,
-                col,
-                "missing_effect",
-                "a comparator sort callback must have an empty effect set",
-                "",
-            ));
-        }
-        if self.invariant_owner(&elem.to_key()).is_some() {
-            return Err(terr(line, col, "callback_contract",
-                "a comparator sort callback cannot take an element type with a struct invariant: the sort does not prove it per element", ""));
-        }
-        if self.sort_callbacks_with_contract.contains(&name) {
-            return Err(terr(
-                line,
-                col,
-                "callback_contract",
-                "a comparator sort callback must accept every element without a precondition",
-                "",
-            ));
-        }
-        if keyed {
-            self.sort_keys.push(name.clone());
-        }
-        callback.name = name;
-        Ok(())
-    }
-
     fn exec_arg(
         &mut self,
         name: &str,
@@ -15754,46 +15650,32 @@ impl Checker {
         let n = e.name.clone();
         let user_call = self.funcs.contains_key(&n) || f.src_name == "pruv::mem";
         let collection_place = !user_call
-            && matches!(
-                n.as_str(),
-                "proc_live_read"
-                    | "proc_live_write"
-                    | "proc_live_close_stdin"
-                    | "proc_live_end"
-                    | "map_get_mut"
-                    | "vec_at_mut"
-                    | "set_insert"
-                    | "set_remove"
-                    | "map_remove"
-                    | "map_take"
-                    | "vec_pop_front"
-                    | "vec_clear"
-                    | "vec_reverse"
-                    | "vec_truncate"
-                    | "vec_sort_by"
-                    | "vec_sort_by_key"
-                    | "vec_sort_unstable_by"
-                    | "vec_sort_unstable_by_key"
-                    | "vec_drain"
-                    | "vec_remove"
-                    | "vec_insert"
-                    | "vec_pop_owned"
-                    | "vec_reserve"
-                    | "vec_extend_from_slice"
-            );
+            && (is_vec_statement(&n)
+                || matches!(
+                    n.as_str(),
+                    "proc_live_read"
+                        | "proc_live_write"
+                        | "proc_live_close_stdin"
+                        | "proc_live_end"
+                        | "map_get_mut"
+                        | "vec_at_mut"
+                        | "set_insert"
+                        | "set_remove"
+                        | "map_remove"
+                        | "map_take"
+                        | "vec_pop_front"
+                        | "vec_remove"
+                        | "vec_insert"
+                        | "vec_pop_owned"
+                ));
         let mut marked = Vec::new();
         for i in 0..e.args.len().min(f.params.len()) {
             let want = substitute(&f.params[i], m);
             let pname = f.pnames[i].clone();
             if !f.inout[i] {
-                if i == 1 && crate::foreign::is_vec_sort(&n) {
+                if i == 1 && crate::foreign::is_vec_callback(&n) {
                     let vector = substitute(&f.params[0], m);
-                    self.check_sort_callback(
-                        &mut e.args[i],
-                        &vector.args[0],
-                        n.ends_with("_by_key"),
-                        scope,
-                    )?;
+                    self.check_list_callback(&mut e.args[i], &vector.args[0], &n, scope)?;
                     continue;
                 }
                 if let Expr::InoutArg(a) = &e.args[i] {
@@ -15947,7 +15829,7 @@ impl Checker {
             self.check_inout_view(arg)?;
             let deque_arg = i == 0
                 && !user_call
-                && matches!(n.as_str(), "vec_at_mut" | "vec_clear" | "vec_drain")
+                && is_deque_edit(&n)
                 && actual.owner.is_none()
                 && actual.name == "vecdeque"
                 && actual.args == want.args;
@@ -16275,7 +16157,7 @@ impl Checker {
                 ));
             }
             let ty = self.expr(&mut ix.array, scope, false)?;
-            let vec_elem = (ty.name == "vec"
+            let vec_elem = ((ty.name == "vec" || swap && ty.name == "vecdeque")
                 && ty.owner.is_none()
                 && ty.args.len() == 1
                 && !self.borrowed_type_argument(&ty))
@@ -16593,21 +16475,7 @@ impl Checker {
         let fill = builtin == "pruv_slice_fill";
         // R-6g5-5: arr_push(inout a, v1, .., vk) appends k values in one step
         let pair = builtin == "pruv_copy_slices";
-        let arity = if pair {
-            6
-        } else if sort {
-            1
-        } else if fill {
-            2
-        } else if within || append {
-            4
-        } else if builtin == "arr_push" && (3..=ARR_PUSH_MAX + 1).contains(&e.args.len()) {
-            e.args.len()
-        } else if grow {
-            2
-        } else {
-            5
-        };
+        let arity = array_stmt_arity(builtin, e.args.len());
         if c {
             return Err(terr(
                 line,
@@ -16667,18 +16535,9 @@ impl Checker {
                 }
             };
             let (root, fields) = field_place(&arg.expr);
-            let op = match root {
-                // R-6g5-2: arr_reserve / arr_push take a field place like arr_append
-                Expr::Var(v) if !within || fields.is_empty() => v,
-                _ => {
-                    return Err(terr(
-                        aline,
-                        acol,
-                        "inout_argument",
-                        "an inout argument must be the whole name of a local array or an inout parameter",
-                        "name a `let mut` local array or an inout parameter of this function",
-                    ))
-                }
+            // R-6g5-2: arr_reserve / arr_push take a field place like arr_append
+            let Expr::Var(op) = root else {
+                return Err(whole_name_err(aline, acol));
             };
             name = op.name.clone();
             path = fields;
@@ -16728,12 +16587,17 @@ impl Checker {
             self.check_inout_view(arg)?;
             let place = dty.clone();
             let dty = fixed_buf.clone().unwrap_or_else(|| dty.clone());
+            let listed = !grow && !sort && !pair && self.record_list(&dty);
+            if within && !path.is_empty() && !listed {
+                return Err(whole_name_err(aline, acol));
+            }
             if sort && !is_concrete_int_buffer(&dty) {
                 return Err(sort_elem_err(aline, acol, builtin, &dty));
             }
             if !(is_concrete_int_buffer(&dty)
                 || grow && !append && dty == GType::array_bool()
-                || fill && dty.is_array())
+                || fill && dty.is_array()
+                || listed)
             {
                 return Err(terr(
                     aline,
@@ -16849,7 +16713,7 @@ impl Checker {
                 let same_fixed = fixed_buf.is_some()
                     && got == place_ty
                     && matches!(&e.args[0], Expr::InoutArg(d) if same_place(&d.expr, &e.args[2]));
-                if got != dty && !same_fixed {
+                if got != dty && !same_fixed && !self.record_view(&dty, &got) {
                     return Err(terr(
                         e.args[2].line(),
                         e.args[2].col(),
@@ -17720,7 +17584,7 @@ impl Checker {
                     "sort a view list in a statement with a named read callback",
                 ));
             }
-            self.check_sort_callback(&mut e.args[1], &elem, n.ends_with("_by_key"), scope)?;
+            self.check_list_callback(&mut e.args[1], &elem, &n, scope)?;
             e.ty = Some(unitt().to_key());
             return Ok(unitt());
         }
@@ -18004,7 +17868,7 @@ impl Checker {
                 return Err(literal_error());
             }
             for (arg, ty) in lit.args.iter_mut().zip(captures) {
-                if self.invariant_owner(&ty.to_key()).is_some() {
+                if self.param_invariant_owner(&ty.to_key()).is_some() {
                     return Err(terr(
                         line,
                         col,
@@ -19302,23 +19166,7 @@ impl Checker {
                 ));
             }
         }
-        if cat.is_some()
-            && matches!(
-                n.as_str(),
-                "vec_clear"
-                    | "vec_reverse"
-                    | "vec_truncate"
-                    | "vec_sort_by"
-                    | "vec_sort_by_key"
-                    | "vec_sort_unstable_by"
-                    | "vec_sort_unstable_by_key"
-                    | "vec_drain"
-                    | "vec_reserve"
-                    | "vec_extend_from_slice"
-            )
-            && !c
-            && self.statement_call != call_site
-        {
+        if cat.is_some() && is_vec_statement(&n) && !c && self.statement_call != call_site {
             return Err(terr(
                 line,
                 col,
@@ -19373,23 +19221,11 @@ impl Checker {
                     .map(|(i, p)| {
                         p.inout
                             || i == 0
-                                && matches!(
-                                    n.as_str(),
-                                    "map_get_mut"
-                                        | "vec_at_mut"
-                                        | "map_remove"
-                                        | "map_take"
-                                        | "vec_clear"
-                                        | "vec_reverse"
-                                        | "vec_truncate"
-                                        | "vec_sort_by"
-                                        | "vec_sort_by_key"
-                                        | "vec_sort_unstable_by"
-                                        | "vec_sort_unstable_by_key"
-                                        | "vec_drain"
-                                        | "vec_reserve"
-                                        | "vec_extend_from_slice"
-                                )
+                                && (is_vec_statement(&n)
+                                    || matches!(
+                                        n.as_str(),
+                                        "map_get_mut" | "vec_at_mut" | "map_remove" | "map_take"
+                                    ))
                     })
                     .collect(),
                 ret: cf.ret.clone(),
@@ -19741,16 +19577,16 @@ impl Checker {
         }
         let deque = cat.is_some()
             && (want_deque
-                || matches!(
-                    n.as_str(),
-                    "vec_push" | "vec_get" | "vec_at_mut" | "vec_clear" | "vec_drain"
-                ) && e
-                    .args
-                    .first()
-                    .and_then(|arg| expr_ty(arg).as_deref())
-                    .is_some_and(|ty| ty.starts_with("vecdeque<")));
+                || (matches!(n.as_str(), "vec_push" | "vec_get") || is_deque_edit(&n))
+                    && e.args
+                        .first()
+                        .and_then(|arg| expr_ty(arg).as_deref())
+                        .is_some_and(|ty| ty.starts_with("vecdeque<")));
         if deque {
             self.check_deque_element(line, col, &targs.as_ref().unwrap()[0])?;
+        }
+        if cat.is_some() && matches!(n.as_str(), "vec_resize" | "vec_from_elem") {
+            self.record_list_elem(line, col, &n, &targs.as_ref().unwrap()[0])?;
         }
         if cat.is_some() && n == "vec_at_mut" {
             let elem = &targs.as_ref().unwrap()[0];

@@ -1,0 +1,57 @@
+// spec: R-7-9 R-7-9d R-7-9i accept
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+
+pub struct S { n: i64 }
+pub struct Row { n: i64 }
+
+pub fn make(n: i64) -> S { return S { n: n }; }
+
+// Reads until the peer ends the connection, so the peer decides how long the call waits.
+fn drain(take socket: Socket) -> i64 ! net, alloc {
+  let mut s: Socket = move socket;
+  if net_ok(s) { s = net_read_all(move s); }
+  let n: i64 = net_size(s);
+  let r: Result<i64> = net_close(move s);
+  return n;
+}
+
+pub fn hear(port: i64) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+{ return drain(net_connect("127.0.0.1", port)); }
+
+pub fn hear_stop(stop: Stop, port: i64) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+{ return drain(net_connect_for("127.0.0.1", port, -1, stop)); }
+
+pub fn hear_state(s: S, port: i64) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+{ return drain(net_connect("127.0.0.1", port)); }
+
+pub fn hear_pool(port: i64) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+{ return drain(net_connect("127.0.0.1", port)); }
+
+pub fn hear_stop_pool(stop: Stop, port: i64) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+{ return drain(net_connect_for("127.0.0.1", port, -1, stop)); }
+
+pub fn hear_state_pool(inout s: S, stop: Stop, port: i64) -> i64 ! net, alloc, fs
+  requires 1 <= port && port <= 65535
+{ return drain(net_connect_for("127.0.0.1", port, -1, stop)); }
+
+// A table result is moved to the JS thread row by row, as for a proc entry.
+pub fn rows_stop(stop: Stop, port: i64) -> Option<Vec<Row>> ! net, alloc
+  requires 1 <= port && port <= 65535
+{
+  let mut v: Vec<Row> = vec_new::<Row>();
+  v = vec_push::<Row>(move v, Row { n: drain(net_connect_for("127.0.0.1", port, -1, stop)) });
+  return Some(move v);
+}
+
+pub fn rows(port: i64) -> Option<Vec<Row>> ! net, alloc
+  requires 1 <= port && port <= 65535
+{
+  let mut v: Vec<Row> = vec_new::<Row>();
+  v = vec_push::<Row>(move v, Row { n: drain(net_connect("127.0.0.1", port)) });
+  return Some(move v);
+}

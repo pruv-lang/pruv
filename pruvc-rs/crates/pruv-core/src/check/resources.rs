@@ -257,7 +257,13 @@ impl Checker {
     pub(super) fn collection_drop_effects(&mut self, n: &str, targs: Option<&[GType]>) {
         if matches!(
             n,
-            "vec_clear" | "vec_truncate" | "vec_drain" | "vec_remove" | "map_remove" | "map_insert"
+            "vec_clear"
+                | "vec_truncate"
+                | "vec_retain"
+                | "vec_drain"
+                | "vec_remove"
+                | "map_remove"
+                | "map_insert"
         ) {
             if let Some(payload) = targs.and_then(|ts| ts.last()) {
                 self.use_drop_effects(payload);

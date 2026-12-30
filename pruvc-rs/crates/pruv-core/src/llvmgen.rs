@@ -5,6 +5,7 @@
 
 mod handoff;
 mod parallel;
+mod slice_ops;
 mod vec_slot;
 
 use crate::abi::{abi_of, AbiTarget};
@@ -5903,45 +5904,15 @@ impl<'a> FnGen<'a> {
     /// every compare is a direct call of the named callback with borrowed elements (`cmp(a, b) < 0`, or
     /// `key(a) < key(b)` with both keys computed per compare, as Rust's `sort_by_key`), and ties keep their order.
     fn vec_sort(&mut self, e: &Call, elem: &str) -> R<V> {
-        let (place, callback, captures) = match e.args.as_slice() {
-            [Expr::InoutArg(place), Expr::Var(callback)] => (place, &callback.name, &[][..]),
-            // A lifted comparator closure with its read captures
-            [Expr::InoutArg(place), Expr::Call(lit)] => (place, &lit.name, lit.args.as_slice()),
-            _ => return Err("invalid comparator sort arguments".into()),
-        };
-        let funcs = self.funcs;
-        let f = *funcs
-            .get(callback.as_str())
-            .ok_or_else(|| format!("llvmgen: unknown sort callback {callback}"))?;
-        // the captures are lowered once, as read arguments of the callback (its first parameters), and passed
-        // in front of the elements to every compare
-        let mut extra = Vec::new();
-        for (prm, x) in f.params.iter().zip(captures) {
-            self.read_call_arg(prm, x, &mut extra)?;
-        }
-        let lt = if elem == "bool" {
-            "i8".to_string()
-        } else {
-            lty(elem)
-        };
-        let ptr = self.inout_place_ptr(&place.expr)?;
+        let (s, place) = self.list_callback(e, elem)?;
+        let ptr = self.inout_place_ptr(place)?;
         let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
         let vec = NativeVec::unpack(self, &header, false)?;
         let (data, n) = (vec.data, vec.len);
-        let (size, align) = g9_node_layout(self, &lt)?;
-        let hold = self.g6_out(&lt);
+        let align = g9_node_layout(self, &s.lt)?.1;
+        let size = s.size.clone();
         // the heap scratch is released through pruv_free_v2, declared in DECLS_U8
         self.m.g6_v2 = true;
-        let s = SortCb {
-            f,
-            keyed: e.name.ends_with("_by_key"),
-            elem: elem.to_string(),
-            lt,
-            size: size.clone(),
-            hold,
-            extra,
-            captures,
-        };
         let small = self.op(format!("icmp ule i64 {n}, 20"))?;
         let short = self.label("sortshort");
         let long = self.label("sortlong");
@@ -6183,7 +6154,8 @@ impl<'a> FnGen<'a> {
             self.cost_call(&s.f.name, &args)?;
         }
         let callee = self.call_target(s.f, s.captures, &mut args);
-        self.op(format!("call i64 {callee}({})", args.join(", ")))
+        let ret = if s.f.ret == "bool" { "i1" } else { "i64" };
+        self.op(format!("call {ret} {callee}({})", args.join(", ")))
     }
 
     /// `elem(a) < elem(b)` under the sort's strict order.
@@ -6483,7 +6455,8 @@ impl<'a> FnGen<'a> {
                 let i = self.ev(&px.index, false)?;
                 let i = self.index_word(i)?.a;
                 let a = self.mem_read(&px.array)?;
-                let vec = NativeVec::unpack(self, &a.a, false)?;
+                let deque = expr_ty(&px.array).as_deref().is_some_and(native_deque);
+                let vec = NativeVec::unpack(self, &a.a, deque)?;
                 if e.name == "swap" {
                     let Expr::Index(qx) = place(1)? else {
                         return Err("expected a second element place".into());
@@ -12857,39 +12830,12 @@ impl<'a> FnGen<'a> {
             return self.array_grow_stmt(e);
         }
         if n == "pruv_slice_fill" {
-            let Expr::InoutArg(dst) = &a[0] else {
-                return Err("expected fill destination".into());
-            };
-            let buf = self.ev(&dst.expr, false)?;
-            let value = self.ev(&a[1], false)?;
-            self.guard_buffer_elem(buf.ty.as_deref(), &value.a)?;
-            let size = buffer_size(&buf);
-            if size == 1 {
-                let cast = if value.k == Kind::I1 {
-                    "zext i1"
-                } else {
-                    "trunc i64"
-                };
-                let byte = self.op(format!("{cast} {} to i8", value.a))?;
-                self.ins(format!(
-                    "call void @llvm.memset.p0.i64(ptr {}, i8 {byte}, i64 {}, i1 false)",
-                    buf.a, buf.b
-                ))?;
-            } else {
-                let bits = if value.k == Kind::F64 {
-                    self.op(format!("bitcast double {} to i64", value.a))?
-                } else {
-                    value.a
-                };
-                self.m.fill = true;
-                self.ins(format!(
-                    "call void @pruv_fill_v2(ptr {}, i64 {}, i64 {bits}, i64 {size})",
-                    buf.a, buf.b
-                ))?;
-            }
-            return Ok(V::unit());
+            return self.slice_fill(a);
         }
         if matches!(n, "copy_range" | "copy_within" | "pruv_copy_slices") {
+            if let Some(v) = self.record_list_copy(n, a)? {
+                return Ok(v);
+            }
             let target = match arg(a, 0)? {
                 Expr::InoutArg(ia) => ia.expr.as_ref(),
                 other => other,
@@ -12961,20 +12907,7 @@ impl<'a> FnGen<'a> {
                 return Err(format!("{}{n}:{}:{}:operand", CPR_DIAG_TAG, e.line, e.col));
             }
             if !self.verified && n != "pruv_copy_slices" {
-                // The destination check (i < 0 || n < 0 || i > len(dst) - n) reports (i, len(dst)),
-                // then the source check (j < 0 || j > len(src) - n) reports (j, len(src))
-                let ta = self.op(format!("sub i64 {}, {}", dv.b, cnt.a))?;
-                let c1 = self.op(format!("icmp slt i64 {}, 0", iv.a))?;
-                let c3 = self.op(format!("icmp slt i64 {}, 0", cnt.a))?;
-                let c4 = self.op(format!("icmp sgt i64 {}, {}", iv.a, ta))?;
-                let o = self.op(format!("or i1 {}, {}", c1, c3))?;
-                let o = self.op(format!("or i1 {}, {}", o, c4))?;
-                self.guard(&o, Fail::Oob(iv.a.clone(), dv.b.clone()), true)?;
-                let tb = self.op(format!("sub i64 {}, {}", sv.b, cnt.a))?;
-                let c2 = self.op(format!("icmp slt i64 {}, 0", jv.a))?;
-                let c5 = self.op(format!("icmp sgt i64 {}, {}", jv.a, tb))?;
-                let o = self.op(format!("or i1 {}, {}", c2, c5))?;
-                self.guard(&o, Fail::Oob(jv.a.clone(), sv.b.clone()), true)?;
+                self.copy_bounds((&iv.a, &dv.b), (&jv.a, &sv.b), &cnt.a)?;
             }
             let tyd = elem_ir(&dv);
             let tys = elem_ir(&sv);
@@ -14266,57 +14199,8 @@ impl<'a> FnGen<'a> {
         let header = native_vec_header(deque);
         let tag = native_vec_tag(deque);
         match e.name.as_str() {
-            "vec_with_capacity" => {
-                self.m.vec_elems.insert((elem.to_string(), deque));
-                let cap = self.ev(&e.args[0], false)?.a;
-                if !self.verified {
-                    let valid = self.op(format!("icmp ule i64 {cap}, {}", 1u64 << 40))?;
-                    self.guard(
-                        &valid,
-                        Fail::RequiresFreed(e.name.clone(), "0 <= n && n <= 2^40".into()),
-                        false,
-                    )?;
-                }
-                let slot = if elem == "bool" {
-                    "i8".into()
-                } else {
-                    lty(elem)
-                };
-                let (size, align) = g9_node_layout(self, &slot)?;
-                let product = self.op(format!(
-                    "call {{ i64, i1 }} @llvm.umul.with.overflow.i64(i64 {cap}, i64 {size})"
-                ))?;
-                let bytes = self.op(format!("extractvalue {{ i64, i1 }} {product}, 0"))?;
-                let overflow = self.op(format!("extractvalue {{ i64, i1 }} {product}, 1"))?;
-                let negative = self.op(format!("icmp slt i64 {bytes}, 0"))?;
-                let invalid = self.op(format!("or i1 {negative}, {overflow}"))?;
-                self.guard(
-                    &invalid,
-                    Fail::Panic1("pruv_panic_arith", "capacity overflow".into()),
-                    true,
-                )?;
-                let before = self.cur.clone();
-                let alloc = self.label("vcapalloc");
-                let done = self.label("vcapdone");
-                let empty = self.op(format!("icmp eq i64 {bytes}, 0"))?;
-                self.condbr(&empty, &done, &alloc)?;
-                self.place(&alloc);
-                let data = self.op(format!(
-                    "call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"
-                ))?;
-                if self.m.track_handoffs
-                    && (vec_scalar(elem) || self.m.record_handoffs.contains(elem))
-                {
-                    self.ins(format!(
-                        "call void @pruv_handoff_update(ptr null, ptr {data}, i64 {bytes})"
-                    ))?;
-                }
-                self.br(&done)?;
-                self.place(&done);
-                let ptr = self.op(format!("phi ptr [null, %{before}], [{data}, %{alloc}]"))?;
-                let buf = self.op(format!("insertvalue {ARR} zeroinitializer, ptr {ptr}, 0"))?;
-                let value = self.op(format!("insertvalue {ARR} {buf}, i64 {cap}, 2"))?;
-                self.temp_arr(V::agg(value, need_ty(&e.ty)?), owned)
+            "vec_with_capacity" | "vec_from_elem" | "vec_resize" => {
+                self.vec_count_call(e, elem, owned)
             }
             "vec_new" => Ok(V::agg("zeroinitializer", need_ty(&e.ty)?)),
             // R-6e-32b: transfer the backing allocation when the elements already start at zero.
@@ -14412,8 +14296,8 @@ impl<'a> FnGen<'a> {
                     lty(elem)
                 };
                 if e.name == "vec_pop_owned" {
-                    let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
-                    let vec = NativeVec::unpack(self, &header, false)?;
+                    let loaded = self.op(format!("load {header}, ptr {ptr}"))?;
+                    let vec = NativeVec::unpack(self, &loaded, deque)?;
                     let some = self.label("vpop_some");
                     let done = self.label("vpop_done");
                     let empty = self.cur.clone();
@@ -14423,7 +14307,7 @@ impl<'a> FnGen<'a> {
                     let last = self.op(format!("sub i64 {}, 1", vec.len))?;
                     let slot = vec.slot(self, &lt, &last)?;
                     let val = self.vec_slot_load(elem, &lt, &slot)?;
-                    self.vec_set_len(elem, &ptr, &vec.data, &last)?;
+                    self.list_set_len(deque, elem, &ptr, &vec.data, &last)?;
                     let ty = need_ty(&e.ty)?;
                     let tagged = self.insert_sum_tag(ty, false, "zeroinitializer", "true")?;
                     let result = self.put(&tagged, ty, 1, &val, elem, false)?;
@@ -14454,8 +14338,8 @@ impl<'a> FnGen<'a> {
                 } else {
                     None
                 };
-                let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
-                let vec = NativeVec::unpack(self, &header, false)?;
+                let loaded = self.op(format!("load {header}, ptr {ptr}"))?;
+                let vec = NativeVec::unpack(self, &loaded, deque)?;
                 if self.m.vec_get_checked {
                     let cmp = if insert { "ule" } else { "ult" };
                     let mut ok = self.op(format!("icmp {cmp} i64 {i}, {}", vec.len))?;
@@ -14480,31 +14364,41 @@ impl<'a> FnGen<'a> {
                         elem,
                         &lt,
                         Fail::Panic1("pruv_panic_arith", "allocation size overflow".into()),
-                        false,
+                        deque,
                     )?;
-                    let at = grown.slot(self, &lt, &i)?;
-                    let after = grown.slot(self, &lt, &next)?;
-                    let tail = self.op(format!("sub i64 {}, {i}", grown.len))?;
-                    self.vec_shift(&lt, &after, &at, &tail)?;
+                    let at = if deque {
+                        self.deque_open_gap(&grown, &ptr, &lt, &i)?
+                    } else {
+                        let at = grown.slot(self, &lt, &i)?;
+                        let after = grown.slot(self, &lt, &next)?;
+                        let tail = self.op(format!("sub i64 {}, {i}", grown.len))?;
+                        self.vec_shift(&lt, &after, &at, &tail)?;
+                        at
+                    };
                     self.ins(format!("store {lt} {x}, ptr {at}"))?;
                     let len = self.op(format!("add i64 {}, 1", grown.len))?;
-                    self.vec_set_len(elem, &ptr, &grown.data, &len)?;
+                    self.list_set_len(deque, elem, &ptr, &grown.data, &len)?;
                     self.temps.last_mut().unwrap().truncate(pending);
                     return Ok(V::unit());
                 }
                 let at = vec.slot(self, &lt, &i)?;
                 let result = self.vec_slot_load(elem, &lt, &at)?;
-                let after = vec.slot(self, &lt, &next)?;
                 let len = self.op(format!("sub i64 {}, 1", vec.len))?;
-                let tail = self.op(format!("sub i64 {len}, {i}"))?;
-                self.vec_shift(&lt, &at, &after, &tail)?;
-                self.vec_set_len(elem, &ptr, &vec.data, &len)?;
+                if deque {
+                    self.deque_close_gap(&vec, &ptr, &lt, [&i, &next, "1"])?;
+                } else {
+                    let after = vec.slot(self, &lt, &next)?;
+                    let tail = self.op(format!("sub i64 {len}, {i}"))?;
+                    self.vec_shift(&lt, &at, &after, &tail)?;
+                }
+                self.list_set_len(deque, elem, &ptr, &vec.data, &len)?;
                 self.vec_slot_result(result, owned)
             }
             "vec_sort_by"
             | "vec_sort_by_key"
             | "vec_sort_unstable_by"
             | "vec_sort_unstable_by_key" => self.vec_sort(e, elem),
+            "vec_retain" => self.vec_retain(e, elem),
             // `vec_clear` of elements without a `clear` helper is `vec_truncate(v, 0)`
             "vec_reverse" | "vec_truncate" | "vec_clear"
                 if e.name != "vec_clear" || !(deque || owned_slot(elem)) =>
@@ -14513,8 +14407,8 @@ impl<'a> FnGen<'a> {
                     return Err(IDX_ERR.to_string());
                 };
                 let ptr = self.inout_place_ptr(&place.expr)?;
-                let value = self.op(format!("load {ARR}, ptr {ptr}"))?;
-                let vec = NativeVec::unpack(self, &value, false)?;
+                let value = self.op(format!("load {header}, ptr {ptr}"))?;
+                let vec = NativeVec::unpack(self, &value, deque)?;
                 let lt = if elem == "bool" {
                     "i8".to_string()
                 } else {
@@ -14545,8 +14439,9 @@ impl<'a> FnGen<'a> {
                             g.drop_agg_slot(elem, &slot)
                         })?;
                     }
-                    let trimmed = self.op(format!("insertvalue {ARR} {value}, i64 {count}, 1"))?;
-                    self.ins(format!("store {ARR} {trimmed}, ptr {ptr}"))?;
+                    let trimmed =
+                        self.op(format!("insertvalue {header} {value}, i64 {count}, 1"))?;
+                    self.ins(format!("store {header} {trimmed}, ptr {ptr}"))?;
                     if !deque && self.m.record_handoffs.contains(elem) {
                         // a take handoff still covers the old length; its failure drop must not see dropped slots
                         self.ins(format!(
@@ -14626,42 +14521,7 @@ impl<'a> FnGen<'a> {
                     let bytes = self.op(format!("mul i64 {tail}, {size}"))?;
                     self.ins(format!("call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"))?;
                 } else {
-                    let front = self.op(format!("icmp ule i64 {a}, {tail}"))?;
-                    let up = self.label("dfront");
-                    let down = self.label("dback");
-                    let done = self.label("ddone");
-                    self.condbr(&front, &up, &down)?;
-                    self.place(&up);
-                    // slots a-1 .. 0 move up by `gone` (highest first), then the head advances by `gone`
-                    let last = self.op(format!("sub i64 {a}, 1"))?;
-                    g9_range_each(self, "0", &a, &mut |g, k| {
-                        let i = g.op(format!("sub i64 {last}, {k}"))?;
-                        let to = g.op(format!("add i64 {i}, {gone}"))?;
-                        let sp = vec.slot(g, &lt, &i)?;
-                        let dp = vec.slot(g, &lt, &to)?;
-                        let x = g.op(format!("load {lt}, ptr {sp}"))?;
-                        g.ins(format!("store {lt} {x}, ptr {dp}"))
-                    })?;
-                    // an empty deque may have capacity 0 (then gone is 0 too)
-                    let head = vec.head.clone().ok_or_else(|| IDX_ERR.to_string())?;
-                    let none = self.op(format!("icmp eq i64 {}, 0", vec.cap))?;
-                    let cap = self.op(format!("select i1 {none}, i64 1, i64 {}", vec.cap))?;
-                    let sum = self.op(format!("add i64 {head}, {gone}"))?;
-                    let moved = self.op(format!("urem i64 {sum}, {cap}"))?;
-                    let hp = g9_gep(self, header, &ptr, 3)?;
-                    self.ins(format!("store i64 {moved}, ptr {hp}"))?;
-                    self.br(&done)?;
-                    self.place(&down);
-                    // slots b .. len move down by `gone` (lowest first)
-                    g9_range_each(self, &b, &vec.len, &mut |g, i| {
-                        let to = g.op(format!("sub i64 {i}, {gone}"))?;
-                        let sp = vec.slot(g, &lt, i)?;
-                        let dp = vec.slot(g, &lt, &to)?;
-                        let x = g.op(format!("load {lt}, ptr {sp}"))?;
-                        g.ins(format!("store {lt} {x}, ptr {dp}"))
-                    })?;
-                    self.br(&done)?;
-                    self.place(&done);
+                    self.deque_close_gap(&vec, &ptr, &lt, [&a, &b, &gone])?;
                 }
                 let left = self.op(format!("sub i64 {}, {gone}", vec.len))?;
                 let lp = g9_gep(self, header, &ptr, 1)?;
@@ -20324,7 +20184,10 @@ pub fn gen_llvm(
 const WIN_X64_HEADER: &str = "target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ntarget triple = \"x86_64-pc-windows-msvc\"\n\n";
 
 fn native_vec_call_ty(c: &Call) -> Option<&str> {
-    if matches!(c.name.as_str(), "vec_new" | "vec_with_capacity") {
+    if matches!(
+        c.name.as_str(),
+        "vec_new" | "vec_with_capacity" | "vec_from_elem"
+    ) {
         return c.ty.as_deref();
     }
     let first = c.args.first()?;
@@ -20351,7 +20214,12 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         }
         // R-6e-10b: any owned element (scalar, String, record, nested owned value); a view list stays
         // rejected by the checker
-        "vec_truncate" | "vec_reverse" | "vec_remove" | "vec_insert" | "vec_pop_owned"
+        "vec_truncate" | "vec_retain" | "vec_remove" | "vec_insert" | "vec_pop_owned"
+            if elem != VIEW_ELEM =>
+        {
+            Some(elem)
+        }
+        "vec_reverse" | "vec_resize" | "vec_from_elem"
             if !native_deque(ty) && elem != VIEW_ELEM =>
         {
             Some(elem)

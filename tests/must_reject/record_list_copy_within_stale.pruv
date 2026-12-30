@@ -1,0 +1,10 @@
+pub struct Cell { content: u32 }
+pub struct Line { cells: Vec<Cell>, wrapped: bool }
+
+fn f(inout l: Line) -> ()
+  requires len(l.cells) == 2 && l.cells[0].content == 1 && l.cells[1].content == 2
+  ensures len(l.cells) == 2
+  ensures l.cells[0].content == 1
+{
+  copy_within(inout l.cells, 0, 1, 1);
+}

@@ -16,6 +16,7 @@ pub use loop_ops::{
 pub use net::{calls_any, uses_net_stop};
 use paths::path_ok;
 mod resources;
+mod slice_ops;
 
 use crate::ast::*;
 use crate::diagnostic::PruvError;
@@ -62,7 +63,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 186] = [
+pub const CATALOG_NAMES: [&str; 189] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -84,8 +85,11 @@ pub const CATALOG_NAMES: [&str; 186] = [
     "vec_sort_by_key",
     "vec_sort_unstable_by",
     "vec_sort_unstable_by_key",
+    "vec_retain",
     "vec_truncate",
     "vec_reserve",
+    "vec_resize",
+    "vec_from_elem",
     "vec_extend_from_slice",
     "string_eq",
     "str_cmp",
@@ -374,7 +378,13 @@ pub fn is_net_op(name: &str) -> bool {
 pub fn shadowable_catalog(name: &str) -> bool {
     matches!(
         name,
-        "vec_reverse" | "vec_truncate" | "vec_remove" | "vec_insert" | "vec_pop"
+        "vec_reverse"
+            | "vec_truncate"
+            | "vec_remove"
+            | "vec_insert"
+            | "vec_pop"
+            | "vec_resize"
+            | "vec_from_elem"
     )
 }
 
@@ -383,6 +393,11 @@ pub fn is_vec_sort(name: &str) -> bool {
         name,
         "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key"
     )
+}
+
+/// List operations whose second argument is a function name or a lifted closure, not a value.
+pub fn is_vec_callback(name: &str) -> bool {
+    name == "vec_retain" || is_vec_sort(name)
 }
 
 pub fn is_catalog(name: &str) -> bool {
@@ -566,23 +581,15 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             effects: vec![],
             tparams: tp_kv(),
         },
-        "vec_sort_by" | "vec_sort_by_key" | "vec_sort_unstable_by" | "vec_sort_unstable_by_key" => {
-            CatFn {
-                requires: vec![],
-                ensures: vec![],
-                // The callback slot is a function name checked by the inout argument checker.
-                params: vec![
-                    CatParam {
-                        inout: true,
-                        ..p("v", vec_of(t()), false)
-                    },
-                    p("callback", GType::unit(), false),
-                ],
-                ret: GType::unit(),
-                effects: vec![],
-                tparams: tp_t(),
-            }
-        }
+        n if is_vec_callback(n) => CatFn {
+            requires: vec![],
+            ensures: vec![],
+            // The callback slot is a function name checked by the inout argument checker.
+            params: vec![inout("v", vec_of(t())), p("callback", GType::unit(), false)],
+            ret: GType::unit(),
+            effects: vec![],
+            tparams: tp_t(),
+        },
         "vec_truncate" => CatFn {
             requires: vec![],
             ensures: vec![],
@@ -1646,7 +1653,7 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             effects: vec![],
             tparams: tp_kv(),
         },
-        _ => return None,
+        _ => return slice_ops::catalog(name, t()),
     };
     (f.requires, f.ensures) = file_contracts(name);
     Some(f)

@@ -14,6 +14,7 @@ mod live;
 mod loop_ops;
 mod net;
 mod parallel;
+mod slice_ops;
 mod wf;
 
 use std::cell::{OnceCell, RefCell};
@@ -6000,13 +6001,7 @@ impl<'a> FnVerifier<'a> {
             }));
         }
         let mut args: Vec<Val> = Vec::new();
-        // The callback name is metadata, so only the vector is evaluated.
-        let operands = if pruv_core::foreign::is_vec_sort(n) {
-            &x.args[..1]
-        } else {
-            &x.args
-        };
-        for a in operands {
+        for a in slice_ops::catalog_operands(x) {
             args.push(self.ev(a, st, g, code, env)?);
         }
         let arg = |i: usize| -> R<&Val> {
@@ -9847,27 +9842,8 @@ impl<'a> FnVerifier<'a> {
                         ),
                     );
 
-                    let mut env = Env::default();
-                    env.set(&f.params[0].name, value);
-                    let mut scratch = st.fork(None);
                     self.qstack.push(i.clone());
-                    let semantics = (|| -> R<Ast> {
-                        let mut facts = vec![in_range(&z, &ki)];
-                        if let Some(template) = &f.x_auto {
-                            facts.push(ki.eq(&self.ev_ast(
-                                template,
-                                &mut scratch,
-                                &[],
-                                false,
-                                &env,
-                            )?));
-                        }
-                        env.set("result", Val::Int(ki.clone()));
-                        for ensures in &f.ensures {
-                            facts.push(self.ev_ast(ensures, &mut scratch, &[], false, &env)?);
-                        }
-                        Ok(z.and(&facts))
-                    })();
+                    let semantics = self.callback_facts(&key.name, vec![value], &ki, st);
                     self.qstack.pop();
                     self.assume(
                         st,
@@ -9890,6 +9866,7 @@ impl<'a> FnVerifier<'a> {
                 self.post_refine(e, &[0], st, g)?;
                 Ok(Val::Unit)
             }
+            "vec_retain" => self.vec_retain(e, x, args, st, g),
             "vec_truncate" | "vec_reverse" => {
                 let v = argv(0)?.try_arr()?;
                 let out = if n == "vec_truncate" {
@@ -10018,20 +9995,8 @@ impl<'a> FnVerifier<'a> {
                 self.store_collection_place(&place.expr, st, Val::Arr(out), g)?;
                 Ok(Val::Unit)
             }
-            "vec_reserve" => {
-                let cnt = argv(1)?.try_ast()?;
-                if code {
-                    self.prove_core(
-                        &st,
-                        g,
-                        &z.and(&[cnt.ge_i(0), cnt.le_i(MAX_LEN)]),
-                        pos(e),
-                        "call_requires",
-                        &what,
-                        None,
-                    );
-                }
-                Ok(Val::Unit)
+            "vec_reserve" | "vec_resize" | "vec_from_elem" => {
+                self.list_length_call(e, x, args, st, g, code)
             }
             "vec_extend_from_slice" => {
                 let v = argv(0)?.try_arr()?;

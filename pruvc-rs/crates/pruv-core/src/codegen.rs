@@ -6,6 +6,7 @@
 
 mod catalog;
 mod parallel;
+mod slice_ops;
 use parallel::uses_budget;
 
 use crate::ast::*;
@@ -7202,18 +7203,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 };
                 let place_ty = GType::from_key(expr_ty(place).as_deref().unwrap_or(""));
                 let base = place_ty.view_base().cloned().unwrap_or(place_ty);
-                let stored =
-                    if base.name == "vec" || (base.name == "array" && !base.args.is_empty()) {
-                        base.args[0].to_key()
-                    } else if self.layout(place) != "i64" {
-                        // a narrow storage layout (`[i64 | 0..=9]` kept as u8) yields its stored width, like the index read
-                        self.layout(place).to_string()
-                    } else if let Some((elem, _)) = base.fixed_parts() {
-                        // a fixed array `[T; N]` stores its elements at T
-                        elem.to_key()
-                    } else {
-                        array_elem_name(&base.name).unwrap_or("i64").to_string()
-                    };
+                let stored = if base.is_vector() || (base.name == "array" && !base.args.is_empty())
+                {
+                    base.args[0].to_key()
+                } else if self.layout(place) != "i64" {
+                    // a narrow storage layout (`[i64 | 0..=9]` kept as u8) yields its stored width, like the index read
+                    self.layout(place).to_string()
+                } else if let Some((elem, _)) = base.fixed_parts() {
+                    // a fixed array `[T; N]` stores its elements at T
+                    elem.to_key()
+                } else {
+                    array_elem_name(&base.name).unwrap_or("i64").to_string()
+                };
                 let p = self.e(place)?;
                 self.vars.insert(binder.name.clone(), binder.ty.clone());
                 if k == 0 && head.mutable {
@@ -9239,7 +9240,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let (i, j) = (self.idx_i64(&p.index)?, self.idx_i64(&q.index)?);
             let distinct = if expr_ty(&p.array)
                 .as_deref()
-                .is_some_and(|ty| ty.starts_with("vec<"))
+                .is_some_and(|ty| ty.starts_with("vec<") || ty.starts_with("vecdeque<"))
             {
                 r#" if pruv_a == pruv_b { panic!("pruv: foreign requires violated: swap: i != j"); }"#
             } else {
@@ -9983,13 +9984,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 ));
             }
         }
-        if crate::foreign::is_vec_sort(&x.name) {
+        if crate::foreign::is_vec_callback(&x.name) {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let (place, callback, captures) = match x.args.as_slice() {
                 [Expr::InoutArg(place), Expr::Var(callback)] => (place, &callback.name, &[][..]),
                 // A lifted comparator closure with its read captures
                 [Expr::InoutArg(place), Expr::Call(lit)] => (place, &lit.name, lit.args.as_slice()),
-                _ => return Err("invalid comparator sort arguments".into()),
+                _ => return Err("invalid list callback arguments".into()),
             };
             let f = self.fmap[callback];
             let name = if self.explicit {
@@ -10024,7 +10025,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
             };
             let method = x.name.trim_start_matches("vec_");
-            if method.ends_with("_by_key") {
+            if method.ends_with("_by_key") || method == "retain" {
                 return Ok(format!(
                     "({p}).{method}(|pruv_e| self::{name}({extra}{}))",
                     operand(0, "pruv_e")
@@ -10067,8 +10068,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 return Err("expected a vector place".into());
             };
             let p = self.e(&place.expr)?;
+            let deque = slice_ops::is_deque_place(&place.expr);
             if x.name == "vec_pop_owned" {
-                return Ok(format!("({p}).pop()"));
+                let pop = if deque { "pop_back" } else { "pop" };
+                return Ok(format!("({p}).{pop}()"));
             }
             let i = self.idx_i64(&x.args[1])?;
             let insert = x.name == "vec_insert";
@@ -10090,6 +10093,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             let call = if insert {
                 "insert(pruv_i as usize, pruv_x)"
+            } else if deque {
+                return Ok(slice_ops::deque_remove(
+                    &prep,
+                    &p,
+                    self.unchecked_collections(),
+                ));
             } else {
                 "remove(pruv_i as usize)"
             };
@@ -10118,23 +10127,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 ));
             }
         }
-        if x.name == "vec_reserve" {
-            self.fg_mut()?.record_inline_catalog(&x.name, &src);
-            if let Expr::InoutArg(place) = &x.args[0] {
-                let (p, count) = (self.e(&place.expr)?, self.e(&x.args[1])?);
-                // A view list's reserve bound keys on `verified` only, like the other view list operations
-                let unchecked = if self.view_list_arg(x).is_some() {
-                    self.verified
-                } else {
-                    self.unchecked_collections()
-                };
-                if unchecked {
-                    return Ok(format!("{}.reserve(({}) as usize)", p, count));
-                }
-                return Ok(format!(
-                    "{{ let pruv_n: i64 = {}; if pruv_n < 0 || pruv_n > (1i64 << 40) {{ pruv_g6_req(\"vec_reserve\", \"0 <= n && n <= 2^40\"); }} {}.reserve((pruv_n) as usize) }}",
-                    count, p
-                ));
+        if matches!(
+            x.name.as_str(),
+            "vec_reserve" | "vec_resize" | "vec_from_elem"
+        ) {
+            if let Some(text) = self.list_length_call(x, &src)? {
+                return Ok(text);
             }
         }
         if x.name == "vec_extend_from_slice" {

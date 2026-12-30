@@ -1,0 +1,4 @@
+{
+  "gen_contains": [".iter()"],
+  "run": {"backends": ["rust", "llvm"], "exit": 0}
+}

@@ -1,0 +1,5 @@
+// spec: R-6e-34 reject: resizing a list of records needs the alloc effect
+struct C { v: i64 }
+fn go(inout v: Vec<C>) -> () {
+  v.resize(3, C { v: 0 });
+}

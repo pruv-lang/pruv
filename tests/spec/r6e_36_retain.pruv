@@ -1,0 +1,244 @@
+// spec: R-6e-36 accept
+pub struct Rec { id: i64, wrapped: bool }
+pub struct Cell { content: i64 }
+pub struct Line { id: i64, cells: Vec<Cell>, wrapped: bool }
+
+fn is_wrapped(r: ref Rec) -> bool
+  ensures result == r.wrapped
+{
+  return r.wrapped;
+}
+
+fn small(x: i64) -> bool
+  ensures result == (x < 5)
+{
+  return x < 5;
+}
+
+fn rec(k: i64) -> Rec
+  requires 0 <= k
+  ensures result.id == k && result.wrapped == (k % 3 == 0)
+{
+  return Rec { id: k, wrapped: k % 3 == 0 };
+}
+
+fn fill_list(n: i64) -> Vec<Rec> ! alloc
+  requires 0 <= n && n <= 1000
+  ensures len(result) == n
+  ensures forall k in 0..n: result[k].id == k
+{
+  let mut v: Vec<Rec> = vec_new::<Rec>();
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && len(v) == k
+    invariant forall a in 0..k: v[a].id == a
+    decreases n - k
+  {
+    v = vec_push::<Rec>(move v, rec(k));
+    k = k + 1;
+  }
+  return move v;
+}
+
+fn fill_deque(n: i64) -> VecDeque<Rec> ! alloc
+  requires 0 <= n && n <= 1000
+  ensures len(result) == n
+  ensures forall k in 0..n: result[k].id == k
+{
+  let mut d: VecDeque<Rec> = vec_new::<Rec>();
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && len(d) == k
+    invariant forall a in 0..k: d[a].id == a
+    decreases n - k
+  {
+    d = vec_push::<Rec>(move d, rec(k));
+    k = k + 1;
+  }
+  return move d;
+}
+
+fn keep_wrapped(inout v: Vec<Rec>) -> ()
+  ensures len(v) <= len(old(v))
+  ensures forall k in 0..len(v): v[k].wrapped
+{
+  v.retain(is_wrapped);
+}
+
+fn keep_from(inout d: VecDeque<Rec>, cutoff: i64) -> ()
+  ensures len(d) <= len(old(d))
+  ensures forall k in 0..len(d): d[k].id >= cutoff
+{
+  d.retain(|r: ref Rec| -> bool { return r.id >= cutoff; });
+}
+
+fn keep_all_ids(inout v: Vec<Rec>) -> ()
+  requires 0 < len(v) && v[0].wrapped
+  ensures 0 < len(v)
+{
+  vec_retain::<Rec>(inout v, is_wrapped);
+}
+
+fn keep_small(inout v: Vec<i64>) -> ()
+  requires 1 < len(v) && v[0] == 1 && v[1] == 9
+  ensures forall k in 0..len(v): v[k] < 5
+  ensures 0 < len(v) && len(v) <= len(old(v))
+{
+  v.retain(small);
+}
+
+fn keep_ordered(inout v: Vec<Rec>) -> ()
+  requires forall a in 0..len(v): forall b in a + 1..len(v): v[a].id < v[b].id
+  ensures forall a in 0..len(v): forall b in a + 1..len(v): v[a].id < v[b].id
+{
+  v.retain(is_wrapped);
+}
+
+fn sum_list(v: Vec<Rec>) -> i64
+  ensures -1000003 < result && result < 1000003
+{
+  let mut acc: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(v)
+    invariant 0 <= k && -1000003 < acc && acc < 1000003
+    decreases len(v) - k
+  {
+    acc = (acc * 31 + vec_get::<Rec>(v, k).id % 1000003) % 1000003;
+    k = k + 1;
+  }
+  return (acc * 31 + len(v) % 1000003) % 1000003;
+}
+
+fn sum_deque(d: VecDeque<Rec>) -> i64
+  ensures -1000003 < result && result < 1000003
+{
+  let mut acc: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(d)
+    invariant 0 <= k && -1000003 < acc && acc < 1000003
+    decreases len(d) - k
+  {
+    acc = (acc * 31 + vec_get::<Rec>(d, k).id % 1000003) % 1000003;
+    k = k + 1;
+  }
+  return (acc * 31 + len(d) % 1000003) % 1000003;
+}
+
+fn sum_ints(v: Vec<i64>) -> i64
+  ensures -1000003 < result && result < 1000003
+{
+  let mut acc: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(v)
+    invariant 0 <= k && -1000003 < acc && acc < 1000003
+    decreases len(v) - k
+  {
+    acc = (acc * 31 + vec_get::<i64>(v, k) % 1000003) % 1000003;
+    k = k + 1;
+  }
+  return (acc * 31 + len(v) % 1000003) % 1000003;
+}
+
+fn is_wrapped_line(l: ref Line) -> bool
+  ensures result == l.wrapped
+{
+  return l.wrapped;
+}
+
+fn line(k: i64) -> Line ! alloc
+  requires 0 <= k && k <= 1000
+  ensures result.id == k && result.wrapped == (k % 3 != 1) && len(result.cells) == k % 4
+{
+  let cells: Vec<Cell> = vec_from_elem::<Cell>(k % 4, Cell { content: k });
+  return Line { id: k, cells: move cells, wrapped: k % 3 != 1 };
+}
+
+fn keep_lines(inout d: VecDeque<Line>, cutoff: i64) -> ()
+  ensures len(d) <= len(old(d))
+  ensures forall k in 0..len(d): d[k].wrapped && d[k].id >= cutoff
+{
+  d.retain(is_wrapped_line);
+  d.retain(|l: ref Line| -> bool { return l.id >= cutoff; });
+}
+
+fn lines_sum(d: VecDeque<Line>) -> i64
+  ensures -1000003 < result && result < 1000003
+{
+  let mut acc: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(d)
+    invariant 0 <= k && -1000003 < acc && acc < 1000003
+    decreases len(d) - k
+  {
+    acc = (acc * 31 + vec_get::<Line>(d, k).id % 1000003) % 1000003;
+    acc = (acc * 31 + len(vec_get::<Line>(d, k).cells) % 1000003) % 1000003;
+    k = k + 1;
+  }
+  return (acc * 31 + len(d) % 1000003) % 1000003;
+}
+
+pub fn lines_scenario(n: i64, turns: i64, cutoff: i64) -> i64 ! alloc
+  requires 2 <= n && n <= 64 && 0 <= turns && turns <= 64 && 0 <= cutoff && cutoff <= 64
+  ensures -1000003 < result && result < 1000003
+{
+  let mut d: VecDeque<Line> = vec_new::<Line>();
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && len(d) == k
+    decreases n - k
+  {
+    d = vec_push::<Line>(move d, line(k));
+    k = k + 1;
+  }
+  let mut t: i64 = 0;
+  while t < turns
+    invariant 0 <= t && t <= turns && len(d) == n
+    decreases turns - t
+  {
+    match vec_pop_front::<Line>(inout d) {
+      Some(l) => { d = vec_push::<Line>(move d, move l); }
+      None => {}
+    }
+    t = t + 1;
+  }
+  keep_lines(inout d, cutoff);
+  return lines_sum(d);
+}
+
+pub fn scenario(n: i64, turns: i64, cutoff: i64) -> i64 ! alloc
+  requires 2 <= n && n <= 64 && 0 <= turns && turns <= 64 && 0 <= cutoff && cutoff <= 64
+  ensures -1000003 < result && result < 1000003
+{
+  let mut v: Vec<Rec> = fill_list(n);
+  keep_wrapped(inout v);
+  let first: i64 = sum_list(v);
+
+  let mut d: VecDeque<Rec> = fill_deque(n);
+  let mut t: i64 = 0;
+  while t < turns
+    invariant 0 <= t && t <= turns && len(d) == n
+    decreases turns - t
+  {
+    // the front record moves to the back, so the ring head leaves slot zero
+    match vec_pop_front::<Rec>(inout d) {
+      Some(r) => { d = vec_push::<Rec>(move d, move r); }
+      None => {}
+    }
+    t = t + 1;
+  }
+  keep_from(inout d, cutoff);
+  let second: i64 = sum_deque(d);
+
+  let mut xs: Vec<i64> = vec_new::<i64>();
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && len(xs) == k
+    decreases n - k
+  {
+    xs = vec_push::<i64>(move xs, (k * 7) % 11);
+    k = k + 1;
+  }
+  xs.retain(small);
+  let third: i64 = sum_ints(xs);
+  return ((first * 37 + second) % 1000003 * 37 + third) % 1000003;
+}

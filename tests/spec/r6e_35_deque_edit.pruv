@@ -1,0 +1,132 @@
+// spec: R-6e-35 accept
+pub struct Cell { content: u32 }
+pub struct Line { id: i64, cells: Vec<Cell> }
+
+fn line(id: i64) -> Line ! alloc
+  requires 0 <= id
+  ensures result.id == id && len(result.cells) == id % 3
+{
+  let cells: Vec<Cell> = vec_from_elem::<Cell>(id % 3, Cell { content: 1 });
+  return Line { id: id, cells: move cells };
+}
+
+fn fill(n: i64) -> VecDeque<Line> ! alloc
+  requires 0 <= n && n <= 1000
+  ensures len(result) == n
+  ensures forall k in 0..n: result[k].id == k
+{
+  let mut d: VecDeque<Line> = vec_new::<Line>();
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && len(d) == k
+    invariant forall a in 0..k: d[a].id == a
+    decreases n - k
+  {
+    d = vec_push::<Line>(move d, line(k));
+    k = k + 1;
+  }
+  return move d;
+}
+
+// Hand `let l = d.remove(i).unwrap(); d.insert(j, l);`
+fn move_line(inout d: VecDeque<Line>, i: i64, j: i64) -> () ! alloc
+  requires 0 <= i && i < len(d) && 0 <= j && j < len(d) && len(d) <= 1000
+  ensures len(d) == len(old(d))
+  ensures d[j].id == old(d)[i].id
+  ensures forall k in 0..len(d): k < i && k < j ==> d[k].id == old(d)[k].id
+  ensures forall k in 0..len(d): k > i && k > j ==> d[k].id == old(d)[k].id
+{
+  let l: Line = d.remove(i);
+  d.insert(j, move l);
+}
+
+fn swap_front(inout d: VecDeque<Line>) -> ()
+  requires 2 <= len(d)
+  ensures len(d) == len(old(d))
+  ensures d[0].id == old(d)[1].id && d[1].id == old(d)[0].id
+  ensures forall k in 2..len(d): d[k].id == old(d)[k].id
+{
+  swap(inout d[0], inout d[1]);
+}
+
+fn swap_two(inout d: VecDeque<Line>, i: i64, j: i64) -> ()
+  requires 0 <= i && i < len(d) && 0 <= j && j < len(d) && i != j
+  ensures len(d) == len(old(d))
+  ensures d[i].id == old(d)[j].id && d[j].id == old(d)[i].id
+{
+  d.swap(i, j);
+}
+
+fn trim(inout d: VecDeque<Line>, n: i64) -> ()
+  requires 0 <= n
+  ensures n < len(old(d)) ==> len(d) == n
+  ensures n >= len(old(d)) ==> len(d) == len(old(d))
+  ensures forall k in 0..len(d): d[k].id == old(d)[k].id
+{
+  d.truncate(n);
+}
+
+fn drop_last(inout d: VecDeque<Line>) -> i64
+  requires 0 < len(d)
+  ensures len(d) == len(old(d)) - 1
+  ensures result == old(d)[len(old(d)) - 1].id
+  ensures forall k in 0..len(d): d[k].id == old(d)[k].id
+{
+  match d.pop() {
+    Some(l) => { return l.id; }
+    None => { return 0; }
+  }
+}
+
+fn checksum(d: VecDeque<Line>) -> i64
+  ensures -1000003 < result && result < 1000003
+{
+  let mut acc: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(d)
+    invariant 0 <= k && -1000003 < acc && acc < 1000003
+    decreases len(d) - k
+  {
+    let id: i64 = vec_get::<Line>(d, k).id % 1000003;
+    let cells: i64 = len(vec_get::<Line>(d, k).cells) % 1000003;
+    acc = ((acc * 31 + id) % 1000003 * 31 + cells) % 1000003;
+    k = k + 1;
+  }
+  return (acc * 31 + len(d) % 1000003) % 1000003;
+}
+
+pub fn scenario(n: i64, i: i64, j: i64, turns: i64) -> i64 ! alloc
+  requires 3 <= n && n <= 64 && 0 <= i && i < n && 0 <= j && j < n && i != j && 0 <= turns && turns <= 64
+  ensures -1000003 < result && result < 1000003
+{
+  let mut d: VecDeque<Line> = fill(n);
+  let mut t: i64 = 0;
+  while t < turns
+    invariant 0 <= t && t <= turns && len(d) == n
+    decreases turns - t
+  {
+    // the front line moves to the back, so the ring head leaves slot zero
+    match vec_pop_front::<Line>(inout d) {
+      Some(l) => { d = vec_push::<Line>(move d, move l); }
+      None => {}
+    }
+    t = t + 1;
+  }
+  // a full ring grows here when `n` is a power of two
+  d.insert(i, line(n + 1));
+  let first: i64 = checksum(d);
+  move_line(inout d, i, j);
+  swap_two(inout d, i, j);
+  swap_front(inout d);
+  let second: i64 = checksum(d);
+  let gone: Line = vec_remove::<Line>(inout d, j);
+  let kept: i64 = gone.id % 1000003;
+  let last: i64 = drop_last(inout d) % 1000003;
+  vec_insert::<Line>(inout d, 0, move gone);
+  let third: i64 = checksum(d);
+  trim(inout d, i);
+  trim(inout d, 200);
+  let fourth: i64 = checksum(d);
+  return ((((first * 37 + second) % 1000003 * 37 + third) % 1000003 * 37 + fourth) % 1000003 * 37
+    + kept * 41 + last) % 1000003;
+}

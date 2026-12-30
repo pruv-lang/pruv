@@ -1,0 +1,10 @@
+// R-6e-35: under --no-verify the vec_remove index of a VecDeque is checked at run time and a bad index stops
+struct Item { id: i64 }
+
+pub fn run(x: i64) -> i64 ! alloc {
+  let mut d: VecDeque<Item> = vec_new::<Item>();
+  d = vec_push::<Item>(move d, Item { id: 1 });
+  d = vec_push::<Item>(move d, Item { id: 2 });
+  let gone: Item = d.remove(x);
+  return gone.id + len(d);
+}

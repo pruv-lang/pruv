@@ -1,0 +1,8 @@
+pub struct Rec { id: i64, wrapped: bool }
+fn keep(r: ref Rec) -> bool { return r.wrapped; }
+fn f(inout d: VecDeque<Rec>) -> ()
+  requires 0 < len(d)
+  ensures 0 < len(d) && d[0].id == old(d)[0].id
+{
+  d.retain(keep);
+}

@@ -661,8 +661,8 @@ impl Lower<'_> {
         }
         Ok(caps)
     }
-    /// R-6z2-5: a closure literal at a comparator sort becomes the plain function
-    /// `pruv_cls<n>_<caller>(elements.., captures..) -> i64` (empty effects, no contract, verified on its own), and the
+    /// R-6z2-5, R-6e-36: a closure literal at a comparator sort or a retain becomes the plain function
+    /// `pruv_cls<n>_<caller>(captures.., elements..)` (empty effects, no contract, verified on its own), and the
     /// callback argument the partial call `pruv_cls<n>_<caller>(captures..)`: the sort passes the elements in front.
     /// Captures are read only (the sort takes an `Fn`) and cannot be the sorted vector.
     fn read_literal(&mut self, call: &mut Call, caller: &Function, scope: &Scope) -> R<()> {
@@ -686,7 +686,7 @@ impl Lower<'_> {
                 l,
                 c,
                 "closure_kind",
-                "a comparator sort closure takes its elements as read parameters",
+                "a sort or retain closure takes its elements as read parameters",
             ));
         }
         let mut caps = Vec::new();
@@ -705,14 +705,14 @@ impl Lower<'_> {
             }
             if mode != 0 {
                 return Err(err(l, c, "closure_kind",
-                    "a comparator sort closure only reads its captures (no assignment, inout or move)"));
+                    "a sort or retain closure only reads its captures (no assignment, inout or move)"));
             }
             if sorted.as_deref() == Some(name.as_str()) {
                 return Err(err(
                     l,
                     c,
                     "inout_alias",
-                    "a comparator sort closure cannot capture the vector it sorts",
+                    "a sort or retain closure cannot capture the vector it edits",
                 ));
             }
             caps.push(Param {
@@ -805,7 +805,7 @@ impl Lower<'_> {
                 _ => None,
             };
             if let Some(Expr::Call(call)) = top {
-                if crate::foreign::is_vec_sort(&call.name)
+                if crate::foreign::is_vec_callback(&call.name)
                     && call.args.len() == 2
                     && matches!(&call.args[1], Expr::Call(a) if a.name == "@closure")
                 {

@@ -1,0 +1,4 @@
+{
+  "gen_contains": [".retain(|pruv_e|", "is_wrapped(pruv_e))", "small(*pruv_e))"],
+  "run": {"backends": ["rust", "llvm"], "exit": 0}
+}

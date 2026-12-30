@@ -1,0 +1,4 @@
+fn keep(x: i64) -> bool requires 0 <= x { return x == 0; }
+fn f(inout v: Vec<i64>) -> () {
+  v.retain(keep);
+}

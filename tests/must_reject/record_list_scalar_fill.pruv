@@ -1,0 +1,3 @@
+fn f(inout v: Vec<i64>) -> () {
+  v.fill(0);
+}

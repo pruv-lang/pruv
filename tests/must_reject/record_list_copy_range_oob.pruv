@@ -1,0 +1,5 @@
+pub struct Cell { content: u32 }
+
+fn f(inout v: Vec<Cell>, src: [Cell]) -> () {
+  copy_range(inout v, 0, src, 0, 1);
+}

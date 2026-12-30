@@ -1,0 +1,6 @@
+fn odd(x: i64) -> bool { return x != 0; }
+fn f(inout v: Vec<i64>) -> ()
+  ensures len(v) == len(old(v))
+{
+  v.retain(odd);
+}

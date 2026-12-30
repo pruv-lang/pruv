@@ -1,0 +1,3 @@
+fn f(inout v: Vec<i64>) -> () {
+  v.retain(|x: i64| -> bool { return x < len(v); });
+}

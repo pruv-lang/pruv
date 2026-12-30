@@ -1,0 +1,140 @@
+// spec: R-6e-34 accept
+pub struct Cell { content: u32, fg: u32, bg: u32 }
+pub struct Line { cells: Vec<Cell>, wrapped: bool }
+
+fn cell(content: u32) -> Cell
+  ensures result.content == content && result.fg == 1 && result.bg == 2
+{
+  return Cell { content: content, fg: 1, bg: 2 };
+}
+
+fn make(n: i64, x: Cell) -> Line ! alloc
+  requires 0 <= n && n <= 1000
+  ensures len(result.cells) == n
+  ensures forall i in 0..len(result.cells): result.cells[i] == x
+{
+  let cells: Vec<Cell> = vec_from_elem::<Cell>(n, x);
+  return Line { cells: move cells, wrapped: false };
+}
+
+// The kept prefix stays; every added element is the value.
+fn resize_line(inout l: Line, n: i64, x: Cell) -> () ! alloc
+  requires 0 <= n && n <= 1000 && len(l.cells) <= 1000
+  ensures len(l.cells) == n && l.wrapped == old(l).wrapped
+  ensures forall i in 0..len(l.cells): i < len(old(l).cells) ==> l.cells[i] == old(l).cells[i]
+  ensures forall i in len(old(l).cells)..n: l.cells[i] == x
+{
+  l.cells.resize(n, x);
+}
+
+fn wipe(inout l: Line, x: Cell) -> ()
+  ensures len(l.cells) == len(old(l).cells) && l.wrapped == old(l).wrapped
+  ensures forall i in 0..len(l.cells): l.cells[i] == x
+{
+  l.cells.fill(x);
+}
+
+// memmove inside one field, both directions
+fn shift_left(inout l: Line, by: i64) -> ()
+  requires 0 <= by && by <= len(l.cells)
+  ensures len(l.cells) == len(old(l).cells)
+  ensures forall i in 0..len(l.cells) - by: l.cells[i] == old(l).cells[i + by]
+{
+  let n: i64 = len(l.cells) - by;
+  copy_within(inout l.cells, 0, by, n);
+}
+
+fn shift_right(inout v: Vec<Cell>, by: i64) -> ()
+  requires 0 <= by && by <= len(v)
+  ensures len(v) == len(old(v))
+  ensures forall i in by..len(v): v[i] == old(v)[i - by]
+{
+  let n: i64 = len(v) - by;
+  copy_within(inout v, by, 0, n);
+}
+
+fn copy_prefix(inout l: Line, src: ref Line, n: i64) -> ()
+  requires 0 <= n && n <= len(src.cells) && n <= len(l.cells)
+  ensures len(l.cells) == len(old(l).cells)
+  ensures forall i in 0..len(l.cells): i < n ==> l.cells[i] == src.cells[i]
+  ensures forall i in n..len(l.cells): l.cells[i] == old(l).cells[i]
+{
+  copy_range(inout l.cells, 0, src.cells, 0, n);
+}
+
+fn copy_view(inout v: Vec<Cell>, at: i64, src: [Cell]) -> ()
+  requires 0 <= at && at <= len(v) - len(src)
+  ensures len(v) == len(old(v))
+  ensures forall i in 0..len(src): v[at + i] == src[i]
+{
+  let n: i64 = len(src);
+  copy_range(inout v, at, src, 0, n);
+}
+
+fn checksum(v: Vec<Cell>) -> i64
+  ensures 0 <= result && result < 1000003
+{
+  let mut acc: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= i && 0 <= acc && acc < 1000003
+    decreases len(v) - i
+  {
+    let x: Cell = vec_get::<Cell>(v, i);
+    acc = (acc * 31 + i64(x.content)) % 1000003;
+    i = i + 1;
+  }
+  return (acc * 31 + len(v)) % 1000003;
+}
+
+fn count_up(n: i64) -> Vec<Cell> ! alloc
+  requires 0 <= n && n <= 1000
+  ensures len(result) == n
+{
+  let mut v: Vec<Cell> = vec_from_elem::<Cell>(n, cell(0));
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(v) == n
+    decreases n - i
+  {
+    v[i] = cell(u32(i + 1));
+    i = i + 1;
+  }
+  return move v;
+}
+
+pub fn scenario(n: i64, m: i64, by: i64) -> i64 ! alloc
+  requires 0 <= by && by <= n && n <= 64 && by <= m && m <= 64
+  ensures 0 <= result && result < 1000003
+{
+  let mut a: Line = Line { cells: count_up(n), wrapped: false };
+  shift_right(inout a.cells, by);
+  let first: i64 = checksum(a.cells);
+  resize_line(inout a, m, cell(7));
+  let second: i64 = checksum(a.cells);
+  shift_left(inout a, by);
+  let third: i64 = checksum(a.cells);
+  let mut b: Line = make(m, cell(9));
+  let half: i64 = m / 2;
+  copy_prefix(inout b, a, half);
+  let mut v: Vec<Cell> = count_up(m);
+  let part: Vec<Cell> = count_up(half);
+  copy_view(inout v, m - half, part);
+  let fourth: i64 = (checksum(b.cells) * 31 + checksum(v)) % 1000003;
+  wipe(inout b, cell(3));
+  let fifth: i64 = checksum(b.cells);
+  v.resize(by, cell(5));
+  let sixth: i64 = checksum(v);
+  return ((((first * 37 + second) % 1000003 * 37 + third) % 1000003 * 37 + fourth) % 1000003 * 37
+    + fifth * 41 + sixth) % 1000003;
+}
+
+// A method on the binder of an element taken by a list builtin.
+fn blank_stored(inout d: VecDeque<Line>, i: i64, x: Cell) -> ()
+  ensures len(d) == len(old(d))
+{
+  match vec_at_mut::<Line>(inout d, i) {
+    Some(l) => { l.cells.fill(x); }
+    None => {}
+  }
+}

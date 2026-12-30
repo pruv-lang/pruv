@@ -1,0 +1,7 @@
+// spec: R-6e-35 reject: swap needs both positions inside the deque
+struct C { v: i64 }
+fn go(inout d: VecDeque<C>) -> ()
+  requires len(d) == 2
+{
+  d.swap(0, 2);
+}

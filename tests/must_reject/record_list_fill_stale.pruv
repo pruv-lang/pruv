@@ -1,0 +1,8 @@
+pub struct Cell { content: u32 }
+
+fn f(inout v: Vec<Cell>) -> ()
+  requires len(v) == 1 && v[0].content == 4
+  ensures len(v) == 1 && v[0].content == 4
+{
+  v.fill(Cell { content: 0 });
+}

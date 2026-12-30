@@ -109,13 +109,7 @@ pub fn blank_line(cols: i64, f: u32, g: u32, wrapped: bool) -> Line ! alloc
   requires 0 <= cols && cols <= 1000
   ensures len(result.cells) == cols && result.wrapped == wrapped
 {
-  let mut cells: Vec<Cell> = vec_with_capacity::<Cell>(usize(cols));
-  while len(cells) < cols
-    invariant len(cells) <= cols
-    decreases cols - len(cells)
-  {
-    cells = vec_push::<Cell>(move cells, blank_cell(f, g));
-  }
+  let cells: Vec<Cell> = vec_from_elem::<Cell>(cols, blank_cell(f, g));
   return Line { cells: move cells, wrapped: wrapped };
 }
 
@@ -212,15 +206,7 @@ pub fn copy_cells(inout l: Line, dx: i64, from: Vec<Cell>, sx: i64, n: i64) -> (
   requires 0 <= dx && 0 <= sx && 0 <= n && n <= len(l.cells) - dx && n <= len(from) - sx
   ensures len(l.cells) == len(old(l).cells) && l.wrapped == old(l).wrapped
 {
-  let mut k: i64 = 0;
-  while k < n
-    invariant 0 <= k && k <= n && n <= len(l.cells) - dx && n <= len(from) - sx && 0 <= dx && 0 <= sx
-    invariant len(l.cells) == len(old(l).cells) && l.wrapped == old(l).wrapped
-    decreases n - k
-  {
-    l.cells[dx + k] = vec_get::<Cell>(from, sx + k);
-    k = k + 1;
-  }
+  copy_range(inout l.cells, dx, from, sx, n);
 }
 
 // The same inside one line, the ranges may overlap.
@@ -228,29 +214,7 @@ pub fn shift_cells(inout l: Line, dx: i64, sx: i64, n: i64) -> ()
   requires 0 <= dx && 0 <= sx && 0 <= n && n <= len(l.cells) - dx && n <= len(l.cells) - sx
   ensures len(l.cells) == len(old(l).cells) && l.wrapped == old(l).wrapped
 {
-  if dx <= sx {
-    let mut k: i64 = 0;
-    while k < n
-      invariant 0 <= k && k <= n && n <= len(l.cells) - dx && n <= len(l.cells) - sx && 0 <= dx && 0 <= sx
-      invariant len(l.cells) == len(old(l).cells) && l.wrapped == old(l).wrapped
-      decreases n - k
-    {
-      let c: Cell = vec_get::<Cell>(l.cells, sx + k);
-      l.cells[dx + k] = c;
-      k = k + 1;
-    }
-  } else {
-    let mut k: i64 = n - 1;
-    while k >= 0
-      invariant -1 <= k && k < n && n <= len(l.cells) - dx && n <= len(l.cells) - sx && 0 <= dx && 0 <= sx
-      invariant len(l.cells) == len(old(l).cells) && l.wrapped == old(l).wrapped
-      decreases k + 1
-    {
-      let c: Cell = vec_get::<Cell>(l.cells, sx + k);
-      l.cells[dx + k] = c;
-      k = k - 1;
-    }
-  }
+  copy_within(inout l.cells, dx, sx, n);
 }
 
 // xterm insertCells: n blanks at pos, the rest moves right.
@@ -313,13 +277,7 @@ fn resize_line(inout l: Line, cols: i64) -> () ! alloc
   requires 0 <= cols && cols <= 1000
   ensures len(l.cells) == cols && l.wrapped == old(l).wrapped
 {
-  if len(l.cells) > cols { vec_truncate::<Cell>(inout l.cells, cols); }
-  while len(l.cells) < cols
-    invariant len(l.cells) <= cols && l.wrapped == old(l).wrapped
-    decreases cols - len(l.cells)
-  {
-    l.cells = vec_push::<Cell>(move l.cells, blank_cell(0, 0));
-  }
+  l.cells.resize(cols, blank_cell(0, 0));
 }
 
 // ---------------------------------------------------------------- line list
@@ -385,11 +343,9 @@ pub fn clear_line(inout b: Buf, i: i64, f: u32, g: u32, wrap: bool) -> ()
   requires crate::buffer::ok(b)
   ensures crate::buffer::ok(b) && same_lines(b, old(b))
 {
-  let cols: i64 = b.cols;
   match vec_at_mut::<Line>(inout b.lines, i) {
     Some(l) => {
-      let c: Cell = blank_cell(f, g);
-      fill_cells(inout l, 0, cols, c);
+      l.cells.fill(blank_cell(f, g));
       l.wrapped = wrap;
     }
     None => {}
@@ -409,8 +365,7 @@ pub fn push_line(inout b: Buf, f: u32, g: u32, wrap: bool) -> () ! alloc
   } else {
     match vec_pop_front::<Line>(inout b.lines) {
       Some(line) => {
-        let c: Cell = blank_cell(f, g);
-        fill_cells(inout line, 0, cols, c);
+        line.cells.fill(blank_cell(f, g));
         line.wrapped = wrap;
         b.lines = vec_push::<Line>(move b.lines, move line);
       }
@@ -419,44 +374,14 @@ pub fn push_line(inout b: Buf, f: u32, g: u32, wrap: bool) -> () ! alloc
   }
 }
 
-// Moves line `from` to position `to`; the lines between shift by one (hand Rust: remove, then insert). A deque has no
-// remove or insert, so the line's cells are held while each line on the way takes its neighbour's, from `to` back.
+// Moves line `from` to position `to`; the lines between shift by one.
 pub fn move_line(inout b: Buf, from: i64, to: i64) -> () ! alloc
   requires crate::buffer::ok(b)
   ensures crate::buffer::ok(b) && same_lines(b, old(b))
 {
   if from < 0 || from >= len(b.lines) || to < 0 || to >= len(b.lines) || from == to { return; }
-  let cols: i64 = b.cols;
-  let mut cells: Vec<Cell> = vec_new::<Cell>();
-  let mut wrap: bool = false;
-  match vec_at_mut::<Line>(inout b.lines, from) {
-    Some(l) => {
-      swap(inout l.cells, inout cells);
-      wrap = l.wrapped;
-    }
-    None => {}
-  }
-  let count: i64 = if from < to { to - from + 1 } else { from - to + 1 };
-  let mut k: i64 = 0;
-  while k < count
-    invariant 0 <= k && k <= count && count == (if from < to { to - from + 1 } else { from - to + 1 })
-    invariant same_lines(b, old(b)) && cols == b.cols && len(b.tabs) == 1001 && len(b.pool) <= 1048576
-    invariant 2 <= cols && cols <= 1000 && len(b.lines) <= b.cap && (k < count ==> len(cells) == cols)
-    invariant forall j in 0..len(b.lines): (j != from || k == count) ==> len(b.lines[j].cells) == cols
-    decreases count - k
-  {
-    let i: i64 = if from < to { to - k } else { to + k };
-    match vec_at_mut::<Line>(inout b.lines, i) {
-      Some(l) => {
-        swap(inout l.cells, inout cells);
-        let w: bool = l.wrapped;
-        l.wrapped = wrap;
-        wrap = w;
-      }
-      None => {}
-    }
-    k = k + 1;
-  }
+  let line: Line = vec_remove::<Line>(inout b.lines, from);
+  vec_insert::<Line>(inout b.lines, to, move line);
 }
 
 pub fn pop_line(inout b: Buf) -> ()

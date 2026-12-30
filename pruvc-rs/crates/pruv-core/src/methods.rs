@@ -72,6 +72,34 @@ impl At {
     }
 }
 
+/// `a.fill(x)` is the slice operation on an array and on a list of records.
+fn fills(ty: &str) -> bool {
+    let ty = GType::from_key(ty);
+    ty.is_array() || matches!(ty.name.as_str(), "vec" | "Vec")
+}
+
+fn is_deque_method(m: &str) -> bool {
+    matches!(m, "truncate" | "remove" | "insert" | "pop" | "retain")
+}
+
+/// `v.m(..)` on a `Vec` is the catalog function `vec_m(inout v, ..)`.
+fn is_vec_method(m: &str) -> bool {
+    matches!(
+        m,
+        "truncate"
+            | "reverse"
+            | "sort_by"
+            | "sort_by_key"
+            | "sort_unstable_by"
+            | "sort_unstable_by_key"
+            | "retain"
+            | "remove"
+            | "insert"
+            | "pop"
+            | "resize"
+    )
+}
+
 fn literal(e: &Expr) -> Option<u64> {
     match e {
         Expr::IntLit(n) if n.kind == LitKind::Int => n.value.parse().ok(),
@@ -961,6 +989,22 @@ impl Resolver<'_> {
             Expr::Call(c) if c.name == "vec_get" && !self.fn_ret.contains_key("vec_get") => {
                 c.targs.as_ref().and_then(|t| t.first()).map(GType::to_key)
             }
+            // The list builtins that hand out an element, so a `match` binder over one takes methods
+            Expr::Call(c)
+                if matches!(
+                    c.name.as_str(),
+                    "vec_at_mut" | "vec_pop_front" | "vec_pop" | "vec_remove"
+                ) && !self.fn_ret.contains_key(&c.name) =>
+            {
+                // `vec_pop` is checked as the catalog's `vec_pop_owned`
+                let name = match c.name.as_str() {
+                    "vec_pop" => "vec_pop_owned",
+                    n => n,
+                };
+                let f = crate::foreign::catalog_fn(name)?;
+                let m = bind_args(&fn_owner(name), f.tparams.len(), c.targs.as_deref()?).ok()?;
+                Some(substitute(&f.ret, &m).to_key())
+            }
             // R-6q-6: the hidden character read of `for c in s.chars()`
             Expr::Call(c) if c.name == "pruv_str_char" => Some("char".to_string()),
             Expr::Call(c) if c.name == "pruv_str_utf16" => Some("u16".to_string()),
@@ -1099,7 +1143,7 @@ impl Resolver<'_> {
                             "bind the value with `let x: T = ..;` first"));
                     };
                     // R-6g4-7: `a.truncate(n)` on an array place is `arr_truncate(inout a, n)`
-                    let fill = m == "fill" && GType::from_key(&ty).is_array();
+                    let fill = m == "fill" && fills(&ty);
                     let truncate = m == "truncate"
                         && crate::typeinfo::is_array_name(&ty)
                         && !self.fn_ret.contains_key("arr_truncate");
@@ -1224,7 +1268,8 @@ impl Resolver<'_> {
                             return Ok(());
                         }
                     }
-                    if matches!(owner.name.as_str(), "vec" | "Vec")
+                    let deque = matches!(owner.name.as_str(), "vecdeque" | "VecDeque");
+                    if (deque || matches!(owner.name.as_str(), "vec" | "Vec"))
                         && m == "swap"
                         && owner.args.len() == 1
                         && owner.args[0].view_base().is_none()
@@ -1265,19 +1310,8 @@ impl Resolver<'_> {
                         }
                         return Ok(());
                     }
-                    if matches!(owner.name.as_str(), "vec" | "Vec")
-                        && matches!(
-                            m.as_str(),
-                            "truncate"
-                                | "reverse"
-                                | "sort_by"
-                                | "sort_by_key"
-                                | "sort_unstable_by"
-                                | "sort_unstable_by_key"
-                                | "remove"
-                                | "insert"
-                                | "pop"
-                        )
+                    if (deque && is_deque_method(&m)
+                        || matches!(owner.name.as_str(), "vec" | "Vec") && is_vec_method(&m))
                         && owner.args.len() == 1
                         && (m == "pop" || owner.args[0].view_base().is_none())
                     {

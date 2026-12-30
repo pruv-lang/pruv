@@ -2512,10 +2512,10 @@ fn tree_count(t: Tree) -> i64
   [accept](tests/spec/r6e_10_vec_clear.pruv), [reject](tests/spec/r6e_10_clear_borrowed.pruv),
   [run](tests/runtime/a1bgaps_rt_vec_clear.pruv).
 - R-6e-10b **Truncating and reversing a vector.** On a receiver of type `Vec<T>` (not
-  `VecDeque`, not a `Vec<ref str>` view list) the methods `v.truncate(n)` and `v.reverse()` are the builtins
+  a `Vec<ref str>` view list; `truncate` also takes a `VecDeque<T>`, R-6e-35) the methods `v.truncate(n)` and `v.reverse()` are the builtins
   `vec_truncate::<T>(inout v, n: i64) -> ()` and `vec_reverse::<T>(inout v) -> ()`, which may also be called
   directly; a user function of the same name shadows the builtin. Each is a whole statement and the place follows
-  R-6e-10 (a read-only place is `type/inout_argument`; the method on a `VecDeque` is `type/unknown_method`).
+  R-6e-10 (a read-only place is `type/inout_argument`; `reverse` on a `VecDeque` is `type/unknown_method`).
   The verifier proves `n >= 0` (`verify/call_requires`), sets the length to `n` when `n < len(old P)` (else
   keeps it) and keeps the prefix elements; `vec_reverse` keeps the length and makes `P[i] == old(P)[len - 1 - i]`.
   Sibling fields are preserved. Rust emits hand `P.truncate((n) as usize);` / `P.reverse();` (with a run-time
@@ -2534,7 +2534,7 @@ fn tree_count(t: Tree) -> i64
   [length claim](tests/must_reject/sdl34_vec_truncate_len.pruv),
   [element claim](tests/must_reject/sdl34_vec_reverse_elem.pruv),
   [read-only place](tests/must_reject/sdl34_vec_truncate_readonly.pruv),
-  [deque receiver](tests/must_reject/sdl34_vec_truncate_deque.pruv); spec reject
+  [deque receiver](tests/must_reject/sdl34_vec_reverse_deque.pruv); spec reject
   [negative count](tests/spec/r6e_10b_truncate_neg.pruv).
 - R-6e-10c **Native `Vec` stop text.** When a run-time check of a native `Vec` builtin fails in
   unverified code (`vec_truncate` with `n < 0`, `vec_drain` outside `0 <= a <= b <= len(v)`, and `vec_pop`,
@@ -3647,6 +3647,64 @@ fn tree_count(t: Tree) -> i64
   `min(len(P) + n, 2^40)` elements when growth is needed and caps push/insert doubling at 2^40. Tests:
   [accept](tests/spec/r6e_19_vec_reserve.pruv), [reject](tests/spec/r6e_19_reserve_unbounded.pruv),
   [records and enums on both backends](tests/spec/r6e_19_reserve_record_llvm.pruv), [capacity and take-slot IR](tests/abi/perfdebt5/check_perfdebt5.py).
+- R-6e-34 **Lists of Copy records.** A *Copy record* is a struct of plain values that no module seals: integers,
+  `bool`, `char`, `f64`, tuples, enums, `Option`, `Result` and other such structs (not fixed arrays). A `Vec<R>` of a Copy record `R` takes these
+  operations, with the meaning of the Rust operation on `Vec<R>`:
+  - `v.fill(x)` is a whole statement: every element becomes `x`, the length stays. `v` may be a field place.
+  - `copy_within(inout v, dst, src, n)` moves `n` elements inside `v` (`ptr::copy`, ranges may overlap). Unlike the
+    scalar form, `v` may be a field place, such as `line.cells`. The other arguments cannot read that place.
+  - `copy_range(inout v, i, src, j, n)` copies `src[j..j + n]` to `v[i..i + n]` (`copy_from_slice`). `src` is a
+    `Vec<R>` or a `[R]`.
+  - `v.resize(n, x)`, or `vec_resize::<R>(inout v, n, x)`, keeps the elements below `min(n, len(v))`, makes every
+    further element `x` and sets the length to `n`. It needs `! alloc`.
+  - `vec_from_elem::<R>(n, x) -> Vec<R>` is `vec![x; n]`: `n` elements equal to `x`. It needs `! alloc`.
+
+  `copy_within` and `copy_range` require the index bounds of their scalar forms (`verify/index_oob`).
+  `vec_resize` and `vec_from_elem` require `0 <= n <= 2^40`. A record that owns storage (a `String`, `Vec` or other
+  buffer field) is not a Copy record (`type/type_mismatch`). A function of the program named `vec_resize` or
+  `vec_from_elem` takes precedence over the built-in one. Rust emits `v.fill(x)`, `v.resize(n, x)`, `vec![x; n]`,
+  `copy_from_slice` and `ptr::copy`; LLVM emits element stores, `memmove` and `memcpy`. No operation clones or
+  allocates more than these. Tests: [accept](tests/spec/r6e_34_record_list_ops.pruv),
+  [reject an owning record](tests/spec/r6e_34_resize_owning.pruv),
+  [reject an unbounded count](tests/spec/r6e_34_resize_unbounded.pruv),
+  [missing `alloc`](tests/spec/r6e_34_fill_no_alloc.pruv),
+  [source out of range](tests/spec/r6e_34_copy_within_range.pruv).
+- R-6e-35 **Editing a `VecDeque` in place.** A `VecDeque<S>` place (R-6e-25; the place follows R-6e-10) takes
+  these operations of a vector with the same meaning, preconditions and errors, on the logical sequence `P[k]`:
+  `vec_remove` / `P.remove(i)` and `vec_insert` / `P.insert(i, x)` (R-6e-33), `vec_pop` / `P.pop()` (the last
+  element, R-6e-33), `vec_truncate` / `P.truncate(n)` (R-6e-10b) and `swap(inout P[i], inout P[j])` /
+  `P.swap(i, j)` (two different proved indexes, R-6g9-12; `replace` of a deque element is not supported,
+  `type/inout_argument`). `reverse`, the sorts and `resize` stay vector operations (`retain` is R-6e-36). Rust emits `remove`,
+  `insert`, `pop_back`, `truncate` and `swap` of `std::collections::VecDeque`; LLVM moves the shorter side of
+  the ring for `remove` and `insert`, like Rust. No element is cloned. Tests:
+  [accept on both backends](tests/spec/r6e_35_deque_edit.pruv),
+  [index check under `--no-verify`](tests/runtime/r6e_35_deque_remove_stop.pruv),
+  [unproved index](tests/must_reject/deque_remove_oob.pruv),
+  [equal swap indexes](tests/must_reject/deque_swap_same.pruv),
+  [element replace](tests/must_reject/deque_element_replace.pruv),
+  [swap out of range](tests/spec/r6e_35_swap_range.pruv),
+  [methods on a popped record](tests/spec/r6e_35_binder_methods.pruv).
+- R-6e-36 **retain.** `vec_retain::<T>(inout P, keep)` / `P.retain(keep)` is Rust `retain` on a `Vec<T>` or
+  `VecDeque<T>` place (R-6e-10, R-6e-10b): a whole statement and a reserved name. `keep` takes one element by read
+  (`T` or `ref T`) and returns `bool`. It is the name of a non-generic Pruv function or a closure literal, under the
+  callback rules of R-6z2-5 (empty effects, no refinement or `requires` other than literal `true`, no element type
+  with a struct invariant, captures read only and never the edited list; `type/closure_kind`,
+  `type/callback_contract`, `effect/missing_effect`, `type/inout_alias`). Each element is tested once, in order;
+  the elements tested `true` stay in their order and the others are dropped. Afterwards `len(P) <= len(old(P))`,
+  every element is an old one for which the callback's `ensures` holds with `result == true`, in the old order,
+  and every old element tested `true` is present. A named callback states what `result` means in its `ensures`;
+  a closure is known by its body. The proof does not count the kept elements, so it cannot show that all are kept.
+  A predicate on a mutable capture or on the element index is not supported. No element is cloned and nothing is
+  allocated; LLVM moves each kept element at most once. Tests:
+  [accept on both backends](tests/spec/r6e_36_retain.pruv),
+  [length](tests/must_reject/retain_len.pruv), [stale element](tests/must_reject/retain_stale.pruv),
+  [closure bound](tests/must_reject/retain_closure_bound.pruv),
+  [callback precondition](tests/must_reject/retain_requires.pruv),
+  [capture of the list](tests/must_reject/retain_capture_self.pruv),
+  [result type](tests/must_reject/retain_result_type.pruv),
+  [effect](tests/spec/r6e_36_retain_effect.pruv),
+  [captured list with an element invariant](tests/spec/r6e_36_retain_cap_invariant.pruv),
+  [panic part way under `--no-verify`](tests/spec/r6e_36_retain_panic_drop.pruv).
 - R-6e-20 **Recursion through a vector.** A field of a non-generic struct, or a payload field of a
   non-generic enum variant, may have type `Vec<S>` where `S` is a non-generic struct or enum in the same recursive
   group, e.g. `enum Value { Null, Num(n: i64), Arr(items: Vec<Value>), Obj(fields: Vec<Field>) }` with
@@ -5603,7 +5661,7 @@ borrowed value is live.
   `type/borrow_conflict`. Elements of an owned `Vec<T>` follow the same index and alias rules,
   including `String` and records with owned fields, within the element types supported by the backend.
   A vector receiver can be a mutable local, an `inout` parameter or a mutable struct field path.
-  View-list and `VecDeque` elements are outside this rule. Rust emits `v.swap(i, j)` or
+  View-list elements are outside this rule; `VecDeque` elements take `swap` only (R-6e-35). Rust emits `v.swap(i, j)` or
   `std::mem::replace(&mut v[i], e)`. A vector element `replace` used as a statement drops its
   result once. Element assignment uses R-6g9-23.
   See [owned vector places](tests/runtime/gapfix5b_owned_vec.pruv),
@@ -8197,7 +8255,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   builtins that write `P` (`store_be`, `copy_within`, `arr_push` and the like) are `type/recursive_borrow` too. Code:
   Rust emits `for &x in P.iter() { .. }` (with `let x = x as i64;` for `[u8]`/`[u16]` and for a refined array kept in
   a narrow storage layout), with no index or bound check; LLVM
-  emits the counted loop with unchecked element reads. A loop over `Vec<i64>`, `Vec<bool>`, the R-6p-23 integer vectors or (R-6z1-5) `Vec<f64>` runs on both backends (native LLVM vectors, R-6p-12); borrowed iteration over `Vec<String>` is R-6q-4; other `Vec` loops are Rust only (`type/for_iterable` for non-scalar binders), except for vectors of plain structs or enums and shared iteration over supported records with owned fields (R-6q-7). Both backends support `for row in rows.iter()` and `for row in &rows` for those records.
+  emits the counted loop with unchecked element reads. A loop over `Vec<i64>`, `Vec<bool>`, the R-6p-23 integer vectors or (R-6z1-5) `Vec<f64>` runs on both backends (native LLVM vectors, R-6p-12); borrowed iteration over `Vec<String>` is R-6q-4; other `Vec` loops are Rust only (`type/for_iterable` for non-scalar binders), except for vectors of plain structs or enums and shared iteration over supported records with owned fields (R-6q-7). Both backends support `for row in rows.iter()` and `for row in &rows` for those records, and the same loops over a `VecDeque` of records.
   Tests: [accept](tests/spec/r6q_2_accept.pruv), [reject](tests/spec/r6q_2_reject.pruv),
   [false contract](tests/spec/r6q_2_reject_contract.pruv), [runtime](tests/runtime/p4_rt_for.pruv),
   [Vec runtime](tests/runtime/p4_rt_for_vec.pruv), [layout and sibling runtime](tests/runtime/p4_rt_for_layout.pruv),
@@ -8206,7 +8264,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `type/for_enumerate` (write `P.iter().enumerate()`, R-6q-4); inclusive ranges `a..=b`, `map`, `filter`,
   `take_while`, a second adapter (such as `.enumerate().rev()`), `zip` with anything but `Q.iter()`, and `rev` on
   anything but a half-open range, `P.iter()` or `P.iter_mut()` (R-6q-5) are `parse/for_iterable`; non-integer range bounds, `.iter()`
-  on a value that is not a slice, fixed array or `Vec`, and `Vec` of other element types (owned enums, owned records and `String` in a bare loop; plain records are R-6q-7) are `type/for_iterable`;
+  on a value that is not a slice, fixed array, `Vec` or `VecDeque`, and `Vec` / `VecDeque` of other element types (owned enums, owned records and `String` in a bare loop; plain records are R-6q-7) are `type/for_iterable`;
   `break`/`continue` are R-6r. Map iteration stays R-6e-13.
   Tests: [reject](tests/spec/r6q_3_reject.pruv), [accept](tests/spec/r6q_3_accept.pruv), [adapter](tests/must_reject/p4_for_adapter.pruv),
   [inclusive](tests/must_reject/p4_for_inclusive.pruv), [Vec of String](tests/must_reject/p4_for_vec_string.pruv),
@@ -8270,10 +8328,12 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `Option<usize>`. A present index is strictly below `len(P)`. `all` returns true when every
   element passes, including an empty input. `any` returns true when at least one element passes.
   Each consumer stops as soon as its answer is known. The inline predicate reads the current
-  element and may read captures. String elements reach the predicate as borrowed `str`.
+  element and may read captures. A capture whose type holds a struct invariant, or a `Vec` / `VecDeque` capture whose
+  elements have one, is `type/callback_contract`. String elements reach the predicate as borrowed `str`.
   [Bounds and runtime](tests/spec/lang39_consumers.pruv), [wrong result type](tests/must_reject/lang39_consumer_callback.pruv),
   [escaping predicate](tests/must_reject/lang39_consumer_escape.pruv),
-  [host-view captures](tests/runtime/e6_host.pruv), [unproved capture index](tests/must_reject/e6_host.pruv).
+  [host-view captures](tests/runtime/e6_host.pruv), [unproved capture index](tests/must_reject/e6_host.pruv),
+  [captured list with an element invariant](tests/spec/r6q_4_any_cap_invariant.pruv).
 - R-6q-5 **Mutable iterator loops.** `for x in P.iter_mut()`, `for x in P.iter_mut().rev()`,
   `for (i, x) in P.iter_mut().enumerate()` and `for (x, y) in P.iter_mut().zip(Q.iter())` iterate a mutable place `P`
   (a `let mut` slice or fixed array, an `inout` slice parameter, or a field path of one) of the R-6q-2 scalar element
@@ -8430,7 +8490,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   ([index zero](tests/spec/r6q_6c_index_zero.pruv); with 1 instead it is `verify/invariant_entry`,
   [reject](tests/spec/r6q_6c_index_zero_reject.pruv)); a pair binder `for (i, u) in s.encode_utf16()` is
   `parse/for_iterable` ([pair binder](tests/must_reject/sdl31_utf16_pair.pruv)).
-- R-6q-7 **Vec of plain records.** Shared iteration over a vector of records with owned fields binds each element by reference. The binder follows the same read and move rules as a `ref S` local borrowed from `vec_get`. When iterating a vector field, a write to a disjoint sibling field is allowed. [Sibling write](tests/runtime/lang47_record_iter.pruv), [owned vector in a borrowing record](tests/spec/lang47_iter_view_owner.pruv), [overlapping write](tests/spec/lang47_iter_overlap.pruv).
+- R-6q-7 **Vec and VecDeque of records.** A `for` over a `VecDeque` of records follows the rules of a `Vec` of the same records: plain records take the shared-iteration adapters, records with owned fields take `P.iter()`, `&P` or `&rows`. Elements come front to back. A write to the deque inside the loop, such as `vec_pop_front` or `remove`, is `type/recursive_borrow` ([accept](tests/spec/r6q_7_deque_iter.pruv), [reject](tests/spec/r6q_7_deque_overlap.pruv)). Shared iteration over a vector of records with owned fields binds each element by reference. The binder follows the same read and move rules as a `ref S` local borrowed from `vec_get`. When iterating a vector field, a write to a disjoint sibling field is allowed. [Sibling write](tests/runtime/lang47_record_iter.pruv), [owned vector in a borrowing record](tests/spec/lang47_iter_view_owner.pruv), [overlapping write](tests/spec/lang47_iter_overlap.pruv).
   `for e in P` and `for e in P.iter()` (with every R-6q-4
   adapter) also accept `Vec<T>` with `T` a plain non-generic struct or enum: one that is `Copy` (fields and payloads
   are integers, `bool`, `f64`, fixed arrays, tuples, `Option`/`Result` and other plain records; no `String`, `Vec`, map
@@ -10011,7 +10071,8 @@ backend. Any other element type, `f64` included (it has no total order), is `typ
   another type or of the wrong count (`type/closure_kind`); a body that assigns, passes `inout` or moves a capture
   (`type/closure_kind`); a capture with no declared type such as a `for` binder, including the `enumerate` index and
   the second `zip` binder (`type/closure_capture`); a capture whose type holds a struct invariant, which the lifted
-  body would assume while the sort does not prove it (`type/callback_contract`); capturing
+  body would assume while the sort does not prove it, or a `Vec` / `VecDeque` capture whose elements have one,
+  for the same reason (`type/callback_contract`); capturing
   the vector being sorted (`type/inout_alias`); an effect in the body (`effect/missing_effect`); a capture moved
   before the sort (`type/foreign_move`). Tests: [runtime](tests/runtime/gf32_sort_capture.pruv),
   [mutating capture](tests/spec/r6z2_vec_sort_closure.pruv), [move](tests/spec/r6z2_sort_cap_move.pruv),
@@ -10020,6 +10081,7 @@ backend. Any other element type, `f64` included (it has no total order), is `typ
   [unguarded index](tests/spec/r6z2_sort_cap_index.pruv), [moved capture](tests/spec/r6z2_sort_cap_moved.pruv),
   [inout element](tests/spec/r6z2_sort_cap_param_inout.pruv), [element type](tests/spec/r6z2_sort_cap_param_type.pruv),
   [key arity](tests/spec/r6z2_sort_cap_arity.pruv), [invariant capture](tests/spec/r6z2_sort_cap_invariant.pruv),
+  [invariant list capture](tests/spec/r6z2_sort_cap_vec_invariant.pruv),
   [enumerate index](tests/spec/r6z2_sort_cap_enumerate.pruv), [zip binder](tests/spec/r6z2_sort_cap_zip.pruv),
   [binder names, fixed array, key set, entry](tests/runtime/gf32_sort_audit.pruv).
 
@@ -10573,14 +10635,14 @@ wrapper reads up to 59 UTF-8 bytes into a 64-byte stack buffer and allocates no
 string. Longer text is converted to an owned string first. Owned `String`
 parameters and asynchronous or worker entries always use an owned string.
 
-An asynchronous, stateless `! proc` (optionally `alloc`) entry returning
+An asynchronous, stateless `! proc` or `! net` (optionally `alloc`) entry returning
 `Option<Vec<R>>` with plain owned `i64`, `f64`, `bool` and `String` fields
 transfers the vector to the JS thread. It consumes each row once in order,
 moving each String into Node-API's UTF-8 conversion. No second row vector
 is built. None maps to null and Some(empty) to an empty array. Integer
 range checks and field names follow the ordinary record rules.
 
-For a verified explicit module of these table producers, `--emit napi -o rust.rs
+For a verified explicit module of `! proc` (optionally `alloc`) table producers, `--emit napi -o rust.rs
 --also-llvm table.ll typed.rs` emits two alternative Node addons. Link the
 typed host with the LLVM object and the Rust-allocator runtime. This mode
 requires total entries without `requires`, cost clauses, state, sync or async
@@ -10610,6 +10672,10 @@ in submission order after argument conversion, one at a time, including after re
 entries are independent. Calls from inside Pruv remain ordinary calls. No separate queue annotation is
 needed. Each active call occupies a libuv worker for its duration. Waiting calls hold their
 converted arguments in memory and do not occupy pool threads. The queue has no built-in size limit.
+The `net` effect alone selects no queue: calls of a `! net` entry without native state are independent libuv
+tasks that may overlap, and each can hold a libuv worker for as long as its peer likes. To keep such waits off
+the libuv pool that serves Node's file reads, select a worker lane (R-7-9i). A `net` entry with a native state
+queues as in R-7-9d. See the [net entries](tests/spec/r7_9_net.pruv) and [Node test](tests/napi/net.cjs).
 
 With `--napi-external-string`, a module containing `proc_run` uses napi-rs
 3.17.0's promise settlement mode for ordinary `proc` workers returning an
@@ -10688,7 +10754,7 @@ independently on the libuv pool. Names follow `--napi-sync`. The option adds no 
 idempotent. Conflicting or ineligible selections fail with `codegen/napi_glue`.
 The entry returns a Promise and keeps the checked call and result conversions of R-7-9: a contract failure
 rejects with `InvalidArg`, an outer Err with `GenericFailure`, and None resolves to null. Calls bypass the
-`proc` queue and handle queues. A `Vec<String>` input converts eagerly instead of streaming from the JS array.
+per-entry queue and handle queues. A `Vec<String>` input converts eagerly instead of streaming from the JS array.
 Like other options, the flag without `--emit napi` is a usage error (exit 2).
 
 R-7-9b An explicitly asynchronous entry accepts immutable native `PruvBytes` for each borrowed byte slice.
@@ -10736,8 +10802,9 @@ A synchronous `inout` state entry can take JS string pieces through a read-only 
 The usual parameter rules still apply. For example, the map-backed Tracker below can be read or
 updated in place, while the Registry with a vector of records also supports a consuming parameter.
 
-An asynchronous `! proc` or `! proc, alloc` entry may use a native state as its first parameter.
-It uses the same per-entry FIFO as other process calls. It accepts an optional final AbortSignal
+An asynchronous entry with `proc`, `net` or both (optionally `alloc`) may use a native state as its first parameter.
+It uses the same per-entry FIFO as process calls, also when its only
+such effect is `net`. It accepts an optional final AbortSignal
 as in R-7-9c, without an explicit `--napi-async` selection. The state is reserved at submission,
 including time spent in the FIFO. A queued cancellation skips the checked call when its turn arrives.
 One call may use a state at a time. Another throws `state busy`
@@ -10753,7 +10820,7 @@ another export, fail with `codegen/napi_glue`.
 
 R-7-9e With `--rust-extern pruv_fs=PATH`, an asynchronous effectful Node entry may
 borrow a handle declared as `"::pruv_fs::Cancel"` as its first parameter, or immediately
-after a native state. In that position the entry may declare `fs` with optional `alloc` and `proc`. Use the default worker mode. A synchronous export, a consuming input or a
+after a native state. In that position the entry may declare `fs` with optional `alloc`, `proc` and `net`. Use the default worker mode. A synchronous export, a consuming input or a
 returned Cancel is rejected (`codegen/napi_glue` or an earlier `type/entry_signature`
 for an invalid handle signature). The required JS argument is an AbortSignal or a PruvCancel from this module.
 Constructing `new PruvCancel()` creates one shared atomic stop flag. Its `cancel()`
@@ -10763,8 +10830,8 @@ controls cooperation only. For an AbortSignal, use napi-rs 3.17.0 for its
 standalone abort callbacks, including immediate notification for an already aborted signal.
 The worker receives its own flag. Aborting sets the flag on the JS thread, observable
 at the next `cancelled` check. An already aborted input starts set. This signal alone
-neither skips the call nor changes its settlement. The waits in R-6l-11, R-6l-12
-and `proc_live_read` wake directly on cancellation. Other blocking operations must finish
+neither skips the call nor changes its settlement. The waits in R-6l-11, R-6l-12,
+R-6m-2 and `proc_live_read` wake directly on cancellation. Other blocking operations must finish
 before the next check. For private sequential reads, `pruv_fs::read_next` may return a
 short prefix even before EOF. Callers poll between calls. Outside a scope the full
 buffer is offered to the OS. Within an `enter_cancel` scope, `read_next` limits
@@ -10788,7 +10855,7 @@ tests](bridge/fs/tests/cancel.rs).
 A separate optional final signal still controls delivery as in
 R-7-9c. Passing the same signal twice requests both behaviors, including AbortError
 on cancelled delivery. State reservations, FIFO order and failure rules follow R-7-9d.
-By default, FIFO order covers only entries that also declare `proc`. An fs-only state entry leases its state when called, so calls on different states run at the same time and a second call on the same state is refused as busy.
+By default, FIFO order covers only entries that also declare `proc`, and state entries that declare `net`. An fs-only state entry leases its state when called, so calls on different states run at the same time and a second call on the same state is refused as busy.
 Each call releases its derived listeners on completion, rejection or skipped submission.
 Later aborts have no effect. Tests cover [workers and state](tests/spec/r7_9e_cancel.pruv),
 [sync rejection](tests/spec/r7_9e_sync.pruv), [settlement](tests/napi/check_async.cjs) and
@@ -10796,7 +10863,7 @@ Later aborts have no effect. Tests cover [workers and state](tests/spec/r7_9e_ca
 [`check_each` declaration](tests/napi/cancel.pruv).
 
 R-7-9f An asynchronous Node entry without native state may borrow Cancel as
-its first parameter with effects `proc, fs, alloc`. Cancellation during `proc_run`
+its first parameter with effects `proc`, `net`, `fs` and `alloc`. Cancellation during `proc_run`
 is observable at the next check after the child returns. See the
 [entry](tests/spec/r7_9f_cancel_proc.pruv), [invalid position](tests/spec/r7_9f_cancel_position.pruv)
 and [Node test](tests/napi/cancel.cjs).
@@ -10811,7 +10878,7 @@ Tests [selection](tests/spec/r7_9a_select.pruv), [JS name](tests/spec/r7_9a_name
 [engine import](tests/napi/engineimport/check.py) (`inspect` and the incremental session-log reader).
 
 R-7-9i [Worker lanes](tests/spec/r7_9i_lanes.pruv) are local to a Node environment.
-With `--emit napi`, `--napi-parallel NAME` removes the per-entry FIFO of a proc worker.
+With `--emit napi`, `--napi-parallel NAME` moves a `proc` or `net` worker to the R-7-9j pool and removes its per-entry FIFO, if it has one.
 It permits one native state as the first parameter, borrowed, `inout` or taken
 under R-7-9d. A borrowed cooperative Cancel may immediately follow the state.
 The entry leases the state before queueing. A busy state throws `state busy`
@@ -10826,8 +10893,8 @@ of the previous call precede dispatch of its successor, including after failure.
 Empty lanes are removed. Unlike the default R-7-9d FIFO, an optional delivery
 AbortSignal aborting while queued rejects immediately with AbortError and
 skips execution. Running calls finish before delivery is rejected. The first
-cooperative Cancel keeps its ordinary R-7-9e meaning, with R-6l-11, R-6l-12
-and `proc_live_read` waking directly on cancellation. Identical flags are idempotent. Conflicting modes,
+cooperative Cancel keeps its ordinary R-7-9e meaning, with R-6l-11, R-6l-12,
+R-6m-2 and `proc_live_read` waking directly on cancellation. Identical flags are idempotent. Conflicting modes,
 mixed group key types, missing entries or parameters, non-workers, native state
 inputs to `--napi-key`, native states outside the first parameter,
 other handle inputs and Process results are `codegen/napi_glue` errors.
@@ -11293,7 +11360,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/fixed_array_operation` | type | `==`/`!=` on fixed-length arrays, a fixed-length array used as a view `[T]` outside a call-duration lend, a literal or call as a `[T; N]` field of a constructor inside a contract (R-6t-4) |
 | `type/fixed_array_position` | type | `[T; N]` as a field of a generic struct or enum, tuple component, type argument other than the direct payload of `Option`, or nested array, or in the signature (struct fields included) of a host entry (non-generic root `pub` function, not `pred` or `impl`) or `trusted rust fn` (R-6t-4) |
 | `type/for_enumerate` | type | `for (i, x) in` over an array, view or `Vec` without an adapter; write `.iter().enumerate()` (R-6q-3, R-6q-4) |
-| `type/for_iterable` | type | a `for` range with non-integer bounds, or a `for` (or `.iter()`) over a value that is not a slice, a fixed array, a text-keyed map in the `for (k, v) in m` or `for (k, v) in move m` form (R-6e-13, R-6e-13a; `m.iter()` is rejected), or a `Vec` of scalars, tuples or plain non-generic struct/enum elements (R-6q-7; `Vec<Option<T>>` is rejected), or `iter_mut()` over a `Vec` (R-6q-3, R-6q-4, R-6q-5); a small-int element type fails earlier with its own code |
+| `type/for_iterable` | type | a `for` range with non-integer bounds, or a `for` (or `.iter()`) over a value that is not a slice, a fixed array, a text-keyed map in the `for (k, v) in m` or `for (k, v) in move m` form (R-6e-13, R-6e-13a; `m.iter()` is rejected), or a `Vec` of scalars, tuples or plain non-generic struct/enum elements (a `VecDeque` of such records counts too; R-6q-7; `Vec<Option<T>>` is rejected), or `iter_mut()` over a `Vec` (R-6q-3, R-6q-4, R-6q-5); a small-int element type fails earlier with its own code |
 | `type/foreign_borrow` | type | one value is borrowed and moved in the same call |
 | `type/foreign_contract` | type | a catalog or foreign operation used against its contract rules |
 | `type/foreign_export` | type | `main` takes or returns a collection |

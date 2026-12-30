@@ -1,0 +1,9 @@
+pub struct Cell { content: u32 }
+
+fn f(inout v: Vec<Cell>) -> () ! alloc
+  requires len(v) < 10
+  ensures len(v) == len(old(v))
+{
+  let n: i64 = len(v) + 1;
+  v.resize(n, Cell { content: 0 });
+}

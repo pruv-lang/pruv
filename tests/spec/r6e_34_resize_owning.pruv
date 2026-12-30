@@ -1,0 +1,9 @@
+// spec: R-6e-34 reject
+// A record that owns a Vec cannot be repeated by resize.
+pub struct Row { cells: Vec<i64> }
+
+fn f(inout v: Vec<Row>, n: i64) -> () ! alloc
+  requires 0 <= n && n <= 10
+{
+  vec_resize::<Row>(inout v, n, Row { cells: vec_new::<i64>() });
+}

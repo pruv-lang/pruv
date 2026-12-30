@@ -1,0 +1,4 @@
+{
+  "gen_contains": [".remove(pruv_i as usize)", ".insert(pruv_i as usize", ".pop_back()", ".truncate(", ".swap("],
+  "run": {"backends": ["rust", "llvm"], "exit": 0}
+}
