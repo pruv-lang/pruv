@@ -1603,6 +1603,8 @@ trusted rust fn pread_into(inout f: ReadFile, offset: i64, inout buf: [u8], coun
   ensures 0 <= result && result <= count && result <= len(buf) = "::pruv_fs::pread_into";
 trusted rust fn readdir(path: str, inout err: i64) -> Vec<Entry> ! fs, alloc ensures true = "::pruv_fs::readdir";
 trusted rust fn realpath(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::realpath";
+trusted rust fn realpath_spelled(path: str, inout err: i64) -> String ! fs, alloc
+  ensures (err == 0) == (len(result) > 0) = "::pruv_fs::realpath_spelled";
 trusted rust fn opened_path(f: ReadFile, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::opened_path";
 trusted rust fn under_home(win: bool, home: str, real: str) -> bool ensures true = "::pruv_fs::under_home";
 trusted rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
@@ -1667,6 +1669,8 @@ trusted rust fn last_os_error() -> i64 ! fs ensures true = "::pruv_fs::last_os_e
   the listing. From `bridge/fs`, run
   `pruvc kind.pruv --emit rs -o src/kind_generated.rs`. The filesystem integration test checks it.
   `realpath` follows links and returns an absolute canonical path. Paths use the host grammar.
+  `realpath` gives each name as the file system records it; `realpath_spelled` (R-6d-8s) keeps
+  the spelling of the caller.
   A `str` is UTF-8, so a canonical path that is not (arbitrary bytes on Linux, an unpaired
   surrogate on Windows) is refused: error 2, an empty string and `last_os_error` 0, as for
   `readlink` and `opened_path`. There is no byte-returning variant: every path argument here is a
@@ -1739,6 +1743,22 @@ trusted rust fn last_os_error() -> i64 ! fs ensures true = "::pruv_fs::last_os_e
   `/System/Volumes/Data` prefix that this path drops, so such a root rejects its own files.
   A path that is not UTF-8 gives 2, and a Linux host without `/proc` gives 1. An error returns an
   empty string.
+- R-6d-8s `realpath_spelled` — The path with every symbolic link replaced by its target and every
+  other component spelled as given, as Node's `fs.realpathSync` returns it (the JavaScript one,
+  not `.native`). On a file system that folds case, `data/F` stays `data/F` where `realpath` gives
+  `Data/f`; a link target keeps the letters stored in the link. The path is first resolved as text
+  against the working directory (so `..` drops the name before it, also when that name is a link),
+  then each component is read with `lstat`; after a link the walk starts over at the root of the
+  new path. A missing component or a dangling link gives 1; a cycle of links, a name below a file
+  (1 on Windows) and a path holding NUL give 2, and so does a link target that is not UTF-8.
+  Differences from Node: more than 1024 replaced links give 2 (Node loops forever when `..` in a
+  target leads back only as text, which `lstat` and `stat` cannot see), and a name below a FIFO or
+  socket is an error (Node returns it unchecked). An error returns an empty string.
+  The walk is [realpath.pruv](bridge/fs/realpath.pruv): `err == 0` exactly when the result is not
+  empty, and when no link was replaced the result is the resolved text itself. From `bridge/fs`, run
+  `pruvc realpath.pruv --emit rs --rust-extern path_host=adapter -o src/realpath_generated.rs`
+  and delete the `.foreign.json` file written beside it. The filesystem integration test checks the
+  generated file. [Tests](bridge/fs/tests/realpath.rs).
 - Directory watches use `bridge/watch/watch.pruv`. Empty or invalid UTF-8 names cause a rescan.
   Depth, suffix and exact-name filters precede hiding. Dot hiding includes the leaf, component
   hiding only ancestors. Only Windows treats backslash as a separator. A fixed window starts

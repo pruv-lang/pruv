@@ -182,6 +182,14 @@ fn root_len(win: bool, p: str) -> i64
   return 0;
 }
 
+// Where the root of p ends: after "/" on posix; after a drive, a UNC share or a device
+// prefix and its separator on Windows. Node's splitRoot, used by bridge/fs/realpath.pruv.
+pub fn root_end(win: bool, p: str) -> i64
+  ensures 0 <= result && result <= len(p) && is_char_boundary(p, result)
+{
+  return root_len(win, p);
+}
+
 fn trim_end(win: bool, p: str, root: i64) -> i64
   requires 0 <= root && root <= len(p)
   ensures root <= result && result <= len(p) && is_char_boundary(p, result)

@@ -20,6 +20,8 @@ extern crate self as path_host;
 #[path = "../../../pkgs/engineimport/native/fs/src/path.rs"]
 mod path;
 pub use path::*;
+#[path = "realpath_generated.rs"]
+mod spelled;
 
 pub const FILE: i64 = 1;
 pub const DIRECTORY: i64 = 2;
@@ -1045,6 +1047,16 @@ fn utf8(name: std::ffi::OsString) -> io::Result<String> {
 
 pub fn realpath(path: &str, err: &mut i64) -> String {
     canonical_text(fs::canonicalize(&*native(path)), err)
+}
+
+/// The path with every symbolic link replaced by its target and every other
+/// component spelled as given, as Node's `fs.realpathSync` returns it (not
+/// `.native`). `realpath` gives the spelling the file system records instead.
+/// The walk is in ../realpath.pruv.
+pub fn realpath_spelled(path: &str, err: &mut i64) -> String {
+    let (out, code) = spelled::spelled(path);
+    *err = code;
+    out
 }
 
 /// The path the OS records now for the open file, in the form of `realpath`.

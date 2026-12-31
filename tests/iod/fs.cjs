@@ -13,6 +13,13 @@ fs.symlinkSync(file, link, 'file');
 const home = m.canonical(root);
 assert.equal(home, fs.realpathSync.native(root));
 assert.equal(m.canonical(link), m.canonical(file));
+// realpath_spelled against the JavaScript fs.realpathSync: links are replaced, the rest is
+// spelled as given (other letters only where the file system folds case).
+for (const name of [root, link, file, `${root}/dir/../sample`, root.toUpperCase(), `${root}/SAMPLE`, `${root}/absent`]) {
+  let expected = '';
+  try { expected = fs.realpathSync(name); } catch {}
+  assert.equal(m.spelled(name), expected, name);
+}
 assert.equal(m.plainDir(root), true);
 assert(Math.abs(m.modifiedMs(file) - fs.lstatSync(file).mtimeMs) < 0.001);
 assert.equal(m.pathKind(path.join(root, 'absent')), -1);
