@@ -16,14 +16,16 @@
 //    compares names.
 //  - an entry that is an earlier link, or lies under one, is refused, so nothing
 //    is written through a link. Names are compared byte for byte: where the file
-//    system folds case or normalises Unicode, another spelling still reaches the
-//    link, and then only the first point holds. A link's name must be UTF-8, and
-//    once a link has been handed out an entry whose name is not UTF-8 is refused.
+//    system folds case or normalises Unicode, or drops trailing dots and spaces
+//    (Windows), another spelling still reaches the link, and then only the first
+//    point holds. A link's name must be UTF-8, and once a link has been handed
+//    out an entry whose name is not UTF-8 is refused.
 //  - the caller unpacks into a new, empty folder (links already there are not
-//    seen here), does not modify the `s.link_*` fields, and creates every file and link
-//    exclusively. A folder may already be there (the parent of an earlier entry,
-//    or a directory named twice): look at it without following links and go on
-//    only if it is a real folder.
+//    seen here), does not modify the `s.link_*` fields, and creates every file
+//    and link exclusively. A folder may already be there (the parent of an
+//    earlier entry, or a directory named twice): look at it without following
+//    links and go on only if it is a real folder. On Windows the caller writes
+//    '/' in a target as '\': a link whose target holds '/' does not resolve there.
 
 pub enum Event {
   More,                        // the chunk is used up

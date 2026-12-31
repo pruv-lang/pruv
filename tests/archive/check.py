@@ -19,6 +19,8 @@ COMPILER = Path(sys.argv[1]).resolve()
 ZIP, TAR, TAR_LIMIT, LINKS = 0, 1, 2, 3
 DAMAGED, UNSUPPORTED, ENCRYPTED, MULTIDISK, OUTSIDE, UNSAFE, LIMIT, BADDATA, BADSIZE, BADSUM = range(-1, -11, -1)
 CUT = -12
+# Names of dots and spaces other than "." and "..": path::safe takes them as ordinary names.
+DOTTED = (". ", ".. ", "...", "... ", ".. /.. /x", "a/.. /.. ", ".. /.../. /y")
 BUDGET = 1 << 30
 PIECES = (1, 7, 512, 4096, 65536)
 
@@ -350,6 +352,8 @@ def linked_tars():
     # A ustar name split into prefix and name; names that are parents or longer spellings of a link's.
     yield tar_of([symlink("p" * 90 + "/q/" + "r" * 40, "f"), member("p" * 90 + "/q/r", b"x"),
                   member("p" * 90 + "/q", kind=tarfile.DIRTYPE, mode=0o755)], tarfile.USTAR_FORMAT)
+    yield tar_of([symlink(f"l{i}", to) for i, to in enumerate(DOTTED)]
+                 + [member(f"{name}/f", b"x") for name in DOTTED])
     # What follows the NUL in the target field is not part of the target.
     for tail in (b"/..", b"/../../x", b":", b"\xff" * 90):
         yield header(b"l", 0, b"2", link=(b"t\0" + tail)[:100]) + END
@@ -409,6 +413,44 @@ def system_tar(work, link=False):
                               env={**os.environ, "COPYFILE_DISABLE": "1"}, capture_output=True, text=True)
         assert done.returncode == 0, done
         yield out.read_bytes()
+
+
+def dotted_names_stay(work):
+    """Tries on this machine what accepting DOTTED relies on: neither following such a link nor
+    opening such a name leads up. Windows trims some of them in ordinary paths, so what is looked
+    at is made and removed under its verbatim prefix."""
+    ordinary = str((work / "dotted").resolve())
+    top = ("\\\\?\\" if os.name == "nt" else "") + ordinary
+    try:
+        for i, spelled in enumerate(("..",) + DOTTED):
+            case = os.path.join(top, str(i))
+            root = os.path.join(case, "p", "root")
+            os.makedirs(root)
+            target = spelled.replace("/", os.sep)
+            literal = root + os.sep + target
+            if spelled != "..":
+                os.makedirs(literal)
+            try:
+                os.symlink(target, root + os.sep + "l", target_is_directory=True)
+            except OSError as e:
+                if getattr(e, "winerror", None) != 1314:  # no right to make links
+                    raise
+                print("archive: links of dots and spaces not tried, no right to make links")
+                return
+            open(os.path.join(root, "l", "w"), "w").close()
+            if spelled == "..":  # the control: a real way up is seen
+                assert sorted(os.listdir(os.path.join(case, "p"))) == ["root", "w"]
+                continue
+            assert os.path.isfile(literal + os.sep + "w"), spelled
+            name = os.path.join(ordinary, str(i), "p", "root", target, "f")
+            try:
+                os.makedirs(os.path.dirname(name), exist_ok=True)
+                open(name, "w").close()
+            except OSError:
+                pass  # Windows has no such file in an ordinary path
+            assert os.listdir(case) == ["p"] and os.listdir(os.path.join(case, "p")) == ["root"], spelled
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
 
 
 # ---- mutated archives
@@ -530,6 +572,7 @@ def main(work):
     exe = work / ("archive_probe.exe" if os.name == "nt" else "archive_probe")
     subprocess.run(["rustc", "--edition", "2021", "-C", "opt-level=3", "-C", "overflow-checks=on",
                     "-A", "warnings", "-o", exe, work / "main.rs"], check=True)
+    dotted_names_stay(work)
     items = list(cases(work))
     with open(work / "cases.bin", "wb") as f:
         for kind, budget, piece, blob, _ in items:

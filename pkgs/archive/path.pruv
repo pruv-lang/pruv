@@ -1,7 +1,9 @@
 // Which entry names may be joined to a directory: relative, with no control
 // byte, no backslash, no drive letter and no empty, "." or ".." component.
 // One trailing '/' (a directory entry) is allowed. Bytes from 128 up pass:
-// no file system reads them as a separator.
+// no file system reads them as a separator. Other names of dots and spaces
+// ("...", ".. ") are ordinary names: Windows drops some of their bytes in
+// ordinary paths but reads none of them as "..", in a path or in a link target.
 
 pub pred fn letter(c: u8) -> bool {
   return 65 <= c && c <= 90 || 97 <= c && c <= 122;
