@@ -44,10 +44,11 @@ pub struct Call {
   range_hi: i64,
   range_size: i64,
   head: [u8],        // the reply head
-  body: [u8],        // the reply body, decoded, that the caller has not taken
+  body: [u8],        // the reply body, decoded unless keep_coded, that the caller has not taken
   taken: i64,        // body bytes handed out by call_take; sink.max is what may still follow them
   kept: bool,        // the request did not ask the server to close the connection after its reply
   body_len: i64,     // the length of the request body
+  keep_coded: bool,  // the request wants no content decoding
   heard: bool,       // some byte of the server's reply arrived
   extra: bool,       // bytes followed the end of the reply
   invariant len(body) <= sink.max && sink.max <= 1000000000000
@@ -213,9 +214,10 @@ fn request_head(request: crate::Request, kept: bool, inout wire: [u8]) -> bool !
     k = k + 1;
   }
   if !coded {
-    // a part of a coded body cannot be decoded, so a Range request asks for the bytes as they are
+    // a part of a coded body cannot be decoded, so a Range request asks for the bytes as they are, as does a
+    // request whose reply is not to be decoded
     let mut ok: bool = false;
-    if request.range_from >= 0 {
+    if request.range_from >= 0 || request.keep_coded {
       ok = crate::http1::push_header(inout wire, "accept-encoding", "identity");
     } else {
       ok = crate::http1::push_header(inout wire, "accept-encoding", "gzip, deflate, br");
@@ -295,7 +297,8 @@ fn blank(secure: bool, range_from: i64, max: i64) -> Call ! alloc
     have_head: false, proxy_status: 0, res: crate::http1::new_response(),
     frame: crate::http1::body_start(crate::http1::Framing::Empty, 0, 0), carry: move carry,
     sink: crate::decode::sink_new(0, max), encoding: 0, range_lo: -1, range_hi: -1, range_size: -1,
-    head: move head, body: move body, taken: 0, kept: false, body_len: 0, heard: false, extra: false,
+    head: move head, body: move body, taken: 0, kept: false, body_len: 0, keep_coded: false, heard: false,
+    extra: false,
   };
 }
 
@@ -338,6 +341,7 @@ fn start(request: crate::Request, kept: bool, reused: bool, take tls: Option<cra
   let mut c: Call = blank(request.secure, request.range_from, body_limit(request));
   c.kept = kept;
   c.body_len = len(request.body);
+  c.keep_coded = request.keep_coded;
   if !request_ok(request) { return move c; }
   c.failure = crate::Failure::No;
   c.phase = 1;
@@ -616,6 +620,10 @@ fn take_head(inout c: Call) -> crate::Failure ! alloc
   requires crate::http1::fields_within(c.head, c.res.fields, len(c.head))
   ensures c.sink.max == old(c.sink.max) && c.taken == old(c.taken) && c.phase == old(c.phase)
   ensures c.have_head == old(c.have_head) && c.range_from == old(c.range_from)
+  // keep_coded: no decoder is chosen, and no coding is a reason to refuse the reply
+  ensures c.keep_coded == old(c.keep_coded)
+  ensures c.keep_coded && result == (crate::Failure::No) ==> c.sink.coding == 0
+  ensures c.keep_coded ==> result != (crate::Failure::Encoding)
 {
   let status: i64 = c.res.status;
   let mut coding: i64 = 0;
@@ -640,10 +648,11 @@ fn take_head(inout c: Call) -> crate::Failure ! alloc
     crate::http1::Framing::Chunked => {}
     crate::http1::Framing::Close => {}
   }
-  if !empty && 1 <= c.encoding && c.encoding <= 3 { coding = c.encoding; }
+  if !c.keep_coded && !empty && 1 <= c.encoding && c.encoding <= 3 { coding = c.encoding; }
   if status == 206 {
     if c.range_from < 0 { return crate::Failure::BadRange; }
-    if c.encoding != 0 { return crate::Failure::Encoding; }
+    // a range is over the coded representation: it can be kept as it came, not decoded
+    if c.encoding != 0 && !c.keep_coded { return crate::Failure::Encoding; }
     let range: (i64, i64) = value_of(c.head, c.res.fields, "content-range");
     if range.0 < 0 { return crate::Failure::BadRange; }
     match crate::http1::parse_content_range(c.head, range.0, range.1) {

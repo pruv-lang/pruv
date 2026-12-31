@@ -162,6 +162,29 @@ fn whole_replies() {
         same_as_fetch(None, pieces(&reply, 1000), true, keep);
         // cut short
         same_as_fetch(None, vec![sized("200 OK", &extra, &coded[..coded.len() / 2])], true, keep);
+        // not decoded
+        let raw: fn(&mut Request) = |r| r.keep_coded = true;
+        same_as_fetch(None, pieces(&reply, 1000), true, raw);
+        let (port, server) = origin(None, pieces(&reply, 1000), true);
+        let request = Request {
+            keep_coded: true,
+            ..get(port)
+        };
+        let got = follow(&new_cancel(-1), &request, 20_000, 20_000, Seen::default());
+        server.join().unwrap();
+        assert_eq!(got.error, Failure::No, "{name} {file}");
+        assert!(got.seen.body == coded, "{name} {file}");
+    }
+    // a part of a coded body, which only keep_coded takes
+    let part = b"HTTP/1.1 206 Partial Content\r\ncontent-encoding: gzip\r\ncontent-range: bytes 5-9/10\r\ncontent-length: 5\r\n\r\nfghij";
+    for change in [
+        (|r| r.range_from = 5) as fn(&mut Request),
+        |r| {
+            r.range_from = 5;
+            r.keep_coded = true;
+        },
+    ] {
+        same_as_fetch(None, pieces(part, 1), true, change);
     }
 }
 

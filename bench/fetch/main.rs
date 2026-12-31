@@ -154,6 +154,7 @@ fn main() {
         proxy_password: String::new(),
         extra_ca: ca.clone(),
         max_body: BIG as i64,
+        keep_coded: false,
     };
     let call = hand::Call {
         secure,
@@ -186,6 +187,7 @@ fn main() {
             proxy_password: String::new(),
             extra_ca: ca.clone(),
             max_body: BIG as i64,
+            keep_coded: false,
         };
         assert_eq!(kept::many(&stop, &request, count as i64), (want * count) as i64);
         println!("{}", started.elapsed().as_nanos() / count as u128);

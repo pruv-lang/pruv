@@ -180,6 +180,7 @@ fn get(port: i64) -> Request {
         proxy_password: String::new(),
         extra_ca: Vec::new(),
         max_body: 64 << 20,
+        keep_coded: false,
     }
 }
 
@@ -228,6 +229,13 @@ fn chunked(body: &[u8], size: usize) -> Vec<u8> {
     }
     out.extend_from_slice(b"0\r\nx-trailer: yes\r\n\r\n");
     out
+}
+
+/// `chunked` with a gzip Content-Encoding.
+fn gzip_chunked(body: &[u8], size: usize) -> Vec<u8> {
+    let out = chunked(body, size);
+    let at = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    [&out[..at], b"\r\ncontent-encoding: gzip", &out[at..]].concat()
 }
 
 fn close_delimited(body: &[u8]) -> Vec<u8> {
@@ -686,14 +694,112 @@ fn encodings() {
     }
 }
 
+/// The request of `keep_coded` for the reply of a server: what came, and what the server was sent.
+fn kept_as_sent(reply: Vec<Vec<u8>>, change: impl FnOnce(&mut Request)) -> (Reply, String) {
+    let (port, server) = origin(None, reply, true);
+    let mut request = Request {
+        keep_coded: true,
+        ..get(port)
+    };
+    change(&mut request);
+    let got = run(&request);
+    let seen = String::from_utf8(server.join().unwrap()).unwrap();
+    (got, seen)
+}
+
+/// With `keep_coded` the body is the bytes as they came.
+fn kept_coded() {
+    let file = |name: &str| std::fs::read(name).unwrap();
+    for (name, path, code) in [
+        ("gzip", "pattern.gz", 1),
+        ("deflate", "pattern.zlib", 2),
+        ("br", "pattern.br", 3),
+        ("zstd", "pattern.gz", -1),
+        ("identity", "pattern.gz", 0),
+    ] {
+        let coded = file(path);
+        let reply = sized("200 OK", &format!("content-encoding: {name}\r\n"), &coded);
+        for piece in [1 << 20, 7] {
+            // the limit is on what came, which is far less than what it decodes to
+            let (got, _) = kept_as_sent(pieces(&reply, piece), |r| r.max_body = coded.len() as i64);
+            ok(&got, 200, &coded);
+            assert_eq!(got.encoding, code, "{name}");
+        }
+        let (got, _) = kept_as_sent(vec![reply], |r| r.max_body = coded.len() as i64 - 1);
+        assert_eq!(got.error, Failure::TooLarge, "{name}");
+        assert!(got.body.len() < coded.len());
+    }
+    // a coded body longer than what it decodes to is bounded by its own length (check.py)
+    let flushed = file("flushed.gz");
+    let reply = sized("200 OK", "content-encoding: gzip\r\n", &flushed);
+    let (got, _) = kept_as_sent(vec![reply.clone()], |r| r.max_body = 20_000);
+    assert_eq!(got.error, Failure::TooLarge);
+    let (got, _) = kept_as_sent(vec![reply], |r| r.max_body = flushed.len() as i64);
+    ok(&got, 200, &flushed);
+    // a length over the limit is refused from the head alone, without the room a decoded body is given
+    let head = b"HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\ncontent-length: 2000\r\n\r\n";
+    let (got, _) = kept_as_sent(vec![head.to_vec()], |r| r.max_body = 1000);
+    assert_eq!(got.error, Failure::TooLarge);
+    // bytes that do not decode, and half a stream
+    for body in [&b"not compressed at all, whatever it says"[..], &file("pattern.gz")[..100]] {
+        let reply = sized("200 OK", "content-encoding: gzip\r\n", body);
+        let (got, _) = kept_as_sent(vec![reply], |_| {});
+        ok(&got, 200, body);
+    }
+    // the transfer framing is still removed
+    let coded = file("pattern.gz");
+    let chunks = gzip_chunked(&coded, 100);
+    let (got, seen) = kept_as_sent(pieces(&chunks, 77), |_| {});
+    ok(&got, 200, &coded);
+    assert_eq!(got.encoding, 1);
+    // identity is asked for, unless the caller says what it accepts
+    assert!(seen.contains("\r\naccept-encoding: identity\r\nconnection: close\r\n"));
+    assert_eq!(seen.matches("accept-encoding").count(), 1);
+    let (got, seen) = kept_as_sent(vec![chunks], |r| {
+        r.headers = vec![Header {
+            name: "Accept-Encoding".to_string(),
+            value: "gzip".to_string(),
+        }]
+    });
+    ok(&got, 200, &coded);
+    assert!(seen.contains("\r\nAccept-Encoding: gzip\r\n"));
+    assert!(!seen.contains("identity"));
+
+    // a download of a coded file resumed: the range is over the coded bytes
+    let size = coded.len();
+    let cut = size / 3;
+    let head = format!("HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\ncontent-length: {size}\r\n\r\n");
+    let (first, _) = kept_as_sent(vec![[head.as_bytes(), &coded[..cut]].concat()], |_| {});
+    assert_eq!(first.error, Failure::Truncated);
+    assert!(first.body == coded[..cut]);
+    for name in ["gzip", "zstd"] {
+        let extra = format!(
+            "content-encoding: {name}\r\ncontent-range: bytes {cut}-{}/{size}\r\n",
+            size - 1
+        );
+        let reply = sized("206 Partial Content", &extra, &coded[cut..]);
+        let (rest, seen) = kept_as_sent(vec![reply], |r| r.range_from = cut as i64);
+        ok(&rest, 206, &coded[cut..]);
+        assert_eq!((rest.range_lo, rest.range_hi), (cut as i64, size as i64));
+        assert!(seen.contains("\r\naccept-encoding: identity\r\n"));
+        assert!([&first.body[..], &rest.body].concat() == coded);
+    }
+    // the part is still the one asked for
+    let reply = sized(
+        "206 Partial Content",
+        "content-encoding: gzip\r\ncontent-range: bytes 2-4/10\r\n",
+        b"ab",
+    );
+    let (got, _) = kept_as_sent(vec![reply], |r| r.range_from = 2);
+    assert_eq!(got.error, Failure::BadResponse);
+}
+
 /// A few bytes that decode to 64 MiB: the cancel flag is still looked at, once for each 64 KiB or so written,
 /// also when no single gzip member or chunk is that large.
 fn bombs() {
     let members = std::fs::read("members.gz").unwrap();
     // one member in each chunk
-    let chunks = chunked(&members, members.len() / 2048);
-    let at = chunks.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
-    let chunks = [&chunks[..at], b"\r\ncontent-encoding: gzip", &chunks[at..]].concat();
+    let chunks = gzip_chunked(&members, members.len() / 2048);
     let whole = |name: &str, file: &str| {
         let body = std::fs::read(file).unwrap();
         sized("200 OK", &format!("content-encoding: {name}\r\n"), &body)
@@ -1792,6 +1898,7 @@ fn main() {
         ("refused requests", refused_requests),
         ("bad replies", bad_replies),
         ("encodings", encodings),
+        ("kept coded", kept_coded),
         ("ranges", ranges),
         ("bombs", bombs),
         ("certificates", certificates_checked),

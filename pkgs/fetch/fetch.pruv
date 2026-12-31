@@ -9,8 +9,12 @@
 // with status 206 holds exactly the bytes from range_from up to range_hi. A request whose arguments could end a
 // line of the head is refused before anything is sent.
 //
+// A gzip, deflate or br body is decoded unless Request.keep_coded is set.
+//
 // To resume a download, send If-Range (the ETag of the first reply) in `headers` beside range_from, and check
-// that range_hi == range_size: a server may answer with a shorter part than was asked for.
+// that range_hi == range_size: a server may answer with a shorter part than was asked for. With keep_coded, send
+// the same keep_coded and accept-encoding each time and compare Reply.encoding: the parts must be of one coding (a
+// 206 to If-Range may leave Content-Encoding out, encoding 0).
 
 mod http1;
 mod flate;
@@ -47,7 +51,10 @@ pub struct Request {
   proxy_user: String,   // Socks5: the name and the password, both "" for none
   proxy_password: String,
   extra_ca: [u8],       // PEM certificates trusted besides the bundled roots (unusable ones skipped), for target and proxy, empty for none
-  max_body: i64,        // the most body bytes accepted after decoding, at most 1000000000000
+  max_body: i64,        // the most body bytes accepted, after decoding if any, at most 1000000000000
+  keep_coded: bool,     // no content decoding: the body is the bytes as they came (chunked framing is still removed)
+                        // and max_body bounds those; a 206 with a Content-Encoding is accepted; without an
+                        // accept-encoding field in `headers`, `identity` is asked for
 }
 
 pub enum Failure {
@@ -62,7 +69,7 @@ pub enum Failure {
   BadResponse,
   Truncated,    // the connection ended inside the reply
   TooLarge,
-  Encoding,     // a coded body that does not decode, or a coded part of a body
+  Encoding,     // a coded body that does not decode, or a coded part of a body; never with keep_coded
   BadRange,     // a 206 that is not the range asked for
 }
 
@@ -75,16 +82,17 @@ pub struct Reply {
   minor: i64,
   fields: Vec<crate::http1::Field>,  // ranges of `head`
   head: [u8],
-  body: [u8],       // decoded
-  encoding: i64,    // 0 none, 1 gzip, 2 deflate, 3 br (decoded), -1 another: the body is as it came
+  body: [u8],       // decoded unless Request.keep_coded
+  encoding: i64,    // Content-Encoding: 0 none, 1 gzip, 2 deflate, 3 br (decoded unless keep_coded), -1 another:
+                    // the body is as it came
   range_lo: i64,    // of a 206
   range_hi: i64,
   range_size: i64,  // the whole size from Content-Range of a 206 or 416, -1 if unknown
   sent: i64,        // bytes of the request head and body handed to the connection
 }
 
-// Sends `request` and reads the reply, its head and decoded body, within timeout_ms (1 to 86400000). The call ends
-// early once `stop` is set. A reply of any status is a success
+// Sends `request` and reads the reply, its head and body (decoded unless keep_coded), within timeout_ms
+// (1 to 86400000). The call ends early once `stop` is set. A reply of any status is a success
 // (error No): the caller reads the status, and follows a redirect if it wants to.
 // `stop` comes first because a host entry takes a handle only as its first parameter.
 pub fn fetch(stop: crate::tls::Stop, request: Request, timeout_ms: i64) -> Reply ! net, alloc, fs
