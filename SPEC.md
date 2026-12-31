@@ -164,8 +164,9 @@ it can never be silently dropped.
   `type/inout_alias`. No struct invariant is checked at the store (invariants are checked at handoffs).
 - `load_le(a, i, n)` and `store_le(inout a, i, w, n);` follow the same rules as `load_be` and `store_be`,
   respectively, using little-endian byte order (byte `a[i+k]` has weight `256^k`). A fixed byte-array variable is also a valid little-endian operand.
-  `load_le::<U>(a, i, n)` reads an unsigned integer U of the specified width (u8, u16, u32 or u64).
-  The byte count must equal its size. The untyped form retains its i64 result. Both names are reserved.
+  `load_le::<U>(a, i, n)` and `load_be::<U>(a, i, n)` read an unsigned integer U of the specified width (u8, u16,
+  u32 or u64), little- and big-endian. The byte count must equal its size. The untyped forms retain their i64 result.
+  `load_le`, `load_be`, `store_le` and `store_be` are reserved names.
 - Bit tests over loaded words. In code, the verifier keeps the 64-bit pattern of each
   `load_be`/`load_le` result as its bytes (the array values at the load; later writes do not change it), and of each
   bit builtin (`band`, `bor`, `bxor`, `wrapping_shl`, `ushr`, `wrapping_add`, `wrapping_mul`) and `&`/`|`/`^`/`<<`/`>>`
@@ -6330,7 +6331,7 @@ checks; `assert` stays erased.
 Full contract: `docs/G8_SPEC.md`. Examples: `examples/g8_std_clamp.pruv`, `examples/g8_std_index.pruv`,
 `examples/g8_std_modules/`.
 
-The compiler ships one module of twelve verified functions written in ordinary Pruv. It is source, not a
+The compiler ships one module of verified functions written in ordinary Pruv. It is source, not a
 precompiled library: the bundled file is parsed, checked and proved together with your program.
 
 ```pruv
@@ -6347,19 +6348,33 @@ pub fn bounded(x: i64) -> i64
   no bare `std::`, no implicit import. `mod std;` in a child is `parse/std_import_location`. Like any `mod`, it
   switches the program to explicit visibility (section 6f), so a root `main` must be `pub`.
 - **Qualified calls.** Every module, root or child, calls `crate::std::<name>(...)`. A function of your own named
-  `min_i64` stays your own; plain names never fall back to std. Std functions may not appear in contracts: write the
-  property itself (`forall k in 1..len(a): a[k - 1] <= a[k]`), not `crate::std::is_sorted_i64(a)`.
-- **Contracts.** The twelve functions and their exact contracts are listed in `docs/G8_SPEC.md` section 4:
+  `min_i64` stays your own; plain names never fall back to std. A contract may call a std function under the same
+  rules as your own functions (R-6-2, R-6-2h), so one that returns `Option` or an array, or takes `inout`, cannot be
+  called there.
+- **Contracts.** The functions and their exact contracts are listed in `docs/G8_SPEC.md` section 4:
   `min_i64`, `max_i64`, `clamp_i64` (requires `lo <= hi`), `abs_i64` (requires `x > i64::MIN`), `checked_add_i64`
   and `checked_sub_i64` (return `None` exactly when the mathematical result leaves i64), `sum_i64`, `contains_i64`,
   `index_of_i64` (the first matching index, `None` when absent), `is_sorted_i64` (nondecreasing, empty and singleton
   arrays are sorted), `array_max_i64` (requires `len(a) > 0`) and `reverse_i64 ! alloc` (a fresh array; the input is
-  unchanged). A call proves the callee's `requires` on your arguments and then knows only its `ensures`, exactly as
-  for your own functions.
+  unchanged).
+  - `checked_end(at, n, limit)` is `Some(at + n)` exactly when `0 <= at <= limit` and `0 <= n <= limit - at`.
+  - `read_u16_le`, `read_u32_le`, `read_u64_le`, `read_u16_be`, `read_u32_be` and `read_u64_be` take `(a: [u8], at)`
+    and return `Some` of the `u16` / `u32` / `u64` (`load_le::<U>` or `load_be::<U>`) exactly when the whole width is
+    inside `a`.
+  - `copy_at(inout dst, at, src, n)` requires `0 <= n <= len(src)` and `0 <= at <= len(dst) - n`; it copies the first
+    `n` bytes of `src` to `dst[at..at + n]` and keeps the length and every other byte.
+  - `checked_mul_i64(a, b)` is `Some(a * b)` exactly when the product fits i64.
+  - `checked_sum_i64(start, a)` and `checked_sum_u8(start, a)` are `Some` of `start` plus the elements exactly when
+    every left-to-right intermediate sum fits i64 (an empty array gives `Some(start)`). A caller that needs to prove
+    `is_some` has to bound every prefix: the verifier has no induction over `sum`, so a loop with that invariant (or,
+    for a few known elements, one `assert` on `sum(j in 0..k: a[j])` per prefix) supplies it.
+
+  A call proves the callee's `requires` on your arguments and then knows only its `ensures`, exactly as for your own
+  functions.
 - **Sum bounds.** `sum_i64` requires `len(a) <= 1_000_000` and every element in `-1_000_000_000..=1_000_000_000`.
   This keeps every prefix of the left-to-right sum within 10^15. It rejects some inputs whose sum would fit; bounding
-  only the final sum would not be sound. For other inputs, write your own loop or use `checked_add_i64`.
-- **Proof on every compile.** A verified compilation that imports std proves all twelve bundled functions, used or
+  only the final sum would not be sound. For other inputs, use `checked_sum_i64`.
+- **Proof on every compile.** A verified compilation that imports std proves all bundled functions, used or
   not, before generating anything. There is no cache, certificate or trusted copy. A std proof that fails or returns
   unknown fails the whole compilation with its ordinary code (`verify/ensures`, `verify/overflow`, ...) and the file
   label `@std/std.pruv`. Without `mod std;`, nothing is loaded and output is byte-identical to before.
@@ -6383,9 +6398,12 @@ pub fn bounded(x: i64) -> i64
   identical to the bundle, and also for a directory or dangling link of that name). Rename the file and the
   `crate::std::...` paths that used it, e.g. to `mystd.pruv` and `crate::mystd::...`. Other module names and local
   identifiers named `std` are unchanged.
-- **Packaging.** The Python compiler reads `stdlib/std.pruv` next to its `pruvc/` package directory, never from the
-  working directory or an environment path, so copy or install both directories together. The Rust compiler embeds
-  the same file at build time; its binary needs no file next to it.
+- **Packaging.** The Rust compiler embeds `stdlib/std.pruv` at build time; its binary needs no file next to it. The
+  frozen Python compiler cannot compile the current module, which uses language features only `pruvc-rs` has.
+- **Additions.** A new std function is verified on every compile like the others. It comes with, in the same change:
+  its header in `docs/G8_SPEC.md` section 4 (same text and order as `stdlib/std.pruv`), its line in this section, a
+  proof root in which a caller relies on the result and a rejected misuse (`tests/g8/fixtures.json`), and a runtime
+  root that checks the edge values on both backends.
 - R-6k-1 **Shared library module isotime.** Not part of std: `bench/l3/lib/isotime.pruv`,
   loaded with `mod isotime;` and `--lib bench/l3/lib` (section 6f). Pure `i64` civil math (proleptic Gregorian, UTC),
   no host call, both back ends.

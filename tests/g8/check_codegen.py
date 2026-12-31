@@ -25,7 +25,7 @@ def std_names():
     """Function names of the std bundle, in source order."""
     text = (ROOT / "stdlib/std.pruv").read_text()
     names = re.findall(r"^(?:pub\s+)?fn\s+(\w+)", text, re.M)
-    assert len(names) == 12 and "reverse_i64" in names and "min_i64" in names, names
+    assert len(names) == 23 and "reverse_i64" in names and "min_i64" in names, names
     return names
 
 
@@ -135,7 +135,7 @@ def main(argv):
     run_checks(base / "g8_codegen", rs_compiler(args.rs), names)
     if args.vs_py:
         run_checks(base / "g8_codegen_py", py_compiler(), names)
-    print("12 ordinary bodies x 3 modes; reverse allocation; private std; e? as hand `?`: OK"
+    print("23 ordinary bodies x 3 modes; reverse allocation; private std; e? as hand `?`: OK"
           + (" (rs and py)" if args.vs_py else " (rs)"))
     return 0
 

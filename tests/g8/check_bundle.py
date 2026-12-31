@@ -45,9 +45,9 @@ def spec_headers():
 def rs_main(work, binary, update_golden=False):
     source_text = (ROOT / "stdlib/std.pruv").read_text()
     headers = spec_headers()
-    # Text-level surface check (no parser): 12 public functions, headers exactly as approved, no escape hatches.
+    # Text-level surface check (no parser): 23 public functions, headers exactly as approved, no escape hatches.
     pubs = re.findall(r"^pub fn (\w+)", source_text, re.M)
-    assert len(pubs) == len(headers) == 12, (len(pubs), len(headers))
+    assert len(pubs) == len(headers) == 23, (len(pubs), len(headers))
     assert not re.search(r"^(?!pub fn )[ \t]*fn\b", source_text, re.M), "non-public function in std"
     assert not re.search(r"^[ \t]*mod\b", source_text, re.M), "std declares modules"
     header_names = []
@@ -206,7 +206,7 @@ def rs_main(work, binary, update_golden=False):
                 assert got == want, (key, got, want)
     if update_golden:
         compatibility.write_text(json.dumps(expected, indent=2) + "\n")
-    print("rs: 12 text headers; relocated cwd; invalid-UTF-8/conflicting/broken bundles and labels; compatibility: OK")
+    print("rs: 23 text headers; relocated cwd; invalid-UTF-8/conflicting/broken bundles and labels; compatibility: OK")
 
 
 # ---------------------------------------------------------------- frozen Python distribution (--vs-py only)

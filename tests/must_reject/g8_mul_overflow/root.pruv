@@ -1,0 +1,5 @@
+// Arbitrary factors may not fit i64.
+mod std;
+pub fn f(a: i64, b: i64) -> i64 {
+ match crate::std::checked_mul_i64(a, b) { Some(v) => { return v; } None => { assert false; return 0; } }
+}

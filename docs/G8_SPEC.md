@@ -6,8 +6,8 @@ This document fixes batches A0–A3 and Q.
 
 ## 1. Goal
 
-Ship one ordinary Pruv module, `std`, containing twelve precisely contracted
-integer and array helpers. The compiler proves their bodies with the same
+Ship one ordinary Pruv module, `std`, containing precisely contracted integer, array
+and byte helpers. The compiler proves their bodies with the same
 verifier used for application code. Applications use only their contracts in
 proofs. The module replaces selected borrowed Rust functionality with Pruv
 implementations, starting with high proof value. It does not replace the whole G6 catalog.
@@ -108,7 +108,7 @@ line/column and declaration identity `crate::std::name` survive resolution and
 specialization. Insert the module in the root declaration's normal traversal
 position. Physical installation paths must not leak into deterministic artifacts.
 
-The bundle contains exactly the twelve public functions below, with ordinary
+The bundle contains exactly the public functions listed in §4, with ordinary
 bodies, explicit invariants, no foreign declarations, no submodules, no G6 calls,
 and no references to application modules. Keep implementations self-contained;
 no private helper API is necessary for this slice. This layout is checked by
@@ -129,10 +129,16 @@ a substitute: these are verified Pruv functions, not trusted declarations.
 ## 4. Standard signatures and contracts
 
 These are declaration headers for review, not standalone compilable declarations;
-the implementation appends ordinary Pruv bodies. No implicit requires, hidden
-postcondition, or runtime intrinsic supplements the text. All functions are
-monomorphic i64 functions; only `reverse_i64` has an effect. Empty-array behavior
-is fixed by the formulas, including true sortedness and an empty reverse.
+the implementation appends ordinary Pruv bodies. No implicit requires or hidden
+postcondition supplements the text. All functions are monomorphic; only
+`reverse_i64` has an effect. Empty-array behavior is fixed by the formulas,
+including true sortedness and an empty reverse.
+
+The original twelve functions end at `reverse_i64`; the eleven after it were added
+later, and the batch plan in §§9–14 covers the original twelve only. Three of the
+added bodies use `checked_add` and `checked_mul` on i64 (`Some` of the exact result
+when it fits, else `None`), which the compiler accepts only inside std. The typed
+reads rest on `load_le::<U>` and `load_be::<U>` (SPEC.md section 5).
 
 ```pruv
 pub fn min_i64(a: i64, b: i64) -> i64
@@ -188,14 +194,62 @@ pub fn array_max_i64(a: [i64]) -> i64
 pub fn reverse_i64(a: [i64]) -> [i64] ! alloc
   ensures len(result) == len(a)
   ensures forall k in 0..len(a): result[k] == a[len(a) - 1 - k]
+
+pub fn checked_end(at: i64, n: i64, limit: i64) -> Option<i64>
+  ensures is_some(result) == (0 <= at && at <= limit && 0 <= n && n <= limit - at)
+  ensures is_some(result) ==> some_val(result) == at + n
+
+pub fn read_u16_le(a: [u8], at: i64) -> Option<u16>
+  ensures is_some(result) == (0 <= at && at <= len(a) - 2)
+  ensures is_some(result) ==> some_val(result) == load_le::<u16>(a, at, 2)
+
+pub fn read_u32_le(a: [u8], at: i64) -> Option<u32>
+  ensures is_some(result) == (0 <= at && at <= len(a) - 4)
+  ensures is_some(result) ==> some_val(result) == load_le::<u32>(a, at, 4)
+
+pub fn read_u64_le(a: [u8], at: i64) -> Option<u64>
+  ensures is_some(result) == (0 <= at && at <= len(a) - 8)
+  ensures is_some(result) ==> some_val(result) == load_le::<u64>(a, at, 8)
+
+pub fn read_u16_be(a: [u8], at: i64) -> Option<u16>
+  ensures is_some(result) == (0 <= at && at <= len(a) - 2)
+  ensures is_some(result) ==> some_val(result) == load_be::<u16>(a, at, 2)
+
+pub fn read_u32_be(a: [u8], at: i64) -> Option<u32>
+  ensures is_some(result) == (0 <= at && at <= len(a) - 4)
+  ensures is_some(result) ==> some_val(result) == load_be::<u32>(a, at, 4)
+
+pub fn read_u64_be(a: [u8], at: i64) -> Option<u64>
+  ensures is_some(result) == (0 <= at && at <= len(a) - 8)
+  ensures is_some(result) ==> some_val(result) == load_be::<u64>(a, at, 8)
+
+pub fn copy_at(inout dst: [u8], at: i64, src: [u8], n: i64) -> ()
+  requires 0 <= n && n <= len(src)
+  requires 0 <= at && at <= len(dst) - n
+  ensures len(dst) == old(len(dst))
+  ensures forall i in at..at + n: dst[i] == src[i - at]
+  ensures forall i in 0..at: dst[i] == old(dst[i])
+  ensures forall i in at + n..len(dst): dst[i] == old(dst[i])
+
+pub fn checked_mul_i64(a: i64, b: i64) -> Option<i64>
+  ensures is_some(result) == (-9223372036854775808 <= a * b && a * b <= 9223372036854775807)
+  ensures is_some(result) ==> some_val(result) == a * b
+
+pub fn checked_sum_i64(start: i64, a: [i64]) -> Option<i64>
+  ensures is_some(result) == (forall k in 0..len(a) + 1: -9223372036854775808 <= start + sum(j in 0..k: a[j]) && start + sum(j in 0..k: a[j]) <= 9223372036854775807)
+  ensures is_some(result) ==> some_val(result) == start + sum(k in 0..len(a): a[k])
+
+pub fn checked_sum_u8(start: i64, a: [u8]) -> Option<i64>
+  ensures is_some(result) == (forall k in 0..len(a) + 1: -9223372036854775808 <= start + sum(j in 0..k: a[j]) && start + sum(j in 0..k: a[j]) <= 9223372036854775807)
+  ensures is_some(result) ==> some_val(result) == start + sum(k in 0..len(a): a[k])
 ```
 
 `sum_i64` deliberately has a simple sufficient overflow-excluding precondition:
 every prefix magnitude is at most `1_000_000_000 * len(a)`, hence at most 10^15.
 It rejects some mathematically safe inputs. Merely bounding the final sum would
 be unsound for a left-to-right accumulation with overflowing intermediate sums.
-An exact all-prefix precondition is deferred to avoid nested aggregate cost and
-proof complexity in the initial API.
+It states no exact all-prefix precondition; `checked_sum_i64` states that
+condition as its result instead.
 
 `index_of_i64` returns None exactly when absent, and Some of the first matching
 index when present. The ordered range clause guards the later indexing clause.
@@ -207,8 +261,8 @@ Its contract does not automatically furnish a quantified all-pairs theorem.
 Generic arithmetic, ordering, and runtime equality are excluded by G3. A generic
 reverse would be expressible with `T: Element`, but is deliberately deferred so
 this first surface has one monomorphic spelling per operation. No extra bound
-or inference rule is introduced. Standard function calls remain illegal in
-contracts: write the quantified property, not `requires crate::std::is_sorted_i64(a)`.
+or inference rule is introduced. Standard functions follow the same contract-call
+rules as user functions (SPEC.md R-6-2 and R-6-2h).
 
 ## 5. Verification rules and implementation witnesses
 
@@ -259,12 +313,13 @@ adding trusted lemmas. An unresolved proof blocks the batch.
 
 Emit the bundled functions through ordinary G4 symbol allocation and body
 generation in the application's output. No Rust standard-library function
-substitutes for a Pruv body. Std functions are child-public Pruv APIs, never
+substitutes for a Pruv body, apart from the std-only `checked_add` / `checked_mul`
+(§4), which are `i64::checked_add` / `checked_mul`. Std functions are child-public Pruv APIs, never
 host exports or direct binding entries; users write root public wrappers.
 
 Use existing i64, Option, borrowed array parameters and owned array results.
 Reverse allocates one result array; reads do not acquire ownership or copy the
-input. All twelve nongeneric definitions may be emitted, including unused ones;
+input. All nongeneric definitions may be emitted, including unused ones;
 reachability pruning is unnecessary. Verified internal calls use proved bodies;
 safe calls retain internal requires checks, including under `--trust-callers`.
 Ordinary ensures remain erased. The bounded sum precondition uses the existing
@@ -464,16 +519,10 @@ Minimum distinct new source-root fixtures (not backend rows or bundled files):
 
 ## 15. Deferred work and open evidence
 
-- `checked_mul_i64`: the exact Option contract is expressible with mathematical
-  multiplication, but a body cannot first multiply and then test overflow.
-  Existing executable division requires nonnegative dividend and positive
-  divisor; a general signed guard must handle i64 minimum without negating it.
-  A sign-aware or iterative implementation may be possible today. It is deferred
-  for implementation/proof scope, not declared impossible in the language.
 - `binary_search_i64`: sortedness, membership and index contracts are expressible
   today, but a halving search adds quantified excluded-interval invariants and
-  all-pairs sortedness reasoning. It is deferred to keep this slice at twelve
-  functions. A future API must require explicit sortedness (not a call to the
+  all-pairs sortedness reasoning. It is deferred to keep the first
+  slice small. A future API must require explicit sortedness (not a call to the
   ordinary is_sorted function), specify Some/None exactly and decide its duplicate
   index policy. This design makes no claim that current Pruv cannot implement it.
 - Sorting with a permutation contract: there is no primitive permutation
@@ -481,13 +530,13 @@ Minimum distinct new source-root fixtures (not backend rows or bundled files):
   count-based multiset properties can be written, so syntax alone is not the
   blocker; proving preservation and usable runtime domains with today's solver
   needs separate evidence. Sortedness alone would be an insufficient contract.
-- General prefix-safe sum, checked sum, generic reverse, bool/byte variants,
+- Generic reverse, bool variants,
   cost contracts, verified collections/strings/I/O, contracts-listing CLI,
   package management, pruning and proof caching remain outside this slice.
 
 Open evidence to settle in implementation: acceptance and stable proof times of
 the exact quantified contracts in both compilers; packaging behavior on supported
-installation layouts; repeatable cost of twelve proofs per importing compile;
+installation layouts; repeatable cost of the std proofs per importing compile;
 and backend runtime/ownership behavior under optimized execution. None was
 measured here. Import spelling, function set, contracts, conflict policy and
 per-compile proof policy are fixed decisions, not open questions.

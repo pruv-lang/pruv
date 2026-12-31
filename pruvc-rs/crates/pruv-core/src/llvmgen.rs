@@ -10711,7 +10711,12 @@ impl<'a> FnGen<'a> {
         if native || nb == 2 || nb == 4 || nb == 8 {
             let bits = (8 * nb) as u32;
             let x = self.op(format!("load i{}, ptr {}, align 1", bits, g))?;
-            let x = if little { x } else { self.bswap(bits, &x)? };
+            // One byte has no order, and llvm.bswap needs an even number of bytes.
+            let x = if little || nb == 1 {
+                x
+            } else {
+                self.bswap(bits, &x)?
+            };
             return if native || nb == 8 {
                 Ok(x)
             } else {
@@ -12765,6 +12770,19 @@ impl<'a> FnGen<'a> {
                 sb, pre, k, lloop, k, ltest
             ))?;
             return Ok(V::new(Kind::I64, r));
+        }
+        if n == "checked_add!" || n == "checked_mul!" {
+            let op = if n == "checked_add!" { "sadd" } else { "smul" };
+            let x = self.ev(arg(a, 0)?, false)?;
+            let y = self.ev(arg(a, 1)?, false)?;
+            let r = self.op(format!(
+                "call {{ i64, i1 }} @llvm.{op}.with.overflow.i64(i64 {}, i64 {})",
+                x.a, y.a
+            ))?;
+            let value = self.op(format!("extractvalue {{ i64, i1 }} {r}, 0"))?;
+            let over = self.op(format!("extractvalue {{ i64, i1 }} {r}, 1"))?;
+            let some = self.op(format!("xor i1 {over}, true"))?;
+            return Ok(V::with_b(Kind::Opt, some, value));
         }
         if n == "trailing_zeros" {
             // R-6p-20b: cttz at the value's own width with zero defined (zero gives the width), as hand

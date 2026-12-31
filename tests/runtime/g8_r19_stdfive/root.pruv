@@ -1,0 +1,35 @@
+mod std;
+pub fn end(at: i64, n: i64, limit: i64) -> Option<i64> { return crate::std::checked_end(at, n, limit); }
+pub fn u16le(a: [u8], at: i64) -> Option<i64> {
+ match crate::std::read_u16_le(a, at) { Some(v) => { return Some(i64(v)); } None => { return None; } }
+}
+pub fn u32le(a: [u8], at: i64) -> Option<i64> {
+ match crate::std::read_u32_le(a, at) { Some(v) => { return Some(i64(v)); } None => { return None; } }
+}
+// A u64 crosses the host boundary as two 32-bit halves.
+pub fn u64le(a: [u8], at: i64, high: bool) -> Option<i64> {
+ match crate::std::read_u64_le(a, at) {
+  Some(v) => { if high { return Some(i64(v / 4294967296)); } return Some(i64(v % 4294967296)); }
+  None => { return None; }
+ }
+}
+pub fn u16be(a: [u8], at: i64) -> Option<i64> {
+ match crate::std::read_u16_be(a, at) { Some(v) => { return Some(i64(v)); } None => { return None; } }
+}
+pub fn u32be(a: [u8], at: i64) -> Option<i64> {
+ match crate::std::read_u32_be(a, at) { Some(v) => { return Some(i64(v)); } None => { return None; } }
+}
+// A u64 crosses the host boundary as two 32-bit halves.
+pub fn u64be(a: [u8], at: i64, high: bool) -> Option<i64> {
+ match crate::std::read_u64_be(a, at) {
+  Some(v) => { if high { return Some(i64(v / 4294967296)); } return Some(i64(v % 4294967296)); }
+  None => { return None; }
+ }
+}
+pub fn cpy(inout dst: [u8], at: i64, src: [u8], n: i64) -> ()
+ requires 0 <= n && n <= len(src)
+ requires 0 <= at && at <= len(dst) - n
+{ crate::std::copy_at(inout dst, at, src, n); }
+pub fn times(a: i64, b: i64) -> Option<i64> { return crate::std::checked_mul_i64(a, b); }
+pub fn s64(start: i64, a: [i64]) -> Option<i64> { return crate::std::checked_sum_i64(start, a); }
+pub fn s8(start: i64, a: [u8]) -> Option<i64> { return crate::std::checked_sum_u8(start, a); }

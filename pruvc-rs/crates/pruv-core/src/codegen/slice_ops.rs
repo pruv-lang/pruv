@@ -1,5 +1,5 @@
 //! Rust emit of the list operations that take a count: vec_reserve, vec_resize (`v.resize(n, x)`) and
-//! vec_from_elem (`vec![x; n]`).
+//! vec_from_elem (`vec![x; n]`), and of the word read from a byte slice (`load_le` / `load_be`).
 
 use super::{expr_ty, Expr, GType, Gen, R};
 use crate::ast::Call;
@@ -59,5 +59,33 @@ pub(super) fn deque_remove(prep: &str, place: &str, unchecked: bool) -> String {
         format!("{{ {prep} unsafe {{ ({place}).remove(pruv_i as usize).unwrap_unchecked() }} }}")
     } else {
         format!("{{ {prep} ({place}).remove(pruv_i as usize).unwrap() }}")
+    }
+}
+
+/// The expression reading `nb` bytes of the slice `sl` in `order` ("le" or "be"). `ty` is the load's own type: a
+/// typed load_be::<U> reads its word as load_le does, while the untyped big-endian form keeps its i64.
+pub(super) fn word_read(ty: Option<&str>, order: &str, nb: i64, sl: &str) -> String {
+    let typed = ty != Some("i64");
+    if (order == "le" || typed) && matches!(nb, 1 | 2 | 4 | 8) {
+        let word_ty = if nb == 8 && ty != Some("u64") {
+            "i64".into()
+        } else {
+            format!("u{}", 8 * nb)
+        };
+        let word = format!("{word_ty}::from_{order}_bytes(<[u8; {nb}] as ::std::convert::TryFrom<&[u8]>>::try_from({sl}).unwrap())");
+        if ty == Some("i64") && nb < 8 {
+            format!("{word} as i64")
+        } else {
+            word
+        }
+    } else if nb == 8 {
+        format!("i64::from_{order}_bytes(<[u8; 8] as ::std::convert::TryFrom<&[u8]>>::try_from({sl}).unwrap())")
+    } else {
+        let byte_range = if order == "le" {
+            format!("..{nb}")
+        } else {
+            format!("{}..", 8 - nb)
+        };
+        format!("let mut pruv_w = [0u8; 8]; pruv_w[{byte_range}].copy_from_slice({sl}); u64::from_{order}_bytes(pruv_w) as i64")
     }
 }

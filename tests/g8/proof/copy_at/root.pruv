@@ -1,0 +1,14 @@
+mod std;
+pub fn splice() -> () ! alloc {
+ let mut d: [u8] = alloc(5, 1);
+ let s: [u8] = alloc(3, 9);
+ crate::std::copy_at(inout d, 1, s, 2);
+ assert len(d) == 5;
+ assert d[0] == 1 && d[1] == 9 && d[2] == 9 && d[3] == 1 && d[4] == 1;
+}
+pub fn header(inout frame: [u8], head: [u8]) -> ()
+ requires len(head) == 4 && len(frame) >= 4
+ ensures len(frame) == old(len(frame))
+ ensures forall i in 0..4: frame[i] == head[i]
+ ensures forall i in 4..len(frame): frame[i] == old(frame[i])
+{ crate::std::copy_at(inout frame, 0, head, 4); }

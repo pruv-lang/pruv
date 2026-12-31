@@ -427,6 +427,6 @@ If a required proof fails, fix the relevant implementation or invariants in that
 - Hash-indexed objects, constant-time array indexing and mutable JSON values.
 - Pretty printing, revivers, JSON5, comments and relaxed grammar.
 - Streaming partial-token parsing, file I/O, IPC and host integration.
-- Promotion into the bundled `std`; G8 currently contains twelve verified numeric/array functions, not JSON or Unicode facilities.
+- Promotion into the bundled `std`; G8 currently contains verified numeric, array and byte functions, not JSON or Unicode facilities.
 - Recoverable allocation failure and formal peak-memory/complexity bounds.
 - Range parsing without the extra copy: `parse_range` copies the selected bytes into an owned buffer and `parse` then copies them once more when it publishes the document. This adds one linear memcpy per record next to at least three linear scans (UTF-8 check, count pass, fill pass). Removing it would need a range-offset core across every scanner contract, so it waits for a measured need.

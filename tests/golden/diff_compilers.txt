@@ -198,12 +198,12 @@ examples|examples/g7_disjoint.pruv [trust-callers]	2 cases: exit 2	llvm=e378a278
 examples|examples/g7_shared_reads.pruv [default]	2 cases: exit 2	llvm=8c70ee9424aa	rust=13bda4794581
 examples|examples/g7_shared_reads.pruv [no-verify]	2 cases: exit 2	llvm=bab7126a99e7	rust=4f1f73c31665
 examples|examples/g7_shared_reads.pruv [trust-callers]	2 cases: exit 2	llvm=cf02bc907a72	rust=13bda4794581
-examples|examples/g8_std_clamp.pruv [default]	2 cases: exit 2	llvm=af901a31c04c	rust=248bb75edd22
-examples|examples/g8_std_clamp.pruv [no-verify]	2 cases: exit 2	llvm=0dc693b0c39f	rust=d0ec840e56f8
-examples|examples/g8_std_clamp.pruv [trust-callers]	2 cases: exit 2	llvm=391654377544	rust=36c90f92481e
-examples|examples/g8_std_index.pruv [default]	2 cases: exit 2	llvm=aa91c0ddc843	rust=448e73d6dd55
-examples|examples/g8_std_index.pruv [no-verify]	2 cases: exit 2	llvm=533fab2e94d4	rust=f925f5247192
-examples|examples/g8_std_index.pruv [trust-callers]	2 cases: exit 2	llvm=aa91c0ddc843	rust=448e73d6dd55
+examples|examples/g8_std_clamp.pruv [default]	2 cases: exit 2	llvm=01a11548c34e	rust=089133916b9b
+examples|examples/g8_std_clamp.pruv [no-verify]	2 cases: exit 2	llvm=501d13b2b343	rust=566bb5a0f2f6
+examples|examples/g8_std_clamp.pruv [trust-callers]	2 cases: exit 2	llvm=74bcd3d66fe9	rust=27c0acfefabc
+examples|examples/g8_std_index.pruv [default]	2 cases: exit 2	llvm=bedad8efc6ce	rust=570ae38a289d
+examples|examples/g8_std_index.pruv [no-verify]	2 cases: exit 2	llvm=8ce725791c4c	rust=0f61cce0d651
+examples|examples/g8_std_index.pruv [trust-callers]	2 cases: exit 2	llvm=bedad8efc6ce	rust=570ae38a289d
 examples|examples/g9_buffer_copy.pruv [default]	2 cases: exit 2	llvm=6e10e673d6c4	rust=a18fa789c672
 examples|examples/g9_buffer_copy.pruv [no-verify]	2 cases: exit 2	llvm=b97a9c86c1e4	rust=67e47020ca0a
 examples|examples/g9_buffer_copy.pruv [trust-callers]	2 cases: exit 2	llvm=a0fbcb0477f4	rust=93d7b3e8f812
@@ -2892,6 +2892,7 @@ must_reject|must_reject/shadow_ei_moved.pruv	2 cases: exit 2	llvm=49bc7070f549	r
 must_reject|must_reject/shadow_ei_set.pruv	2 cases: exit 2	llvm=26da021187ec	rust=26da021187ec
 must_reject|must_reject/span_negative.pruv	2 cases: exit 2	llvm=3911bb498415	rust=3911bb498415
 must_reject|must_reject/span_reversed.pruv	2 cases: exit 2	llvm=fb9b4e0fbe03	rust=fb9b4e0fbe03
+must_reject|must_reject/stdfive_load_be_width.pruv	2 cases: exit 2	llvm=19b4178fd514	rust=19b4178fd514
 must_reject|must_reject/streamprim_alloc.pruv	2 cases: exit 2	llvm=93b8e0c49f9a	rust=93b8e0c49f9a
 must_reject|must_reject/streamprim_cancel_option.pruv	2 cases: exit 2	llvm=e08817de9782	rust=e08817de9782
 must_reject|must_reject/streamprim_cancel_return.pruv	2 cases: exit 2	llvm=bde85ddde3a5	rust=bde85ddde3a5
