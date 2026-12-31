@@ -3,9 +3,12 @@
 //! snapshot). Sequences outside that set are not handled. run.py appends the width table of pkgs/vt.
 use std::collections::VecDeque;
 
-const NULL: u32 = 4194304; // nothing, one cell wide
-const COMBINED: u32 = 2097152; // the low part of content points into the pool of several code points
-const UNIT: u32 = 4194304; // content / UNIT is the width
+const NULL: u32 = 33554432; // nothing, one cell wide
+const COMBINED: u32 = 16777216; // the low part of content points into the pool of several code points
+const UNIT: u32 = 33554432; // content / UNIT is the width
+const POOL_FIRST: usize = 2 << 20; // the pool is compacted when it first passes this
+const POOL_MAX: usize = 16 << 20;
+const KEEP: usize = 12 << 20; // compaction keeps at most this much
 
 const CM: u32 = 50331648;
 const CM_P16: u32 = 16777216;
@@ -88,11 +91,12 @@ struct Buf {
     saved_fg: u32,
     saved_bg: u32,
     pool: Vec<u8>, // the text of the cells with more than one code point
+    pool_limit: usize,
 }
 
 impl Buf {
     fn new(cols: usize, rows: usize, cap: usize) -> Buf {
-        Buf { cols, rows, cap, lines: VecDeque::new(), ybase: 0, x: 0, y: 0, top: 0, bot: rows - 1, saved_y: 0, saved_fg: 0, saved_bg: 0, pool: Vec::new() }
+        Buf { cols, rows, cap, lines: VecDeque::new(), ybase: 0, x: 0, y: 0, top: 0, bot: rows - 1, saved_y: 0, saved_fg: 0, saved_bg: 0, pool: Vec::new(), pool_limit: POOL_FIRST }
     }
     fn push_line(&mut self, fg: u32, bg: u32, wrapped: bool) {
         if self.lines.len() < self.cap {
@@ -365,7 +369,7 @@ impl Terminal {
         }
         let cols = b.cols;
         if joined && b.x > 0 {
-            if b.pool.len() > (1 << 21) - 128 {
+            if b.pool.len() > b.pool_limit - 128 {
                 compact(b);
             }
             let x = b.x;
@@ -1163,22 +1167,31 @@ impl Walk {
             self.nulls = (self.nulls + width).min(4000);
         } else {
             self.flush(out);
-            let cp = c.content % UNIT;
-            if cp < 128 {
-                out.push(cp as u8);
-            } else if cp < COMBINED {
-                let mut utf8 = [0u8; 4];
-                out.extend_from_slice(char::from_u32(cp).unwrap_or('\u{fffd}').encode_utf8(&mut utf8).as_bytes());
-            } else {
-                let at = (cp - COMBINED) as usize;
-                for code in pool[at + 1..at + 1 + 3 * pool[at] as usize].chunks_exact(3) {
-                    let cp = u32::from_le_bytes([code[0], code[1], code[2], 0]);
-                    let mut utf8 = [0u8; 4];
-                    out.extend_from_slice(char::from_u32(cp).unwrap_or('\u{fffd}').encode_utf8(&mut utf8).as_bytes());
-                }
-            }
+            put_text(out, pool, c.content);
             (self.row, self.col, self.content_row, self.content_col) = (line, x + width, line, x + width);
         }
+    }
+
+    // brings the reader past the last column of the alternate screen's row `line`
+    fn print_last(&mut self, out: &mut Vec<u8>, b: &Buf, line: usize) -> bool {
+        let cells = &b.lines[line].cells;
+        let mut x = b.cols - 1;
+        if cells[x].width() == 0 {
+            x -= 1;
+        }
+        let c = cells[x];
+        if !c.has_content() || c.width() != b.cols - x {
+            return false;
+        }
+        out.extend_from_slice(b"\x1b[");
+        num(out, line as u64 + 1);
+        out.push(b';');
+        num(out, x as u64 + 1);
+        out.extend_from_slice(b"H\x1b[0m");
+        sgr_diff(out, c.fg, c.bg, 0, 0);
+        put_text(out, &b.pool, c.content);
+        (self.fg, self.bg) = (c.fg, c.bg);
+        true
     }
 
     // what joins a row to a soft-wrapped next one
@@ -1190,7 +1203,7 @@ impl Walk {
         let wide = first.width() > 1;
         let room = if first.has_content() && wide { self.nulls <= 1 } else { self.nulls == 0 };
         let mut valid = false;
-        if room {
+        if room && (first.has_content() || !keep) {
             let first_bg = color_key(first.bg);
             let last_bg = color_key(last.bg);
             if (last.has_content() || last.width() == 0) && last_bg == first_bg {
@@ -1201,10 +1214,11 @@ impl Walk {
             }
         }
         if valid {
-            if keep && !first.has_content() {
-                csi_n(out, line + 2, b'H');
-                (self.row, self.col) = (line + 1, 0);
-            }
+            return;
+        }
+        if keep && !first.has_content() && self.nulls == 0 && !self.print_last(out, b, line) {
+            csi_n(out, line + 2, b'H');
+            (self.row, self.col) = (line + 1, 0);
             return;
         }
         for _ in 0..self.nulls + 1 {
@@ -1215,12 +1229,39 @@ impl Walk {
         if self.nulls > 0 {
             let skip = cols.saturating_sub(self.nulls);
             out.extend_from_slice(b"\x1b[A");
-            csi_n(out, skip, b'C');
+            if skip > 0 {
+                csi_n(out, skip, b'C');
+            }
             csi_n(out, self.nulls, b'X');
-            csi_n(out, skip, b'D');
+            if skip > 0 {
+                csi_n(out, skip, b'D');
+            }
             out.extend_from_slice(b"\x1b[B");
         }
+        if keep && !first.has_content() && color_key(first.bg) != color_key(self.bg) {
+            sgr_diff(out, first.fg, first.bg, self.fg, self.bg);
+            csi_n(out, 1, b'X');
+            (self.fg, self.bg) = (first.fg, first.bg);
+        }
         (self.row, self.col, self.content_row, self.content_col) = (line + 1, 0, line + 1, 0);
+    }
+}
+
+// The characters of a cell with content.
+fn put_text(out: &mut Vec<u8>, pool: &[u8], content: u32) {
+    let cp = content % UNIT;
+    if cp < 128 {
+        out.push(cp as u8);
+    } else if cp < COMBINED {
+        let mut utf8 = [0u8; 4];
+        out.extend_from_slice(char::from_u32(cp).unwrap_or('\u{fffd}').encode_utf8(&mut utf8).as_bytes());
+    } else {
+        let at = (cp - COMBINED) as usize;
+        for code in pool[at + 1..at + 1 + 3 * pool[at] as usize].chunks_exact(3) {
+            let cp = u32::from_le_bytes([code[0], code[1], code[2], 0]);
+            let mut utf8 = [0u8; 4];
+            out.extend_from_slice(char::from_u32(cp).unwrap_or('\u{fffd}').encode_utf8(&mut utf8).as_bytes());
+        }
     }
 }
 
@@ -1275,8 +1316,13 @@ fn lines(out: &mut Vec<u8>, b: &Buf, start: usize, limit: usize, fg: u32, bg: u3
         out.truncate(w.mark);
         (row, col) = (w.content_row, w.content_col);
     }
-    relative(out, (b.ybase + b.y) as i64 - row as i64, b'B', b'A');
-    relative(out, b.x as i64 - col as i64, b'C', b'D');
+    let down = (b.ybase + b.y) as i64 - row as i64;
+    let right = b.x as i64 - col as i64;
+    let there = keep && b.x == b.cols && (down != 0 || right != 0) && out.len() <= limit && w.print_last(out, b, b.ybase + b.y);
+    if !there {
+        relative(out, down, b'B', b'A');
+        relative(out, right, b'C', b'D');
+    }
     sgr_diff(out, fg, bg, w.fg, w.bg);
     out.len() <= limit
 }
@@ -1395,7 +1441,7 @@ fn compact(b: &mut Buf) {
             }
             let at = (low - COMBINED) as usize;
             let size = 1 + 3 * pool[at] as usize;
-            if size <= (3 << 19) - kept.len() {
+            if size <= KEEP - kept.len() {
                 cell.content = cell.content - low + COMBINED + kept.len() as u32;
                 kept.extend_from_slice(&pool[at..at + size]);
             } else {
@@ -1403,5 +1449,6 @@ fn compact(b: &mut Buf) {
             }
         }
     }
+    b.pool_limit = (2 * kept.len()).clamp(POOL_FIRST, POOL_MAX);
     b.pool = kept;
 }

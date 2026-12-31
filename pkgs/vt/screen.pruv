@@ -368,7 +368,7 @@ pub fn print_char(inout b: crate::buffer::Buf, cp: i64, join: u32, f: u32, g: u3
     }
   }
   if joined && b.x > 0 {
-    if len(b.pool) > 2097152 - 128 { crate::pool::compact(inout b); }
+    if len(b.pool) > b.pool_limit - 128 { crate::pool::compact(inout b); }
     let back: i64 = if crate::buffer::width_of(at_cursor(b, b.x - 1)) != 0 { 1 } else { 2 };
     let at: i64 = b.x - back;
     let i: i64 = b.ybase + b.y;
@@ -715,7 +715,9 @@ pub fn shift_columns(inout b: crate::buffer::Buf, n: i64, insert: bool, at_curso
   }
 }
 
-// DECALN: the screen filled with E in the pen's colours.
+// DECALN: the screen filled with E in the pen's colours, `rows` lines from the cursor's. With origin mode that is the top
+// of the scroll region, and lines past the end come round as in xterm's circular list of `cap` lines: on the alternate
+// screen to the rows above the region, on a full normal screen to the oldest history.
 pub fn align(inout b: crate::buffer::Buf, f: u32, g: u32, origin: bool) -> ()
   requires crate::buffer::ok(b)
   ensures crate::buffer::ok(b) && crate::screen::same_size(b, old(b))
@@ -730,10 +732,11 @@ pub fn align(inout b: crate::buffer::Buf, f: u32, g: u32, origin: bool) -> ()
     invariant 0 <= start && start <= 2000
     decreases rows - k
   {
-    let i: i64 = start + k;
+    let i: i64 = (start + k) % b.cap;
     match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
       Some(l) => {
-        let c: crate::buffer::Cell = crate::buffer::Cell { content: 4194373, fg: f, bg: g };
+        // 'E', one cell wide
+        let c: crate::buffer::Cell = crate::buffer::Cell { content: crate::buffer::WIDTH_UNIT + 69, fg: f, bg: g };
         l.cells.fill(c);
         l.wrapped = false;
       }

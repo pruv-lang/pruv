@@ -167,21 +167,25 @@ fn floods() {
     assert!(snap.contains(kept), "{snap:?}");
 }
 
-// Decomposed Hangul over the whole scrollback: how many syllables of each line a snapshot still holds in full.
-fn whole_syllables(cols: i64, per_line: usize) -> Vec<usize> {
-    let syllable = "\u{1112}\u{1161}\u{11ab}";
-    let input = vec![syllable.repeat(per_line); 1040].join("\r\n");
+// Text of several code points over the whole scrollback: how many of each line a snapshot still holds in full.
+fn whole_cells(cols: i64, text: &str, per_line: usize) -> Vec<usize> {
+    let input = vec![text.repeat(per_line); 1040].join("\r\n");
     let r = run(cols, 40, false, &[Op::Data(input.as_bytes()), Op::Snapshot(false, 1 << 26)], WHOLE);
-    of(&r, 5)[0].split("\r\n").map(|line| line.matches(syllable).count()).collect()
+    of(&r, 5)[0].split("\r\n").map(|line| line.matches(text).count()).collect()
 }
 
-fn hangul() {
-    assert_eq!(whole_syllables(200, 100), vec![100; 1040]);
-    // More than the budget holds: the oldest lines lose their marks, the newest keep them.
-    let kept = whole_syllables(400, 200);
+fn marks() {
+    // Decomposed Hangul in every cell of the widest screen stays whole.
+    let syllable = "\u{1112}\u{1161}\u{11ab}";
+    for (cols, per_line) in [(200, 100), (1000, 500)] {
+        assert_eq!(whole_cells(cols, syllable, per_line), vec![per_line; 1040]);
+    }
+    // More than the budget holds (16 code points in each of 400 cells): the oldest lines lose their marks, the newest
+    // keep them.
+    let kept = whole_cells(400, &format!("e{}", "\u{301}".repeat(15)), 400);
     assert_eq!(kept.len(), 1040);
     assert_eq!(kept[0], 0);
-    assert!(kept[300..].iter().all(|&n| n == 200));
+    assert!(kept[500..].iter().all(|&n| n == 400));
     assert!(kept.windows(2).all(|w| w[0] <= w[1]));
 }
 
@@ -190,6 +194,6 @@ fn main() {
     cap();
     random();
     floods();
-    hangul();
+    marks();
     println!("vt ok");
 }

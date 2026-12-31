@@ -26,8 +26,9 @@ current style and the unfinished escape sequence follow, for a reader that goes 
 
 Scrollback is 1000 lines. An answer buffer holds 1 MiB (later queries in the same step go unanswered), a title 600
 bytes, an unfinished sequence kept for a snapshot 65536 UTF-16 units, an OSC payload 65536 bytes (a longer command is
-ignored), one cell 32 code points and the combined characters of the normal and of the alternate screen 2 MiB each
-(when they do not fit, about the newest 1.5 MiB stay and the oldest lines lose theirs first).
+ignored), one cell 32 code points and the combined characters of the normal and of the alternate screen 16 MiB each
+(when they do not fit, about the newest 12 MiB stay and the oldest lines lose theirs first). Decomposed Hangul in every
+cell of the largest buffer fits. The store of a screen stays within 2 MiB or twice what its last compaction kept.
 
 ## Proved
 
@@ -49,10 +50,17 @@ input split differently gives the same result, and that the text ends in a reset
 - The cursor column never passes the right margin. In xterm.js a zero width character printed alone at the margin does,
   and a second one wraps.
 - Narrowing the alternate screen drops the cells right of the new width. xterm.js keeps them hidden and serializes them.
+- A row that holds nothing before a soft-wrapped one is erased from its first column. The addon moves one column there
+  and leaves the `-` it forced the wrap with.
 - With the alternate screen active, the normal screen's text ends in the pen `?1049h` saved (the one `?1049l` brings
-  back), not in the current pen; the alternate screen is cleared to the default style before its text, its trailing rows
-  that hold only a background are written, and a soft-wrapped row that starts with no character is moved to by
-  its row number. With the addon's output a reader gets another screen or saved pen.
+  back), not in the current pen; the alternate screen is cleared to the default style before its text, its trailing
+  rows that hold only a background are written, a soft-wrapped row that starts with no character keeps its wrap (not
+  after a row ending in a lone mark or in a wide character cut by narrowing), and a cursor waiting to wrap is restored
+  by writing the last character of its row again. With the addon's output a reader gets another screen, saved pen or
+  cursor.
+- A cursor waiting to wrap is otherwise restored in the last column, as with the addon: on the normal screen when it is
+  not where the text ends, with a scroll region set, and on the alternate screen when its row no longer ends in a
+  character. With origin mode and no region the reader's cursor ends at home: `?6h` is written after the cursor moves.
 - An alternate screen entered after the terminal lost rows has no history. xterm.js keeps the old height as hidden
   scrollback.
 - A resize that makes xterm.js corrupt a reflowed line is done correctly.

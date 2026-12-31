@@ -41,6 +41,12 @@ const fixed = [
   ['save', 10, 4, 'ab\x1b[32m\x1b7\x1b[3;3H\x1b[33mc\x1b8d\x1b[s\x1b[2;2He\x1b[uf'],
   ['rep', 10, 4, 'x\x1b[30b한\x1b[3b\r\n\x1b[5b'],
   ['align', 6, 3, '\x1b#8\x1b[2;2H\x1b[J'],
+  // a wrap is pending after a lone mark, which takes the last column and cannot be written again
+  ['wrap-after-lone-mark', 10, 4, '\x1b[?1049habcdefghi\x1b[m\u0301KLM\x1b[2;1H\x1b[2X'],
+  // with origin mode DECALN starts at the region's top, and the lines past the end come round
+  ['align-origin', 6, 5, '\x1b[2;3r\x1b[?6h\x1b#8'],
+  ['align-origin-alt', 6, 5, '\x1b[?1049h\x1b[2;3r\x1b[?6h\x1b#8'],
+  ['align-origin-history', 6, 3, 'x\r\n'.repeat(1100) + '\x1b[2;3r\x1b[?6h\x1b#8'],
   ['shift', 10, 3, 'abcdefgh\r\nabcdefgh\x1b[2 @\x1b[1 A\x1b[1;3H\x1b[2\'}\x1b[1\'~'],
   ['protect', 12, 3, 'ab\x1b[1"qcd\x1b[0"qef\x1b[1;1H\x1b[?2K'],
   ['tabs', 30, 3, 'a\tb\x1bHc\t\x1b[2Zd\x1b[3g\te\x1b[g'],
@@ -67,6 +73,14 @@ const restored = [
   ['restore-erased', 10, 4, '\x1b[?1049h\x1b[44m\x1b[2J\x1b[Hhi\x1b[0m'],
   ['restore-joined-blank', 5, 4, '\x1b[44m\x1b[?1049habcdef\x1b[2;1H\x1b[2X\x1b[H'],
   ['restore-erased-rows', 10, 4, 'a\x1b[?1049hb\x1b[3;3H\x1b[42m\x1b[K\x1b[49m\x1b[H'],
+  // a wrapped row after one that holds nothing, and wrapped rows whose start was erased
+  ['restore-wrap-after-empty', 10, 4, '\x1b[?1049habcdefghijKLM\x1b[1;1H\x1b[2K'],
+  ['restore-wrap-erased-start', 20, 8, '\x1b[?1049h\x1b[5;1H' + 'y'.repeat(25) + ' \x1b[?1K hello'],
+  ['restore-wrap-erased-start-colour', 10, 4, '\x1b[?1049h\x1b[41mabcdefghij\x1b[0mKLM\x1b[2;1H\x1b[2X\x1b[4;1H'],
+  // the cursor past the last column, a wrap pending
+  ['restore-pending-wrap', 6, 4, '\x1b[?47h\x1b[44m\x1b[2J\x1b[1;6Hz'],
+  ['restore-pending-wrap-wide', 6, 4, '\x1b[?47h\x1b[2;5H\x1b[31m한\x1b[0m'],
+  ['restore-align-origin', 6, 5, '\x1b[?1049h\x1b[2;3r\x1b[?6h\x1b#8\x1b[?6l\x1b[r'],
 ];
 
 function fixedCases() {
@@ -104,6 +118,8 @@ function fixedCases() {
   const marks = '각난닫 é̂ x'.normalize('NFD').repeat(6) + 'z' + '\u0301'.repeat(20) + '\r\n' + '한글 파일 이름.txt  '.normalize('NFD').repeat(3);
   out.push({ name: 'marks', cols: 17, rows: 5, codex: false, ops: [data(marks), state, snap(false), size(7, 5), state, snap(true),
     data('\x1b[1;4H\u0301\x1b[2;2H\u0302\x1b[5;3Ha\u0303'), state, snap(true), size(23, 5), state, snap(true)] });
+  // Narrowing the alternate screen can leave a row that holds nothing before a soft-wrapped one.
+  out.push({ name: 'resize-alt-empty-row', cols: 58, rows: 6, codex: false, ops: [data('\x1b[?1049h\x1b[2;56Habcd'), size(44, 6), state, snap(false), snap(true)] });
   out.push({ name: 'resize-alt', cols: 9, rows: 4, codex: false, ops: [data('one two three four five\x1b[?1049h\x1b[2J\x1b[Hfullscreen text here'), size(6, 6), state, data('\x1b[?1049l'), state, snap(false)] });
   return out;
 }
