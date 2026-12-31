@@ -519,6 +519,28 @@ pub fn key_contains_resource(key: &str, resources: &std::collections::HashSet<St
                 && GType::try_from_key(key).is_ok_and(|t| t.contains_resource(resources)))
 }
 
+/// `seed` and every declared type that holds a value of it, directly or through other declarations.
+pub(crate) fn resource_owners(
+    types: &[crate::ast::TypeDecl],
+    seed: &str,
+) -> std::collections::HashSet<String> {
+    let mut owners = std::collections::HashSet::from([seed.to_owned()]);
+    loop {
+        let n = owners.len();
+        for d in types {
+            if d.all_fields()
+                .iter()
+                .any(|p| key_contains_resource(&p.ty, &owners))
+            {
+                owners.insert(d.name().to_owned());
+            }
+        }
+        if owners.len() == n {
+            return owners;
+        }
+    }
+}
+
 // Collections have an empty Default even when their elements own resources.
 pub(crate) fn resource_blocks_take(
     key: &str,

@@ -179,6 +179,10 @@ not return the public buffer; copy it first with `net_bytes`.
 | `net_listener_error(l: Listener) -> i64` | none | `0 <= result && result <= 2` |
 | `net_listener_port(l: Listener) -> i64` | none | ok implies `1 <= result && result <= 65535`; failed implies `result == 0`. In a program that calls `net_listen_unix`, ok implies only `0 <= result`, and the result of `net_listen` still has `1 <= result` |
 
+**Kept sockets** (SPEC R-6m-7). `net_keep(take s: Socket) -> KeptSocket ! net` requires `ok(s) ==> open(s)`;
+`net_resume(take k: KeptSocket) -> Socket ! net` gives the same socket back and ensures only
+`ok(result) ==> open(result)`. A `KeptSocket` is a droppable handle and can be stored; dropping it closes the socket.
+
 **Unix sockets** (SPEC R-6m-5). `net_listen_unix(path: str, mode: i64) -> Listener ! net, fs, alloc` requires
 `0 <= mode <= 511` and gives an ok listener with port 0, or error 1 or 2. `net_connect_unix(path: str) ->
 Socket ! net, alloc` gives an ok, write-open socket, or error 1 or 2. The handles are the TCP handle types, so

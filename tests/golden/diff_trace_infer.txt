@@ -2289,6 +2289,16 @@ must_reject|tests/must_reject/r6g9_23_place_oob.pruv	1 case: obl=1 1	--infer=4a7
 must_reject|tests/must_reject/r6g9_23_place_read.pruv	1 case: obl=0 1	--infer=2c281723af21
 must_reject|tests/must_reject/r6g9_23_take_from.pruv	1 case: obl=0 1	--infer=ac27aeea88be
 must_reject|tests/must_reject/r6g9_23_view_oob.pruv	1 case: obl=1 1	--infer=4f3295282750
+must_reject|tests/must_reject/r6m_7_copy.pruv	1 case: obl=0 1	--infer=fcc04d846335
+must_reject|tests/must_reject/r6m_7_entry.pruv	1 case: obl=0 1	--infer=2c2303ae2f19
+must_reject|tests/must_reject/r6m_7_eq.pruv	1 case: obl=0 1	--infer=e2c96b05cbae
+must_reject|tests/must_reject/r6m_7_llvm.pruv	1 case: obl=2 1	--infer=18bc29be2157
+must_reject|tests/must_reject/r6m_7_lost.pruv	1 case: obl=0 1	--infer=12c994e50438
+must_reject|tests/must_reject/r6m_7_reserved.pruv	1 case: obl=0 1	--infer=2742117ff798
+must_reject|tests/must_reject/r6m_7_trusted.pruv	1 case: obl=0 1	--infer=b6c020622b6f
+must_reject|tests/must_reject/r6m_7_trusted_param.pruv	1 case: obl=0 1	--infer=d090673dd37e
+must_reject|tests/must_reject/r6m_7_trusted_result.pruv	1 case: obl=0 1	--infer=d090673dd37e
+must_reject|tests/must_reject/r6m_7_used_twice.pruv	1 case: obl=0 1	--infer=0ba406a82c54
 must_reject|tests/must_reject/r6p19_arg.pruv	1 case: obl=0 1	--infer=0f05a4737474
 must_reject|tests/must_reject/r6p19_arg_order.pruv	1 case: obl=0 1	--infer=62218e0724f6
 must_reject|tests/must_reject/r6p19_array_result.pruv	1 case: obl=0 1	--infer=02cb8f39cef2

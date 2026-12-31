@@ -1,0 +1,50 @@
+// The program kept.cjs calls: a pkgs/fetch connection kept from one host call to the next (SPEC R-6m-7).
+
+mod tls;
+mod fetch;
+
+pub struct Kept {
+  conn: crate::fetch::conn::Conn,
+  sock: Option<KeptSocket>,
+  invariant crate::fetch::conn::conn_ok(conn)
+}
+
+pub struct Answer { status: i64, body: [u8] }
+
+pub fn kept_new() -> Kept ! alloc {
+  return Kept { conn: crate::fetch::conn::conn_new(60000), sock: None::<KeptSocket> };
+}
+
+// The socket of the last call, or one connected to nothing before the first.
+fn resume(take kept: Option<KeptSocket>, stop: crate::tls::Stop) -> Socket ! net, alloc
+  ensures net_ok(result) ==> net_write_open(result)
+{
+  match kept {
+    Some(k) => { return net_resume(move k); }
+    None => { return crate::fetch::conn::no_socket(stop); }
+  }
+}
+
+pub fn kept_get(inout kept: Kept, stop: crate::tls::Stop, port: i64, target: str, timeout_ms: i64) -> Answer
+  ! net, alloc, fs
+{
+  let extra_ca: [u8] = alloc(0, 0);
+  let body: [u8] = alloc(0, 0);
+  let request: crate::fetch::Request = crate::fetch::Request {
+    secure: false, host: string_from("127.0.0.1"), port: port, method: string_from("GET"),
+    target: string_from(target), headers: vec_new::<crate::fetch::Header>(), body: move body, range_from: -1,
+    proxy_kind: crate::fetch::ProxyKind::Http, proxy_host: string_new(), proxy_port: 0, proxy_auth: string_new(),
+    proxy_user: string_new(), proxy_password: string_new(), extra_ca: move extra_ca, max_body: 1000000 };
+  let last: Option<KeptSocket> = replace(inout kept.sock, None::<KeptSocket>);
+  let mut s: Socket = resume(move last, stop);
+  s = crate::fetch::conn::conn_fetch(move s, inout kept.conn, stop, request, timeout_ms);
+  kept.sock = Some(net_keep(move s));
+  let out: [u8] = replace(inout kept.conn.st.reply.body, alloc(0, 0));
+  return Answer { status: kept.conn.st.reply.status, body: move out };
+}
+
+// Dropping the KeptSocket closes the connection.
+pub fn kept_drop(inout kept: Kept) -> bool ! net {
+  kept.sock = None::<KeptSocket>;
+  return true;
+}

@@ -1,0 +1,1 @@
+{"gen_contains": ["pub struct pruv_KeptSocket(pruv_Socket);", "pub use self::pruv_KeptSocket as KeptSocket;"]}

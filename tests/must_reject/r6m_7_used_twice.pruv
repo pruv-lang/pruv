@@ -1,0 +1,10 @@
+// spec: R-6m-7 reject
+fn twice(take s: Socket) -> () ! net, alloc
+  requires net_ok(s) && net_write_open(s)
+{
+  let k: KeptSocket = net_keep(move s);
+  let a: Socket = net_resume(move k);
+  let b: Socket = net_resume(move k);
+  let first: Result<i64> = net_close(move a);
+  let second: Result<i64> = net_close(move b);
+}

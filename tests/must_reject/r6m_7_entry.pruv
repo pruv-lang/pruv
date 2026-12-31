@@ -1,0 +1,3 @@
+// spec: R-6m-7 reject
+pub fn give(take k: KeptSocket) -> () ! net {
+}

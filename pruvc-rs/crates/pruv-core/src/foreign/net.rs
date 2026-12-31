@@ -160,6 +160,23 @@ pub(super) fn catalog(name: &str) -> Option<CatFn> {
             effects: vec![],
             tparams: vec![],
         },
+        // R-6m-7: a socket at rest. Their contracts are in pruv-proof symbolic/net.rs.
+        "net_keep" => CatFn {
+            requires: vec![],
+            ensures: vec![],
+            params: vec![p("s", socket_t(), true)],
+            ret: kept_socket_t(),
+            effects: vec!["net".to_string()],
+            tparams: vec![],
+        },
+        "net_resume" => CatFn {
+            requires: vec![],
+            ensures: vec![],
+            params: vec![p("k", kept_socket_t(), true)],
+            ret: socket_t(),
+            effects: vec!["net".to_string()],
+            tparams: vec![],
+        },
         // it asks the OS, so unlike the observers above it is an effect and no contract may call it
         "net_readable" => CatFn {
             requires: vec![],

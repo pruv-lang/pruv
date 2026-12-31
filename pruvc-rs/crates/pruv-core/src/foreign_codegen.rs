@@ -133,7 +133,9 @@ pub(crate) use live::{capture_runtime, loop_live};
 pub(crate) use loop_ops::{
     llvm_handle, llvm_observer, loop_adapter, push_loop_runtime, rewrite_loop_runtime, unix_adapter,
 };
-pub(crate) use net::{add_net_readable, add_net_stop, add_net_write, net_hooked};
+pub(crate) use net::{
+    add_kept_socket, add_net_readable, add_net_stop, add_net_write, has_kept_socket, net_hooked,
+};
 use windows_pipe::WINDOWS_PIPE;
 
 pub struct ForeignGen {
@@ -1724,6 +1726,7 @@ impl ForeignGen {
                 ))
             }
             "net_write_some" | "net_read_into" => self.net_count_text(op, name, &snap, keep),
+            "net_keep" | "net_resume" => Ok(self.net_kept_text(op, name)),
             "net_shutdown_write" => {
                 let mut body = self.req_line("s.error == 0 && s.write_open", "ok(s) && open(s)");
                 body.extend(snap.iter().cloned());

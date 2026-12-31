@@ -181,6 +181,23 @@ pub(crate) fn add_net_readable(out: &mut Vec<String>, prog: &Program) {
     }
 }
 
+/// The program has the builtin KeptSocket (R-6m-7), so it needs the socket runtime and the wrapper.
+pub(crate) fn has_kept_socket(prog: &Program) -> bool {
+    prog.types
+        .iter()
+        .any(|d| d.name() == crate::check::KEPT_SOCKET)
+}
+
+/// The type of a socket at rest. Appended after add_net_stop, which finds the preludes it edits by position.
+pub(crate) fn add_kept_socket(out: &mut Vec<String>, prog: &Program) {
+    if has_kept_socket(prog) {
+        out.push(
+            "#[allow(dead_code, non_camel_case_types)]\npub struct pruv_KeptSocket(pruv_Socket);\n"
+                .to_string(),
+        );
+    }
+}
+
 impl ForeignGen {
     /// The checked wrappers of net_write_some and net_read_into. `snap`: the entry state taken in mode all;
     /// `keep`: the ensures that the buffer and EOF are unchanged.
@@ -248,6 +265,26 @@ impl ForeignGen {
                 &with(body, "pruv_r"),
             )
         })
+    }
+
+    /// The checked wrappers of net_keep and net_resume (R-6m-7): the socket goes in and out unchanged.
+    pub(super) fn net_kept_text(&self, op: &str, name: &str) -> String {
+        const S: &str = "pruv_Socket";
+        const K: &str = "pruv_KeptSocket";
+        let (param, ret, mut body) = if op == "net_keep" {
+            let mut body = self.req_line("s.error != 0 || s.write_open", "ok(s) ==> open(s)");
+            body.push(format!("let pruv_r: {K} = {K}(s);"));
+            (format!("s: {S}"), K, body)
+        } else {
+            let mut body = vec![format!("let pruv_r: {S} = k.0;")];
+            body.extend(self.ens_line(
+                "(pruv_r.error != 0 || pruv_r.write_open) && pruv_net_wf(&pruv_r)",
+                "ok(result) ==> open(result)",
+            ));
+            (format!("k: {K}"), S, body)
+        };
+        body.push("pruv_r".to_string());
+        self.fn_text(name, &param, Some(ret), &body)
     }
 
     /// The checked wrappers of net_accept_for and net_connect_for.

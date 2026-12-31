@@ -1,7 +1,7 @@
 // A connection kept from one request to the next, for `fetch` and for a body read piece by piece.
 //
-// The Socket is a value of its own, as a Socket cannot be a struct field: it is passed in and the one to use next
-// is returned. Everything else of the connection is in Conn: the TLS connection, the buffers, where the socket
+// The Socket is a value of its own: it is passed in and the one to use next is returned. To keep it between calls
+// of a program, store it as a KeptSocket (net_keep, net_resume). Everything else of the connection is in Conn: the TLS connection, the buffers, where the socket
 // leads and how the last exchange on it ended.
 //
 //   let mut conn: Conn = conn_new(4000);      // do not use it again after 4 s without a request

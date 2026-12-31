@@ -1,0 +1,2 @@
+// spec: R-6m-7 reject
+trusted rust fn peek(inout k: KeptSocket) -> () ! fs ensures true = "::host::peek";
