@@ -1,0 +1,12 @@
+// spec: R-6e-6 reject
+// The location is the field that keeps `Bad` out of the nested records, not the first nested one.
+struct Good { names: Vec<String> }
+struct Bad {
+    names: Vec<String>,
+    ids: HashMap<i64, String>,
+}
+struct St {
+    good: Good,
+    list: Vec<Bad>,
+}
+pub fn main() -> () {}

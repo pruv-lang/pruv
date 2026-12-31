@@ -425,11 +425,17 @@ g5|g5/p15_old_loop_invariants [default]	2 cases: exit 2	llvm=aaae14dae6f9	rust=5
 g5|g5/p15_old_loop_invariants [infer]	2 cases: exit 2	llvm=aaae14dae6f9	rust=56d72611109a
 g5|g5/p16_infer_controls [default]	2 cases: exit 2	llvm=7342aeadde27	rust=330a7c9513b8
 g5|g5/p16_infer_controls [infer]	2 cases: exit 2	llvm=7342aeadde27	rust=330a7c9513b8
-must_reject|must_reject/b09lang_holder_str_field.pruv	2 cases: exit 2	llvm=c108d30f3bf2	rust=c108d30f3bf2
+must_reject|must_reject/b09lang_holder_str_field.pruv	2 cases: exit 2	llvm=3df3a33e21a7	rust=3df3a33e21a7
 must_reject|must_reject/b09lang_string_slot_live_view.pruv	2 cases: exit 2	llvm=676c00ba81d0	rust=676c00ba81d0
 must_reject|must_reject/b09lang_string_slot_move_out.pruv	2 cases: exit 2	llvm=88ff09980071	rust=88ff09980071
 must_reject|must_reject/b09lang_string_slot_root_in_arm.pruv	2 cases: exit 2	llvm=32c9850f8663	rust=32c9850f8663
 must_reject|must_reject/b09lang_vec_at_mut_bool.pruv	2 cases: exit 2	llvm=bd14a8e0b37a	rust=bd14a8e0b37a
+must_reject|must_reject/b09maps_arm_break_lost.pruv	2 cases: exit 2	llvm=b6dc84baae06	rust=b6dc84baae06
+must_reject|must_reject/b09maps_arm_continue_lost.pruv	2 cases: exit 2	llvm=971ef9316b5f	rust=971ef9316b5f
+must_reject|must_reject/b09maps_arm_label_lost.pruv	2 cases: exit 2	llvm=f520f5a6f585	rust=f520f5a6f585
+must_reject|must_reject/b09maps_element_blocker_location.pruv	2 cases: exit 2	llvm=278caf2dc685	rust=278caf2dc685
+must_reject|must_reject/b09maps_holder_blocker_location.pruv	2 cases: exit 2	llvm=afe91db0ae61	rust=afe91db0ae61
+must_reject|must_reject/b09maps_nested_blocker_location.pruv	2 cases: exit 2	llvm=f813496d4f13	rust=f813496d4f13
 must_reject|must_reject/b11_trait_cycle.pruv	2 cases: exit 2	llvm=bcef2281594b	rust=bcef2281594b
 must_reject|must_reject/b11_trait_cycle_chain.pruv	2 cases: exit 2	llvm=03c8fd3dc71a	rust=03c8fd3dc71a
 must_reject|must_reject/b11_trait_cycle_closure.pruv	2 cases: exit 2	llvm=d08c186905c8	rust=d08c186905c8
@@ -2143,7 +2149,6 @@ must_reject|must_reject/p8_slice_rest_write.pruv	2 cases: exit 2	llvm=3b9686057f
 must_reject|must_reject/p8_slice_shadowed_arm.pruv	2 cases: exit 2	llvm=7a463465762a	rust=7a463465762a
 must_reject|must_reject/p8_slice_view_call.pruv	2 cases: exit 2	llvm=06ba21006804	rust=06ba21006804
 must_reject|must_reject/p8_while_let_irrefutable.pruv	2 cases: exit 2	llvm=0544206b4d20	rust=0544206b4d20
-must_reject|must_reject/p8_while_let_mut_none.pruv	2 cases: exit 2	llvm=edff8bb10be6	rust=edff8bb10be6
 must_reject|must_reject/p9_alias_arity.pruv	2 cases: exit 2	llvm=8f096f7742bb	rust=8f096f7742bb
 must_reject|must_reject/p9_alias_array_cycle.pruv	2 cases: exit 2	llvm=dad950f8ecfb	rust=dad950f8ecfb
 must_reject|must_reject/p9_alias_const_cycle.pruv	2 cases: exit 2	llvm=1b3b5ae3c8c9	rust=1b3b5ae3c8c9
@@ -2274,7 +2279,6 @@ must_reject|must_reject/r6a_builtin_variant_unknown.pruv	2 cases: exit 2	llvm=b9
 must_reject|must_reject/r6a_builtin_variant_unqualified.pruv	2 cases: exit 2	llvm=c6496065acb2	rust=c6496065acb2
 must_reject|must_reject/r6d_12_audit_also_llvm.pruv	2 cases: exit 2	llvm=3edab3644b6d	rust=2f2448323511
 must_reject|must_reject/r6d_12_audit_binder_move.pruv	2 cases: exit 2	llvm=906771962a08	rust=906771962a08
-must_reject|must_reject/r6d_12_audit_break.pruv	2 cases: exit 2	llvm=2ac147bd11ea	rust=2ac147bd11ea
 must_reject|must_reject/r6d_12_audit_clear_drop.pruv	2 cases: exit 2	llvm=97df40ce2f9c	rust=97df40ce2f9c
 must_reject|must_reject/r6d_12_audit_insert_drop.pruv	2 cases: exit 2	llvm=c180b58845df	rust=c180b58845df
 must_reject|must_reject/r6d_12_audit_key_handle.pruv	2 cases: exit 2	llvm=c36408d6f563	rust=c36408d6f563
@@ -2950,6 +2954,12 @@ runtime|runtime/b09lang_rt_holder_entry [--no-verify]	2 cases: exit 2	llvm=cf1a5
 runtime|runtime/b09lang_rt_holder_entry [default]	2 cases: exit 2	llvm=53e5364ac182	rust=54971252ce22
 runtime|runtime/b09lang_rt_nested [--no-verify]	2 cases: exit 2	llvm=41db15a154ca	rust=206dfd7812e3
 runtime|runtime/b09lang_rt_nested [default]	2 cases: exit 2	llvm=30ee59095f92	rust=c18577e252db
+runtime|runtime/b09maps_rt_arm_jumps [--no-verify]	2 cases: exit 2	llvm=f2ce5d52e3d3	rust=67894294fe3f
+runtime|runtime/b09maps_rt_arm_jumps [default]	2 cases: exit 2	llvm=602db8aa32df	rust=178de3cae040
+runtime|runtime/b09maps_rt_record_moves [--no-verify]	2 cases: exit 2	llvm=db71bb6229f1	rust=b5386def1add
+runtime|runtime/b09maps_rt_record_moves [default]	2 cases: exit 2	llvm=e4abf607c8ab	rust=5142ac1e8e67
+runtime|runtime/b09maps_rt_state_records [--no-verify]	2 cases: exit 2	llvm=6fa33671d2a4	rust=799b4ab91c7c
+runtime|runtime/b09maps_rt_state_records [default]	2 cases: exit 2	llvm=7a7a8f49e655	rust=4f1ffaff0d28
 runtime|runtime/b09str_rt_eq_range_string [--no-verify]	2 cases: exit 2	llvm=e0fb6c61c5d9	rust=1958cc9aaee3
 runtime|runtime/b09str_rt_eq_range_string [default]	2 cases: exit 2	llvm=d275d1a499a8	rust=495da1c65558
 runtime|runtime/b10det_rt_deterministic [--no-verify]	2 cases: exit 2	llvm=eda8c856d533	rust=ebea066dde4d

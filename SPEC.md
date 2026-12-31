@@ -2288,7 +2288,7 @@ fn tree_count(t: Tree) -> i64
   replace the whole record and emit `*r = e;` in Rust; the right-hand side must be a constructor,
   call result or move of an owned binding (`type/foreign_move`) and may not mention `r` or the root
   of `P` (`type/recursive_borrow`). The root of `P` may not be mentioned in the arm
-  (`type/recursive_borrow`), except through a field path disjoint from `P` (R-6e-8). A `break` or `continue` out of the arm is `type/loop_jump_map`; a `return` in it writes `r` back first (R-6e-24).
+  (`type/recursive_borrow`), except through a field path disjoint from `P` (R-6e-8). A `return`, `break` or `continue` in the arm writes `r` back first (R-6e-24).
   The `None` arm is unrestricted. Rust emits `match P.get_mut(&k)` with one lookup. The verifier gives `r`
   the stored element when `k` is present and writes the final `r` back at arm exit. The `None` arm leaves `P`
   unchanged. When the R-6d-2 condition holds, R-6e-2's `P.f = vec_push::<T>(move P.f, x)` emits
@@ -2390,12 +2390,17 @@ fn tree_count(t: Tree) -> i64
   values, plus `i64` or `bool` keys with `f64` values. Ordinary field reads, map updates, whole-record moves and drop apply. Host entry
   restrictions still apply. An aggregate used as a collection element or value may also have a
   `HashMap<String, R>` field, where `R` is an owned aggregate with only scalar, plain-value or
-  `String` fields.
+  `String` fields. Such an element or value, and every record it holds as a direct field at any depth,
+  may also have a `HashMap<String, String>` field (keys `String` or `Box<str>`, either hasher), with the
+  operations, ownership and proof rules of any map with `String` values; `Option<String>` values and
+  `i64` keys with `String` values stay out of such a field. The element or value may have any of the
+  other fields a holder record allows below, for instance such a map beside a `Vec` of records.
   Such an aggregate can be an element of
   `Vec<S>` or a value of `HashMap<i64, S>` or `HashMap<String, S>` in the positions of R-6e-3.
   A non-generic *holder record* may have direct fields of a non-generic record with nested collections,
   at any depth (that record may itself be a holder record), as in a plain nested Rust struct. The other fields of
-  the holder and of a child that is not itself a holder are owned, buffer or plain-value fields, or a `Vec`
+  the holder and of a child that is not itself a holder are owned, buffer, `HashMap<String, String>` or
+  plain-value fields, or a `Vec`
   of i64, bool or records of such fields (`Vec<Pair>` with `Pair { seq: i64, pairs: Vec<i64> }`); a direct field of a
   record without nested collections (`p: P` with `P { s: String }`) is not among them. `str`
   and `[bool]` fields stay out at every depth ([refused](tests/must_reject/b09lang_holder_str_field.pruv)); an
@@ -2413,7 +2418,9 @@ fn tree_count(t: Tree) -> i64
   (`type/foreign_borrow`).
   Deeper collection nesting inside one field, a generic or enum-payload holder of such a record, and using
   a nested-collection or holder record as an `Option` or `Result` payload are `type/foreign_owned_type`, with
-  the direct scrutinee exception for `map_take` under R-6e-14. In a mutable `Some` arm,
+  the direct scrutinee exception for `map_take` under R-6e-14. When a record cannot be a holder because of
+  one of its fields, the error is located at that field, inside the child or `Vec` element record if the cause is there
+  ([location](tests/must_reject/b09maps_nested_blocker_location.pruv)). In a mutable `Some` arm,
   R-6e-2 permits replacing nested fields with `vec_push` or `map_insert`, and R-6e-7 permits
   `map_remove` on a nested map. R-6e-14 permits taking its value with `map_take`.
   Under R-6d-2 the replacements emit `.push(x)` and `.insert(k, v)`.
@@ -2433,7 +2440,10 @@ fn tree_count(t: Tree) -> i64
   [accept String keys](tests/spec/r6e_6_scalar_map_field.pruv),
   [accept i64 keys](tests/spec/r6e_6_i64_map_field.pruv),
   [accept nested record values](tests/spec/r6e_6_record_map_field.pruv),
-  [reject String values](tests/spec/r6e_6_string_map_field.pruv),
+  [accept String values](tests/spec/r6e_6_string_map_field.pruv),
+  [reject optional String values](tests/spec/r6e_6_option_text_map_field.pruv),
+  [runtime String values](tests/runtime/b09maps_rt_state_records.pruv),
+  [runtime record moves](tests/runtime/b09maps_rt_record_moves.pruv),
   [reject deeper nesting](tests/spec/r6e_6_deep_map_field.pruv),
   [accept holder records](tests/spec/r6e_6_holder_record.pruv),
   [accept holder in holder](tests/spec/r6e_6_record_field.pruv),
@@ -3872,21 +3882,23 @@ fn tree_count(t: Tree) -> i64
   a program with a trusted function outside R-6d-2a keep the wrapper, which checks `len(v) <= 2^40` like LLVM. The String keeps every
   byte. Tests: [`--no-verify`, runtime](tests/runtime/sdl17_str_into_string_nv.pruv), [bytes](tests/spec/r6e_23b_bytes.pruv),
   [wrong byte](tests/spec/r6e_23b_bytes_wrong.pruv).
-- R-6e-24 **Return inside a mutable element arm.** A `return` (with or without a value) may stand inside
+- R-6e-24 **Leaving a mutable element arm early.** A `return` (with or without a value) may stand inside
   the `Some` arm of `map_get_mut` or `vec_at_mut` (R-6e-4, R-6e-7), also inside arms nested on disjoint fields
   (R-6e-8); it ends the borrow like hand Rust `return` inside `if let Some(d) = v.get_mut(i)`. The verifier first
   evaluates the returned value, then writes every enclosing arm's binder back into its collection, innermost first
   (the same write-back, element-size sum included, as at the end of the arm), and proves the postcondition on that
   state. The returned value cannot move a field out of the binder (R-6g8 field moves still need the restoring next
-  statement, `type/foreign_move`); `break` / `continue` out of the arm stay `type/loop_jump_map` and a `return`
-  inside a map iteration stays `type/foreign_contract`. Code: Rust emits the `return` inside the `get_mut` match;
-  LLVM's `vec_at_mut` binder is the element's slot, so the change is already in place. Tests:
+  statement, `type/foreign_move`). A `break` or `continue` (with or without a label, R-6r-2) that leaves the arm
+  writes back the binder of every arm it leaves, innermost first, before the loop's invariant, measure or exit
+  facts are read; arms outside the target loop stay open. A `return`
+  inside a map iteration stays `type/foreign_contract`. Code: Rust emits the `return`, `break` or `continue` inside the
+  `get_mut` match; LLVM's binder is the element's slot, so the change is already in place. Tests:
   [accept vec](tests/spec/lgaps15_arm_return.pruv), [accept map](tests/spec/lgaps15_arm_return_map.pruv), rejects
   [change before the return is kept](tests/spec/lgaps15_arm_return_lost.pruv),
   [nested arm writes both back](tests/spec/lgaps15_arm_return_nested_lost.pruv),
   [moving a field out at the return](tests/spec/lgaps15_arm_return_move.pruv). When the collection path starts at
   a place alias (`let a = inout c; .. vec_at_mut(inout a.docs, i)`), the write-back, at the arm's end or at the
-  `return`, rebuilds the path on the alias target's current value, so a sibling field written through the target
+  statement leaving it, rebuilds the path on the alias target's current value, so a sibling field written through the target
   inside the arm is kept ([accept](tests/spec/lgaps15_arm_return_alias.pruv),
   [reject](tests/spec/lgaps15_arm_return_alias_lost.pruv)).
 - **Values, not pointers.** Recursive and buffer-bearing values are independent: copying one deep-copies everything,
@@ -8640,13 +8652,17 @@ fn pair(n: i64) -> i64
   the join of the normal exit (invariants and the negated condition) and the state at each `break`, so a fact holds
   after the loop only if it holds on every exit. Drops of owned locals and the write-back of live `inout` place
   bindings run on every exit edge (`break`, `continue`, the end of the body and `return`). A jump may not leave a
-  map iteration `for (k, v) in m` or a mutable collection `Some` arm (`type/loop_jump_map`). Code: Rust emits native
+  map iteration `for (k, v) in m` (`type/loop_jump_map`); it may leave a mutable collection `Some` arm (R-6e-24).
+  Code: Rust emits native
   `break;`/`continue;` with no flag variables, and LLVM branches to the loop exit, the condition, or (for a `for`
   `continue`) the step block. Tests: [accept](tests/spec/r6r_1_accept.pruv), [reject](tests/spec/r6r_1_reject.pruv),
   [false contract](tests/spec/r6r_1_reject_contract.pruv), [runtime](tests/runtime/p5_rt_loop.pruv),
   [exit edges runtime](tests/runtime/p5_rt_exit.pruv), [decreases](tests/must_reject/p5_continue_decreases.pruv),
   [outside](tests/must_reject/p5_jump_outside.pruv), [unreachable](tests/must_reject/p5_jump_unreachable.pruv),
-  [map](tests/must_reject/p5_jump_map.pruv).
+  [map](tests/must_reject/p5_jump_map.pruv); leaving a mutable arm:
+  [runtime](tests/runtime/b09maps_rt_arm_jumps.pruv), [`continue`](tests/must_reject/b09maps_arm_continue_lost.pruv),
+  [`break`](tests/must_reject/b09maps_arm_break_lost.pruv), [two arms](tests/must_reject/b09maps_arm_label_lost.pruv),
+  [handle option](tests/spec/r6d_12_arm_break.pruv), [its change is kept](tests/spec/r6d_12_arm_continue_lost.pruv).
 - R-6r-2 **Labels.** `'name: while`, `'name: loop` and `'name: for` label a loop; `break 'name;` and `continue 'name;` target it
   from any depth of nested loops. A label names a loop only (`parse/loop_label_target`); `'static`, `'_` and keyword
   labels such as `'fn`, `'loop` or `'ref` (Rust rejects them) are `parse/loop_label_name`; a label already used by an enclosing loop is `type/loop_label_duplicate`; a jump to a
@@ -9143,8 +9159,8 @@ variants (R-6u-5).
   edge must make `D` smaller than at that iteration's start; a head that fails needs neither and costs no iteration.
   The invariant holds before each evaluation of `e`. Patterns are those of `if let` (R-6u-2); a pattern that matches
   every value is `type/irrefutable_pattern`, and a value both borrowed and moved in `e` is `type/foreign_borrow`.
-  `while let None = ..` over a mutable collection target (`map_get_mut`, `vec_at_mut`) ends through the `Some` arm,
-  which cannot be left by `break` (`type/loop_jump_map`, R-6r-1); match the `Some` arm instead.
+  `while let None = ..` over a mutable collection target (`map_get_mut`, `vec_at_mut`) ends through the `Some` arm
+  ([accept](tests/spec/p8_while_let_mut_none.pruv)).
   Tests: [accept](tests/spec/p8_while_let_accept.pruv), [reject](tests/spec/p8_while_let_reject.pruv),
   [false contract](tests/spec/p8_while_let_reject_contract.pruv), [runtime](tests/runtime/p8_rt_while_let.pruv), [cost](tests/runtime/p8_rt_while_let_cost.pruv),
   [irrefutable](tests/must_reject/p8_while_let_irrefutable.pruv),
@@ -11529,7 +11545,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/invariant_decl` | type | a struct invariant clause that is not bool, uses `old()` or `result`, sits on a generic struct, or a parameter `result` of that struct type |
 | `type/irrefutable_pattern` | type | an `if let` or `let else` pattern that matches every value, with a non-empty else block, or such a `while let` pattern (R-6u-3, R-6u-5, R-6u-9) |
 | `type/match_guard` | type | a guard on a slice or top tuple arm (R-6u-11) |
-| `type/loop_jump_map` | type | a `break`/`continue` that would leave a map iteration or a mutable collection `Some` arm (R-6r-1) |
+| `type/loop_jump_map` | type | a `break`/`continue` that would leave a map iteration (R-6r-1) |
 | `type/loop_jump_outside` | type | a `break`/`continue` outside a `while` or `for` body (R-6r-1) |
 | `type/loop_jump_unreachable` | type | statements after a `break`/`continue` in the same block (R-6r-1) |
 | `type/loop_label_duplicate` | type | a loop label already used by an enclosing loop (R-6r-2) |

@@ -1,3 +1,16 @@
-// spec: R-6e-6 reject
-struct Clock { runs: HashMap<String, String> }
+// spec: R-6e-6 accept
+struct Clock { runs: HashMap<String, String>, marks: Vec<i64> }
 struct St { clocks: HashMap<String, Clock> }
+
+fn rename(inout st: St, k: str, take key: String, take value: String) -> () ! alloc
+  ensures len(st.clocks) == len(old(st).clocks)
+{
+  match map_get_mut::<String, Clock>(inout st.clocks, k) {
+    Some(c) => {
+      if len(c.runs) < 1000 {
+        c.runs = map_insert::<String, String>(move c.runs, move key, move value);
+      }
+    }
+    None => { }
+  }
+}

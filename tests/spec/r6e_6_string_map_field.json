@@ -1,1 +1,1 @@
-{"stage": "type", "code": "foreign_owned_type"}
+{"gen_contains": ["HashMap<::std::string::String, ::std::string::String>", "st.clocks.get_mut(k)", "c.runs.insert(key, value)"], "gen_absent": [".clone()", "mem::take"]}

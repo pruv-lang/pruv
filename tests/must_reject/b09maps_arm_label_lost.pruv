@@ -1,0 +1,32 @@
+// spec: R-6e-24 reject
+// `continue 'outer` leaves two arms and writes both back: the outer arm's `done` change is not lost
+struct Item { n: i64 }
+struct Row { done: i64, items: Vec<Item> }
+
+fn spoil(inout rows: HashMap<String, Row>, key: str) -> ()
+  requires map_contains::<String, Row>(rows, key)
+  requires some_val(map_lookup::<String, Row>(rows, key)).done == 0
+{
+  let mut rounds: i64 = 0;
+  'outer: while rounds < 3
+    invariant 0 <= rounds && rounds <= 3
+    invariant map_contains::<String, Row>(rows, key)
+    invariant some_val(map_lookup::<String, Row>(rows, key)).done == 0
+    decreases 3 - rounds
+  {
+    rounds = rounds + 1;
+    match map_get_mut::<String, Row>(inout rows, key) {
+      Some(r) => {
+        match vec_at_mut::<Item>(inout r.items, 0) {
+          Some(x) => {
+            r.done = 1;
+            x.n = 1;
+            continue 'outer;
+          }
+          None => { }
+        }
+      }
+      None => { }
+    }
+  }
+}

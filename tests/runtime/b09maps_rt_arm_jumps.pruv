@@ -1,0 +1,145 @@
+// R-6e-24: `continue` and `break` inside a mutable collection `Some` arm keep the element's changes,
+// like the end of the arm and like hand Rust: in `vec_at_mut` and `map_get_mut`,
+// in nested arms and across loop labels. Every owned string is freed once.
+struct Item { n: i64, seen: i64, name: String }
+struct Box2 { rows: Vec<Item> }
+struct St { byid: HashMap<String, Box2> }
+
+fn item(n: i64) -> Item ! alloc
+  ensures result.n == n && result.seen == 0
+{
+  return Item { n: n, seen: 0, name: string_from("new") };
+}
+
+fn clamp(inout v: Vec<Item>, limit: i64) -> i64 ! alloc
+  requires 0 <= limit && limit <= 1000
+  requires len(v) <= 1000
+  ensures len(v) == len(old(v))
+  ensures 0 <= result && result <= len(v)
+{
+  let mut skipped: i64 = 0;
+  for i in 0..len(v)
+    invariant len(v) == len(old(v))
+    invariant 0 <= skipped && skipped <= i
+    invariant forall k in 0..i: 0 <= v[k].n && v[k].n <= limit
+  {
+    match vec_at_mut::<Item>(inout v, i) {
+      Some(x) => {
+        if x.n < 0 {
+          x.n = 0;
+          x.name = string_from("negated");
+          skipped = skipped + 1;
+          continue;
+        }
+        if x.n > limit {
+          x.n = limit;
+          x.name = string_from("capped");
+          assert x.n == limit;
+        }
+        if x.seen < 0 {
+          continue;
+        }
+        x.seen = 1;
+      }
+      None => { }
+    }
+  }
+  return skipped;
+}
+
+fn first_big(inout v: Vec<Item>, limit: i64) -> i64 ! alloc
+  requires len(v) <= 1000
+  ensures len(v) == len(old(v))
+  ensures -1 <= result && result < len(v)
+  ensures result == -1 || v[result].seen == 7
+  ensures result == -1 || v[result].n > limit
+{
+  let mut found: i64 = -1;
+  for i in 0..len(v)
+    invariant len(v) == len(old(v))
+    invariant found == -1
+  {
+    match vec_at_mut::<Item>(inout v, i) {
+      Some(x) => {
+        if x.n > limit {
+          x.seen = 7;
+          x.name = string_from("first");
+          found = i;
+          break;
+        }
+      }
+      None => { }
+    }
+  }
+  return found;
+}
+
+fn walk(inout st: St, key: str) -> i64 ! alloc
+  ensures result >= 0
+{
+  let mut rounds: i64 = 0;
+  'outer: while rounds < 3
+    invariant 0 <= rounds && rounds <= 3
+    decreases 3 - rounds
+  {
+    rounds = rounds + 1;
+    match map_get_mut::<String, Box2>(inout st.byid, key) {
+      Some(b) => {
+        let mut i: i64 = 0;
+        while i < len(b.rows)
+          invariant 0 <= i && i <= len(b.rows)
+          decreases len(b.rows) - i
+        {
+          let at: i64 = i;
+          i = i + 1;
+          match vec_at_mut::<Item>(inout b.rows, at) {
+            Some(x) => {
+              if x.seen < 100 {
+                x.seen = x.seen + 10;
+              }
+              if rounds == 1 {
+                x.name = string_from("o");
+                continue 'outer;
+              }
+              if rounds == 2 {
+                continue;
+              }
+              x.name = string_from("stop");
+              break 'outer;
+            }
+            None => { }
+          }
+        }
+      }
+      None => { break; }
+    }
+  }
+  return rounds;
+}
+
+fn show(v: Vec<Item>) -> () ! io {
+  for i in 0..len(v) {
+    print(vec_get::<Item>(v, i).n);
+    print(vec_get::<Item>(v, i).seen);
+    print(len(vec_get::<Item>(v, i).name));
+  }
+}
+
+pub fn run() -> () ! io, alloc {
+  let mut v: Vec<Item> = vec_new::<Item>();
+  v = vec_push::<Item>(move v, item(-4));
+  v = vec_push::<Item>(move v, item(2));
+  v = vec_push::<Item>(move v, item(99));
+  print(clamp(inout v, 9));
+  show(v);
+  print(first_big(inout v, 1));
+  show(v);
+  let mut st: St = St { byid: map_new::<String, Box2>() };
+  st.byid = map_insert::<String, Box2>(move st.byid, string_from("a"), Box2 { rows: move v });
+  print(walk(inout st, "a"));
+  match map_get::<String, Box2>(st.byid, "a") {
+    Some(b) => { show(b.rows); }
+    None => { }
+  }
+  print(walk(inout st, "none"));
+}

@@ -1,0 +1,108 @@
+// R-6e-6: a state keeps a list of records that own `HashMap<String, String>` beside `Vec` records
+// (nested collections in each), and reads, replaces and removes values. Every owned string is freed once.
+struct Spec { name: String, follow: Vec<String> }
+struct Step { spec: Spec, path: String }
+struct Plan { run: i64, steps: Vec<Step>, heads: HashMap<String, String>, prints: HashMap<String, bool> }
+struct St { plans: Vec<Plan> }
+
+fn add(inout st: St, run: i64) -> () ! alloc
+  requires len(st.plans) < 1000
+  ensures len(st.plans) == old(len(st.plans)) + 1
+  ensures len(st.plans[len(old(st).plans)].heads) == 0
+{
+  let mut steps: Vec<Step> = vec_new::<Step>();
+  let spec: Spec = Spec { name: string_from("open"), follow: vec_new::<String>() };
+  steps = vec_push::<Step>(move steps, Step { spec: move spec, path: string_from("/job") });
+  st.plans = vec_push::<Plan>(move st.plans, Plan {
+    run: run, steps: move steps,
+    heads: map_new::<String, String>(), prints: map_new::<String, bool>()
+  });
+}
+
+fn put(inout st: St, i: i64, key: str, value: str) -> () ! alloc
+  requires 0 <= i && i < len(st.plans)
+  requires len(key) <= 100 && len(value) <= 100
+  ensures len(st.plans) == old(len(st.plans))
+  ensures len(old(st).plans[i].heads) >= 1000 || map_contains::<String, String>(st.plans[i].heads, key)
+  ensures len(old(st).plans[i].heads) >= 1000 || len(some_val(map_lookup::<String, String>(st.plans[i].heads, key))) == len(value)
+{
+  match vec_at_mut::<Plan>(inout st.plans, i) {
+    Some(p) => {
+      if len(p.heads) < 1000 {
+        p.heads = map_insert::<String, String>(move p.heads, string_from(key), string_from(value));
+      }
+    }
+    None => { }
+  }
+}
+
+fn value_len(st: St, i: i64, key: str) -> i64
+  requires 0 <= i && i < len(st.plans)
+  ensures result >= -1
+  ensures map_contains::<String, String>(st.plans[i].heads, key) || result == -1
+{
+  match map_get::<String, String>(vec_get::<Plan>(st.plans, i).heads, key) {
+    Some(v) => { return len(v); }
+    None => { return -1; }
+  }
+}
+
+fn drop_key(inout st: St, i: i64, key: str) -> bool
+  requires 0 <= i && i < len(st.plans)
+  ensures !map_contains::<String, String>(st.plans[i].heads, key)
+  ensures len(st.plans) == old(len(st.plans))
+{
+  match vec_at_mut::<Plan>(inout st.plans, i) {
+    Some(p) => { return map_remove::<String, String>(inout p.heads, key); }
+    None => { return false; }
+  }
+}
+
+fn take_value(inout st: St, i: i64, key: str) -> i64 ! alloc
+  requires 0 <= i && i < len(st.plans)
+  ensures !map_contains::<String, String>(st.plans[i].heads, key)
+  ensures len(st.plans) == old(len(st.plans))
+{
+  match vec_at_mut::<Plan>(inout st.plans, i) {
+    Some(p) => {
+      match map_take::<String, String>(inout p.heads, key) {
+        Some(v) => { return len(v); }
+        None => { return -1; }
+      }
+    }
+    None => { return -1; }
+  }
+}
+
+fn show(st: St, i: i64, key: str, expected: str) -> () ! io
+  requires 0 <= i && i < len(st.plans)
+{
+  match map_get::<String, String>(vec_get::<Plan>(st.plans, i).heads, key) {
+    Some(v) => { if string_eq(v, expected) { print(1); } else { print(0); } }
+    None => { print(-1); }
+  }
+}
+
+pub fn run() -> () ! io, alloc {
+  let mut st: St = St { plans: vec_new::<Plan>() };
+  add(inout st, 7);
+  add(inout st, 8);
+  put(inout st, 0, "head", "abc");
+  put(inout st, 0, "other", "de");
+  put(inout st, 1, "head", "second");
+  show(st, 0, "head", "abc");
+  put(inout st, 0, "head", "replaced");
+  show(st, 0, "head", "replaced");
+  print(value_len(st, 0, "head"));
+  print(value_len(st, 0, "missing"));
+  print(len(vec_get::<Plan>(st.plans, 0).heads));
+  if drop_key(inout st, 0, "other") { print(1); } else { print(0); }
+  if drop_key(inout st, 0, "other") { print(1); } else { print(0); }
+  print(len(vec_get::<Plan>(st.plans, 0).heads));
+  print(take_value(inout st, 0, "head"));
+  print(take_value(inout st, 0, "head"));
+  show(st, 1, "head", "second");
+  print(len(vec_get::<Plan>(st.plans, 0).steps));
+  st.plans = vec_new::<Plan>();
+  print(len(st.plans));
+}

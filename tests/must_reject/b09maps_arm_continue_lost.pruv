@@ -1,0 +1,22 @@
+// spec: R-6e-24 reject
+// the element written before `continue` is written back, so the invariant sees -1
+struct Item { n: i64 }
+
+fn spoil(inout v: Vec<Item>) -> ()
+  requires len(v) <= 1000
+  requires forall k in 0..len(v): v[k].n >= 0
+  ensures len(v) == len(old(v))
+{
+  for i in 0..len(v)
+    invariant len(v) == len(old(v))
+    invariant forall k in 0..len(v): v[k].n >= 0
+  {
+    match vec_at_mut::<Item>(inout v, i) {
+      Some(x) => {
+        x.n = -1;
+        continue;
+      }
+      None => { }
+    }
+  }
+}
