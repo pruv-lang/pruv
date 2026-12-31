@@ -261,6 +261,30 @@ fn alert_from_the_peer() {
 }
 
 #[test]
+fn unusable_extra_certificates_are_skipped() {
+    let p = good();
+    // DER that rustls rejects, and a block that is not base64
+    for bad in [
+        &b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"[..],
+        b"-----BEGIN CERTIFICATE-----\n%%%%\n-----END CERTIFICATE-----\n",
+    ] {
+        for ca in [[bad, &p.ca].concat(), [&p.ca, bad].concat()] {
+            let mut t = client(NAME, &ca);
+            let mut s = ServerConnection::new(p.server.clone()).unwrap();
+            handshake(&mut t, &mut s);
+            assert_eq!(tls_error(&t), 0);
+            assert!(!tls_handshaking(&t));
+        }
+    }
+    // a block cut off before its END line takes the next one with it, not an earlier one
+    let cut = &b"-----BEGIN CERTIFICATE-----\nAAAA\n"[..];
+    let mut err = 0;
+    assert!(tls_client(NAME, &[cut, &p.ca].concat(), &mut err).is_none());
+    assert_eq!(err, 2);
+    client(NAME, &[&p.ca, cut].concat());
+}
+
+#[test]
 fn bad_arguments() {
     let mut err = 0;
     for name in ["", "bad name", "a..b"] {

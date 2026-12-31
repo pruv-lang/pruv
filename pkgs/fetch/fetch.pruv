@@ -46,7 +46,7 @@ pub struct Request {
   proxy_auth: String,   // Http, Https: the Proxy-Authorization value, "" for none
   proxy_user: String,   // Socks5: the name and the password, both "" for none
   proxy_password: String,
-  extra_ca: [u8],       // PEM certificates trusted besides the bundled roots, for target and proxy, empty for none
+  extra_ca: [u8],       // PEM certificates trusted besides the bundled roots (unusable ones skipped), for target and proxy, empty for none
   max_body: i64,        // the most body bytes accepted after decoding, at most 1000000000000
 }
 

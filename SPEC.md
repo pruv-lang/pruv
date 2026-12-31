@@ -7142,7 +7142,9 @@ credentials.
   HTTP status of a refused `CONNECT`; for SOCKS5 it is 407 when the proxy refuses the credentials or every offered
   method, the reply code (`REP`, 1 to 255, whatever follows it) when it refuses the connection, and 0 for any
   other reply that is cut, malformed or followed by more bytes. A TLS fault towards an https proxy is `Proxy` with
-  the fault in `Reply.tls` (2 is an unusable `extra_ca`). A fault of the target's certificate is `Failure::Tls`, as
+  the fault in `Reply.tls` (2 is an `extra_ca` with no usable certificate; unusable ones next to a usable one are
+  skipped, but a PEM block without its END line can also take the block after it, as in one CA string given to
+  Node). A fault of the target's certificate is `Failure::Tls`, as
   without a proxy.
 - Once the tunnel is open the request may have been sent, and a failure is never `Proxy`: a TLS fault of the https
   proxy's connection is `Tls` with the fault in `Reply.tls`. A plain http reply whose stream stops without the
