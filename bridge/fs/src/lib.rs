@@ -1712,7 +1712,7 @@ fn unsupported(error: &io::Error) -> bool {
 #[cfg(target_os = "macos")]
 fn flush_weaker(file: &File) -> io::Result<()> {
     use std::os::fd::AsRawFd;
-    extern "C" {
+    unsafe extern "C" {
         fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     }
     const F_BARRIERFSYNC: i32 = 85;
