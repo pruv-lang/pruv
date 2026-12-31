@@ -48,6 +48,8 @@ input split differently gives the same result, and that the text ends in a reset
 - The cursor column never passes the right margin. In xterm.js a zero width character printed alone at the margin does,
   and a second one wraps.
 - Narrowing the alternate screen drops the cells right of the new width. xterm.js keeps them hidden and serializes them.
+- With the alternate screen active, the normal screen's text ends in the default style, not in the current pen. When
+  xterm.js reads its addon's output back, that pen fills the alternate screen and colours its default text.
 - An alternate screen entered after the terminal lost rows has no history. xterm.js keeps the old height as hidden
   scrollback.
 - A resize that makes xterm.js corrupt a reflowed line is done correctly.

@@ -25,6 +25,11 @@ const fixed = [
   ['insert', 10, 4, 'abcdef\x1b[1;2H\x1b[2@\x1b[1P\x1b[4hXY\x1b[4l\x1b[2L\x1b[1M'],
   ['alt', 10, 4, 'normal\x1b[?1049h\x1b[2;2Halt\x1b[31m!'],
   ['alt-back', 10, 4, 'normal\x1b[?1049h alt\x1b[?1049l+'],
+  // the style of the normal screen's last cell, or the current one, must not reach the alternate screen
+  ['alt-after-colour', 10, 4, '\x1b[31mA\x1b[0m\x1b[?1049hB'],
+  ['alt-after-blink', 10, 4, '\x1b[5;44mA\x1b[0m\x1b[?1049hB'],
+  ['alt-with-pen', 10, 4, '\x1b[31mA\x1b[0m\x1b[?1049hB\x1b[5;33;41m'],
+  ['pen-at-end', 10, 4, '\x1b[31mA\x1b[0mB\x1b[4;32m'],
   ['charset', 10, 3, '\x1b(0lqqk\x1b(B ok \x1b)0\x0eqq\x0fq'],
   ['modes', 10, 4, '\x1b[?1h\x1b=\x1b[?2004h\x1b[4h\x1b[?45h\x1b[?1004h\x1b[?7l\x1b[?1002h\x1b[?1006h\x1b[?25l\x1b[5 q'],
   ['queries', 20, 5, '\x1b[c\x1b[>c\x1b[5n\x1b[3;4H\x1b[6n\x1b[?6n\x1b[?1049$p\x1b[?2004h\x1b[?2004$p\x1b[4$p\x1bP$qr\x1b\\\x1bP$qm\x1b\\\x1bP$q q\x1b\\\x1bP$q"p\x1b\\\x1bP$q"q\x1b\\\x1bP$qz\x1b\\'],

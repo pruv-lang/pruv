@@ -1224,7 +1224,7 @@ fn relative(out: &mut Vec<u8>, delta: i64, forward: u8, back: u8) {
     }
 }
 
-fn lines(out: &mut Vec<u8>, b: &Buf, start: usize, limit: usize) -> bool {
+fn lines(out: &mut Vec<u8>, b: &Buf, start: usize, limit: usize, fg: u32, bg: u32) -> bool {
     let end = b.lines.len();
     if out.len() > limit {
         return false;
@@ -1266,6 +1266,7 @@ fn lines(out: &mut Vec<u8>, b: &Buf, start: usize, limit: usize) -> bool {
     }
     relative(out, (b.ybase + b.y) as i64 - row as i64, b'B', b'A');
     relative(out, b.x as i64 - col as i64, b'C', b'D');
+    sgr_diff(out, fg, bg, w.fg, w.bg);
     out.len() <= limit
 }
 
@@ -1276,12 +1277,12 @@ impl Terminal {
         out.clear();
         if self.alt {
             let start = self.other.lines.len() - (history + self.rows).min(self.other.lines.len());
-            assert!(lines(out, &self.other, start, limit));
+            assert!(lines(out, &self.other, start, limit, 0, 0));
             out.extend_from_slice(b"\x1b[?1049h\x1b[H");
-            assert!(lines(out, &self.act, 0, limit));
+            assert!(lines(out, &self.act, 0, limit, self.pen.fg, self.pen.bg));
         } else {
             let start = self.act.lines.len() - (history + self.rows).min(self.act.lines.len());
-            assert!(lines(out, &self.act, start, limit));
+            assert!(lines(out, &self.act, start, limit, self.pen.fg, self.pen.bg));
         }
         if self.act.top != 0 || self.act.bot != self.rows - 1 {
             out.extend_from_slice(b"\x1b[");

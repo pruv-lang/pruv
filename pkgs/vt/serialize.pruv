@@ -316,9 +316,9 @@ fn row(inout w: Walk, inout out: [u8], pool: [u8], l: crate::buffer::Line, line:
   return true;
 }
 
-// The lines of `b` from `start` to the end, then the cursor. Stops early, returning false, once `out` is longer
-// than `limit`.
-fn lines(inout out: [u8], b: crate::buffer::Buf, start: i64, limit: i64) -> bool ! alloc
+// The lines of `b` from `start` to the end, then the cursor, then the SGR from the style of the last written cell to
+// (fg, bg). Stops early, returning false, once `out` is longer than `limit`.
+fn lines(inout out: [u8], b: crate::buffer::Buf, start: i64, limit: i64, fg: u32, bg: u32) -> bool ! alloc
   requires crate::buffer::ok(b) && 0 <= start && start <= len(b.lines) && 0 <= limit && limit <= 67108864
   requires len(out) <= 67108864
   ensures len(out) <= 67174400
@@ -370,6 +370,7 @@ fn lines(inout out: [u8], b: crate::buffer::Buf, start: i64, limit: i64) -> bool
   let right: i64 = b.x - col;
   relative(inout out, down, 66, 65);
   relative(inout out, right, 67, 68);
+  sgr_diff(inout out, fg, bg, w.fg, w.bg);
   return len(out) <= limit;
 }
 
@@ -452,18 +453,20 @@ fn body(inout out: [u8], t: crate::term::Terminal, history: i64, limit: i64) -> 
   if t.alt {
     let count: i64 = len(t.other.lines);
     let start: i64 = count - crate::buffer::imin(history + t.rows, count);
-    fits = lines(inout out, t.other, start, limit);
+    // The addon ends the normal screen in the current pen. A reader fills the alternate screen with that pen's
+    // background and takes its text to start from the default style, so the normal screen ends in the default one.
+    fits = lines(inout out, t.other, start, limit, 0, 0);
     if !fits { return false; }
     crate::out::csi(inout out);
     crate::out::text(inout out, "?1049h");
     crate::out::csi(inout out);
     crate::out::byte(inout out, 72);
     if len(out) > limit { return false; }
-    fits = lines(inout out, t.act, 0, limit);
+    fits = lines(inout out, t.act, 0, limit, t.pen.fg, t.pen.bg);
   } else {
     let count: i64 = len(t.act.lines);
     let start: i64 = count - crate::buffer::imin(history + t.rows, count);
-    fits = lines(inout out, t.act, start, limit);
+    fits = lines(inout out, t.act, start, limit, t.pen.fg, t.pen.bg);
   }
   if !fits { return false; }
   modes(inout out, t);

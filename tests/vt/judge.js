@@ -160,18 +160,23 @@ function trimAlternate(term, core) {
   for (let i = 0; i < alt.lines.length; i++) alt.lines.get(i).resize(term.cols, alt.getNullCell());
 }
 
-// The snapshot without the addon's closing SGR (which restores the current style): that style is made unmistakable
-// while serializing and its SGR removed, and checked on its own.
+// What the addon writes, then what Lair adds to it, and the current style.
 function snapshot(term, core, serializer, scrollback) {
   const input = core._inputHandler;
   const real = input._curAttrData;
-  const marked = real.clone();
-  marked.fg = 0x3000000 | 0x010203;
-  marked.bg = 0;
-  input._curAttrData = marked;
-  let text;
-  try { text = serializer.serialize(scrollback === undefined ? undefined : { scrollback }); } finally { input._curAttrData = real; }
-  text = text.replace(/\x1b\[38;2;1;2;3[0-9;]*m/g, '');
+  const options = scrollback === undefined ? undefined : { scrollback };
+  let text = serializer.serialize(options);
+  if (term.buffer.active.type === 'alternate') {
+    // Known difference (pkgs/vt/README.md): the normal screen ends in the default style, not in the current one.
+    const plain = real.clone();
+    plain.fg = 0;
+    plain.bg = 0;
+    input._curAttrData = plain;
+    let normal;
+    try { normal = serializer.serialize(options); } finally { input._curAttrData = real; }
+    const enter = '\x1b[?1049h\x1b[H';
+    text = normal.slice(0, normal.indexOf(enter)) + text.slice(text.indexOf(enter));
+  }
   const extra = [];
   const top = core.buffer.scrollTop, bottom = core.buffer.scrollBottom;
   if (top !== 0 || bottom !== term.rows - 1) {
