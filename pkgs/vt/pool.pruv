@@ -4,7 +4,7 @@
 // Proved: a cell holds at most MAX_MARKS code points and the pool at most POOL_MAX bytes. A mark that does not fit
 // is dropped.
 
-pub const KEEP: i64 = 524288;      // compaction keeps at most this much, so it cannot run again at once
+pub const KEEP: i64 = 1572864;     // compaction keeps at most this much, so it cannot run again at once
 
 // The number of code points of the entry at `at`; 0 when there is no such entry.
 pub fn cluster_len(pool: [u8], at: i64) -> i64
@@ -30,7 +30,7 @@ pub fn cluster_cp(pool: [u8], at: i64, k: i64) -> i64
 }
 
 fn push_cp(inout pool: [u8], cp: i64) -> () ! alloc
-  requires 0 <= cp && cp <= 1114111 && len(pool) <= 1048576
+  requires 0 <= cp && cp <= 1114111 && len(pool) <= 2097152
   ensures len(pool) == len(old(pool)) + 3
 {
   arr_push(inout pool, cp % 256);
@@ -41,12 +41,12 @@ fn push_cp(inout pool: [u8], cp: i64) -> () ! alloc
 // Moves the entries the cells of b point at into `kept`. An entry that would pass KEEP leaves its cell with the first
 // code point alone.
 fn keep_line(pool: [u8], inout kept: [u8], inout l: crate::buffer::Line) -> () ! alloc
-  requires len(kept) <= 524288
-  ensures len(l.cells) == len(old(l).cells) && l.wrapped == old(l).wrapped && len(kept) <= 524288
+  requires len(kept) <= 1572864
+  ensures len(l.cells) == len(old(l).cells) && l.wrapped == old(l).wrapped && len(kept) <= 1572864
 {
   let mut x: i64 = 0;
   while x < len(l.cells)
-    invariant 0 <= x && len(l.cells) == len(old(l).cells) && l.wrapped == old(l).wrapped && len(kept) <= 524288
+    invariant 0 <= x && len(l.cells) == len(old(l).cells) && l.wrapped == old(l).wrapped && len(kept) <= 1572864
     decreases len(l.cells) - x
   {
     let c: crate::buffer::Cell = vec_get::<crate::buffer::Cell>(l.cells, x);
@@ -68,34 +68,35 @@ fn keep_line(pool: [u8], inout kept: [u8], inout l: crate::buffer::Line) -> () !
   }
 }
 
-// Rewrites the buffer's pool with only the entries its cells still point at.
+// Rewrites the buffer's pool with only the entries its cells still point at. The newest lines go first: when not
+// every entry fits, the oldest history is what loses its marks.
 pub fn compact(inout b: crate::buffer::Buf) -> () ! alloc
   requires crate::buffer::ok(b)
-  ensures crate::buffer::ok(b) && crate::buffer::same_lines(b, old(b)) && len(b.pool) <= 524288
+  ensures crate::buffer::ok(b) && crate::buffer::same_lines(b, old(b)) && len(b.pool) <= 1572864
 {
   let mut full: [u8] = alloc(0, 0);
   swap(inout b.pool, inout full);
   let mut kept: [u8] = alloc(0, 0);
   let count: i64 = len(b.lines);
-  let mut i: i64 = 0;
-  while i < count
-    invariant 0 <= i && i <= count && count == len(b.lines) && len(kept) <= 524288
+  let mut i: i64 = count - 1;
+  while i >= 0
+    invariant -1 <= i && i < count && count == len(b.lines) && len(kept) <= 1572864
     invariant crate::buffer::ok(b) && crate::buffer::same_lines(b, old(b))
-    decreases count - i
+    decreases i + 1
   {
     match vec_at_mut::<crate::buffer::Line>(inout b.lines, i) {
       Some(l) => { keep_line(full, inout kept, inout l); }
       None => {}
     }
-    i = i + 1;
+    i = i - 1;
   }
   b.pool = move kept;
 }
 
 // xterm addCodepointToCell: appends a code point to the text of the cell and gives it the width `w` when it is not 0.
 pub fn combine(inout pool: [u8], inout c: crate::buffer::Cell, w: u32, cp: i64) -> () ! alloc
-  requires 0 <= cp && cp <= 1114111 && w <= 2 && len(pool) <= 1048448
-  ensures len(pool) <= 1048576
+  requires 0 <= cp && cp <= 1114111 && w <= 2 && len(pool) <= 2097024
+  ensures len(pool) <= 2097152
 {
   let low: u32 = c.content % crate::buffer::WIDTH_UNIT;
   let mut wide: u32 = c.content / crate::buffer::WIDTH_UNIT;
@@ -111,7 +112,7 @@ pub fn combine(inout pool: [u8], inout c: crate::buffer::Cell, w: u32, cp: i64) 
       let mut k: i64 = 0;
       while k < size
         invariant 0 <= k && k <= size && size <= 96 && len(pool) == start + 1 + k && at + 1 + size <= start
-        invariant start <= 1048448
+        invariant start <= 2097024
         decreases size - k
       {
         let v: i64 = pool[at + 1 + k];

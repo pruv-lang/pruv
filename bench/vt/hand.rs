@@ -364,7 +364,7 @@ impl Terminal {
         }
         let cols = b.cols;
         if joined && b.x > 0 {
-            if b.pool.len() > (1 << 20) - 128 {
+            if b.pool.len() > (1 << 21) - 128 {
                 compact(b);
             }
             let x = b.x;
@@ -1386,7 +1386,7 @@ fn combine(pool: &mut Vec<u8>, cell: &mut Cell, width: u32, cp: u32) {
 fn compact(b: &mut Buf) {
     let pool = std::mem::take(&mut b.pool);
     let mut kept = Vec::new();
-    for line in &mut b.lines {
+    for line in b.lines.iter_mut().rev() {
         for cell in &mut line.cells {
             let low = cell.content % UNIT;
             if low < COMBINED {
@@ -1394,7 +1394,7 @@ fn compact(b: &mut Buf) {
             }
             let at = (low - COMBINED) as usize;
             let size = 1 + 3 * pool[at] as usize;
-            if size <= (1 << 19) - kept.len() {
+            if size <= (3 << 19) - kept.len() {
                 cell.content = cell.content - low + COMBINED + kept.len() as u32;
                 kept.extend_from_slice(&pool[at..at + size]);
             } else {
