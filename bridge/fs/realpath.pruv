@@ -77,8 +77,9 @@ fn follow(win: bool, p: str, pos: i64, end: i64, next: i64, inout err: i64) -> S
 }
 
 // Walk the resolved path `full`. `links` counts the links that were replaced: with none, the
-// result is `full` itself, spelling and all. More than 1024 links give error 2; lstat and
-// access report real cycles first, so this only ends a path that ".." keeps rewriting.
+// result is `full` itself, spelling and all. More than 1024 links give error 2. lstat and
+// access report real cycles first, so the bound ends a path that ".." keeps rewriting; it
+// also refuses a finite path that passes more than 1024 links.
 fn walk(win: bool, full: str, inout links: i64, inout err: i64) -> String ! fs, alloc
   requires len(full) > 0 && links == 0 && err == 0
   ensures (err == 0) == (len(result) > 0)

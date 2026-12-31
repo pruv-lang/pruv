@@ -1751,9 +1751,19 @@ trusted rust fn last_os_error() -> i64 ! fs ensures true = "::pruv_fs::last_os_e
   then each component is read with `lstat`; after a link the walk starts over at the root of the
   new path. A missing component or a dangling link gives 1; a cycle of links, a name below a file
   (1 on Windows) and a path holding NUL give 2, and so does a link target that is not UTF-8.
-  Differences from Node: more than 1024 replaced links give 2 (Node loops forever when `..` in a
-  target leads back only as text, which `lstat` and `stat` cannot see), and a name below a FIFO or
-  socket is an error (Node returns it unchecked). An error returns an empty string.
+  An error returns an empty string. Differences from Node:
+  - More than 1024 replaced links give 2, also for a finite path that passes that many links, which
+    Node finishes. The bound ends a path that `..` in a target keeps leading back to as text, where
+    Node loops forever.
+  - After following a link to a FIFO or socket, Node stops at the first name it has already
+    checked, so it can return a path that still holds links, or a name below that FIFO or socket.
+    Here every link is replaced (through a linked folder `sub`, `sub/fifo` is named by its real
+    folder) and a name below it is error 2. On Linux a `/dev/stdin` that is a pipe links to
+    `pipe:[N]`, a name Node returns and which gives 1 here.
+  - Node does not check the target of a hard-linked symbolic link a second time.
+  - On Windows a name the system rejects as invalid (`a<b`) and a folder link that points at a file
+    give 2 where Node reports a missing path; the device path `\\.\NUL`, which Node returns, gives
+    2; a server that cannot be reached gives 1.
   The walk is [realpath.pruv](bridge/fs/realpath.pruv): `err == 0` exactly when the result is not
   empty, and when no link was replaced the result is the resolved text itself. From `bridge/fs`, run
   `pruvc realpath.pruv --emit rs --rust-extern path_host=adapter -o src/realpath_generated.rs`
