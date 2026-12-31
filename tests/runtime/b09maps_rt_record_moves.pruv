@@ -1,0 +1,82 @@
+// R-6e-6: a record with a `HashMap<String, String>` and a `Vec` of records moves whole through a vector and a
+// map: replaced, taken, popped, overwritten and cleared. Every owned string is freed exactly once.
+struct Row { name: String, n: i64 }
+struct Plan { rows: Vec<Row>, heads: HashMap<String, String>, prints: HashMap<Box<str>, String> }
+struct St { plans: Vec<Plan>, byid: HashMap<String, Plan>, queue: VecDeque<Plan> }
+
+fn make(tag: str) -> Plan ! alloc
+  requires len(tag) <= 100
+  ensures len(result.rows) == 1 && len(result.heads) == 1
+{
+  let mut rows: Vec<Row> = vec_new::<Row>();
+  rows = vec_push::<Row>(move rows, Row { name: string_from(tag), n: 1 });
+  let mut heads: HashMap<String, String> = map_new::<String, String>();
+  heads = map_insert::<String, String>(move heads, string_from("head"), string_from(tag));
+  let mut prints: HashMap<Box<str>, String> = map_new::<Box<str>, String>();
+  prints = map_insert::<Box<str>, String>(move prints, string_into_boxed_str(string_from("k")), string_from(tag));
+  return Plan { rows: move rows, heads: move heads, prints: move prints };
+}
+
+fn head_len(p: Plan) -> i64
+  ensures result >= -1
+{
+  match map_get::<String, String>(p.heads, "head") {
+    Some(v) => { return len(v); }
+    None => { return -1; }
+  }
+}
+
+pub fn run() -> () ! io, alloc {
+  let mut st: St = St { plans: vec_new::<Plan>(), byid: map_new::<String, Plan>(), queue: vec_new::<Plan>() };
+  st.plans = vec_push::<Plan>(move st.plans, make("one"));
+  st.plans = vec_push::<Plan>(move st.plans, make("second"));
+  st.byid = map_insert::<String, Plan>(move st.byid, string_from("a"), make("mapped"));
+  st.byid = map_insert::<String, Plan>(move st.byid, string_from("a"), make("replaced value"));
+  match vec_at_mut::<Plan>(inout st.plans, 0) {
+    Some(slot) => { *slot = make("whole element"); }
+    None => { }
+  }
+  match vec_at_mut::<Plan>(inout st.plans, 1) {
+    Some(p) => {
+      if len(p.rows) < 100 {
+        p.rows = vec_push::<Row>(move p.rows, Row { name: string_from("pushed"), n: 2 });
+      }
+      p.heads = map_new::<String, String>();
+      print(len(p.rows));
+      print(len(p.heads));
+    }
+    None => { }
+  }
+  match map_get_mut::<String, Plan>(inout st.byid, "a") {
+    Some(p) => {
+      match map_get_mut::<String, String>(inout p.heads, "head") {
+        Some(s) => {
+          if len(s) < 100 { s = string_push_str(move s, " and more"); }
+          print(len(s));
+        }
+        None => { }
+      }
+    }
+    None => { }
+  }
+  match map_take::<String, Plan>(inout st.byid, "a") {
+    Some(p) => {
+      print(head_len(p));
+      st.queue = vec_push::<Plan>(move st.queue, move p);
+    }
+    None => { print(-2); }
+  }
+  print(len(st.byid));
+  match vec_pop_front::<Plan>(inout st.queue) {
+    Some(p) => { print(head_len(p)); }
+    None => { print(-2); }
+  }
+  if len(st.plans) > 0 {
+    print(head_len(vec_get::<Plan>(st.plans, 0)));
+  }
+  st.byid = map_insert::<String, Plan>(move st.byid, string_from("b"), make("removed"));
+  let gone: bool = map_remove::<String, Plan>(inout st.byid, "b");
+  if gone { print(1); } else { print(0); }
+  vec_clear::<Plan>(inout st.plans);
+  print(len(st.plans));
+}

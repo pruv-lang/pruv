@@ -309,6 +309,15 @@ impl GType {
         }
     }
 
+    /// R-6e-6: `HashMap<String, String>` (or `Box<str>` keys), a map that owns text on both sides
+    pub(crate) fn is_string_value_map(&self) -> bool {
+        matches!(
+            (self.owner.as_ref(), self.name.as_str(), self.args.as_slice()),
+            (None, "hashmap", [k, v, ..]) if k.is_owned_text()
+                && v.owner.is_none() && v.args.is_empty() && v.name == "string"
+        )
+    }
+
     pub(crate) fn int_width(&self) -> Option<&'static crate::intwidth::IntWidth> {
         if self.owner.is_none() && self.args.is_empty() {
             crate::intwidth::of(&self.name)

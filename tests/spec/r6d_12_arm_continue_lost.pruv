@@ -1,0 +1,21 @@
+// spec: R-6d-12 R-6e-24 reject
+// the handle record written before `continue` is written back, so the invariant sees 7
+trusted rust type H = "::std::fs::File" drop ! fs;
+struct Pack { file: H, n: i64 }
+
+fn spoil(inout slot: Option<Pack>) -> ()
+  requires is_some(slot) && some_val(slot).n == 0
+{
+  let mut k: i64 = 0;
+  while k < 2
+    invariant 0 <= k && k <= 2
+    invariant is_some(slot) && some_val(slot).n == 0
+    decreases 2 - k
+  {
+    k = k + 1;
+    if let Some(p) = inout slot {
+      p.n = 7;
+      continue;
+    }
+  }
+}

@@ -630,6 +630,8 @@ struct Checker {
     collection_records: std::cell::RefCell<HashSet<String>>,
     nested_records: HashSet<String>,
     holder_records: HashSet<String>,
+    // collection_records and the records they hold as direct fields, at any depth
+    element_records: HashSet<String>,
     read_context: Option<usize>,
     statement_call: Option<usize>,
     borrowed_text: Option<usize>,
@@ -654,8 +656,8 @@ struct Checker {
     for_holds: Vec<(String, Vec<String>)>,
     /// enclosing range `for` loops: (position of the synthesized step, loop variable).
     for_steps: Vec<(i64, i64, String)>,
-    /// enclosing while/for loops: (label, map_roots depth, map_iterations depth) at loop entry.
-    loop_frames: Vec<(Option<String>, usize, usize, Option<(i64, i64, ForHead)>)>,
+    /// enclosing while/for loops: (label, map_iterations depth) at loop entry.
+    loop_frames: Vec<(Option<String>, usize, Option<(i64, i64, ForHead)>)>,
     // ---- G9 metadata ----
     /// recursive type SCCs (names in declaration order), SCC-number order
     type_sccs: Vec<Vec<String>>,
@@ -2268,6 +2270,14 @@ fn specialize_byte_comparison(x: &mut Binary) {
     }
 }
 
+/// The record a sequence field keeps as its element; any other type as it is
+fn held_record(t: &GType) -> &GType {
+    match (t.name.as_str(), t.args.as_slice()) {
+        ("vec" | "vecdeque", [e]) => e,
+        _ => t,
+    }
+}
+
 fn elem_type(at: &GType) -> GType {
     if let Some((e, _)) = at.fixed_shape() {
         return e.clone(); // [T; N] reads exactly T
@@ -2523,6 +2533,7 @@ impl Checker {
             collection_records: Default::default(),
             nested_records: HashSet::new(),
             holder_records: HashSet::new(),
+            element_records: HashSet::new(),
             read_context: None,
             statement_call: None,
             borrowed_text: None,
@@ -4312,6 +4323,7 @@ impl Checker {
                                 crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                                     || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
                                     || self.record_map_field(&ft)
+                                    || ft.is_string_value_map()
                                     || is_value(&ft, &|n| self.value_decl(n))
                             })
                         {
@@ -4924,13 +4936,7 @@ impl Checker {
                             && crate::llvmgen::host_record_any(&self.tt, d.name()).is_some())
                         && self.depends_on_nested_record(&ft)
                     {
-                        return Err(terr(
-                            f.line,
-                            f.col,
-                            "foreign_owned_type",
-                            "a record with nested collection fields cannot be a direct field",
-                            "",
-                        ));
+                        return Err(self.direct_nested_field_error(d, f, &ft));
                     }
                     let nested_field = matches!(d, TypeDecl::Struct(_))
                         && crate::gtype::key_is_nested_collection_field(&f.ty);
@@ -5357,11 +5363,16 @@ impl Checker {
                         crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                             || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
                             || self.collection_records.borrow().contains(&ty.name) && self.record_map_field(&t)
+                            || self.element_records.contains(&ty.name) && t.is_string_value_map()
                             || (!t.contains_collection() && !t.is_array() && t != strt()
                                 && dependencies(&t).iter().all(|n| !self.extended.contains(n)))
                             // A plain owned enum field (`Project(id: String)`)
                             || self.plain_owned_enum(&t)
-                    })))
+                    }))
+                // An element of holder leaf fields only (a map beside a `Vec<Record>`, R-6e-6)
+                || self.element_records.contains(&ty.name)
+                    && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
+                    && self.leaf_record(ty, 0))
     }
 
     /// R-6e-12c: a plain non-generic, non-recursive, non-host struct that holds collections (extended)
@@ -5428,7 +5439,20 @@ impl Checker {
         }))
     }
 
+    fn compute_element_records(&mut self) {
+        let mut todo: Vec<String> = self.collection_records.borrow().iter().cloned().collect();
+        self.element_records.clear();
+        while let Some(name) = todo.pop() {
+            if let Some(TypeDecl::Struct(d)) = self.decls.get(&name) {
+                if self.element_records.insert(name) {
+                    todo.extend(d.fields.iter().map(|f| f.ty.clone()));
+                }
+            }
+        }
+    }
+
     fn compute_holder_records(&mut self) {
+        self.compute_element_records();
         self.nested_records = self
             .decls
             .iter()
@@ -5442,6 +5466,8 @@ impl Checker {
                         crate::gtype::key_is_nested_collection_field(&f.ty)
                             || self.collection_records.borrow().contains(name)
                                 && self.record_map_field(&GType::from_key(&f.ty))
+                            || self.element_records.contains(name)
+                                && GType::from_key(&f.ty).is_string_value_map()
                     })
                     .then(|| name.clone())
             })
@@ -5522,9 +5548,59 @@ impl Checker {
         crate::gtype::key_is_owned_field(key, &self.tt)
             || matches!(key, "array" | "array_u8" | "array_u16")
             || self.collection_records.borrow().contains(record) && self.record_map_field(&ty)
+            || ty.is_string_value_map()
             || is_value(&ty, &|n| self.value_decl(n))
             || matches!((ty.name.as_str(), ty.args.as_slice()), ("vec" | "vecdeque", [e])
                 if ty.owner.is_none() && (*e == i64t() || *e == boolt() || self.leaf_record(e, depth)))
+    }
+
+    /// A record that could be a holder is refused because of another field: report that field, not the
+    /// first nested one in declaration order
+    fn direct_nested_field_error(&self, d: &TypeDecl, f: &FieldDecl, ft: &GType) -> PruvError {
+        let blocker = match d {
+            // a direct child needs the whole parent to be a holder
+            TypeDecl::Struct(s) if s.tparams.is_empty() && self.nested_child_type(ft) => {
+                self.holder_blocker(&s.name, 0)
+            }
+            // a sequence field is refused for its element alone, so look inside that record only
+            TypeDecl::Struct(s) if s.tparams.is_empty() => {
+                let e = held_record(ft);
+                self.nested_child_type(e)
+                    .then(|| self.holder_blocker(&e.name, 0))
+                    .flatten()
+            }
+            _ => None,
+        };
+        let (line, col, msg) = match blocker {
+            Some((record, field)) => (
+                field.line,
+                field.col,
+                format!(
+                    "a record with nested collection fields cannot be held here: `{}.{}` has a type a nested record cannot hold",
+                    record, field.name
+                ),
+            ),
+            None => (
+                f.line,
+                f.col,
+                "a record with nested collection fields cannot be a direct field".into(),
+            ),
+        };
+        terr(line, col, "foreign_owned_type", msg, "")
+    }
+
+    /// The innermost field that keeps the plain struct `record` from being a holder or a leaf record
+    fn holder_blocker(&self, record: &str, depth: usize) -> Option<(&str, &FieldDecl)> {
+        let s = self.struct_decl(record)?;
+        if depth > self.decls.len() || self.holder_records.contains(record) {
+            return None;
+        }
+        let field = s.fields.iter().find(|f| {
+            !self.holder_child(&GType::from_key(&f.ty)) && !self.holder_leaf_field(record, &f.ty, 0)
+        })?;
+        let t = GType::from_key(&field.ty);
+        self.holder_blocker(&held_record(&t).name, depth + 1)
+            .or(Some((&s.name, field)))
     }
 
     fn depends_on_nested_record(&self, ty: &GType) -> bool {
@@ -8378,9 +8454,9 @@ impl Checker {
                 .loop_frames
                 .iter()
                 .rev()
-                .find(|(n, _, _, _)| n.as_ref() == Some(l)),
+                .find(|(n, _, _)| n.as_ref() == Some(l)),
         };
-        let Some(&(_, roots, iters, _)) = frame else {
+        let Some(&(_, iters, _)) = frame else {
             return Err(match &j.label {
                 None => terr(
                     j.line,
@@ -8405,15 +8481,6 @@ impl Checker {
                 "loop_jump_map",
                 format!("`{}` cannot leave a map iteration `for (k, v) in m`", what),
                 "map iterations always visit every entry; use a flag in the invariant instead",
-            ));
-        }
-        if self.map_roots.len() > roots {
-            return Err(terr(
-                j.line,
-                j.col,
-                "loop_jump_map",
-                format!("`{}` cannot leave a mutable collection Some arm", what),
-                "end the arm first, then break or continue after the match",
             ));
         }
         if next.is_some() {
@@ -9073,7 +9140,7 @@ impl Checker {
                     // A nested loop may refer to the current position of an enclosing
                     // slice loop. Keep ordinary calls to a user-defined index intact.
                     if !self.funcs.contains_key("index") {
-                        for (_, _, _, step) in &self.loop_frames {
+                        for (_, _, step) in &self.loop_frames {
                             if let Some((_, _, head)) = step {
                                 if head.slice && head.kind == ForKind::Plain && !head.mutable {
                                     crate::parser::for_index_rewrite(i, &head.var, &head.counter);
@@ -9090,7 +9157,7 @@ impl Checker {
                     if self
                         .loop_frames
                         .iter()
-                        .any(|(n, _, _, _)| n.as_ref() == Some(l))
+                        .any(|(n, _, _)| n.as_ref() == Some(l))
                     {
                         return Err(terr(
                             s.line,
@@ -9102,12 +9169,8 @@ impl Checker {
                     }
                 }
                 let step = s.for_head.clone().map(|h| (s.line, s.col, h));
-                self.loop_frames.push((
-                    s.label.clone(),
-                    self.map_roots.len(),
-                    self.map_iterations.len(),
-                    step,
-                ));
+                self.loop_frames
+                    .push((s.label.clone(), self.map_iterations.len(), step));
                 let r = self.loop_body(s, scope);
                 self.loop_frames.pop();
                 r?;

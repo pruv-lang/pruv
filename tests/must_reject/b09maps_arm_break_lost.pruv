@@ -1,0 +1,26 @@
+// spec: R-6e-24 reject
+// the element written before `break` is written back, so the postcondition sees -1
+struct Item { n: i64 }
+
+fn spoil(inout v: Vec<Item>) -> ()
+  requires 0 < len(v) && len(v) <= 1000
+  requires v[0].n == 0
+  ensures v[0].n == 0
+{
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= i && i <= len(v)
+    invariant len(v) == len(old(v))
+    invariant v[0].n == 0
+    decreases len(v) - i
+  {
+    match vec_at_mut::<Item>(inout v, i) {
+      Some(x) => {
+        x.n = -1;
+        break;
+      }
+      None => { }
+    }
+    i = i + 1;
+  }
+}

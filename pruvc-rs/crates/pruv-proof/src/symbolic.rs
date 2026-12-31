@@ -1489,6 +1489,18 @@ fn strided_index_point(index: &Ast) -> Option<Ast> {
     }
 }
 
+/// What a `break` / `continue` needs about its target loop, and the states that reached it
+struct JumpFrame {
+    label: Option<String>,
+    breaks: Vec<State>,
+    continues: Vec<State>,
+    /// R-6o-8: the `reveal .. in { }` scopes already open when the loop body began; a jump closes every scope
+    /// opened after that (the jump leaves those blocks).
+    scopes: BTreeSet<(i64, i64)>,
+    /// R-6e-24: how many `mut_arms` were open when the loop body began; a jump writes back the ones opened since
+    arms: usize,
+}
+
 #[derive(Clone)]
 enum WriteBack {
     SomeRecord(Place, Ty, String),
@@ -1743,11 +1755,8 @@ pub struct FnVerifier<'a> {
     /// key, binder), outermost first; a `return` inside them writes the binders back, innermost first, before the
     /// postcondition is proved (the Rust `&mut` borrow ends at the return).
     mut_arms: Vec<WriteBack>,
-    /// One frame per enclosing while loop: (label, break states, continue states).
-    jumps: Vec<(Option<String>, Vec<State>, Vec<State>)>,
-    /// R-6o-8: per frame of `jumps`, the `reveal .. in { }` scopes already open when its loop body began; a jump closes
-    /// every scope opened after that (the jump leaves those blocks).
-    jump_scopes: Vec<BTreeSet<(i64, i64)>>,
+    /// One frame per enclosing while loop.
+    jumps: Vec<JumpFrame>,
     /// R-6o-8: ids of the facts pushed by the equations of functions revealed outside a `reveal .. in { }` block
     /// G4b-3 (verify.py `s._kmemo`): AST id -> key piece of that assertion (digest, fresh names; obligation.rs
     /// `key_text`).
@@ -2435,7 +2444,6 @@ impl<'a> FnVerifier<'a> {
             iter_places: Vec::new(),
             mut_arms: Vec::new(),
             jumps: Vec::new(),
-            jump_scopes: Vec::new(),
             kmemo: HashMap::new(),
         }
     }
@@ -11209,7 +11217,7 @@ impl<'a> FnVerifier<'a> {
     }
 
     /// R-6e-4/R-6e-7: the write-back of a mutable collection `Some` arm's binder `name` into `place` (whose value
-    /// before the arm is `before`) at `key`, at the end of the arm or at a `return` inside it.
+    /// before the arm is `before`) at `key`, at the end of the arm or at a `return`, `break` or `continue` leaving it.
     fn write_back(&mut self, end: &mut State, update: &WriteBack) -> R<()> {
         let (place, before, key, name) = match update {
             WriteBack::SomeRecord(place, ty, binder) => {
@@ -13041,24 +13049,7 @@ impl<'a> FnVerifier<'a> {
             }
             Stmt::While(w) => self.loop_(Loop::While(w), &mut st),
             Stmt::Break(j) | Stmt::Continue(j) => {
-                // The state at the jump flows to its loop (the checker resolved the target, so it exists).
-                let k = self
-                    .jumps
-                    .iter()
-                    .rposition(|f| j.label.is_none() || f.0 == j.label)
-                    .ok_or_else(|| "break/continue outside a loop".to_string())?;
-                // R-6o-8: the jump leaves every `reveal .. in { }` block opened inside the target loop's body
-                let open: BTreeSet<(i64, i64)> =
-                    st.rev_scoped.values().map(|(sc, _)| *sc).collect();
-                for sc in open.difference(&self.jump_scopes[k]) {
-                    st = self.unreveal(*sc, &st);
-                }
-                let frame = &mut self.jumps[k];
-                if matches!(stmt, Stmt::Break(_)) {
-                    frame.1.push(st)
-                } else {
-                    frame.2.push(st)
-                }
+                self.jump(j, matches!(stmt, Stmt::Break(_)), st)?;
                 Ok(Vec::new())
             }
             Stmt::ForMap(w) => {
@@ -13072,6 +13063,42 @@ impl<'a> FnVerifier<'a> {
                 result
             }
         }
+    }
+
+    fn open_jump_frame(&mut self, label: Option<String>, body: &State) {
+        self.jumps.push(JumpFrame {
+            label,
+            breaks: Vec::new(),
+            continues: Vec::new(),
+            scopes: body.rev_scoped.values().map(|(sc, _)| *sc).collect(),
+            arms: self.mut_arms.len(),
+        });
+    }
+
+    /// The state at a `break` / `continue` flows to its loop (the checker resolved the target, so it exists).
+    fn jump(&mut self, j: &ast::Jump, brk: bool, mut st: State) -> R<()> {
+        let k = self
+            .jumps
+            .iter()
+            .rposition(|f| j.label.is_none() || f.label == j.label)
+            .ok_or_else(|| "break/continue outside a loop".to_string())?;
+        // The borrowed elements of the arms the jump leaves go back first, as at the arm's end
+        let arms = self.mut_arms[self.jumps[k].arms..].to_vec();
+        for update in arms.iter().rev() {
+            self.write_back(&mut st, update)?;
+        }
+        // R-6o-8: the jump leaves every `reveal .. in { }` block opened inside the target loop's body
+        let open: BTreeSet<(i64, i64)> = st.rev_scoped.values().map(|(sc, _)| *sc).collect();
+        for sc in open.difference(&self.jumps[k].scopes) {
+            st = self.unreveal(*sc, &st);
+        }
+        let frame = &mut self.jumps[k];
+        if brk {
+            frame.breaks.push(st)
+        } else {
+            frame.continues.push(st)
+        }
+        Ok(())
     }
 
     /// Loop start state: havoc the assigned variables and assume each invariant's domain (variant) and value.
@@ -13455,9 +13482,7 @@ impl<'a> FnVerifier<'a> {
         let (body_places, body_widths) = (b.places.clone(), b.narrow_bindings.clone());
         let label = match head {
             Loop::While(w) => {
-                self.jumps.push((w.label.clone(), Vec::new(), Vec::new()));
-                self.jump_scopes
-                    .push(b.rev_scoped.values().map(|(sc, _)| *sc).collect());
+                self.open_jump_frame(w.label.clone(), &b);
                 Some(w)
             }
             Loop::Map(_) => None,
@@ -13468,9 +13493,8 @@ impl<'a> FnVerifier<'a> {
         }
         let (breaks, continues) = match label {
             Some(_) => {
-                self.jump_scopes.pop();
                 let f = self.jumps.pop().unwrap();
-                (f.1, f.2)
+                (f.breaks, f.continues)
             }
             None => (Vec::new(), Vec::new()),
         };

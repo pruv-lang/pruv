@@ -1,0 +1,14 @@
+// spec: R-6e-6 reject
+// The same field is reported when the sequence that keeps `Bad` is declared before the nested record,
+// and a field of `St` itself that does not matter to the sequence (`s`) is not blamed.
+struct Good { names: Vec<String> }
+struct Bad {
+    names: Vec<String>,
+    ids: HashMap<i64, String>,
+}
+struct St {
+    s: str,
+    list: Vec<Bad>,
+    good: Good,
+}
+pub fn main() -> () {}
