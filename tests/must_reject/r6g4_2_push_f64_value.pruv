@@ -1,0 +1,2 @@
+// spec: R-6g4-2 reject: a pushed value has the element type of a [f64] too
+fn f(inout a: [f64]) -> () ! alloc requires len(a) < 10 { arr_push(inout a, 1); }

@@ -1,0 +1,19 @@
+{
+  "gen_contains": [
+    "a.push(pruv_v)",
+    "a.extend_from_slice(&[2.5_f64, 3.5_f64])"
+  ],
+  "run": {
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "7013"
+    ],
+    "alloc_balance": true
+  }
+}

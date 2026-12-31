@@ -1,0 +1,2 @@
+// spec: R-6g4-1 reject: arr_reserve does not take [f64]
+fn f(inout a: [f64]) -> () ! alloc { arr_reserve(inout a, 4); }

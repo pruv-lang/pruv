@@ -12076,13 +12076,16 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         .as_deref()
                         .and_then(array_elem_name)
                         .unwrap_or("i64");
-                    let vty = if declared == "bool" { "bool" } else { "i64" };
+                    let vty = match declared {
+                        "bool" | "f64" => declared,
+                        _ => "i64",
+                    };
                     let layout = if declared == "i64" {
                         self.layout(arg(a, 0)?)
                     } else {
                         declared
                     };
-                    let elem = if layout == "i64" || vty == "bool" {
+                    let elem = if layout == "i64" || layout == vty {
                         "pruv_v".into()
                     } else {
                         format!("pruv_v as {layout}")

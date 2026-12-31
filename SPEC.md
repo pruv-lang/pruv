@@ -5003,7 +5003,9 @@ borrowed value is live.
   [nested call](tests/spec/r6g4_1_reserve_statement.pruv), [reserved name](tests/spec/r6g4_1_reserve_reserved.pruv),
   [resizable small result](tests/spec/r6g4_1_reserve_small.pruv), [bounded growth](tests/spec/r6g4_1_bounded_growth.pruv).
 - R-6g4-2 **Append an array element.** `arr_push(inout a, v) -> ()` is a whole statement, accepts the
-  same destinations as R-6g4-1, and requires `! alloc`. The verifier requires, for `[u8]`, `0 <= v <= 255`
+  same destinations as R-6g4-1 and also `[f64]` ones (`arr_reserve` does not take `[f64]`: `type/type_mismatch`),
+  and requires `! alloc`. A pushed `[f64]` value is an `f64` and keeps its IEEE value (R-6z1). The verifier
+  requires, for `[u8]`, `0 <= v <= 255`
   (`elem_range`); the length bound is a run-time stop (R-6g4-2a). The new length is the old length
   plus one. The old prefix is preserved and the new last element is `v`. The operation assigns to `a` for
   loop framing and conflicts with live views under R-6g-11. Rust calls `Vec::push`. If the buffer is full,
@@ -5013,7 +5015,8 @@ borrowed value is live.
   [byte range](tests/spec/r6g4_2_push_byte_range.pruv), [loop framing](tests/spec/r6g4_2_push_loop_frame.pruv),
   [read-only parameter](tests/spec/r6g4_2_push_readonly.pruv), [live view](tests/spec/r6g4_2_push_borrow.pruv),
   [missing effect](tests/spec/r6g4_2_push_effect.pruv), [nested call](tests/spec/r6g4_2_push_statement.pruv),
-  [reserved name](tests/spec/r6g4_2_push_reserved.pruv).
+  [reserved name](tests/spec/r6g4_2_push_reserved.pruv), [`[f64]` elements](tests/spec/r6g4_2_push_f64.pruv),
+  [value type](tests/must_reject/r6g4_2_push_f64_value.pruv), [no `[f64]` reserve](tests/must_reject/r6g4_1_reserve_f64.pruv).
 - R-6g4-2a **Push length stop.** Hand `Vec::push` has no length precondition: a
   push past the capacity limit stops the program (capacity overflow). `arr_push(inout a, v1, .., vk)` (R-6g4-2, R-6g5-5)
   therefore has no `len(a) + k <= 2^40` precondition. Both back ends emit, in verified code too, one length test before
@@ -9971,7 +9974,7 @@ and R-6z1-7.
   `[i64]`; the binder is the element's IEEE value, and the facts `x == P[k]` there are read as "x is the same IEEE
   value as `P[k]`", so a NaN element binds NaN), `alloc(n, v)`, fixed literals `[a, b, c]` and `[x; N]` (an `f64`
   element is 8 bytes under the R-6t-4 size limit), element writes `a[i] = x` (also through a struct field and in
-  loops), with the usual index obligations (`verify/index_oob`). `alloc(n, v)` is `[f64]` when the expected type is
+  loops), with the usual index obligations (`verify/index_oob`), and `arr_push` (R-6g4-2). `alloc(n, v)` is `[f64]` when the expected type is
   `[f64]` (a `let` annotation or a parameter), else `[i64]` as before. A `[f64; N]` argument is borrowed as a `[f64]`
   parameter (R-6t-4). The proof keeps each element as the same IEEE value (a written NaN reads back as NaN). `==` and
   `!=` on a whole array are `type/eq_type` for `[f64]` and `type/fixed_array_operation` for `[f64; N]`;
