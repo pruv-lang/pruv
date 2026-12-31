@@ -1,0 +1,21 @@
+// A generic parameter named `result` still has its invariant proved at the call
+struct S {
+  a: i64,
+  invariant a > 0
+}
+
+trait Get {
+  fn get(self) -> i64 ensures result > 0;
+}
+
+impl Get for S {
+  fn get(self) -> i64 ensures result > 0 { return self.a; }
+}
+
+fn g<T: Get>(result: T) -> i64 {
+  return result.get();
+}
+
+pub fn run() -> i64 {
+  return g::<S>(S { a: 0 });
+}

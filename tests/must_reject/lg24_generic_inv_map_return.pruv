@@ -1,0 +1,33 @@
+// A method of the bound that returns a map of `Self` values: a generic caller would read them as `T`
+struct S {
+  a: i64,
+  invariant a > 0
+}
+
+trait Get {
+  fn get(self) -> i64 ensures result > 0;
+}
+
+impl Get for S {
+  fn get(self) -> i64 ensures result > 0 { return self.a; }
+}
+
+trait Make {
+  fn make(self) -> HashMap<i64, Self> ! alloc;
+}
+
+impl Make for S {
+  fn make(self) -> HashMap<i64, S> ! alloc {
+    let mut m: HashMap<i64, S> = map_new::<i64, S>();
+    m = map_insert::<i64, S>(move m, 1, S { a: 0 });
+    return move m;
+  }
+}
+
+fn g<T: Make>(x: T) -> i64 {
+  return 1;
+}
+
+pub fn run() -> i64 {
+  return g::<S>(S { a: 1 });
+}

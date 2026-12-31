@@ -2309,6 +2309,7 @@ fn parametric_safe(f: &ast::Function) -> bool {
     fn walked(ty: &GType, is_param: &impl Fn(&GType) -> bool) -> bool {
         match (ty.name.as_str(), ty.args.as_slice()) {
             ("option", [payload]) => walked(payload, is_param),
+            ("result", [ok]) => walked(ok, is_param),
             ("result", [ok, err]) if *err != GType::i64() => {
                 walked(ok, is_param) && walked(err, is_param)
             }
@@ -2465,7 +2466,8 @@ impl<'a> FnVerifier<'a> {
             inv_type_clauses(&self.program.inv_decls, theta, ty, who, inout, out);
         };
         for p in &f.params {
-            if (ensures && p.mode_pos.is_none()) || (!theta.is_empty() && p.name == "result") {
+            // After a generic call `result` names the returned value, so a parameter of that name adds no ensures
+            if ensures && (p.mode_pos.is_none() || !theta.is_empty() && p.name == "result") {
                 continue;
             }
             add(

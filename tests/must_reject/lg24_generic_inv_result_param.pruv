@@ -1,0 +1,26 @@
+// A generic call proves the invariant of the type argument in the Ok payload of `Result<T, i64>`:
+// the body of `g` relies on it through the trait contract
+struct S {
+  a: i64,
+  invariant a > 0
+}
+
+trait Get {
+  fn get(self) -> i64 ensures result > 0;
+}
+
+impl Get for S {
+  fn get(self) -> i64 ensures result > 0 { return self.a; }
+}
+
+fn g<T: Get>(r: Result<T, i64>) -> i64 ensures result > 0 {
+  match r {
+    Ok(x) => { return x.get(); }
+    Err(e) => { return 1; }
+  }
+}
+
+pub fn run() -> i64 ensures result > 0 {
+  let r: Result<S, i64> = Ok(S { a: 0 });
+  return g::<S>(r);
+}

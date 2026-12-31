@@ -1545,7 +1545,16 @@ must_reject|tests/must_reject/lg24_generic_call_arg.pruv	1 case: obl=2 1	default
 must_reject|tests/must_reject/lg24_generic_call_domain.pruv	1 case: obl=2 1	default=76325c6631ea
 must_reject|tests/must_reject/lg24_generic_call_some.pruv	1 case: obl=2 1	default=05b3f1d6a86a
 must_reject|tests/must_reject/lg24_generic_enum_invariant_call.pruv	1 case: obl=6 1	default=0873cb8a470a
-must_reject|tests/must_reject/lg24_generic_result_legacy.pruv	1 case: obl=2 1	default=d39263be8d8e
+must_reject|tests/must_reject/lg24_generic_inv_box_result.pruv	1 case: obl=6 1	default=40e6f4d3face
+must_reject|tests/must_reject/lg24_generic_inv_map_fx.pruv	1 case: obl=0 1	default=3b89d7626234
+must_reject|tests/must_reject/lg24_generic_inv_map_param.pruv	1 case: obl=0 1	default=0acc00a9337e
+must_reject|tests/must_reject/lg24_generic_inv_map_return.pruv	1 case: obl=0 1	default=b1c4fb647ad5
+must_reject|tests/must_reject/lg24_generic_inv_result_name.pruv	1 case: obl=4 1	default=0ee44382c1b2
+must_reject|tests/must_reject/lg24_generic_inv_result_param.pruv	1 case: obl=7 1	default=12b10eb2a207
+must_reject|tests/must_reject/lg24_generic_inv_trait_result.pruv	1 case: obl=9 1	default=a1eee41a6edc
+must_reject|tests/must_reject/lg24_generic_inv_vec_result.pruv	1 case: obl=8 1	default=9e14d730e7ee
+must_reject|tests/must_reject/lg24_generic_result_legacy.pruv	1 case: obl=3 1	default=e402922981a6
+must_reject|tests/must_reject/lg24_generic_result_map.pruv	1 case: obl=3 1	default=8d626c346439
 must_reject|tests/must_reject/lg25_alias_mutable.pruv	1 case: obl=0 1	default=b9f40b6f778a
 must_reject|tests/must_reject/lg25_bytes_view_split.pruv	1 case: obl=2 1	default=c7cee08f053c
 must_reject|tests/must_reject/lg25_bytes_view_unproven.pruv	1 case: obl=2 1	default=9fa05a23bf57
@@ -3404,7 +3413,8 @@ runtime|tests/runtime/lg22_store_field.pruv	1 case: obl=26 1	default=259e004f9eb
 runtime|tests/runtime/lg23_ok_val_legacy.pruv	1 case: obl=22 1	default=5a3440be7d0d
 runtime|tests/runtime/lg23_old_elem.pruv	1 case: obl=24 1	default=c68ab3253d30
 runtime|tests/runtime/lg23_payload_invariant.pruv	1 case: obl=32 1	default=bb3c310c811e
-runtime|tests/runtime/lg24_generic_invariant.pruv	1 case: obl=39 1	default=7b776fcf66e5
+runtime|tests/runtime/lg24_generic_inv_positions.pruv	1 case: obl=55 1	default=a4d2f434f895
+runtime|tests/runtime/lg24_generic_invariant.pruv	1 case: obl=41 1	default=048aa61379db
 runtime|tests/runtime/lg24_opq_pred_entry.pruv	1 case: obl=3 1	default=7d82a1468641
 runtime|tests/runtime/lg25_str_view.pruv	1 case: obl=297 1	default=c24e123b909f
 runtime|tests/runtime/lg26_utf8_span.pruv	1 case: obl=42 1	default=bcadb0c64d71

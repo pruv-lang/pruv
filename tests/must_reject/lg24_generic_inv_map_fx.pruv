@@ -1,0 +1,22 @@
+// The same for an Fx map and for the type parameter nested in the value type
+struct S {
+  a: i64,
+  invariant a > 0
+}
+
+trait Get {
+  fn get(self) -> i64 ensures result > 0;
+}
+
+impl Get for S {
+  fn get(self) -> i64 ensures result > 0 { return self.a; }
+}
+
+fn g<T: Get>(m: HashMap<i64, Option<T>, Fx>) -> i64 {
+  return 1;
+}
+
+pub fn run() -> i64 ! alloc {
+  let m: HashMap<i64, Option<S>, Fx> = map_new::<i64, Option<S>, Fx>();
+  return g::<S>(m);
+}

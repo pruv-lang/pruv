@@ -1,5 +1,4 @@
-// The instantiated result invariant is not assumed when a type parameter of the callee sits in a
-// position the invariant walk does not check (here the Ok payload of the legacy Result<T>)
+// The Ok payload of a `Result<T>` argument is proved at a generic call like any other position
 struct R {
   n: i64,
   invariant n >= 0

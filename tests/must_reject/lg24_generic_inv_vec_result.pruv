@@ -1,0 +1,23 @@
+// The same for the elements of a `Vec<Result<T, i64>>` parameter
+struct S {
+  a: i64,
+  invariant a > 0
+}
+
+trait Get {
+  fn get(self) -> i64 ensures result > 0;
+}
+
+impl Get for S {
+  fn get(self) -> i64 ensures result > 0 { return self.a; }
+}
+
+fn g<T: Get>(v: Vec<Result<T, i64>>) -> i64 ensures result > 0 {
+  return 1;
+}
+
+pub fn run() -> i64 ! alloc ensures result > 0 {
+  let mut v: Vec<Result<S, i64>> = vec_new::<Result<S, i64>>();
+  v = vec_push::<Result<S, i64>>(move v, Ok(S { a: 0 }));
+  return g::<S>(v);
+}

@@ -5,3 +5,5 @@ tests/runtime/g6_v05_option_elems.pruv
 # R-6e-5a: [u16]-keyed maps are Rust only (LLVM has no HashMap yet)
 # Rust catalog helpers for scalar ranges and reverse byte search.
 tests/runtime/text_span.pruv
+# Vec and HashMap elements of struct and Result types are Rust only (not on LLVM yet)
+tests/runtime/lg24_generic_inv_positions.pruv

@@ -1,0 +1,34 @@
+// An impl that returns `Result<Self, i64>` proves the invariant of the Ok payload
+struct S {
+  a: i64,
+  invariant a > 0
+}
+
+trait Get {
+  fn get(self) -> i64 ensures result > 0;
+}
+
+impl Get for S {
+  fn get(self) -> i64 ensures result > 0 { return self.a; }
+}
+
+trait Make {
+  fn make(self) -> Result<Self, i64>;
+}
+
+impl Make for S {
+  fn make(self) -> Result<S, i64> {
+    return Ok(S { a: 0 });
+  }
+}
+
+fn g<T: Make>(x: T) -> Result<T, i64> {
+  return x.make();
+}
+
+pub fn run() -> i64 ensures result > 0 {
+  match g::<S>(S { a: 1 }) {
+    Ok(s) => { return s.a; }
+    Err(e) => { return 1; }
+  }
+}
