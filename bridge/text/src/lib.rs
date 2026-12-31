@@ -186,6 +186,28 @@ mod tests {
             ("a://@", None),
             ("a://:@?q", None),
             ("a://@h/x", Some("a://h/x")),
+            // The bidi rule reaches only a label that holds a right-to-left character.
+            ("https://3com.xn--4dbc.com/", Some("https://3com.xn--4dbc.com/")),
+            ("https://_dmarc.xn--4dbc.com/", Some("https://_dmarc.xn--4dbc.com/")),
+            ("https://1.xn--4dbc.com/", Some("https://1.xn--4dbc.com/")),
+            ("https://3com.\u{5d0}.com/", Some("https://3com.xn--4db.com/")),
+            ("https://a-.\u{5d0}/", Some("https://a-.xn--4db/")),
+            // Such a label may start with a digit, '_' or '-', and end a left-to-right label.
+            ("https://_\u{5d0}.com/", Some("https://xn--_-0hc.com/")),
+            ("https://1\u{5d0}.com/", Some("https://xn--1-0hc.com/")),
+            ("https://-\u{5d0}.com/", Some("https://xn----0hc.com/")),
+            ("https://a\u{5d0}.com/", Some("https://xn--a-0hc.com/")),
+            ("https://xn--a-0hc.com/", Some("https://xn--a-0hc.com/")),
+            ("https://xn--_-0hc.com/", Some("https://xn--_-0hc.com/")),
+            ("https://\u{660}.com/", Some("https://xn--8hb.com/")),
+            // A label with a joiner skips the rule.
+            ("https://\u{628}\u{200c}\u{628}_.com/", Some("https://xn--_-0mca526x.com/")),
+            ("https://\u{627}\u{628}_.com/", None),
+            ("https://\u{5d0}_.com/", None),
+            ("https://\u{5d0}a.com/", None),
+            ("https://\u{5d0}1\u{661}.com/", None),
+            ("https://1\u{5d0}\u{661}.com/", None),
+            ("https://a\u{5d0}b.com/", None),
         ] {
             assert_eq!(url_parse(text).map(|u| u.href).as_deref(), href, "{text}");
             assert_eq!(url_parts(text).is_empty(), href.is_none(), "{text}");
@@ -199,7 +221,10 @@ mod tests {
             ("http://a/C:/../x", Some("http://a/C:/x")),
             ("file:////C:/..", Some("file:////C:/")),
             ("file:///a:b/..", Some("file:///")),
-            ("http://\u{660}.com", None),
+            // Node checks only the first joiner of a label.
+            ("http://a\u{94d}\u{200c}\u{200c}", None),
+            // Node's bidi table lacks this code point, so it throws.
+            ("http://\u{c5c}\u{5d0}", Some("http://xn--4db564a/")),
             ("http://xn--xn--http", Some("http://xn--xn--http/")),
         ] {
             assert_eq!(url_parse(text).map(|u| u.href).as_deref(), href, "{text}");

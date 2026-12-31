@@ -1951,7 +1951,8 @@ trusted rust fn url_parse(text: str) -> Option<UrlSpans> ! alloc
   |---|---|---|
   | `..` after a path segment that is a letter and `:` or `\|`, or begins with them and `\`: `http://a/C:/..`, `file:////C:/..` | keep the segment (`http://a/C:/`, `file:////C:/`); the first segment of a `file` path is kept by both | removes it (`http://a/`, `file:////`) |
   | `..` after a first `file` segment that only begins with a letter and `:`: `file:///a:b/..` | removes it (`file:///`), as the URL Standard says | keeps it (`file:///a:b/`) |
-  | some non-ASCII host names, such as Arabic-Indic digits: `http://\u{660}.com` | rejected, or accepted where `new URL` throws (the Unicode tables differ) | the opposite |
+  | a non-ASCII host label with two or more joiners: `http://a\u{94d}\u{200c}\u{200c}` | rejected | accepted (it checks only the first) |
+  | a host label with code points that only one side's Unicode tables know: `http://\u{c5c}\u{5d0}` | accepted, or rejected | the opposite |
   | some `xn--` labels, such as `http://xn--xn--http` | accepted | throws |
 
   Where both accept a host name they give the same one. A relative reference has no base and does not
