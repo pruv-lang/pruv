@@ -169,9 +169,11 @@ fn junctions_are_followed_only_by_the_follow_open() {
     file.read_to_string(&mut through).unwrap();
     assert_eq!(through, "through");
     drop(file);
-    // Node reports both as ENOENT; they are classed as for the sibling opens.
+    // Node reports both as ENOENT; neither is a missing path to `open_read_follow`.
     symlink(&at("target\\file"), &at("wrong hint"), true, &mut err);
-    if err == 0 {
+    if err != 0 {
+        assert_eq!(last_os_error(), 1314); // no right to create links
+    } else {
         assert!(open_read_follow(&at("wrong hint"), &mut err).is_none());
         assert_eq!((err, last_os_error()), (READ_FAILED, 267));
     }
