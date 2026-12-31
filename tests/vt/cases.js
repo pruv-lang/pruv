@@ -25,6 +25,12 @@ const fixed = [
   ['insert', 10, 4, 'abcdef\x1b[1;2H\x1b[2@\x1b[1P\x1b[4hXY\x1b[4l\x1b[2L\x1b[1M'],
   ['alt', 10, 4, 'normal\x1b[?1049h\x1b[2;2Halt\x1b[31m!'],
   ['alt-back', 10, 4, 'normal\x1b[?1049h alt\x1b[?1049l+'],
+  // the style of the normal screen's last cell, or the current one, must not reach the alternate screen
+  ['alt-after-colour', 10, 4, '\x1b[31mA\x1b[0m\x1b[?1049hB'],
+  ['alt-after-blink', 10, 4, '\x1b[5;44mA\x1b[0m\x1b[?1049hB'],
+  ['alt-with-pen', 10, 4, '\x1b[31mA\x1b[0m\x1b[?1049hB\x1b[5;33;41m'],
+  ['alt-link', 10, 4, '\x1b]8;;u\x07\x1b[?1049h'],
+  ['pen-at-end', 10, 4, '\x1b[31mA\x1b[0mB\x1b[4;32m'],
   ['charset', 10, 3, '\x1b(0lqqk\x1b(B ok \x1b)0\x0eqq\x0fq'],
   ['modes', 10, 4, '\x1b[?1h\x1b=\x1b[?2004h\x1b[4h\x1b[?45h\x1b[?1004h\x1b[?7l\x1b[?1002h\x1b[?1006h\x1b[?25l\x1b[5 q'],
   ['queries', 20, 5, '\x1b[c\x1b[>c\x1b[5n\x1b[3;4H\x1b[6n\x1b[?6n\x1b[?1049$p\x1b[?2004h\x1b[?2004$p\x1b[4$p\x1bP$qr\x1b\\\x1bP$qm\x1b\\\x1bP$q q\x1b\\\x1bP$q"p\x1b\\\x1bP$q"q\x1b\\\x1bP$qz\x1b\\'],
@@ -50,8 +56,23 @@ const fixed = [
   ['skip-wide', 4, 2, '\x1b[?7lab한글글c\u0301'],
 ];
 
+// The judge also reads these snapshots back, before and after leaving the alternate screen: the pen `?1049h` saved and
+// the colours of the alternate screen must survive.
+const restored = [
+  ['restore-pen', 10, 4, '\x1b[31mA\x1b[?1049h'],
+  ['restore-pen-changed', 10, 4, '\x1b[31mA\x1b[?1049h\x1b[0mhi'],
+  ['restore-pen-after', 10, 4, '\x1b[31mA\x1b[0m\x1b[?1049hB\x1b[5;33;41m'],
+  ['restore-filled', 10, 4, '\x1b[44m\x1b[?1049hB'],
+  ['restore-filled-cleared', 10, 4, '\x1b[44m\x1b[?1049h\x1b[0m\x1b[2J\x1b[Hx'],
+  ['restore-erased', 10, 4, '\x1b[?1049h\x1b[44m\x1b[2J\x1b[Hhi\x1b[0m'],
+  ['restore-joined-blank', 5, 4, '\x1b[44m\x1b[?1049habcdef\x1b[2;1H\x1b[2X\x1b[H'],
+  ['restore-erased-rows', 10, 4, 'a\x1b[?1049hb\x1b[3;3H\x1b[42m\x1b[K\x1b[49m\x1b[H'],
+];
+
 function fixedCases() {
-  const out = fixed.map(([name, cols, rows, text]) => ({ name, cols, rows, codex: false, ops: [data(text), state, snap(false), snap(true)] }));
+  const make = restore => ([name, cols, rows, text]) =>
+    ({ name, cols, rows, codex: false, restore: restore ? text : undefined, ops: [data(text), state, snap(false), snap(true)] });
+  const out = [...fixed.map(make(false)), ...restored.map(make(true))];
   out.push({ name: 'notify', cols: 20, rows: 3, codex: true, ops: [data('\x1b]9;done now\x07\x1b]9;Approval needed\x07\x1b]9;4;1\x07\x1b]9;승인 필요\x07\x1b]9;PERMISSION\x07'), state] });
   for (const [name, tail] of [['csi', '\x1b[3'], ['osc', '\x1b]0;ti'], ['dcs', '\x1bP$q'], ['esc', '\x1b'], ['charset', '\x1b('], ['c1', '\x9b1;']]) {
     out.push({ name: `tail-${name}`, cols: 10, rows: 3, codex: false, ops: [data('ab' + tail), snap(true), data('m'), snap(true)] });

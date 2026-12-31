@@ -232,8 +232,10 @@ fn has_chars(c: u32) -> bool
 }
 
 // What joins a row to a soft-wrapped next one (`_rowEnd`): nothing when printing the next row's first character
-// wraps by itself, else characters that force the wrap and are then erased.
-fn wrap_joint(inout w: Walk, inout out: [u8], b: crate::buffer::Buf, line: i64) -> () ! alloc
+// wraps by itself, else characters that force the wrap and are then erased. With `keep` (the alternate screen, whose
+// first line is the reader's first row), the reader is moved to a next row that starts with no character by its number:
+// nothing else would move it there, and that row's erase would land on this one.
+fn wrap_joint(inout w: Walk, inout out: [u8], b: crate::buffer::Buf, line: i64, keep: bool) -> () ! alloc
   requires crate::buffer::ok(b) && crate::serialize::walk_ok(w) && 0 <= line && line < 1500
   requires line + 1 < len(b.lines) && len(out) <= 1099000000000
   ensures crate::serialize::walk_ok(w) && len(out) <= len(old(out)) + 8192
@@ -253,7 +255,14 @@ fn wrap_joint(inout w: Walk, inout out: [u8], b: crate::buffer::Buf, line: i64) 
     if wide && (has_chars(second.content) || second.content / crate::buffer::WIDTH_UNIT == 0) && last_bg == first_bg
       && color_key(second.bg) == first_bg { valid = true; }
   }
-  if valid { return; }
+  if valid {
+    if keep && !has_chars(first.content) {
+      csi_n(inout out, line + 2, 72);
+      w.row = line + 1;
+      w.col = 0;
+    }
+    return;
+  }
   let dashes: i64 = w.nulls + 1;
   let mut i: i64 = 0;
   while i < dashes
@@ -316,9 +325,10 @@ fn row(inout w: Walk, inout out: [u8], pool: [u8], l: crate::buffer::Line, line:
   return true;
 }
 
-// The lines of `b` from `start` to the end, then the cursor. Stops early, returning false, once `out` is longer
-// than `limit`.
-fn lines(inout out: [u8], b: crate::buffer::Buf, start: i64, limit: i64) -> bool ! alloc
+// The lines of `b` from `start` to the end, then the cursor, then the SGR from the style of the last written cell to
+// (fg, bg). With `keep`, trailing rows that hold only a background are written too. Stops early, returning false, once
+// `out` is longer than `limit`.
+fn lines(inout out: [u8], b: crate::buffer::Buf, start: i64, limit: i64, fg: u32, bg: u32, keep: bool) -> bool ! alloc
   requires crate::buffer::ok(b) && 0 <= start && start <= len(b.lines) && 0 <= limit && limit <= 67108864
   requires len(out) <= 67108864
   ensures len(out) <= 67174400
@@ -339,14 +349,21 @@ fn lines(inout out: [u8], b: crate::buffer::Buf, start: i64, limit: i64) -> bool
     decreases end - line
   {
     if !row(inout w, inout out, b.pool, vec_get::<crate::buffer::Line>(b.lines, line), line, limit) { return false; }
-    if w.nulls > 0 && color_key(w.bg) != color_key(w.back_bg) { csi_n(inout out, w.nulls, 88); }
+    if w.nulls > 0 && color_key(w.bg) != color_key(w.back_bg) {
+      csi_n(inout out, w.nulls, 88);
+      if keep {
+        // The reader's cursor stays where the erase began.
+        w.content_row = line;
+        w.content_col = w.col;
+      }
+    }
     if w.content_row >= line { w.mark = len(out); }
     if line + 1 < end {
       if line - start >= rows && w.style_line < len(b.lines) && w.style_col < cols {
         w.back_bg = crate::buffer::cell(b, w.style_line, w.style_col).bg;
       }
       if crate::buffer::wrapped(b, line + 1) {
-        wrap_joint(inout w, inout out, b, line);
+        wrap_joint(inout w, inout out, b, line, keep);
       } else {
         crate::out::byte(inout out, 13);
         crate::out::byte(inout out, 10);
@@ -370,6 +387,7 @@ fn lines(inout out: [u8], b: crate::buffer::Buf, start: i64, limit: i64) -> bool
   let right: i64 = b.x - col;
   relative(inout out, down, 66, 65);
   relative(inout out, right, 67, 68);
+  sgr_diff(inout out, fg, bg, w.fg, w.bg);
   return len(out) <= limit;
 }
 
@@ -452,18 +470,29 @@ fn body(inout out: [u8], t: crate::term::Terminal, history: i64, limit: i64) -> 
   if t.alt {
     let count: i64 = len(t.other.lines);
     let start: i64 = count - crate::buffer::imin(history + t.rows, count);
-    fits = lines(inout out, t.other, start, limit);
+    // The addon ends the normal screen in the current pen. A reader saves the pen at `?1049h`, fills the alternate
+    // screen with its background and takes the text to start from the default style. So the normal screen ends in the
+    // pen the terminal saved, and the alternate screen is cleared to the default style before its text. xterm saves the
+    // two words only, so the saved pen has no extended style (a link or an underline style).
+    let fg: u32 = t.other.saved_fg;
+    let bg: u32 = t.other.saved_bg & (4294967295 - crate::sgr::EXTENDED);
+    fits = lines(inout out, t.other, start, limit, fg, bg, false);
     if !fits { return false; }
     crate::out::csi(inout out);
     crate::out::text(inout out, "?1049h");
+    sgr_diff(inout out, 0, 0, fg, bg);
+    if color_key(bg) != 0 {
+      crate::out::csi(inout out);
+      crate::out::text(inout out, "2J");
+    }
     crate::out::csi(inout out);
     crate::out::byte(inout out, 72);
     if len(out) > limit { return false; }
-    fits = lines(inout out, t.act, 0, limit);
+    fits = lines(inout out, t.act, 0, limit, t.pen.fg, t.pen.bg, true);
   } else {
     let count: i64 = len(t.act.lines);
     let start: i64 = count - crate::buffer::imin(history + t.rows, count);
-    fits = lines(inout out, t.act, start, limit);
+    fits = lines(inout out, t.act, start, limit, t.pen.fg, t.pen.bg, false);
   }
   if !fits { return false; }
   modes(inout out, t);

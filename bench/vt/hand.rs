@@ -85,12 +85,14 @@ struct Buf {
     top: usize,
     bot: usize,
     saved_y: usize,
+    saved_fg: u32,
+    saved_bg: u32,
     pool: Vec<u8>, // the text of the cells with more than one code point
 }
 
 impl Buf {
     fn new(cols: usize, rows: usize, cap: usize) -> Buf {
-        Buf { cols, rows, cap, lines: VecDeque::new(), ybase: 0, x: 0, y: 0, top: 0, bot: rows - 1, saved_y: 0, pool: Vec::new() }
+        Buf { cols, rows, cap, lines: VecDeque::new(), ybase: 0, x: 0, y: 0, top: 0, bot: rows - 1, saved_y: 0, saved_fg: 0, saved_bg: 0, pool: Vec::new() }
     }
     fn push_line(&mut self, fg: u32, bg: u32, wrapped: bool) {
         if self.lines.len() < self.cap {
@@ -468,6 +470,7 @@ impl Terminal {
             25 => self.cursor_hidden = !on,
             1049 if on && !self.alt => {
                 self.act.saved_y = self.act.ybase + self.act.y;
+                (self.act.saved_fg, self.act.saved_bg) = (self.pen.fg, self.pen.bg);
                 self.other.fill_viewport(0, self.pen.bg & COLOR);
                 self.other.x = self.act.x;
                 self.other.y = self.act.y;
@@ -1178,7 +1181,7 @@ impl Walk {
     }
 
     // what joins a row to a soft-wrapped next one
-    fn wrap_joint(&mut self, out: &mut Vec<u8>, b: &Buf, line: usize) {
+    fn wrap_joint(&mut self, out: &mut Vec<u8>, b: &Buf, line: usize, keep: bool) {
         let cols = b.cols;
         let here = &b.lines[line].cells;
         let next = &b.lines[line + 1].cells;
@@ -1197,6 +1200,10 @@ impl Walk {
             }
         }
         if valid {
+            if keep && !first.has_content() {
+                csi_n(out, line + 2, b'H');
+                (self.row, self.col) = (line + 1, 0);
+            }
             return;
         }
         for _ in 0..self.nulls + 1 {
@@ -1224,7 +1231,7 @@ fn relative(out: &mut Vec<u8>, delta: i64, forward: u8, back: u8) {
     }
 }
 
-fn lines(out: &mut Vec<u8>, b: &Buf, start: usize, limit: usize) -> bool {
+fn lines(out: &mut Vec<u8>, b: &Buf, start: usize, limit: usize, fg: u32, bg: u32, keep: bool) -> bool {
     let end = b.lines.len();
     if out.len() > limit {
         return false;
@@ -1239,6 +1246,9 @@ fn lines(out: &mut Vec<u8>, b: &Buf, start: usize, limit: usize) -> bool {
         }
         if w.nulls > 0 && color_key(w.bg) != color_key(w.back_bg) {
             csi_n(out, w.nulls, b'X');
+            if keep {
+                (w.content_row, w.content_col) = (line, w.col);
+            }
         }
         if w.content_row >= line {
             w.mark = out.len();
@@ -1248,7 +1258,7 @@ fn lines(out: &mut Vec<u8>, b: &Buf, start: usize, limit: usize) -> bool {
                 w.back_bg = b.lines[w.style_line].cells[w.style_col].bg;
             }
             if b.lines[line + 1].wrapped {
-                w.wrap_joint(out, b, line);
+                w.wrap_joint(out, b, line, keep);
             } else {
                 out.extend_from_slice(b"\r\n");
                 (w.row, w.col) = (line + 1, 0);
@@ -1266,6 +1276,7 @@ fn lines(out: &mut Vec<u8>, b: &Buf, start: usize, limit: usize) -> bool {
     }
     relative(out, (b.ybase + b.y) as i64 - row as i64, b'B', b'A');
     relative(out, b.x as i64 - col as i64, b'C', b'D');
+    sgr_diff(out, fg, bg, w.fg, w.bg);
     out.len() <= limit
 }
 
@@ -1276,12 +1287,18 @@ impl Terminal {
         out.clear();
         if self.alt {
             let start = self.other.lines.len() - (history + self.rows).min(self.other.lines.len());
-            assert!(lines(out, &self.other, start, limit));
-            out.extend_from_slice(b"\x1b[?1049h\x1b[H");
-            assert!(lines(out, &self.act, 0, limit));
+            let (fg, bg) = (self.other.saved_fg, self.other.saved_bg & !EXTENDED);
+            assert!(lines(out, &self.other, start, limit, fg, bg, false));
+            out.extend_from_slice(b"\x1b[?1049h");
+            sgr_diff(out, 0, 0, fg, bg);
+            if color_key(bg) != 0 {
+                out.extend_from_slice(b"\x1b[2J");
+            }
+            out.extend_from_slice(b"\x1b[H");
+            assert!(lines(out, &self.act, 0, limit, self.pen.fg, self.pen.bg, true));
         } else {
             let start = self.act.lines.len() - (history + self.rows).min(self.act.lines.len());
-            assert!(lines(out, &self.act, start, limit));
+            assert!(lines(out, &self.act, start, limit, self.pen.fg, self.pen.bg, false));
         }
         if self.act.top != 0 || self.act.bot != self.rows - 1 {
             out.extend_from_slice(b"\x1b[");
