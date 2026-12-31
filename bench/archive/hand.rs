@@ -515,10 +515,34 @@ fn text(field: &[u8], name: &mut [u8], to: usize) -> usize {
 }
 
 impl Tar {
-    /// Whether name[..n] is a link or lies under one.
+    /// Whether name[..n] is a link or lies under one. Once the lookups have read more
+    /// than a walk over the links would cost, the links are walked instead. Names are
+    /// bytes here; tar.pruv also refuses one that is not UTF-8 (its set keys are text).
     fn through(&self, n: usize) -> bool {
-        !self.links.is_empty()
-            && (1..=n).any(|k| (k == n || self.name[k] == b'/') && self.links.contains(&self.name[..k]))
+        if self.links.is_empty() {
+            return false;
+        }
+        let name = &self.name[..n];
+        let walked = || {
+            self.links.iter().any(|l| name.starts_with(l) && (l.len() == name.len() || name[l.len()] == b'/'))
+        };
+        let worth = 4096 + 2 * self.links.len();
+        let mut read = 0;
+        for (k, &c) in name.iter().enumerate().skip(1) {
+            if c == b'/' {
+                if read > worth {
+                    return walked();
+                }
+                read += k;
+                if self.links.contains(&name[..k]) {
+                    return true;
+                }
+            }
+        }
+        if read > worth {
+            return walked();
+        }
+        self.links.contains(name)
     }
 
     fn new(entries: u64, budget: u64, links: usize) -> Tar {

@@ -17,12 +17,13 @@
 //  - an entry that is an earlier link, or lies under one, is refused, so nothing
 //    is written through a link. Names are compared byte for byte: where the file
 //    system folds case or normalises Unicode, another spelling still reaches the
-//    link, and then only the first point holds.
+//    link, and then only the first point holds. A link's name must be UTF-8, and
+//    once a link has been handed out an entry whose name is not UTF-8 is refused.
 //  - the caller unpacks into a new, empty folder (links already there are not
-//    seen here), does not modify `s.links`, and creates every file and link
+//    seen here), does not modify the `s.link_*` fields, and creates every file and link
 //    exclusively. A folder may already be there (the parent of an earlier entry,
 //    or a directory named twice): look at it without following links and go on
-//    only if it is a real folder, else refuse.
+//    only if it is a real folder.
 
 pub enum Event {
   More,                        // the chunk is used up
@@ -47,43 +48,39 @@ pub struct Tar {
   link: bool,      // a symbolic link to target[..target_len], relative to its folder
   target_len: i64,
   target: [u8],
-  links: Links,    // the names of the links handed out so far; not for the caller to change
+  // The links handed out so far. Not for the caller to change.
+  link_most: i64,                 // links allowed; 0 for a plain reader
+  link_held: i64,                 // bytes of their names
+  link_names: Vec<String>,        // the names, in order: what the contracts speak of
+  link_seen: HashSet<String>,     // the same names, for the lookup
   name_len: i64,
   used: i64,       // input bytes consumed by the last call
   head: [u8],
   name: [u8],
 }
 
-// The names of links: name `j` is bytes[at[j] .. at[j] + size[j]].
-pub struct Links {
-  count: i64,
-  held: i64,       // bytes of `bytes` in use
-  at: [i64],       // one slot for each link allowed; none for a plain reader
-  size: [i64],
-  bytes: [u8],
-}
-
-pub pred fn links_ok(l: Links) -> bool {
-  return 0 <= l.count && l.count <= len(l.at) && len(l.size) == len(l.at)
-    && 0 <= l.held && l.held <= len(l.bytes)
-    && (forall j in 0..l.count: 0 <= l.at[j] && 0 <= l.size[j] && l.at[j] <= l.held - l.size[j]);
+// Every name in order is in the set, so a name the set lacks is no link.
+pub pred fn listed(names: Vec<String>, seen: HashSet<String>) -> bool {
+  return forall j in 0..len(names): 1 <= len(names[j]) && set_contains::<String>(seen, names[j]);
 }
 
 // name[..n] is link `j` or lies under it.
-pub pred fn covered(l: Links, j: i64, name: [u8], n: i64) -> bool {
-  return l.size[j] <= n && eq_range(name, 0, l.bytes, l.at[j], l.size[j]) && (l.size[j] == n || name[l.size[j]] == 47);
+pub pred fn covered(names: Vec<String>, j: i64, name: [u8], n: i64) -> bool {
+  return len(names[j]) <= n && eq_range(name, 0, names[j], 0, len(names[j]))
+    && (len(names[j]) == n || name[len(names[j])] == 47);
 }
 
 // Every link of `was` is still in `now`, under the same number and name.
-pub pred fn kept(was: Links, now: Links) -> bool {
-  return was.count <= now.count && was.held <= now.held
-    && len(was.at) == len(now.at) && len(was.bytes) == len(now.bytes)
-    && (forall j in 0..was.count: now.at[j] == was.at[j] && now.size[j] == was.size[j])
-    && (forall k in 0..was.held: now.bytes[k] == was.bytes[k]);
+pub pred fn kept(was: Vec<String>, now: Vec<String>) -> bool {
+  return len(was) <= len(now)
+    && (forall j in 0..len(was): len(now[j]) == len(was[j]) && eq_range(now[j], 0, was[j], 0, len(was[j])));
 }
 
 pub pred fn tar_ok(s: Tar) -> bool {
-  return len(s.head) == 512 && len(s.name) == 4096 && len(s.target) == 100 && links_ok(s.links)
+  return len(s.head) == 512 && len(s.name) == 4096 && len(s.target) == 100
+    && 0 <= len(s.link_names) && len(s.link_names) <= s.link_most && s.link_most <= 65536
+    && len(s.link_seen) <= len(s.link_names) && 0 <= s.link_held && s.link_held <= 1048576
+    && listed(s.link_names, s.link_seen)
     && 0 <= s.left && 0 <= s.room && 0 <= s.body && 0 <= s.size
     && 0 <= s.pad && s.pad < 512 && 0 <= s.have && s.have < 512 && 0 <= s.zeros && s.zeros <= 2
     && 0 <= s.long_left && s.long_left <= 4096 && -1 <= s.long_len && s.long_len <= 4096 - s.long_left
@@ -95,31 +92,27 @@ pub pred fn tar_ok(s: Tar) -> bool {
 pub fn reader(entries: i64, budget: i64) -> Tar ! alloc
   requires 0 <= entries && 0 <= budget
   ensures tar_ok(result) && result.left == entries && result.room == budget && result.body == 0 && !result.failed
-  ensures len(result.links.at) == 0
+  ensures result.link_most == 0
 {
   return linked_reader(entries, budget, 0);
 }
 
-// Hands out up to `links` symbolic links (at most 4096), whose names may take 64 KiB
-// together: 16 bytes each on average at the full count.
+// Hands out up to `links` symbolic links, whose names may take 1 MiB together.
 // A link counts as an entry too.
 pub fn linked_reader(entries: i64, budget: i64, links: i64) -> Tar ! alloc
-  requires 0 <= entries && 0 <= budget && 0 <= links && links <= 4096
+  requires 0 <= entries && 0 <= budget && 0 <= links && links <= 65536
   ensures tar_ok(result) && result.left == entries && result.room == budget && result.body == 0 && !result.failed
-  ensures len(result.links.at) == links && result.links.count == 0
+  ensures result.link_most == links && len(result.link_names) == 0
 {
   let head: [u8] = alloc(512, 0);
   let name: [u8] = alloc(4096, 0);
   let target: [u8] = alloc(100, 0);
-  let at: [i64] = alloc(links, 0);
-  let size: [i64] = alloc(links, 0);
-  let mut space: i64 = 0;
-  if links > 0 { space = 65536; }
-  let bytes: [u8] = alloc(space, 0);
-  let names: Links = Links { count: 0, held: 0, at: move at, size: move size, bytes: move bytes };
+  let names: Vec<String> = vec_new::<String>();
+  let seen: HashSet<String> = set_new::<String>();
   return Tar {
     left: entries, room: budget, body: 0, pad: 0, long_left: 0, long_len: -1, have: 0, zeros: 0, failed: false,
-    size: 0, mode: 0, dir: false, link: false, target_len: 0, target: move target, links: move names,
+    size: 0, mode: 0, dir: false, link: false, target_len: 0, target: move target,
+    link_most: links, link_held: 0, link_names: move names, link_seen: move seen,
     name_len: 0, used: 0, head: move head, name: move name,
   };
 }
@@ -127,22 +120,22 @@ pub fn linked_reader(entries: i64, budget: i64, links: i64) -> Tar ! alloc
 // What one header block means: 0 an entry, 1 nothing to report, else refused.
 enum Head { Entry, Quiet, Refused(why: crate::Why) }
 
-fn header(inout s: Tar) -> Head
+fn header(inout s: Tar) -> Head ! alloc
   requires tar_ok(s) && s.have == 0 && s.body == 0 && s.pad == 0 && s.long_left == 0
-  ensures tar_ok(s) && s.have == 0
+  ensures tar_ok(s) && s.have == 0 && s.link_most == old(s.link_most)
   ensures !is_variant(result, Head::Entry) ==> s.room == old(s.room) && s.left == old(s.left) && s.body == 0
   ensures is_variant(result, Head::Entry) ==> s.size <= old(s.room) && s.room == old(s.room) - s.size && s.body == s.size
   ensures is_variant(result, Head::Entry) ==> s.left == old(s.left) - 1 && s.long_left == 0
   ensures is_variant(result, Head::Entry) ==> 0 <= s.mode && s.mode <= 511
   ensures is_variant(result, Head::Entry) ==> crate::path::safe_name(s.name, 0, s.name_len)
-  ensures kept(old(s.links), s.links)
-  ensures !is_variant(result, Head::Entry) ==> s.links.count == old(s.links.count)
-  ensures is_variant(result, Head::Entry) ==> (forall j in 0..old(s.links.count): !covered(s.links, j, s.name, s.name_len))
-  ensures is_variant(result, Head::Entry) && !s.link ==> s.links.count == old(s.links.count)
+  ensures kept(old(s.link_names), s.link_names)
+  ensures !is_variant(result, Head::Entry) ==> len(s.link_names) == len(old(s.link_names))
+  ensures is_variant(result, Head::Entry) ==> (forall j in 0..len(old(s.link_names)): !covered(s.link_names, j, s.name, s.name_len))
+  ensures is_variant(result, Head::Entry) && !s.link ==> len(s.link_names) == len(old(s.link_names))
   ensures is_variant(result, Head::Entry) && s.link ==> !s.dir && s.size == 0
     && crate::path::safe_name(s.target, 0, s.target_len) && (forall k in 0..s.target_len: s.target[k] != 58)
-  ensures is_variant(result, Head::Entry) && s.link ==> s.links.count == old(s.links.count) + 1
-    && covered(s.links, old(s.links.count), s.name, s.name_len)
+  ensures is_variant(result, Head::Entry) && s.link ==> len(s.link_names) == len(old(s.link_names)) + 1
+    && covered(s.link_names, len(old(s.link_names)), s.name, s.name_len)
 {
   let pending: bool = s.long_len >= 0;
   let zero: bool = blank(s.head, 0, 512);
@@ -168,7 +161,7 @@ fn header(inout s: Tar) -> Head
     s.pad = pad;
     return Head::Quiet;
   }
-  let link: bool = flag == 50 && len(s.links.at) > 0;  // '2'
+  let link: bool = flag == 50 && s.link_most > 0;  // '2'
   if flag != 0 && flag != 48 && flag != 53 && !link { return Head::Refused(crate::Why::Unsupported); }
   if s.left <= 0 { return Head::Refused(crate::Why::Limit); }
   let folder: bool = flag == 53;
@@ -193,7 +186,7 @@ fn header(inout s: Tar) -> Head
   if !folder && n > 0 && s.name[n - 1] == 47 { return Head::Refused(crate::Why::Unsupported); }
   if (folder || link) && size != 0 { return Head::Refused(crate::Why::Damaged); }
   if !crate::path::safe(s.name, 0, n) { return Head::Refused(crate::Why::UnsafeName); }
-  if through(s.links, s.name, n) { return Head::Refused(crate::Why::UnsafeName); }
+  if through(s.link_names, s.link_seen, s.name, n) { return Head::Refused(crate::Why::UnsafeName); }
   let mut to: i64 = 0;
   if link {
     to = text(s.head, 157, 100, inout s.target, 0);
@@ -210,8 +203,12 @@ fn header(inout s: Tar) -> Head
     mode = band(bits, 511);
   }
   if link {
-    let held: bool = remember(inout s.links, s.name, n);
-    if !held { return Head::Refused(crate::Why::Limit); }
+    if len(s.link_names) >= s.link_most || n < 1 || n > 1048576 - s.link_held {
+      return Head::Refused(crate::Why::Limit);
+    }
+    let added: bool = remember(inout s.link_names, inout s.link_seen, s.name, n);
+    if !added { return Head::Refused(crate::Why::Unsupported); }
+    s.link_held = s.link_held + n;
   }
   s.link = link;
   s.target_len = to;
@@ -227,9 +224,11 @@ fn header(inout s: Tar) -> Head
 }
 
 // `s.used` tells how far this call got; pass the rest of the chunk next.
-pub fn next_event(inout s: Tar, chunk: [u8]) -> Event
+pub fn next_event(inout s: Tar, chunk: [u8]) -> Event ! alloc
   requires tar_ok(s)
   ensures tar_ok(s) && 0 <= s.used && s.used <= len(chunk)
+  // A plain reader stays one.
+  ensures s.link_most == old(s.link_most)
   ensures is_variant(result, Event::More) ==> s.used == len(chunk)
   ensures is_variant(result, Event::Data) ==> 0 <= variant_field(result, Event::Data, from)
     && variant_field(result, Event::Data, from) < variant_field(result, Event::Data, to)
@@ -243,10 +242,10 @@ pub fn next_event(inout s: Tar, chunk: [u8]) -> Event
     && crate::path::safe_name(s.target, 0, s.target_len) && (forall k in 0..s.target_len: s.target[k] != 58)
   // No entry is an earlier link or lies under one, and every link handed out is
   // remembered for good: so this holds of all the entries that follow it.
-  ensures kept(old(s.links), s.links)
-  ensures is_variant(result, Event::Entry) ==> (forall j in 0..old(s.links.count): !covered(s.links, j, s.name, s.name_len))
-  ensures is_variant(result, Event::Entry) && s.link ==> s.links.count == old(s.links.count) + 1
-    && covered(s.links, old(s.links.count), s.name, s.name_len)
+  ensures kept(old(s.link_names), s.link_names)
+  ensures is_variant(result, Event::Entry) ==> (forall j in 0..len(old(s.link_names)): !covered(s.link_names, j, s.name, s.name_len))
+  ensures is_variant(result, Event::Entry) && s.link ==> len(s.link_names) == len(old(s.link_names)) + 1
+    && covered(s.link_names, len(old(s.link_names)), s.name, s.name_len)
   // Content never passes the size of its entry.
   ensures is_variant(result, Event::Data) ==> s.body == old(s.body) - (variant_field(result, Event::Data, to) - variant_field(result, Event::Data, from))
 {
@@ -255,8 +254,8 @@ pub fn next_event(inout s: Tar, chunk: [u8]) -> Event
   let mut pos: i64 = 0;
   while pos < len(chunk)
     invariant tar_ok(s) && 0 <= pos && pos <= len(chunk)
-    invariant s.room == old(s.room) && s.body == old(s.body)
-    invariant s.links.count == old(s.links.count) && kept(old(s.links), s.links)
+    invariant s.room == old(s.room) && s.body == old(s.body) && s.link_most == old(s.link_most)
+    invariant len(s.link_names) == len(old(s.link_names)) && kept(old(s.link_names), s.link_names)
     decreases len(chunk) - pos
   {
     let avail: i64 = len(chunk) - pos;
@@ -324,40 +323,86 @@ pub fn finished(s: Tar) -> bool
 
 // ---- the names of links
 
-// Whether name[..n] is bytes[at..at+size] or lies under it.
-fn under(bytes: [u8], at: i64, size: i64, name: [u8], n: i64) -> bool
-  requires 0 <= at && 0 <= size && at <= len(bytes) - size && 0 <= n && n <= len(name)
-  ensures result == (size <= n && eq_range(name, 0, bytes, at, size) && (size == n || name[size] == 47))
+// Whether name[..n] is a link or lies under one. The name and each parent of it
+// are looked up, so an ordinary name costs the same however many links there are.
+// A lookup reads the whole parent, which is quadratic in a name of many parts, so
+// once the lookups have read more than a walk over the links would cost, the links
+// are walked instead.
+fn through(names: Vec<String>, seen: HashSet<String>, name: [u8], n: i64) -> bool
+  requires 0 <= n && n <= len(name) && n <= 4096 && len(names) <= 65536
+  requires listed(names, seen)
+  ensures !result ==> (forall j in 0..len(names): !covered(names, j, name, n))
 {
-  return size <= n && (size == n || name[size] == 47) && eq_range(name, 0, bytes, at, size);
+  if len(names) == 0 { return false; }
+  // Walking costs a few nanoseconds a link, a lookup about one a byte.
+  let worth: i64 = 4096 + 2 * len(names);
+  let mut read: i64 = 0;
+  for k in 1..n
+    invariant forall j in 0..len(names): len(names[j]) < k ==> !covered(names, j, name, n)
+    invariant 0 <= read && read <= worth + 4096
+  {
+    if name[k] == 47 {
+      if read > worth { return walked(names, name, n); }
+      read = read + k;
+      if looked_up(names, seen, name, k) { return true; }
+    }
+  }
+  if read > worth { return walked(names, name, n); }
+  return looked_up(names, seen, name, n);
 }
 
-fn through(l: Links, name: [u8], n: i64) -> bool
-  requires links_ok(l) && 0 <= n && n <= len(name)
-  ensures !result ==> (forall j in 0..l.count: !covered(l, j, name, n))
+// Whether name[..k] is a link. With links about, one that is not UTF-8 is refused
+// as well, so it counts as one.
+fn looked_up(names: Vec<String>, seen: HashSet<String>, name: [u8], k: i64) -> bool
+  requires 0 <= k && k <= len(name)
+  requires listed(names, seen)
+  ensures !result ==> (forall j in 0..len(names): !(len(names[j]) == k && eq_range(name, 0, names[j], 0, k)))
 {
-  for j in 0..l.count
-    invariant forall i in 0..j: !covered(l, i, name, n)
+  let whole: Option<ref str> = str_from_utf8_view(subview(name, 0, k));
+  match whole {
+    Some(text) => { return set_contains::<String>(seen, text); }
+    None => { return true; }
+  }
+}
+
+// The same answer, link by link; a name that is not UTF-8 is refused here too.
+fn walked(names: Vec<String>, name: [u8], n: i64) -> bool
+  requires 0 <= n && n <= len(name)
+  ensures !result ==> (forall j in 0..len(names): !covered(names, j, name, n))
+{
+  let whole: Option<ref str> = str_from_utf8_view(subview(name, 0, n));
+  match whole {
+    Some(text) => {}
+    None => { return true; }
+  }
+  for j in 0..len(names)
+    invariant forall i in 0..j: !covered(names, i, name, n)
   {
-    if under(l.bytes, l.at[j], l.size[j], name, n) { return true; }
+    let link: ref str = vec_get::<String>(names, j);
+    let size: i64 = len(link);
+    if size <= n && (size == n || name[size] == 47) && eq_range(name, 0, link, 0, size) { return true; }
   }
   return false;
 }
 
-// Adds name[..n]. False, with nothing changed, when there is no room left.
-fn remember(inout l: Links, name: [u8], n: i64) -> bool
-  requires links_ok(l) && 0 <= n && n <= len(name)
-  ensures links_ok(l) && kept(old(l), l)
-  ensures result ==> l.count == old(l.count) + 1 && covered(l, old(l.count), name, n)
-  ensures !result ==> l.count == old(l.count)
+// Adds name[..n]; false, with nothing changed, when it is not UTF-8.
+fn remember(inout names: Vec<String>, inout seen: HashSet<String>, name: [u8], n: i64) -> bool ! alloc
+  requires 1 <= n && n <= len(name) && len(names) < 65536 && len(seen) <= len(names)
+  requires listed(names, seen)
+  ensures listed(names, seen)
+  ensures len(seen) <= len(names) && kept(old(names), names)
+  ensures result ==> len(names) == len(old(names)) + 1 && covered(names, len(old(names)), name, n)
+  ensures !result ==> len(names) == len(old(names))
 {
-  if l.count >= len(l.at) || n > len(l.bytes) - l.held { return false; }
-  copy_range(inout l.bytes, l.held, name, 0, n);
-  l.at[l.count] = l.held;
-  l.size[l.count] = n;
-  l.held = l.held + n;
-  l.count = l.count + 1;
-  return true;
+  let whole: Option<ref str> = str_from_utf8_view(subview(name, 0, n));
+  match whole {
+    Some(text) => {
+      let fresh: bool = set_insert::<String>(inout seen, text);
+      names = vec_push::<String>(move names, string_from(text));
+      return true;
+    }
+    None => { return false; }
+  }
 }
 
 // ---- one header block

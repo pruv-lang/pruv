@@ -183,7 +183,7 @@ pub fn link_dump(inout out: [u8], data: [u8], budget: i64, piece: i64) -> i64 ! 
 }
 
 fn tar_read(inout out: [u8], data: [u8], budget: i64, piece: i64, links: i64) -> i64 ! alloc
-  requires 0 <= budget && 1 <= piece && piece <= 1048576 && len(data) <= 1099511627776 && 0 <= links && links <= 4096
+  requires 0 <= budget && 1 <= piece && piece <= 1048576 && len(data) <= 1099511627776 && 0 <= links && links <= 65536
   ensures -12 <= result && result <= len(out) && len(out) == old(len(out))
 {
   let mut s: crate::archive::tar::Tar = crate::archive::tar::linked_reader(1000000, budget, links);
@@ -191,7 +191,7 @@ fn tar_read(inout out: [u8], data: [u8], budget: i64, piece: i64, links: i64) ->
   let mut at: i64 = 0;
   let turns: i64 = 2 * len(data) + 2;
   for turn in 0..turns
-    invariant 0 <= pos && pos <= len(data) && crate::archive::tar::tar_ok(s)
+    invariant 0 <= pos && pos <= len(data) && crate::archive::tar::tar_ok(s) && s.link_most == links
     invariant 0 <= at && at <= len(out) && len(out) == old(len(out))
   {
     if pos == len(data) { break; }
@@ -208,6 +208,7 @@ fn tar_read(inout out: [u8], data: [u8], budget: i64, piece: i64, links: i64) ->
         let mut size: i64 = s.size;
         if s.dir { folder = 1; }
         if s.link {
+          assert links > 0;  // a plain reader never hands out a link
           folder = 2;
           size = s.target_len;
         }

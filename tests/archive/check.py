@@ -342,6 +342,10 @@ def linked_tars():
                       # Names that only start like a link are not under it.
                       member("topmost", b"t"), member("top.d/x", b"x"), member("d/lib.so.txt", b"y"),
                       symlink("n" * 100, "t" * 100), symlink("d/dots", "...")], fmt)
+        # Deep names beside links: the lookups read so much that the links are walked.
+        deep = "a/" * 100
+        yield tar_of([symlink(deep + "l", "t"), member(deep + "lx", b"x"), member(deep + "m/l", b"y"),
+                      member("a/" * 99 + "l", b"z"), symlink(deep + "k", "t")], fmt)
     yield tar_of([symlink("p" * 80 + "/" + "q" * 90, "f"), member("p" * 80 + "/f", b"long")])
     # A ustar name split into prefix and name; names that are parents or longer spellings of a link's.
     yield tar_of([symlink("p" * 90 + "/q/" + "r" * 40, "f"), member("p" * 90 + "/q/r", b"x"),
@@ -371,7 +375,18 @@ def hostile_links():
     yield UNSUPPORTED, header(b"l", 0, b"1", link=b"t") + END
     yield UNSUPPORTED, tar_of([symlink("l", "t" * 101)])  # a GNU long link name
     yield LIMIT, tar_of([symlink(f"l{i}", "t") for i in range(1001)])
-    yield LIMIT, tar_of([symlink(f"{i:02}" + "n" * 3998, "t") for i in range(17)])  # 68000 bytes of names
+    yield LIMIT, tar_of([symlink(f"{i:03}" + "n" * 3997, "t") for i in range(263)])  # 1052000 bytes of names
+    # A link's name is looked up as text, and so is every name once there is a link.
+    yield UNSUPPORTED, header(b"\xff", 0, b"2", link=b"t") + END
+    yield UNSAFE, header(b"l", 0, b"2", link=b"t") + header(b"\xff", 0, b"0") + END
+    yield UNSAFE, header(b"l", 0, b"2", link=b"t") + header(b"d/\xff/x", 0, b"0") + END
+    # In a name this deep the links are walked instead of looked up.
+    deep = "a/" * 100
+    for later in (member(deep + "l/f", b"x"), member(deep + "l", b"x"), symlink(deep + "l/m", "t")):
+        yield UNSAFE, tar_of([symlink("first", "t"), symlink(deep + "l", "t"), later])
+    yield UNSAFE, tar_of([symlink("a/a", "t"), member(deep + "f", b"x")])  # found before the walk
+    yield UNSAFE, (header(b"l", 0, b"2", link=b"t")
+                   + header(b"././@LongLink", 202, b"L") + padded(b"a/" * 100 + b"\xff\0") + header(b"x", 0, b"0") + END)
 
 
 def system_tar(work, link=False):
