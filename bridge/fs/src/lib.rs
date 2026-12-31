@@ -526,10 +526,21 @@ mod win {
         }
     }
 
+    /// Opens the entry itself: a reparse point is not followed.
     pub fn open(path: &str, access: u32) -> io::Result<File> {
+        open_flags(path, access, FILE_FLAG_OPEN_REPARSE_POINT)
+    }
+
+    /// Follows links and lets the file system filters serve every other reparse
+    /// point, as libuv's open does. Directories open too.
+    pub fn open_following(path: &str, access: u32) -> io::Result<File> {
+        open_flags(path, access, 0)
+    }
+
+    fn open_flags(path: &str, access: u32, flags: u32) -> io::Result<File> {
         let file = OpenOptions::new()
             .access_mode(access)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .custom_flags(flags | FILE_FLAG_BACKUP_SEMANTICS)
             .open(path)?;
         #[cfg(test)]
         LAST_OPEN.set(file.as_raw_handle());
@@ -816,6 +827,27 @@ pub fn open_read(path: &str, err: &mut i64) -> Option<File> {
             // Its own call, so a cancel also stops a filter that is slow to answer.
             win::Content::Filtered(entry) => win::checked(err, || win::reopen_through(&entry)),
         }
+    }
+}
+
+/// Read open that follows links, as Node's `fs.openSync(path, 'r')` does.
+pub fn open_read_follow(path: &str, err: &mut i64) -> Option<File> {
+    let path = &*native(path);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // As in open_read, never wait for the writer of a FIFO.
+        let non_block = rustix::fs::OFlags::NONBLOCK.bits() as i32;
+        let result = OpenOptions::new()
+            .read(true)
+            .custom_flags(non_block)
+            .open(path);
+        output(result, err)
+    }
+    #[cfg(windows)]
+    {
+        let access = windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+        win::checked(err, || win::open_following(path, access))
     }
 }
 

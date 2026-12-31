@@ -1581,6 +1581,7 @@ trusted rust fn access(path: str, mode: i64, inout err: i64) -> bool ! fs ensure
 trusted rust fn stat(f: ReadFile, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::stat";
 trusted rust fn same_file(a: Info, b: Info) -> bool ensures true = "::pruv_fs::same_file";
 trusted rust fn open_read(path: str, inout err: i64) -> Option<ReadFile> ! fs ensures true = "::pruv_fs::open_read";
+trusted rust fn open_read_follow(path: str, inout err: i64) -> Option<ReadFile> ! fs ensures true = "::pruv_fs::open_read_follow";
 trusted rust fn close(take f: ReadFile) -> () ! fs ensures true = "::pruv_fs::close";
 trusted rust fn pread(inout f: ReadFile, offset: i64, count: i64, inout err: i64) -> Option<[u8]> ! fs, alloc
   requires offset >= 0 && count >= 0
@@ -1676,6 +1677,18 @@ trusted rust fn last_os_error() -> i64 ! fs ensures true = "::pruv_fs::last_os_e
   64-bit value is split into two unsigned 32-bit words carried as nonnegative i64 values, exact
   in JS Numbers. Reconstruct each as `(BigInt(hi) << 32n) | BigInt(lo)`. `same_file` compares
   all four words. Identity does not imply immutable contents.
+- `open_read_follow` opens what Node's `fs.openSync(path, 'r')` opens: links, link chains and on
+  Windows junctions are followed, and the handle is on the target. It never gives error 3. A dangling
+  link gives 1 and a loop 2. It does not strip trailing separators, so the OS rules of the host apply
+  to them (on Windows the path form above already drops them). On Windows the file system filters serve
+  every other reparse point, so a cloud file can be fetched by the open or a read; one that no filter
+  serves gives 2. Devices open, as in Node. On Unix a FIFO opens without waiting for a writer, where
+  Node waits, and reads do not wait either: `copy_stream` sees end of file while there is no writer and
+  error 2 while there is no data yet. Errors are classed as for the other calls here, which does not
+  always match Node's codes on Windows: a directory link whose target is a file, or a name holding
+  `<`, gives 2 where Node reports `ENOENT`, and a missing network share can give 1 where Node reports
+  another code. Use it only where a link at the path may choose the file;
+  [tests](bridge/fs/tests/follow.rs).
 - `pread` reads at most `count` bytes from the given byte offset. A short read is valid.
   An interrupted read retries at the same offset. EOF returns a present empty buffer.
   The handle is lent exclusively so Windows can restore its cursor after a positioned read.
@@ -10993,7 +11006,7 @@ including interrupted attempts. On observing
 cancellation it returns zero with `CANCELLED` (5). Discard the buffer, as the
 cursor may have advanced. The owner closes the file before returning a cancelled
 operation. Setting the flag does not wait for cleanup or change completed results.
-On Windows the same scope covers `open_read`, `lstat` and `stat`. A cancelled
+On Windows the same scope covers `open_read`, `open_read_follow`, `lstat` and `stat`. A cancelled
 open or query returns no value and code 5. Each synchronous open, handle query
 or sequential read registers its worker separately. Cancellation requests an
 interrupt of pending I/O on those workers only. A request may miss the start

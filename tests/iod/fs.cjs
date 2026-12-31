@@ -23,6 +23,34 @@ for (const [name, kind] of [['sample', 1], ['dir', 2], ['alias', 3]]) {
 assert.deepEqual(m.readIn(home, file, 2, 3), Buffer.from('cde'));
 assert.equal(m.readIn(home, link, 0, 1), null);
 assert.equal(m.readIn(home.slice(0, -1), file, 0, 1), null);
+// open_read_follow against fs.openSync(path, 'r'): the same bytes, or a failure of
+// the same class (1 for ENOENT, 2 otherwise).
+const follow = path.join(root, 'follow');
+fs.mkdirSync(follow);
+const at = name => path.join(follow, name);
+fs.symlinkSync(link, at('chain'), 'file');
+fs.symlinkSync('absent', at('dangling'), 'file');
+fs.symlinkSync('loop', at('loop'), 'file');
+fs.symlinkSync(path.join(root, 'dir'), at('folder'), 'dir');
+fs.symlinkSync(path.join(root, 'dir'), at('junction'), 'junction');
+fs.writeFileSync(path.join(root, 'dir', 'inner'), 'inner');
+const nodeRead = target => {
+  let fd;
+  try { fd = fs.openSync(target, 'r'); } catch (e) { return [e.code === 'ENOENT' ? 1 : 2, null]; }
+  try {
+    const bytes = Buffer.alloc(16);
+    return [0, bytes.subarray(0, fs.readSync(fd, bytes, 0, bytes.length, 0))];
+  } catch {
+    return [0, null];
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+for (const target of [file, link, at('chain'), at('dangling'), at('loop'), at('folder'), at('junction'),
+  path.join(at('folder'), 'inner'), path.join(at('junction'), 'inner'), at('missing'), path.join(file, 'child'),
+  file + path.sep, link + path.sep, at('folder') + path.sep, '']) {
+  assert.deepEqual([m.followError(target), m.readFollow(target, 16)], nodeRead(target), JSON.stringify(target));
+}
 const exe = path.join(root, 'probe.exe');
 assert.equal(m.installCandidate(root, false), false);
 assert.equal(m.installCandidate(exe, true), false);

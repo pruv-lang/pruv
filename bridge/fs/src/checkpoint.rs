@@ -115,16 +115,11 @@ pub fn chmod(path: &str, mode: i64, err: &mut i64) {
                 <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(mode as u32);
             #[cfg(windows)]
             {
-                use std::os::windows::{
-                    fs::{MetadataExt, OpenOptionsExt},
-                    io::AsRawHandle,
-                };
+                use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
                 use windows_sys::Win32::Storage::FileSystem::*;
                 // Follow the target once and update that same handle.
-                let file = OpenOptions::new()
-                    .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
-                    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-                    .open(&*native(path))?;
+                let access = FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES;
+                let file = win::open_following(&native(path), access)?;
                 let mut attrs = file.metadata()?.file_attributes() & !FILE_ATTRIBUTE_NORMAL;
                 if mode & 0o200 == 0 {
                     attrs |= FILE_ATTRIBUTE_READONLY;
