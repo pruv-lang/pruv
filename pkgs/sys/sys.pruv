@@ -1,4 +1,5 @@
-// Facts about the own process (id, parent id, resident memory, environment, exit) and random UUIDs. The operating
+// Facts about the own process (id, parent id, resident memory, environment, build target, exit), random UUIDs and a
+// tie that kills another process when this one ends. The operating
 // system calls are in bridge/host; what is decided or computed from their answers is here. Rust back end only.
 // Build with --rust-extern for pruv_host. See README.md.
 mod wire;
@@ -10,6 +11,13 @@ trusted rust fn os_self_statm(inout out: [u8], inout page: i64) -> i64 ! fs
   ensures 0 <= result && result <= len(out) = "::pruv_host::self_statm";
 trusted rust fn os_env_get(name: str, inout found: bool) -> String ! fs, alloc
   ensures !found ==> len(result) == 0 = "::pruv_host::env_get";
+trusted rust fn os_build_os() -> String ! alloc ensures len(result) > 0 = "::pruv_host::build_os";
+trusted rust fn os_build_arch() -> String ! alloc ensures len(result) > 0 = "::pruv_host::build_arch";
+pub trusted rust type Tether = "::pruv_host::Tether" drop;
+trusted rust fn os_tether(pid: i64, inout err: i64) -> Option<Tether> ! proc, alloc
+  requires 1 < pid && pid <= 4294967295
+  ensures is_some(result) == (err == 0) = "::pruv_host::tether";
+trusted rust fn os_untether(take t: Tether) -> () ! proc ensures true = "::pruv_host::untether";
 trusted rust fn os_exit(code: i64) -> () ! proc
   requires 0 <= code && code <= 255
   ensures false = "::pruv_host::exit_now";
@@ -140,4 +148,38 @@ pub fn uuid_v4(inout ok: bool) -> String ! fs, alloc
   ok = os_random_bytes(inout random);
   if !ok { return string_new(); }
   return uuid_string(crate::wire::uuid_v4_text(random));
+}
+
+// The operating system and the processor architecture this program was compiled for, in Rust's names: "linux",
+// "macos", "windows"; "x86_64", "aarch64". Under an emulator this is what the program is, not what the machine is.
+pub fn build_os() -> String ! alloc
+  ensures len(result) > 0
+{
+  return os_build_os();
+}
+
+pub fn build_arch() -> String ! alloc
+  ensures len(result) > 0
+{
+  return os_build_arch();
+}
+
+// Ties the process `pid` to this one: it is killed when the returned Tether is dropped or when this process ends,
+// however it ends (also by SIGKILL or a task manager). None, with `err` not 0, when it cannot be tied; an id that does
+// not name one process is refused without asking the system (`err` -1). Call it while `pid` is known to name the
+// intended process: for a child, before it is waited for. Processes `pid` had already started are not covered.
+pub fn tether(pid: i64, inout err: i64) -> Option<Tether> ! proc, alloc
+  ensures is_some(result) == (err == 0)
+  ensures is_some(result) ==> 1 < pid && pid <= 4294967295
+{
+  if pid <= 1 || pid > 4294967295 {
+    err = -1;
+    return None;
+  }
+  return os_tether(pid, inout err);
+}
+
+// Removes the tie and leaves the process running.
+pub fn untether(take t: Tether) -> () ! proc {
+  os_untether(move t);
 }

@@ -1,14 +1,17 @@
 //! Trusted host calls for ZIP entry data, zlib streams, JavaScript text,
-//! randomness, clocks, local time and facts about the own process.
+//! randomness, clocks, local time, facts about the own process and tying
+//! another process to it.
 // Callers may build this crate as edition 2024, which rejects a bare `extern` block.
 #![deny(missing_unsafe_on_extern)]
 
 mod proc;
 mod sys;
+mod tether;
 mod zone;
 mod zstream;
 pub use proc::*;
 pub use sys::*;
+pub use tether::{tether, untether, Tether};
 pub use zone::{local_offset_minutes, local_zone, offset_minutes, release_zone, LocalZone};
 pub use zstream::*;
 

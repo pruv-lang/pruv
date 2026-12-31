@@ -26,6 +26,39 @@ pub fn name_ok(name: str) -> bool {
   return crate::sys::env_name_ok(name);
 }
 
+pub fn os() -> String ! alloc {
+  return crate::sys::build_os();
+}
+
+pub fn arch() -> String ! alloc {
+  return crate::sys::build_arch();
+}
+
+// Ties `pid` and, when `keep`, unties it again; otherwise the tie is dropped at the end of this function. 0 on success.
+pub fn tie(pid: i64, keep: bool) -> i64 ! proc, alloc {
+  let mut err: i64 = 0;
+  match crate::sys::tether(pid, inout err) {
+    Some(t) => {
+      if keep { crate::sys::untether(move t); }
+      return 0;
+    }
+    None => { return err; }
+  }
+}
+
+// Ties `pid` and ends this process at once, with no destructor run, so only the system can act on the tie.
+pub fn tie_and_exit(pid: i64) -> i64 ! proc, alloc {
+  let mut err: i64 = 0;
+  match crate::sys::tether(pid, inout err) {
+    Some(t) => {
+      crate::sys::exit_now(0);
+      assert false;
+      return 0;
+    }
+    None => { return err; }
+  }
+}
+
 // The value with a '+' in front when the variable is set, "-" when it is not.
 pub fn env(name: str) -> String ! fs, alloc {
   let mut found: bool = false;

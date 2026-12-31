@@ -152,9 +152,69 @@ fn exits() {
     assert_eq!(sol::leave(256), 256);
 }
 
+// A child that lives until its input ends or something kills it.
+fn waiter() -> std::process::Child {
+    Command::new(std::env::current_exe().unwrap())
+        .env(ROLE, "wait")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+fn ended_within(child: &mut std::process::Child, limit: std::time::Duration) -> bool {
+    let start = std::time::Instant::now();
+    while start.elapsed() < limit {
+        if child.try_wait().unwrap().is_some() {
+            return true;
+        }
+        std::thread::yield_now();
+    }
+    false
+}
+
+fn ties() {
+    assert_eq!(sol::os(), std::env::consts::OS);
+    assert_eq!(sol::arch(), std::env::consts::ARCH);
+    let limit = std::time::Duration::from_secs(20);
+    for bad in [-1, 0, 1, 1 << 32] {
+        assert_eq!(sol::tie(bad, false), -1, "{bad}");
+    }
+
+    let mut kept = waiter();
+    assert_eq!(sol::tie(i64::from(kept.id()), true), 0);
+    assert!(!ended_within(&mut kept, std::time::Duration::from_millis(500)));
+
+    // dropping the tie kills; the input stays open, so nothing else ends the child
+    let mut cut = waiter();
+    let input = cut.stdin.take();
+    assert_eq!(sol::tie(i64::from(cut.id()), false), 0);
+    assert!(ended_within(&mut cut, limit), "dropped tie");
+    assert!(!cut.wait().unwrap().success());
+    drop(input);
+
+    // the process holding the tie ends without releasing it
+    let mut orphan = waiter();
+    let input = orphan.stdin.take();
+    let out = child(&format!("tie {}", orphan.id()));
+    assert!(out.status.success(), "{out:?}");
+    assert!(ended_within(&mut orphan, limit), "holder ended");
+    assert!(!orphan.wait().unwrap().success());
+    drop(input);
+
+    kept.kill().unwrap();
+    kept.wait().unwrap();
+}
+
 fn main() {
     match std::env::var(ROLE).ok().as_deref() {
         Some("ppid") => println!("{}", sol::ppid()),
+        Some("wait") => {
+            let mut rest = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::stdin(), &mut rest).unwrap();
+        }
+        Some(role) if role.starts_with("tie ") => {
+            std::process::exit(sol::tie_and_exit(role[4..].parse().unwrap()) as i32 + 1)
+        }
         Some(role) => {
             let code = role.strip_prefix("exit ").unwrap().parse().unwrap();
             println!("before");
@@ -168,6 +228,7 @@ fn main() {
             environment();
             uuids();
             exits();
+            ties();
             println!("sys ok");
         }
     }

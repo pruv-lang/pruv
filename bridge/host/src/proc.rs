@@ -117,6 +117,18 @@ pub fn env_get(name: &str, found: &mut bool) -> String {
     })
 }
 
+/// The operating system this program was compiled for, as Rust names it
+/// (`linux`, `macos`, `windows`, ...).
+pub fn build_os() -> String {
+    std::env::consts::OS.to_string()
+}
+
+/// The processor architecture this program was compiled for, as Rust names it
+/// (`x86_64`, `aarch64`, ...).
+pub fn build_arch() -> String {
+    std::env::consts::ARCH.to_string()
+}
+
 /// End the process at once with `code`. No destructors run.
 pub fn exit_now(code: i64) -> ! {
     std::process::exit(code as i32)
