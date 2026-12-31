@@ -1,1 +1,1 @@
-{"name":"archive","version":"0.1.0","root":"root.pruv","dependencies":{"flate":{"path":"../flate","version":"0.1"},"zipfmt":{"path":"../documents/zipfmt","version":"0.1"}}}
+{"name":"archive","version":"0.1.1","root":"root.pruv","dependencies":{"flate":{"path":"../flate","version":"0.1"},"zipfmt":{"path":"../documents/zipfmt","version":"0.1"}}}

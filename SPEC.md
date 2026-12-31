@@ -519,6 +519,18 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     `v < a[k*v+c]` when `lo <= v && v < hi`. The verifier matches the array value and index before simplifying
     a compound expression such as `v = j+1`. Tests: [accept](tests/spec/r6_3a_skip_link.pruv),
     [different slot](tests/spec/r6_3a_other_slot.pruv).
+  - R-6-2k **Sets in a pred**. A pred, `opaque` or not, may take a `HashSet` parameter of any key type a set
+    has (`i64`, `String`, and the borrowed `ref str` and `ref [u8]` of R-6g9-22), and its body may call `set_contains` on such a parameter or on a set field, with the meaning and key
+    rules of the same call written in the contract; `len` of the set reads as inline. A struct `invariant` may name
+    such a pred. So one pred can state that every name in a `Vec<String>` is in the set beside it, and callers carry
+    that one name instead of the condition. An opaque pred applies its symbol to the members and size of the set, so a
+    set changed by `set_insert` or `set_remove` gets no fact from an earlier application. Only a pred: a `fn` that
+    calls `set_contains` is still not expanded (R-6-2h may apply it as a symbol), and a `HashMap` parameter or
+    `map_contains` in a pred stays `type/pred_signature`. Tests:
+    [accept](tests/spec/r6_2k_pred_set.pruv), [removed member](tests/spec/r6_2k_pred_set_removed.pruv),
+    [opaque stale](tests/spec/r6_2k_pred_set_opaque_stale.pruv),
+    [other set](tests/spec/r6_2k_pred_set_opaque_other.pruv), [map](tests/spec/r6_2k_pred_map.pruv),
+    [run time](tests/spec/r6_2k_pred_set_runtime.pruv), [run-time stop](tests/spec/r6_2k_pred_set_stop.pruv).
   - Anything else (outside R-6-2h) is `type` error `call_in_contract` "function F cannot be expanded in a contract: REASON". A call in
     a `cost` clause stays unsupported. A `pub` function's `requires`/`ensures`/`decreases` may expand only `pub`
     functions (`type/public_interface`, section 6f), because the body becomes part of the public contract.

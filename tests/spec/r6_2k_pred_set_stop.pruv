@@ -1,0 +1,17 @@
+// spec: R-6-2k accept
+// the run-time check of a set pred stops a call outside it (`--no-verify`)
+pred fn listed(ids: HashSet<i64>, k: i64) -> bool {
+  return set_contains::<i64>(ids, k);
+}
+
+fn pick(ids: HashSet<i64>, k: i64) -> i64
+  requires listed(ids, k)
+{
+  return k;
+}
+
+pub fn run(k: i64) -> i64 ! alloc {
+  let mut ids: HashSet<i64> = set_new::<i64>();
+  let a: bool = set_insert::<i64>(inout ids, 3);
+  return pick(ids, k);
+}

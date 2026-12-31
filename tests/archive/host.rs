@@ -38,6 +38,7 @@ fn main() {
             match kind {
                 0 => (generated::zip_dump, checked::zip_dump),
                 1 => (generated::tar_dump, checked::tar_dump),
+                3 => (generated::link_dump, checked::link_dump),
                 _ => (plain_limit, strict_limit),
             };
         let code = plain(&mut out, data, budget, piece);

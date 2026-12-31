@@ -363,6 +363,15 @@ impl Sink<'_> {
         Ok(())
     }
 
+    fn link(&mut self, name: &[u8], target: &[u8]) -> Result<(), i64> {
+        self.put(&(name.len() as u32).to_le_bytes())?;
+        self.put(name)?;
+        self.put(&[2])?;
+        self.put(&(target.len() as u64).to_le_bytes())?;
+        self.put(&0u32.to_le_bytes())?;
+        self.put(target)
+    }
+
     fn head(&mut self, name: &[u8], folder: bool, size: u64, mode: u32) -> Result<(), i64> {
         self.put(&(name.len() as u32).to_le_bytes())?;
         self.put(name)?;
@@ -450,6 +459,12 @@ struct Tar {
     size: u64,
     mode: u32,
     dir: bool,
+    link: bool,
+    target_len: usize,
+    link_most: usize,
+    link_held: usize,
+    links: std::collections::HashSet<Vec<u8>>,
+    target: Box<[u8; 100]>,
     name_len: usize,
     used: usize,
     head: Box<[u8; 512]>,
@@ -500,10 +515,41 @@ fn text(field: &[u8], name: &mut [u8], to: usize) -> usize {
 }
 
 impl Tar {
-    fn new(entries: u64, budget: u64) -> Tar {
+    /// Whether name[..n] is a link or lies under one. Once the lookups have read more
+    /// than a walk over the links would cost, the links are walked instead. Names are
+    /// bytes here; tar.pruv also refuses one that is not UTF-8 (its set keys are text).
+    fn through(&self, n: usize) -> bool {
+        if self.links.is_empty() {
+            return false;
+        }
+        let name = &self.name[..n];
+        let walked = || {
+            self.links.iter().any(|l| name.starts_with(l) && (l.len() == name.len() || name[l.len()] == b'/'))
+        };
+        let worth = 4096 + 2 * self.links.len();
+        let mut read = 0;
+        for (k, &c) in name.iter().enumerate().skip(1) {
+            if c == b'/' {
+                if read > worth {
+                    return walked();
+                }
+                read += k;
+                if self.links.contains(&name[..k]) {
+                    return true;
+                }
+            }
+        }
+        if read > worth {
+            return walked();
+        }
+        self.links.contains(name)
+    }
+
+    fn new(entries: u64, budget: u64, links: usize) -> Tar {
         Tar {
             left: entries, room: budget, body: 0, pad: 0, long_left: 0, long_len: None, have: 0, zeros: 0, failed: false,
-            size: 0, mode: 0, dir: false, name_len: 0, used: 0, head: Box::new([0; 512]), name: Box::new([0; 4096]),
+            size: 0, mode: 0, dir: false, link: false, target_len: 0, link_most: links, link_held: 0,
+            links: Default::default(), target: Box::new([0; 100]), name_len: 0, used: 0, head: Box::new([0; 512]), name: Box::new([0; 4096]),
         }
     }
 
@@ -542,7 +588,8 @@ impl Tar {
             self.pad = pad;
             return Ok(false);
         }
-        if flag != 0 && flag != b'0' && flag != b'5' {
+        let link = flag == b'2' && self.link_most > 0;
+        if flag != 0 && flag != b'0' && flag != b'5' && !link {
             return Err(UNSUPPORTED);
         }
         if self.left == 0 {
@@ -570,22 +617,38 @@ impl Tar {
         if !folder && n > 0 && self.name[n - 1] == b'/' {
             return Err(UNSUPPORTED);
         }
-        if folder && size != 0 {
+        if (folder || link) && size != 0 {
             return Err(DAMAGED);
         }
-        if !safe(&self.name[..n]) {
+        if !safe(&self.name[..n]) || self.through(n) {
             return Err(UNSAFE);
+        }
+        let mut to = 0;
+        if link {
+            to = text(&self.head[157..257], &mut self.target[..], 0);
+            if !safe(&self.target[..to]) || self.target[..to].contains(&b':') {
+                return Err(UNSAFE);
+            }
         }
         if size > self.room {
             return Err(LIMIT);
         }
         let mut mode = 0;
-        if !folder {
+        if !folder && !link {
             if self.head[100] >= 128 {
                 return Err(UNSUPPORTED);
             }
             mode = (octal(&self.head[100..108]).ok_or(DAMAGED)? & 0o777) as u32;
         }
+        if link {
+            if self.links.len() >= self.link_most || n > 1048576 - self.link_held {
+                return Err(LIMIT);
+            }
+            self.links.insert(self.name[..n].to_vec());
+            self.link_held += n;
+        }
+        self.link = link;
+        self.target_len = to;
         self.left -= 1;
         self.room -= size;
         self.size = size;
@@ -660,8 +723,8 @@ impl Tar {
     }
 }
 
-fn tar(sink: &mut Sink, data: &[u8], budget: u64, piece: usize) -> Result<(), i64> {
-    let mut s = Tar::new(1_000_000, budget);
+fn tar(sink: &mut Sink, data: &[u8], budget: u64, piece: usize, links: usize) -> Result<(), i64> {
+    let mut s = Tar::new(1_000_000, budget, links);
     let mut pos = 0;
     for _ in 0..2 * data.len() + 2 {
         if pos == data.len() {
@@ -670,6 +733,9 @@ fn tar(sink: &mut Sink, data: &[u8], budget: u64, piece: usize) -> Result<(), i6
         let chunk = &data[pos..data.len().min(pos + piece - pos % piece)];
         match s.next(chunk) {
             Event::More => {}
+            Event::Entry if s.link => {
+                sink.link(&s.name[..s.name_len], &s.target[..s.target_len])?;
+            }
             Event::Entry => sink.head(&s.name[..s.name_len], s.dir, s.size, s.mode)?,
             Event::Data(from, to) => sink.put(&chunk[from..to])?,
             Event::Refused(code) => return Err(code),
@@ -683,8 +749,16 @@ fn tar(sink: &mut Sink, data: &[u8], budget: u64, piece: usize) -> Result<(), i6
 }
 
 pub fn tar_dump(out: &mut [u8], data: &[u8], budget: i64, piece: i64) -> i64 {
+    tar_read(out, data, budget, piece, 0)
+}
+
+pub fn link_dump(out: &mut [u8], data: &[u8], budget: i64, piece: i64) -> i64 {
+    tar_read(out, data, budget, piece, 1000)
+}
+
+fn tar_read(out: &mut [u8], data: &[u8], budget: i64, piece: i64, links: usize) -> i64 {
     let mut sink = Sink { out, at: 0 };
-    match tar(&mut sink, data, budget as u64, piece as usize) {
+    match tar(&mut sink, data, budget as u64, piece as usize, links) {
         Ok(()) => sink.at as i64,
         Err(code) => code,
     }

@@ -1,0 +1,7 @@
+// spec: R-6-2k reject
+// only set_contains: a pred that reads a map is still refused
+struct S { m: HashMap<i64, i64> }
+pred fn has(s: S, k: i64) -> bool {
+  return map_contains::<i64, i64>(s.m, k);
+}
+pub fn main() -> () { }

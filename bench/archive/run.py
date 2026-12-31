@@ -51,6 +51,27 @@ def write(work, name):
     return total
 
 
+# Many links with long names that share their start, then many empty files beside them.
+LINKS = (655, 100000)
+
+
+def write_links(work):
+    links, plain = LINKS
+    folder = "data/" + "p" * 85
+    total = 0
+    with tarfile.open(work / "many-links.tar", "w", format=tarfile.GNU_FORMAT) as t:
+        for i in range(links):
+            info = tarfile.TarInfo(f"{folder}/l{i:04}")
+            info.type, info.linkname = tarfile.SYMTYPE, "f0"
+            t.addfile(info)
+            total += 4 + len(info.name) + 13 + 2
+        for i in range(plain):
+            info = tarfile.TarInfo(f"{folder}/f{i}")
+            t.addfile(info)
+            total += 4 + len(info.name) + 13
+    return total
+
+
 def run(exe, path, kind, size):
     """(nanoseconds per pass, peak resident bytes, checksum of the output)"""
     child = subprocess.Popen([exe, path, kind, str(size)], stdout=subprocess.PIPE, text=True)
@@ -82,10 +103,10 @@ def main():
     exes = build(work, compiler)
     print(f"{'case':14} {'pruv MB/s':>10} {'hand MB/s':>10} {'time pruv/hand':>15} {'(min..max)':>15} "
           f"{'RSS pruv KiB':>13} {'RSS hand KiB':>13} {'ratio':>7}")
-    for name in SIZES:
-        size = write(work, name)
-        for kind in ("zip", "tar"):
-            path = work / f"{name}.{kind}"
+    for name in [*SIZES, "links"]:
+        size = write_links(work) if name == "links" else write(work, name)
+        for kind in ("links",) if name == "links" else ("zip", "tar"):
+            path = work / ("many-links.tar" if kind == "links" else f"{name}.{kind}")
             got = {label: [] for label in exes}
             for turn in range(rounds):
                 order = list(exes) if turn % 2 == 0 else list(exes)[::-1]
@@ -96,7 +117,7 @@ def main():
             ratios = [p / h for p, h in zip(times["pruv"], times["hand"])]
             rss = {label: statistics.median(r[1] for r in rows) for label, rows in got.items()}
             speed = {label: size / statistics.median(t) * 1000 for label, t in times.items()}
-            print(f"{kind + ' ' + name:14} {speed['pruv']:10.0f} {speed['hand']:10.0f} "
+            print(f"{kind + ('' if kind == 'links' else ' ' + name):14} {speed['pruv']:10.0f} {speed['hand']:10.0f} "
                   f"{statistics.median(times['pruv']) / statistics.median(times['hand']):15.3f} "
                   f"{min(ratios):6.3f}..{max(ratios):6.3f} {rss['pruv'] / 1024:13.0f} {rss['hand'] / 1024:13.0f} "
                   f"{rss['pruv'] / rss['hand']:7.3f}", flush=True)

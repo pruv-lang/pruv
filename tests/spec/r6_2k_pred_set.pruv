@@ -1,0 +1,75 @@
+// spec: R-6-2k accept
+// a pred and an opaque pred read a HashSet parameter or struct field with set_contains; the fact holds
+// in requires, ensures, loop invariants and a struct invariant, with the current members of the set
+struct Index { names: Vec<String>, seen: HashSet<String>, ids: HashSet<i64>
+  invariant all_in(names, seen)
+}
+
+pred fn has(seen: HashSet<String>, name: str) -> bool {
+  return set_contains::<String>(seen, name);
+}
+
+pred fn all_in(names: Vec<String>, seen: HashSet<String>) -> bool {
+  return forall j in 0..len(names): has(seen, names[j]);
+}
+
+opaque pred fn marked(x: Index, k: i64) -> bool {
+  return set_contains::<i64>(x.ids, k) && len(x.ids) >= 1;
+}
+
+opaque pred fn member(ids: HashSet<i64>, k: i64) -> bool {
+  return set_contains::<i64>(ids, k);
+}
+
+fn push(inout x: Index, name: str) -> () ! alloc
+  requires len(x.names) < 1000 && len(x.seen) < 1000
+  ensures all_in(x.names, x.seen) && len(x.names) == len(old(x.names)) + 1 && len(x.seen) <= len(old(x.seen)) + 1
+{
+  let fresh: bool = set_insert::<String>(inout x.seen, name);
+  x.names = vec_push::<String>(move x.names, string_from(name));
+}
+
+fn fill(inout x: Index, n: i64) -> () ! alloc
+  requires 0 <= n && n <= 100 && len(x.names) == 0 && len(x.seen) == 0
+  ensures all_in(x.names, x.seen) && len(x.names) == n
+{
+  for i in 0..n
+    invariant all_in(x.names, x.seen) && len(x.names) == i && len(x.seen) <= i
+  {
+    push(inout x, "x");
+  }
+}
+
+fn mark(inout x: Index, k: i64) -> () ! alloc
+  requires len(x.ids) < 1000
+  ensures marked(x, k)
+{
+  let fresh: bool = set_insert::<i64>(inout x.ids, k);
+  reveal marked;
+}
+
+fn add(inout ids: HashSet<i64>, k: i64) -> () ! alloc
+  requires len(ids) < 1000
+  ensures member(ids, k) && len(ids) >= 1
+{
+  let fresh: bool = set_insert::<i64>(inout ids, k);
+  reveal member;
+}
+
+pred fn held(seen: HashSet<ref [u8]>, key: [u8]) -> bool {
+  return set_contains::<ref [u8]>(seen, key);
+}
+
+opaque pred fn said(seen: HashSet<ref str>, word: str) -> bool {
+  return set_contains::<ref str>(seen, word);
+}
+
+fn borrowed(bytes: HashSet<ref [u8]>, words: HashSet<ref str>, key: [u8], word: str) -> bool
+  requires held(bytes, key) && set_contains::<ref str>(words, word)
+  ensures result && said(words, word)
+{
+  reveal said;
+  return set_contains::<ref [u8]>(bytes, key);
+}
+
+pub fn main() -> () { }
