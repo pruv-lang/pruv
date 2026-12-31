@@ -38,6 +38,8 @@ pub struct Info {
     pub size: i64,
     pub mtime_ms: f64,
     pub mode: i64,
+    /// Owner's user id; always 0 on Windows, which has none (as in Node).
+    pub uid: i64,
     pub mtime_ns: i64,
     pub ctime_ns: i64,
     pub atime_ns: i64,
@@ -99,6 +101,7 @@ fn info(
     dev: u64,
     ino: u64,
     mode: i64,
+    uid: u32,
     times: [i64; 3],
     nlink: u64,
 ) -> io::Result<Info> {
@@ -109,6 +112,7 @@ fn info(
         size: size.try_into().map_err(|_| io::ErrorKind::InvalidData)?,
         mtime_ms: millis_since_epoch(time),
         mode,
+        uid: uid.into(),
         mtime_ns,
         ctime_ns,
         atime_ns,
@@ -180,6 +184,7 @@ fn metadata(m: fs::Metadata) -> io::Result<Info> {
         m.dev(),
         m.ino(),
         m.mode().into(),
+        m.uid(),
         [
             stamp(m.mtime(), m.mtime_nsec()),
             stamp(m.ctime(), m.ctime_nsec()),
@@ -318,6 +323,7 @@ mod win {
             } else {
                 0o666
             },
+            0,
             [ns(data.write), ns(data.change), ns(data.access)],
             data.links.into(),
         ))
@@ -716,6 +722,7 @@ mod win {
             } else {
                 0o666
             },
+            0,
             [
                 ns(ticks.into()),
                 ns(basic.ChangeTime.into()),

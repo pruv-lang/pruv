@@ -1584,7 +1584,7 @@ keeps handles inside Pruv and lends directory entries without copying their name
 trusted rust type ReadFile = "::std::fs::File";
 trusted rust struct Info {
   kind: i64, size: i64, mtime_ms: f64,
-  mode: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
+  mode: i64, uid: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
   dev_hi: i64, dev_lo: i64, ino_hi: i64, ino_lo: i64
 } = "::pruv_fs::Info";
 trusted rust struct Entry { name: String, kind: i64 } = "::pruv_fs::Entry";
@@ -1814,7 +1814,7 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
   `cancel_wake_handle` lends a manual-reset event. Never drain, reset or close
   either one. Registration racing with cancellation observes a signalled source.
   See [wake tests](bridge/fs/tests/cancel.rs).
-- R-6d-8a `stat` — Both stat and lstat expose Unix st_mode (Windows synthesizes 0444 for read-only and 0666 otherwise, without file type bits), hard link count nlink and signed epoch nanoseconds mtime_ns, ctime_ns and atime_ns, saturated to i64. Values reflect filesystem resolution. Windows uses ChangeTime, queried separately on the same handle, so the fields need not be simultaneous.
+- R-6d-8a `stat` — Both stat and lstat expose Unix st_mode (Windows synthesizes 0444 for read-only and 0666 otherwise, without file type bits), the owner's user id uid (st_uid; always 0 on Windows, which has no user ids, as in Node), hard link count nlink and signed epoch nanoseconds mtime_ns, ctime_ns and atime_ns, saturated to i64. Values reflect filesystem resolution. Windows uses ChangeTime, queried separately on the same handle, so the fields need not be simultaneous.
 - R-6d-8m `lstat_many`, `readdir_many` — One call runs `lstat` or `readdir` on every NUL-terminated path
   of `paths` (each path ends with a 0 byte; an empty buffer is an empty list) on up to `workers` threads,
   the caller included (1–64, otherwise error 2). Helper threads are shared by the process, start on demand and
@@ -1832,7 +1832,7 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
   Errors are those of `readdir` with no entries; a negative cap or time gives 2 and a set flag gives 5
   and an empty result.
 - R-6d-8b `readlink` — Read the stored link target as UTF-8 without resolving it. Invalid text fails.
-- R-6d-8c `symlink` — Create a link at path to target. Windows requires the directory hint and may require privileges. Unix ignores the hint.
+- R-6d-8c `symlink` — Create a link at path to target; the target need not exist, and an existing path gives 4. Unix ignores the directory hint. Windows has two kinds of link and the hint chooses one: true makes a folder link, false a file link, whatever the target is (a link of the wrong kind does not open). Windows creates a link only with the create-symbolic-link privilege or in Developer Mode; without it the call gives error 2 and `last_os_error` 1314.
 - R-6d-8d `unlink` — Remove a non-directory entry, including a directory symlink, without following the final link. Like readlink, strip trailing separators as for lstat. Windows filesystems without extended disposition support can defer removal until last close and reject read-only entries.
 - R-6d-8e `rmdir_if_empty` — Reject final . and .. components and attempt one nonrecursive directory removal. True means removed. False with zero error means not empty. Final links are rejected on stable paths. On Windows the reparse check precedes removal, so callers must prevent simultaneous replacement.
 - R-6d-8f `chmod` — Follow links and request Unix permission and special bits (0 through 07777 octal). Windows changes only the read-only attribute, clearing it when owner-write (0200) is set and setting it otherwise. Invalid modes give error 2.
