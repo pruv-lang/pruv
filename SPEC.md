@@ -1763,6 +1763,7 @@ trusted rust fn lock_file(f: ReadFile, inout err: i64) -> bool ! fs ensures true
 trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
 trusted rust fn create_new_mode(path: str, mode: i64, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new_mode";
 trusted rust fn create_truncate_mode(path: str, mode: i64, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_truncate_mode";
+trusted rust fn create_append_mode(path: str, mode: i64, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_append_mode";
 trusted rust fn write_all(inout f: WriteFile, data: [u8], inout err: i64) -> () ! fs ensures true = "::pruv_fs::write_all";
 trusted rust fn write_at(inout f: WriteFile, offset: i64, data: [u8], inout err: i64) -> () ! fs
   requires offset >= 0
@@ -1818,6 +1819,7 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
 - R-6d-8k `create_new` — Use the exclusive open mode below. An existing name is never truncated.
 - R-6d-8k2 `create_new_mode` — create_new with requested permission bits 0 through 07777 subject to umask (Windows ignores them). Other modes give 2.
 - R-6d-8k3 `create_truncate_mode` — Create the file as `create_new_mode` does, or open the existing one and truncate it, as Node's `writeFile` does. An existing file keeps its mode and identity, and a final link is followed. A mode outside 0 through 07777 gives 2. An open, `write_all` or `close_write` that the OS fails leaves its error number in `last_os_error`; after a failure the file can be empty or partly written.
+- R-6d-8k4 `create_append_mode` — Create the file as `create_new_mode` does, or open the existing one, so that every `write_all` and `copy_stream` write goes to the end the file has at that write (O_APPEND on Unix, FILE_APPEND_DATA on Windows), as Node's `appendFile` does. An existing file keeps its content, mode and identity, and a final link is followed. Errors are those of `create_truncate_mode`; after a failed write the appended part can be partly there. `write_at` refuses such a handle with error 2 and writes nothing, since the system cannot place its bytes.
 - `mkdir` requests 0700 for each new directory on Unix, subject to umask. Recursive
   creation accepts an existing directory. Single creation requires a new name.
   `create_new` requests 0600 subject to umask and uses exclusive creation
@@ -1832,7 +1834,8 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
 - R-6d-8q `write_at` — Write the whole slice at byte `offset` of a `WriteFile`, such as a header rewritten
   after the body, or report an error. The position `write_all` continues from does not change, also
   when the write fails. A write past the end grows the file and the gap reads as zeros; an empty slice
-  writes nothing. A negative offset gives 2, and so does an offset the file system cannot hold.
+  writes nothing. A negative offset gives 2, and so does an offset the file system cannot hold, or a
+  handle of `create_append_mode`.
   Partial output can remain.
 - R-6d-8r `set_mtime` — Set the modification time to `ms` milliseconds since 1970, for a file or a
   folder. The access time stays. A final link is not followed (trailing separators are stripped as for

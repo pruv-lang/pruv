@@ -19,6 +19,7 @@ trusted rust fn clone_file(src: str, dst: str, inout err: i64) -> () ! fs ensure
 trusted rust fn lock_file(f: ReadFile, inout err: i64) -> bool ! fs ensures true = "::pruv_fs::lock_file";
 trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
 trusted rust fn create_truncate_mode(path: str, mode: i64, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_truncate_mode";
+trusted rust fn create_append_mode(path: str, mode: i64, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_append_mode";
 
 fn check_stat(f: ReadFile) -> i64 ! fs {
   let mut err: i64 = 0;
@@ -85,6 +86,13 @@ pub fn check_create_new(path: str) -> i64 ! fs {
 pub fn check_create_truncate(path: str) -> i64 ! fs {
   let mut err: i64 = 0;
   let Some(h) = create_truncate_mode(path, 420, inout err) else { return err; };
+  close_write(move h, inout err);
+  return err;
+}
+
+pub fn check_create_append(path: str) -> i64 ! fs {
+  let mut err: i64 = 0;
+  let Some(h) = create_append_mode(path, 420, inout err) else { return err; };
   close_write(move h, inout err);
   return err;
 }

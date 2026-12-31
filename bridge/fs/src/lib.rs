@@ -1141,7 +1141,8 @@ pub fn hardlink(target: &str, path: &str, err: &mut i64) {
     output(fs::hard_link(&*target, &*path), err);
 }
 
-pub struct WriteFile(File);
+/// A file open for writing. The flag marks a handle of `create_append_mode`.
+pub struct WriteFile(File, bool);
 
 pub fn create_new(path: &str, err: &mut i64) -> Option<WriteFile> {
     create_new_mode(path, 0o600, err)
@@ -1161,7 +1162,7 @@ pub fn create_new_mode(path: &str, mode: i64, err: &mut i64) -> Option<WriteFile
             e
         }
     });
-    output(result, err).map(WriteFile)
+    output(result, err).map(|file| WriteFile(file, false))
 }
 
 /// Creates `path` or truncates the existing file, as Node's `writeFile` opens
@@ -1169,7 +1170,16 @@ pub fn create_new_mode(path: &str, mode: i64, err: &mut i64) -> Option<WriteFile
 pub fn create_truncate_mode(path: &str, mode: i64, err: &mut i64) -> Option<WriteFile> {
     let mut options = write_options(mode, err)?;
     let result = options.create(true).truncate(true).open(&*native(path));
-    output(result, err).map(WriteFile)
+    output(result, err).map(|file| WriteFile(file, false))
+}
+
+/// Creates `path` or opens the existing file so that every write goes to its
+/// current end, as Node's `appendFile` opens it. An existing file keeps its
+/// content, mode and identity; a final link is followed.
+pub fn create_append_mode(path: &str, mode: i64, err: &mut i64) -> Option<WriteFile> {
+    let mut options = write_options(mode, err)?;
+    let result = options.create(true).append(true).open(&*native(path));
+    output(result, err).map(|file| WriteFile(file, true))
 }
 
 /// Write access, with `mode` for a file the open creates (Unix).
@@ -1192,9 +1202,10 @@ pub fn write_all(file: &mut WriteFile, bytes: &[u8], err: &mut i64) {
 
 /// Writes the whole slice at `offset` and leaves the position `write_all`
 /// continues from unchanged. Writing past the end grows the file and the gap
-/// reads as zeros. An empty slice writes nothing.
+/// reads as zeros. An empty slice writes nothing. An append handle is refused:
+/// its writes cannot be placed.
 pub fn write_at(file: &mut WriteFile, offset: i64, bytes: &[u8], err: &mut i64) {
-    if offset < 0 {
+    if offset < 0 || file.1 {
         refuse(err);
         return;
     }
@@ -1802,7 +1813,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn writes_report_a_full_disk() {
-        let open = || WriteFile(OpenOptions::new().write(true).open("/dev/full").unwrap());
+        let open = || WriteFile(OpenOptions::new().write(true).open("/dev/full").unwrap(), false);
         let mut file = open();
         let mut err = 0;
         write_all(&mut file, b"x", &mut err);
