@@ -53,11 +53,17 @@ fn expected() {
     assert_eq!(snapshot(b"ab\x1b[31mcd", false), "ab\x1b[31mcd\x1b[0m");
     assert_eq!(snapshot(b"ab\x1b[31mcd", true), "ab\x1b[31mcd\x1b[0m\x1b[31m");
     assert_eq!(snapshot("한글\r\né".as_bytes(), false), "한글\r\né\x1b[0m");
-    // Every screen ends in a style of its own: the current one, or the default before the alternate screen.
+    // Every screen ends in a style of its own: the current one, or before the alternate screen the one `?1049h` saved.
     assert_eq!(snapshot(b"\x1b[31mA\x1b[0m", false), "\x1b[31mA\x1b[0m\x1b[0m");
     let entered = "\x1b[31mA\x1b[0m\x1b[?1049h\x1b[H\x1b[1CB";
     assert_eq!(snapshot(b"\x1b[31mA\x1b[0m\x1b[?1049hB", false), format!("{entered}\x1b[0m"));
     assert_eq!(snapshot(b"\x1b[31mA\x1b[0m\x1b[?1049hB\x1b[41m", false), format!("{entered}\x1b[41m\x1b[0m"));
+    // The alternate screen starts from the default style, and keeps the rows that only hold a background.
+    assert_eq!(snapshot(b"\x1b[31mA\x1b[?1049h", false), "\x1b[31mA\x1b[?1049h\x1b[0m\x1b[H\x1b[1C\x1b[31m\x1b[0m");
+    // A link underlines the pen, but not the one `?1049h` saved.
+    assert_eq!(snapshot(b"\x1b]8;;u\x07\x1b[?1049h", false), "\x1b[?1049h\x1b[H\x1b[4m\x1b[0m");
+    let filled = "\x1b[44m\x1b[?1049h\x1b[0m\x1b[2J\x1b[H\x1b[44mB\x1b[19X\r\n\x1b[20X\r\n\x1b[20X\r\n\x1b[20X\x1b[3A\x1b[1C\x1b[0m";
+    assert_eq!(snapshot(b"\x1b[44m\x1b[?1049hB", false), filled);
     let r = run(20, 4, false, &[Op::Data(b"ab\x1b[c\x1b[>c\x1b[6n\x1b[?2004$p\x1b]0;hi\x07")], 1);
     assert_eq!(of(&r, 1), ["\x1b[?1;2c", "\x1b[>0;276;0c", "\x1b[1;3R", "\x1b[?2004;2$y"]);
     assert_eq!(of(&r, 2), ["hi"]);

@@ -136,7 +136,7 @@ function reference(cols, rows, codex, ops) {
     } else if (op.op === 3) {
       palette[op.data[0]] = (op.data[1] << 16) | (op.data[2] << 8) | op.data[3];
     } else if (op.op === 4) {
-      const record = { kind: 5, ...snapshot(term, core, serializer), tail, live: op.data[0] !== 0 };
+      const record = { kind: 5, ...snapshot(term, core, serializer), tail, live: op.data[0] !== 0, cols: term.cols, rows: term.rows };
       if (op.cap) {
         // What the addon writes with 0, 1, 2 ... lines of history, to find how many the cap leaves room for.
         record.cap = op.cap;
@@ -161,21 +161,30 @@ function trimAlternate(term, core) {
 }
 
 // What the addon writes, then what Lair adds to it, and the current style.
+const HAS_EXTENDED = 0x10000000;
+
 function snapshot(term, core, serializer, scrollback) {
   const input = core._inputHandler;
   const real = input._curAttrData;
   const options = scrollback === undefined ? undefined : { scrollback };
   let text = serializer.serialize(options);
+  // Set when pkgs/vt writes the alternate screen otherwise than the addon: the start of the text the two share and the
+  // screen to restore.
+  let head, screen;
   if (term.buffer.active.type === 'alternate') {
-    // Known difference (pkgs/vt/README.md): the normal screen ends in the default style, not in the current one.
-    const plain = real.clone();
-    plain.fg = 0;
-    plain.bg = 0;
-    input._curAttrData = plain;
+    // Known difference (pkgs/vt/README.md): the normal screen ends in the pen `?1049h` saved, not in the current one,
+    // and the alternate screen is cleared to the default style first.
+    // xterm saves the two words only, so the saved pen has no extended style (a link or an underline style).
+    const saved = core.buffers.normal.savedCurAttrData.clone();
+    saved.bg &= ~HAS_EXTENDED;
+    input._curAttrData = saved;
     let normal;
     try { normal = serializer.serialize(options); } finally { input._curAttrData = real; }
     const enter = '\x1b[?1049h\x1b[H';
-    text = normal.slice(0, normal.indexOf(enter)) + text.slice(text.indexOf(enter));
+    const clear = styleOf(saved) === styleAfter('') ? '' : `\x1b[0m${saved.getBgColorMode() ? '\x1b[2J' : ''}`;
+    const start = `${normal.slice(0, normal.indexOf(enter))}\x1b[?1049h${clear}\x1b[H`;
+    text = start + text.slice(text.indexOf(enter) + enter.length);
+    if (trimsColour(term) || joinsEmpty(term)) [head, screen] = [start, cellsOf(term, term.buffer.alternate)];
   }
   const extra = [];
   const top = core.buffer.scrollTop, bottom = core.buffer.scrollBottom;
@@ -188,7 +197,111 @@ function snapshot(term, core, serializer, scrollback) {
   if (core.coreService.isCursorHidden) extra.push('\x1b[?25l');
   const shape = core.coreService.decPrivateModes.cursorStyle;
   if (shape && CURSOR_SHAPE[shape]) extra.push(`\x1b[${CURSOR_SHAPE[shape] + (core.coreService.decPrivateModes.cursorBlink === false ? 1 : 0)} q`);
-  return { body: text + extra.join(''), pen: styleOf(real) };
+  return { body: text + extra.join(''), pen: styleOf(real), head, screen, overhang: overhangs(term) };
+}
+
+// Whether the alternate screen ends in rows that hold nothing but a background: the addon does not write them.
+function trimsColour(term) {
+  for (let y = term.rows - 1; y >= 0; y--) {
+    const line = term.buffer.alternate.getLine(y);
+    let colour = false;
+    for (let x = 0; line && x < line.length; x++) {
+      const cell = line.getCell(x);
+      if (cell.getChars()) return false;
+      if (cell.getBgColorMode()) colour = true;
+    }
+    if (colour) return true;
+  }
+  return false;
+}
+
+// For an alternate screen the addon writes otherwise (last rows that hold only a background, which it leaves out, or
+// a joined row that starts empty): the text both write, then row by row what a reader shows: the screen's row, or the one a reader of the addon's text
+// shows when the addon writes that row at all. The first difference, or null.
+function filled(w, text) {
+  if (!text.startsWith(w.head)) return `snapshot head: ${JSON.stringify(w.head)}\n   got: ${JSON.stringify(text)}`;
+  // No text can write such a screen back: the reader wraps the character, and every row after it moves.
+  if (w.overhang) return null;
+  const shown = [text, w.body + '\x1b[0m'].map(input => {
+    const term = reader(w.cols, w.rows, input);
+    const rows = cellsOf(term, term.buffer.alternate).split('\n');
+    term.dispose();
+    return rows;
+  });
+  const want = w.screen.split('\n'), [got, addon] = shown;
+  const cursor = rows => rows[rows.length - 1];
+  for (let y = 0; y < Math.max(want.length, got.length) - 1; y++) {
+    const row = rows => (y < rows.length - 1 ? rows[y] : blankRow(w.cols));
+    if (row(got) !== row(want) && (row(got) !== row(addon) || row(addon) === blankRow(w.cols))) {
+      return `restored row ${y} of ${JSON.stringify(text)}:\n${row(want)}\n   got:\n${row(got)}`;
+    }
+  }
+  // A cursor past the last column (a wrap is pending) cannot be restored by moving there.
+  const reachable = cursor(want).replace(`cursor ${w.cols},`, `cursor ${w.cols - 1},`);
+  if (cursor(got) !== cursor(want) && cursor(got) !== cursor(addon) && cursor(got) !== reachable) return `restored ${cursor(got)}, not ${cursor(want)}: ${JSON.stringify(text)}`;
+  return null;
+}
+
+// A row with nothing written, as cellsOf shows it.
+const blankRow = cols => Array(cols).fill('1 0,0').join(';');
+
+// Whether a row of the alternate screen goes on from the row above and starts with no character: nothing in the
+// addon's text moves a reader to it.
+function joinsEmpty(term) {
+  for (let y = 1; y < term.rows; y++) {
+    const line = term.buffer.alternate.getLine(y);
+    if (line && line.isWrapped && !line.getCell(0).getChars()) return true;
+  }
+  return false;
+}
+
+// Whether a row of the alternate screen ends in the first half of a wide character, which a resize can leave.
+function overhangs(term) {
+  for (let y = 0; y < term.rows; y++) {
+    if (term.buffer.alternate.getLine(y)?.getCell(term.cols - 1)?.getWidth() > 1) return true;
+  }
+  return false;
+}
+
+// What `buffer` shows, and the cursor when it is the active one. A cell with no character shows only its background.
+function cellsOf(term, buffer) {
+  const lines = [];
+  for (let y = 0; y < buffer.length; y++) {
+    const line = buffer.getLine(y), cells = [];
+    for (let x = 0; x < term.cols; x++) {
+      const cell = line.getCell(x);
+      cells.push(cell.getChars() ? `${cell.getChars()} ${styleOf(cell)}` : `${cell.getWidth()} ${styleOf(cell).split(',').slice(2, 4)}`);
+    }
+    lines.push(cells.join(';'));
+  }
+  // Rows never written and rows written blank show the same.
+  while (lines.length && lines[lines.length - 1] === blankRow(term.cols)) lines.pop();
+  if (buffer.type === term.buffer.active.type) lines.push(`cursor ${buffer.cursorX},${buffer.cursorY}`);
+  return lines.join('\n');
+}
+
+function reader(cols, rows, text) {
+  const term = new Terminal({ cols, rows, scrollback: 1000, allowProposedApi: true, logLevel: 'off' });
+  term.loadAddon(new Unicode11Addon());
+  term.unicode.activeVersion = '11';
+  term._core.writeSync(text);
+  return term;
+}
+
+// Reads the live snapshot `text` back and compares it with a terminal fed `fed`: both screens, the cursor and the pen,
+// before and after leaving the alternate screen. The first difference, or null.
+function restores(cols, rows, fed, text) {
+  const terms = [reader(cols, rows, fed), reader(cols, rows, text)];
+  const show = term => [cellsOf(term, term.buffer.normal), cellsOf(term, term.buffer.alternate),
+    styleOf(term._core._inputHandler._curAttrData)].join('\n--\n');
+  let difference = null;
+  for (const more of ['', '\x1b[?1049lX']) {
+    for (const term of terms) term._core.writeSync(more);
+    const [want, got] = terms.map(show);
+    if (want !== got) { difference = `restored ${JSON.stringify(text)} then ${JSON.stringify(more)}:\n${want}\n   got:\n${got}`; break; }
+  }
+  for (const term of terms) term.dispose();
+  return difference;
 }
 
 function styleOf(a) {
@@ -317,6 +430,11 @@ function compare(want, got) {
         }
         body = w.bodies[used] ?? '';
       }
+      if (w.screen) {
+        const difference = filled(w, text);
+        if (difference) return difference;
+        continue;
+      }
       const head = body + '\x1b[0m';
       if (!w.live) {
         if (text !== head) return `snapshot: ${JSON.stringify(head)}\n   got: ${JSON.stringify(text)}`;
@@ -358,7 +476,12 @@ if (require.main === module) {
     let want;
     // xterm 6.0.0 throws on some input (`CSI 1 J` with the cursor in the bottom right corner); nothing to compare then.
     try { want = reference(c.cols, c.rows, c.codex, c.ops); } catch (error) { threw.push(`${c.name}: ${error.message}`); return; }
-    const difference = compare(want, decodeRecords(whole));
+    const got = decodeRecords(whole);
+    let difference = compare(want, got);
+    if (!difference && c.restore !== undefined) {
+      const live = got.filter(r => r.kind === 5).pop();
+      difference = restores(c.cols, c.rows, c.restore, live.data.toString('utf8'));
+    }
     if (difference) fail(`${c.name} (${c.cols}x${c.rows}): ${difference}\n   ops: ${JSON.stringify(c.ops.map(o => [o.op, o.data && o.data.toString('latin1')]))}`);
   });
 
