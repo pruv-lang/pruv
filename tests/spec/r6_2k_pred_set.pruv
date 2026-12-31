@@ -56,4 +56,20 @@ fn add(inout ids: HashSet<i64>, k: i64) -> () ! alloc
   reveal member;
 }
 
+pred fn held(seen: HashSet<ref [u8]>, key: [u8]) -> bool {
+  return set_contains::<ref [u8]>(seen, key);
+}
+
+opaque pred fn said(seen: HashSet<ref str>, word: str) -> bool {
+  return set_contains::<ref str>(seen, word);
+}
+
+fn borrowed(bytes: HashSet<ref [u8]>, words: HashSet<ref str>, key: [u8], word: str) -> bool
+  requires held(bytes, key) && set_contains::<ref str>(words, word)
+  ensures result && said(words, word)
+{
+  reveal said;
+  return set_contains::<ref [u8]>(bytes, key);
+}
+
 pub fn main() -> () { }
