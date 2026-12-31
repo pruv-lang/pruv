@@ -518,9 +518,9 @@ Follows the existing `--foreign-checks requires|all|off`.
 
 Failures the OS cannot produce reliably (a failing accept, a mid-stream read error, a failing write or
 shutdown) are tested through a compile-time environment variable `PRUV_NET_TEST_HOOK` with the values
-`accept`, `read`, `write`, `shutdown`, like `PRUV_PROC_TEST_HOOK`. It is read when the generated runtime is
-built for a test, forces the named operation to fail with its error value, and does not exist in normal
-builds. It is not part of the user API. The Rust compiler honours it only together with the explicit switch `PRUV_TEST_HOOKS=1`
+`accept`, `read`, `write`, `shutdown`, `connect_list`, like `PRUV_PROC_TEST_HOOK`. It is read when the generated
+runtime is built for a test and does not exist in normal builds. The first four force the named operation to
+fail with its error value; `connect_list` lets `net_connect_for` take a comma-separated address list as its host. It is not part of the user API. The Rust compiler honours it only together with the explicit switch `PRUV_TEST_HOOKS=1`
 (`tests/run_all.py` sets both), so a stray variable in a build environment changes nothing.
 
 ## 6. LLVM backend

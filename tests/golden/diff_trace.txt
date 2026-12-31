@@ -2982,6 +2982,7 @@ runtime|tests/runtime/g10n_r18_stop.pruv	1 case: obl=0 1	default=ab23372d354b
 runtime|tests/runtime/g10n_r19_write_some.pruv	1 case: obl=112 1	default=d2de66b92602
 runtime|tests/runtime/g10n_r20_write_some_stop.pruv	1 case: obl=0 1	default=b5bedb08cfa3
 runtime|tests/runtime/g10n_r21_readable.pruv	1 case: obl=2475 1	default=ffc82ff93cf6
+runtime|tests/runtime/g10n_r22_connect_next.pruv	1 case: obl=0 1	default=7b09c957fce6
 runtime|tests/runtime/g10n_self_connect.pruv	1 case: obl=0 1	default=589474913be7
 runtime|tests/runtime/g10p_exec.pruv	1 case: obl=0 1	default=fe3a9541bd55
 runtime|tests/runtime/g10p_exec_tail.pruv	1 case: obl=0 1	default=3c3024e7c90f

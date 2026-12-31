@@ -1,0 +1,10 @@
+{
+  "backends": ["rust"],
+  "pruv_fs": true,
+  "net_hook": "connect_list",
+  "flags_matrix": [
+    []
+  ],
+  "exit": 0,
+  "stdout_contains": "moved on"
+}

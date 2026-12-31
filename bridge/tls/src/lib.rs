@@ -52,11 +52,9 @@ fn config(extra_ca: &[u8]) -> Result<ClientConfig, i64> {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
     if !extra_ca.is_empty() {
-        let mut added = 0;
-        for cert in CertificateDer::pem_slice_iter(extra_ca) {
-            roots.add(cert.map_err(|_| BAD_CA)?).map_err(|_| BAD_CA)?;
-            added += 1;
-        }
+        // as Node with a list of CAs: an unusable entry does not take the others with it
+        let certs = CertificateDer::pem_slice_iter(extra_ca).filter_map(Result::ok);
+        let (added, _) = roots.add_parsable_certificates(certs);
         if added == 0 {
             return Err(BAD_CA);
         }
@@ -81,7 +79,10 @@ fn connect(server_name: &str, extra_ca: &[u8]) -> Result<Tls, i64> {
 
 /// A client that will accept only a certificate for `server_name` (a DNS name
 /// or an IP address), chained to the bundled Mozilla roots or to a certificate
-/// of `extra_ca` (PEM; empty for none). `err` is 0, 1 (name), 2 (extra CA) or 7.
+/// of `extra_ca` (PEM; empty for none). A certificate of `extra_ca` that cannot
+/// be used is skipped; a block without its END line can also take the one after it,
+/// as in one CA string given to Node. `err` is 0, 1 (name), 2 (`extra_ca` is not empty and none
+/// of it is usable) or 7.
 pub fn tls_client(server_name: &str, extra_ca: &[u8], err: &mut i64) -> Option<Tls> {
     match connect(server_name, extra_ca) {
         Ok(t) => {
@@ -170,7 +171,7 @@ pub fn tls_handshaking(t: &Tls) -> bool {
     t.conn.is_handshaking()
 }
 
-/// The first error: 0 none, 1 server name, 2 extra CA, 3 unknown issuer,
+/// The first error: 0 none, 1 server name, 2 no usable extra CA, 3 unknown issuer,
 /// 4 name mismatch, 5 expired or not yet valid, 6 other certificate fault,
 /// 7 protocol, 8 truncated, 9 alert from the peer.
 pub fn tls_error(t: &Tls) -> i64 {

@@ -1,0 +1,13 @@
+// R-6m-2: an address that does not answer does not take the whole time limit of net_connect_for.
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+
+pub fn reach(stop: Stop, host: str, port: i64, connect_ms: i64) -> i64 ! net, alloc
+  requires 1 <= port && port <= 65535
+  requires -1 <= connect_ms && connect_ms <= 86400000
+  ensures 0 <= result && result <= 7
+{
+  let s: Socket = net_connect_for(host, port, connect_ms, stop);
+  let e: i64 = net_error(s);
+  let r: Result<i64> = net_close(move s);
+  return e;
+}

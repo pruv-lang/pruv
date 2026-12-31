@@ -7053,7 +7053,13 @@ multiplexing are not part of this slice.
 - R-6m-2 **Time limit and stop.** `net_connect_for` and `net_accept_for` take a `::pruv_fs::Cancel`
   (`pub trusted rust type Stop = "::pruv_fs::Cancel";`, with `--rust-extern pruv_fs=PATH`), the same stop flag
   that files and processes use. `timeout_ms` is -1 (no limit) or `0..=86400000` and covers the whole
-  operation: name resolution and every address. A connect with limit 0 ends with error 6. A flag set before
+  operation: name resolution and every address. `net_connect_for` tries one address at a time, as Node's
+  `autoSelectFamily` does: IPv4 and IPv6 take turns, starting with the family of the first address the
+  system gave, and an address is tried once. A refusal moves on at once; an address that does not answer is
+  dropped for the next one after 500 ms, and the last one has all the time that is left (so a single address
+  is never cut short). Error 2 means that no address took the connection, 6 that `timeout_ms` passed. Plain
+  `net_connect` has neither the turns nor the 500 ms: it waits on each address as long as the system does.
+  A connect with limit 0 ends with error 6. A flag set before
   the call ends it with 7 without opening a socket; a flag set from another thread ends a blocked connect or
   accept with 7. The listener stays usable and blocking afterwards.
   The returned socket keeps the flag: a blocked read or write ends with 7 when it is
@@ -7064,7 +7070,8 @@ multiplexing are not part of this slice.
   These two operations need the Rust backend; the LLVM backend rejects the program (`codegen/unsupported_type`)
   as it does every trusted rust type. Tests: [accept](tests/spec/r6m_2_stop_ok.pruv),
   [accept Node](tests/spec/r6m_2_stop_napi.pruv), [reject limit](tests/spec/r6m_2_limit_range.pruv),
-  [reject listener](tests/spec/r6m_2_listener_unchecked.pruv), [reject LLVM](tests/spec/r6m_2_llvm.pruv).
+  [reject listener](tests/spec/r6m_2_listener_unchecked.pruv), [reject LLVM](tests/spec/r6m_2_llvm.pruv),
+  [run stop](tests/runtime/g10n_r18_stop.pruv), [run next address](tests/runtime/g10n_r22_connect_next.pruv).
 - R-6m-5 **Unix sockets.** `net_listen_unix` and `net_connect_unix` give the same `Listener` and `Socket` types as
   TCP, so every other operation, the must-consume rule and `ev_add_listener` / `ev_add_socket` work on them
   unchanged. `mode` is the permission bits of the socket file. A path that already exists is error 2: removing a
@@ -7154,7 +7161,9 @@ credentials.
   HTTP status of a refused `CONNECT`; for SOCKS5 it is 407 when the proxy refuses the credentials or every offered
   method, the reply code (`REP`, 1 to 255, whatever follows it) when it refuses the connection, and 0 for any
   other reply that is cut, malformed or followed by more bytes. A TLS fault towards an https proxy is `Proxy` with
-  the fault in `Reply.tls` (2 is an unusable `extra_ca`). A fault of the target's certificate is `Failure::Tls`, as
+  the fault in `Reply.tls` (2 is an `extra_ca` with no usable certificate; unusable ones next to a usable one are
+  skipped, but a PEM block without its END line can also take the block after it, as in one CA string given to
+  Node). A fault of the target's certificate is `Failure::Tls`, as
   without a proxy.
 - Once the tunnel is open the request may have been sent, and a failure is never `Proxy`: a TLS fault of the https
   proxy's connection is `Tls` with the fault in `Reply.tls`. A plain http reply whose stream stops without the

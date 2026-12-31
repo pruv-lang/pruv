@@ -23,8 +23,9 @@ trusted rust fn tls_peer_sha256(t: Tls, inout out: [u8]) -> bool
   requires len(out) >= 32 ensures len(out) == old(len(out)) = "::pruv_tls::tls_peer_sha256";
 
 // A client that will accept only a certificate for `server_name` (a DNS name or an IP address), chained to the
-// bundled Mozilla roots or to a certificate of `extra_ca` (PEM; empty for none). `err` is 0, 1 (name),
-// 2 (extra CA) or 7. No switch turns verification off.
+// bundled roots or to a certificate of `extra_ca` (PEM, "" for none). An unusable certificate is skipped; a
+// block without its END line can also take the one after it, as in one CA string given to Node. `err` is 0,
+// 1 (name), 2 (`extra_ca` is not empty and none of it is usable) or 7. No switch turns verification off.
 pub fn open(server_name: str, extra_ca: [u8], inout err: i64) -> Option<Tls> ! alloc, fs
   ensures err == 0 || err == 1 || err == 2 || err == 7
 {
