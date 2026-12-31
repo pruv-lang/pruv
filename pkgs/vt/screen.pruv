@@ -368,7 +368,7 @@ pub fn print_char(inout b: crate::buffer::Buf, cp: i64, join: u32, f: u32, g: u3
     }
   }
   if joined && b.x > 0 {
-    if len(b.pool) > 1048576 - 128 { crate::pool::compact(inout b); }
+    if len(b.pool) > 2097152 - 128 { crate::pool::compact(inout b); }
     let back: i64 = if crate::buffer::width_of(at_cursor(b, b.x - 1)) != 0 { 1 } else { 2 };
     let at: i64 = b.x - back;
     let i: i64 = b.ybase + b.y;

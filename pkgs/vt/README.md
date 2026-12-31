@@ -26,7 +26,8 @@ current style and the unfinished escape sequence follow, for a reader that goes 
 
 Scrollback is 1000 lines. An answer buffer holds 1 MiB (later queries in the same step go unanswered), a title 600
 bytes, an unfinished sequence kept for a snapshot 65536 UTF-16 units, an OSC payload 65536 bytes (a longer command is
-ignored), one cell 32 code points and all combined characters of a screen 1 MiB.
+ignored), one cell 32 code points and the combined characters of the normal and of the alternate screen 2 MiB each
+(when they do not fit, about the newest 1.5 MiB stay and the oldest lines lose theirs first).
 
 ## Proved
 

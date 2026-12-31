@@ -11,7 +11,7 @@ pub const MIN_COLS: i64 = 2;
 pub const MAX_ROWS: i64 = 500;
 pub const SCROLLBACK: i64 = 1000;       // lines kept above the screen (Lair's setting)
 pub const TABS: i64 = 1001;             // MAX_COLS + 1
-pub const POOL_MAX: i64 = 1048576;      // bytes of combined characters
+pub const POOL_MAX: i64 = 2097152;      // bytes of combined characters; an offset must stay below COMBINED
 pub const MAX_MARKS: i64 = 32;          // code points in one cell
 
 pub const COMBINED: u32 = 2097152;      // content flag: the low bits are an offset into the buffer's `pool`
@@ -50,7 +50,7 @@ pub struct Buf {
 
 pub pred fn ok(b: crate::buffer::Buf) -> bool {
   return 2 <= b.cols && b.cols <= 1000 && 1 <= b.rows && b.rows <= 500 && b.rows <= b.cap && b.cap <= 1500
-    && len(b.lines) <= b.cap && len(b.tabs) == 1001 && len(b.pool) <= 1048576
+    && len(b.lines) <= b.cap && len(b.tabs) == 1001 && len(b.pool) <= 2097152
     && 0 <= b.ybase && b.ybase <= 1500 && 0 <= b.x && b.x <= b.cols && 0 <= b.y && b.y < b.rows
     && 0 <= b.top && b.top <= b.bot && b.bot < b.rows
     && 0 <= b.saved_x && b.saved_x <= 1000 && 0 <= b.saved_y && b.saved_y <= 4000
@@ -493,7 +493,7 @@ pub fn restride(inout b: Buf, cols: i64) -> () ! alloc
   let mut i: i64 = 0;
   while i < count
     invariant 0 <= i && i <= count && count == len(b.lines) && count <= 1500
-    invariant same_shape(b, old(b)) && len(b.tabs) == 1001 && len(b.pool) <= 1048576 && count == len(old(b).lines) && count <= b.cap
+    invariant same_shape(b, old(b)) && len(b.tabs) == 1001 && len(b.pool) <= 2097152 && count == len(old(b).lines) && count <= b.cap
     invariant forall k in 0..len(b.lines): k < i ==> len(b.lines[k].cells) == cols
     decreases count - i
   {
