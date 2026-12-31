@@ -78,12 +78,12 @@ runs: the call panics in Rust and throws an exception in Node.
 
 ## Try it
 
-Download the archive for your system from the [v0.3.0 release](https://github.com/pruv-lang/pruv/releases/tag/v0.3.0):
+Download the archive for your system from the [v0.4.0 release](https://github.com/pruv-lang/pruv/releases/tag/v0.4.0):
 macOS (Apple silicon), Linux (x64, glibc 2.39 or newer, such as Ubuntu 24.04) or Windows (x64, with the
 [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe)). For example, on a Mac:
 
 ```sh
-curl -LO https://github.com/pruv-lang/pruv/releases/download/v0.3.0/pruvc-aarch64-apple-darwin.tar.gz
+curl -LO https://github.com/pruv-lang/pruv/releases/download/v0.4.0/pruvc-aarch64-apple-darwin.tar.gz
 tar xzf pruvc-aarch64-apple-darwin.tar.gz
 cd pruvc-aarch64-apple-darwin
 ./pruvc bad_index.pruv --emit rs -o bad.rs   # rejected, with a counterexample
