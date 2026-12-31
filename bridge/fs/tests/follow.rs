@@ -72,6 +72,11 @@ fn a_fifo_does_not_wait_for_a_writer() {
     let made = std::process::Command::new("mkfifo").arg(&fifo).status();
     assert!(made.unwrap().success());
     assert!(link("fifo", &at("link"), false));
-    assert_eq!(text(&at("link")), (0, String::new()));
+    // A waiting open must fail this test instead of hanging the run.
+    let (send, done) = std::sync::mpsc::channel();
+    let path = at("link");
+    std::thread::spawn(move || send.send(text(&path)));
+    let opened = done.recv_timeout(std::time::Duration::from_secs(5));
+    assert_eq!(opened, Ok((0, String::new())));
     std::fs::remove_dir_all(dir).unwrap();
 }

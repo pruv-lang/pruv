@@ -1681,11 +1681,14 @@ trusted rust fn last_os_error() -> i64 ! fs ensures true = "::pruv_fs::last_os_e
   Windows junctions are followed, and the handle is on the target. It never gives error 3. A dangling
   link gives 1 and a loop 2. It does not strip trailing separators, so the OS rules of the host apply
   to them (on Windows the path form above already drops them). On Windows the file system filters serve
-  every other reparse point, so a cloud file can be fetched by the open or a read, and devices open, as
-  in Node; on Unix a FIFO opens without waiting for a writer, where Node waits. Error classes are those
-  of the other calls here, so two Windows failures that Node reports as `ENOENT` give 2 (a directory
-  link whose target is a file, and a name holding a character such as `<`). Use it only where a link at
-  the path may choose the file; [tests](bridge/fs/tests/follow.rs).
+  every other reparse point, so a cloud file can be fetched by the open or a read; one that no filter
+  serves gives 2. Devices open, as in Node. On Unix a FIFO opens without waiting for a writer, where
+  Node waits, and reads do not wait either: `copy_stream` sees end of file while there is no writer and
+  error 2 while there is no data yet. Errors are classed as for the other calls here, which does not
+  always match Node's codes on Windows: a directory link whose target is a file, or a name holding
+  `<`, gives 2 where Node reports `ENOENT`, and a missing network share can give 1 where Node reports
+  another code. Use it only where a link at the path may choose the file;
+  [tests](bridge/fs/tests/follow.rs).
 - `pread` reads at most `count` bytes from the given byte offset. A short read is valid.
   An interrupted read retries at the same offset. EOF returns a present empty buffer.
   The handle is lent exclusively so Windows can restore its cursor after a positioned read.
@@ -11003,7 +11006,7 @@ including interrupted attempts. On observing
 cancellation it returns zero with `CANCELLED` (5). Discard the buffer, as the
 cursor may have advanced. The owner closes the file before returning a cancelled
 operation. Setting the flag does not wait for cleanup or change completed results.
-On Windows the same scope covers `open_read`, `lstat` and `stat`. A cancelled
+On Windows the same scope covers `open_read`, `open_read_follow`, `lstat` and `stat`. A cancelled
 open or query returns no value and code 5. Each synchronous open, handle query
 or sequential read registers its worker separately. Cancellation requests an
 interrupt of pending I/O on those workers only. A request may miss the start
