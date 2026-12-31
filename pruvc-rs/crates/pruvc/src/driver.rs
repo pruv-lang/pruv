@@ -541,6 +541,37 @@ fn napi_modes(
     pruv_core::napi::select_async(program, &a.napi_sync, &a.napi_async).map_err(Box::new)
 }
 
+// The Node-API module beside the generated source (and beside the LLVM bindings).
+fn napi_wrappers(
+    a: &Args,
+    gprog: &Program,
+    (napi_async, sealed, uses_proc_run): (&std::collections::HashSet<String>, &[String], bool),
+    rs_text: &mut String,
+    llvm_texts: &mut Option<(String, String)>,
+) -> Result<(), Box<PruvError>> {
+    let options = pruv_core::napi::Options {
+        sync: &a.napi_sync,
+        asynchronous: napi_async,
+        states: &a.napi_state,
+        sealed,
+        owned_output: a.napi_owned_output,
+        external_string: a.napi_external_string,
+        uses_proc_run,
+        fs_reader: a.rust_extern.iter().any(|name| name == "pruv_fs"),
+    };
+    if a.verify && a.foreign_checks != "all" && a.also_llvm.is_none() {
+        pruv_core::napi::specialize_rows(rs_text, gprog, napi_async);
+    }
+    let watch = a.rust_extern.iter().any(|name| name == "pruv_watch");
+    let wrappers = pruv_core::napi::node_glue(rs_text, gprog, &options, watch)?;
+    if let Some((_, bindings)) = llvm_texts {
+        let glue = pruv_core::napi::llvm_glue(rs_text, gprog, &options, a.verify, watch)?;
+        *bindings = format!("mod pruv_impl {{\n{bindings}\n}}\n{glue}");
+    }
+    rs_text.push_str(&wrappers);
+    Ok(())
+}
+
 fn compile(a: &Args, graph: Option<&Graph>, warnings: &mut Vec<PruvError>) -> Result<(), Fail> {
     #[cfg(not(feature = "llvm"))]
     if matches!(a.kind, Kind::Obj | Kind::Staticlib | Kind::Exe) {
@@ -637,6 +668,9 @@ fn compile(a: &Args, graph: Option<&Graph>, warnings: &mut Vec<PruvError>) -> Re
         // is produced first and only then are files written (on a generator error no file is written). Write order: OUT, LL, RS.
         Kind::Rs | Kind::Napi => {
             let napi_async = napi_modes(a, gprog).map_err(|e| Fail::Lang(vec![*e]))?;
+            // --no-verify proves no invariant, so nothing is sealed there.
+            let proved = if a.verify { &a.napi_state[..] } else { &[] };
+            let sealed = pruv_core::napi::sealed_states(&prog, proved);
             let (rs_text, manifest, uses_proc_run) = if a.kind == Kind::Napi {
                 pruv_core::codegen::gen_rust_napi_states(
                     gprog,
@@ -645,7 +679,7 @@ fn compile(a: &Args, graph: Option<&Graph>, warnings: &mut Vec<PruvError>) -> Re
                     &a.foreign_checks,
                     &a.rust_extern_specs,
                     &napi_async,
-                    &a.napi_state,
+                    (&a.napi_state, &sealed),
                 )
             } else {
                 pruv_core::codegen::gen_rust_concrete_with_entries(
@@ -671,28 +705,9 @@ fn compile(a: &Args, graph: Option<&Graph>, warnings: &mut Vec<PruvError>) -> Re
             // The wasm32 wrappers go after the generated source (cfg-gated, so the file still builds natively)
             let mut rs_text = rs_text;
             if a.kind == Kind::Napi {
-                let options = pruv_core::napi::Options {
-                    sync: &a.napi_sync,
-                    asynchronous: &napi_async,
-                    states: &a.napi_state,
-                    owned_output: a.napi_owned_output,
-                    external_string: a.napi_external_string,
-                    uses_proc_run,
-                    fs_reader: a.rust_extern.iter().any(|name| name == "pruv_fs"),
-                };
-                if a.verify && a.foreign_checks != "all" && a.also_llvm.is_none() {
-                    pruv_core::napi::specialize_rows(&mut rs_text, gprog, &napi_async);
-                }
-                let watch = a.rust_extern.iter().any(|name| name == "pruv_watch");
-                let wrappers = pruv_core::napi::node_glue(&mut rs_text, gprog, &options, watch)
-                    .map_err(|e| Fail::Lang(vec![e]))?;
-                if let Some((_, bindings)) = &mut llvm_texts {
-                    let glue =
-                        pruv_core::napi::llvm_glue(&rs_text, gprog, &options, a.verify, watch)
-                            .map_err(|e| Fail::Lang(vec![e]))?;
-                    *bindings = format!("mod pruv_impl {{\n{bindings}\n}}\n{glue}");
-                }
-                rs_text.push_str(&wrappers);
+                let inputs = (&napi_async, sealed.as_slice(), uses_proc_run);
+                napi_wrappers(a, gprog, inputs, &mut rs_text, &mut llvm_texts)
+                    .map_err(|e| Fail::Lang(vec![*e]))?;
             }
             let glue = match &a.wasm_glue {
                 Some(path) => {

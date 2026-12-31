@@ -250,3 +250,25 @@ const assert = require('node:assert/strict'), m = require(process.argv[1]);
   assert.throws(() => m.read(s), /state consumed/);
 })();
 """, addon], check=True, timeout=60)
+    check_state_invariant(work, compile_entry)
+
+
+def check_state_invariant(work, compile_entry):
+    # R-7-9m: a state with a struct invariant and a child process, kept between host calls.
+    fixture = HERE.parent / "spec/r7_9m_state_invariant"
+    flags = json.loads(fixture.with_suffix(".json").read_text(encoding="utf-8"))["flags"][2:]
+    out = work / "src/lib.rs"
+    result = compile_entry(fixture.with_suffix(".pruv"), *flags, dest=out)
+    assert result.returncode == 0, result
+    text = out.read_text(encoding="utf-8")
+    # Safe Rust has no entry that assumes the invariant, also after a crate-root `include!`.
+    for name in ("feed", "line_ends", "tail_lines", "pending", "poke"):
+        assert f"pub(super) unsafe fn pruv_napi_lease_{name}(" in text and f"fn {name}(" not in text, name
+    assert "pub(super) unsafe fn pruv_napi_lease_live_watch(" in text and "fn live_watch(s:" not in text
+    addon = build_addon(work, "invariant")
+    subprocess.run(["node", HERE / "state_invariant.cjs", addon], check=True, timeout=60,
+                   env={**os.environ, "PRUV_PYTHON": sys.executable})
+    # An unverified build keeps the ordinary entries, which other entries call by name.
+    result = compile_entry(fixture.with_suffix(".pruv"), *flags, "--no-verify", dest=out)
+    assert result.returncode == 0, result
+    build_addon(work, "invariant_unverified")

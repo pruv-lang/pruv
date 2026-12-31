@@ -2436,6 +2436,11 @@ must_reject|tests/must_reject/r7_9i_lane_key.pruv	1 case: obl=0 1	default=c0f616
 must_reject|tests/must_reject/r7_9i_state_key.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/r7_9i_state_position.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/r7_9k_inout_units.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/r7_9m_state_body.pruv	1 case: obl=0 1	default=31b446b18261
+must_reject|tests/must_reject/r7_9m_state_nested.pruv	1 case: obl=0 1	default=0142840b9b53
+must_reject|tests/must_reject/r7_9m_state_result.pruv	1 case: obl=0 1	default=5b70ad6c3dc0
+must_reject|tests/must_reject/r7_9m_state_sealed.pruv	1 case: obl=0 1	default=ef15bfa0fb3a
+must_reject|tests/must_reject/r7_9m_state_second.pruv	1 case: obl=0 1	default=c6cbf67f9122
 must_reject|tests/must_reject/record_list_copy_range_oob.pruv	1 case: obl=5 1	default=e5c15d327cf0
 must_reject|tests/must_reject/record_list_copy_within_stale.pruv	1 case: obl=9 1	default=cb709db6eecf
 must_reject|tests/must_reject/record_list_fill_stale.pruv	1 case: obl=3 1	default=022f259f2249

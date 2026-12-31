@@ -1,0 +1,91 @@
+// spec: R-7-9m accept
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+// The unfinished line holds no line end. A Node state object keeps the value between calls.
+pub struct Lines { child: Option<LiveProcess>, line: [u8], used: i64,
+  invariant 0 <= used && used <= len(line),
+  invariant forall k in 0..used: line[k] != 10 }
+pub fn open_lines(file: str, script: [u8]) -> Lines ! proc, alloc
+  ensures result.used == 0 && len(result.line) == 4096
+{
+  let mut args: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  vec_push::<ref [u8]>(inout args, str_bytes("-c"));
+  vec_push::<ref [u8]>(inout args, script);
+  let mut err: i64 = 0;
+  let child: Option<LiveProcess> = proc_live_spawn(file, args, false, "", proc_args_new(),
+    proc_args_new(), true, false, 0, inout err);
+  assert 0 <= err && err <= 3;
+  assert is_some(child) == (err == 0);
+  let line: [u8] = alloc(4096, 0);
+  return Lines { child: move child, line: move line, used: 0 };
+}
+// Reads once and returns the number of lines that ended, keeping the unfinished tail.
+pub fn feed(inout s: Lines, flag: Stop) -> i64 ! proc
+  ensures len(s.line) == len(old(s.line))
+{
+  let from: i64 = s.used;
+  if from >= len(s.line) { s.used = 0; return 0; }
+  let mut got: i64 = -2;
+  if let Some(p) = inout s.child {
+    got = proc_live_read(inout p, inout s.line, from, flag);
+  }
+  if got <= 0 { return got; }
+  let end: i64 = from + got;
+  let mut lines: i64 = 0;
+  let mut kept: i64 = from;
+  let mut i: i64 = from;
+  while i < end
+    invariant from <= i && i <= end && end <= len(s.line)
+    invariant len(s.line) == len(old(s.line))
+    invariant 0 <= kept && kept <= i
+    invariant 0 <= lines && lines <= i - from
+    invariant forall k in 0..kept: s.line[k] != 10
+    decreases end - i
+  {
+    let b: i64 = s.line[i];
+    if b == 10 { kept = 0; lines = lines + 1; }
+    else { s.line[kept] = b; kept = kept + 1; }
+    i = i + 1;
+  }
+  s.used = kept;
+  return lines;
+}
+// Proved from the invariant alone: the next call still knows the tail has no line end.
+pub fn line_ends(s: Lines) -> i64
+  ensures result == 0
+{
+  let mut i: i64 = 0;
+  let mut n: i64 = 0;
+  while i < s.used
+    invariant 0 <= i && i <= s.used && s.used <= len(s.line)
+    invariant n == 0
+    decreases s.used - i
+  {
+    if s.line[i] == 10 { n = 1; }
+    i = i + 1;
+  }
+  return n;
+}
+// An entry that takes the state may call another one, and may share its name with a runtime function of the file.
+pub fn tail_lines(s: Lines) -> i64
+  ensures result == 0
+{ return line_ends(s); }
+pub fn live_watch(s: Lines) -> i64
+  ensures result == 0
+{ return 0; }
+pub fn pending(s: Lines) -> i64
+  ensures 0 <= result
+{ return s.used; }
+pub fn poke(inout s: Lines, n: i64) -> ()
+  requires 0 <= n && n <= len(s.line)
+{
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && n <= len(s.line)
+    invariant forall k in 0..i: s.line[k] == 97
+    decreases n - i
+  {
+    s.line[i] = 97;
+    i = i + 1;
+  }
+  s.used = n;
+}

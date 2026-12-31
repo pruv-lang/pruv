@@ -175,6 +175,7 @@ impl Emitter<'_> {
             None => ("()", "pruv_async::keep", m.js.as_str()),
         };
         let name = &h.name;
+        let call = self.entry_call(name, &args, false);
         // The pool owns the result before dropping inputs. JS handles are
         // created only after the JS thread checks cancellation.
         let ts = m.promise_ts();
@@ -182,7 +183,7 @@ impl Emitter<'_> {
             r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'static, {}>> {{
 {bindings}        pruv_async::start(env, signal, {hold}, move |{}| {{
-            let answer = checked(|| super::pruv_impl::{name}({}))?{unwrap};
+            let answer = checked(|| {call})?{unwrap};
             Ok({})
         }}, {deliver})
     }}
@@ -190,7 +191,6 @@ impl Emitter<'_> {
             params.join(", "),
             result,
             if lease.is_some() { "a0" } else { "_" },
-            args.join(", "),
             m.expr
         ))
     }

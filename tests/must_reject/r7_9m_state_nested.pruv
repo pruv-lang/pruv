@@ -1,0 +1,11 @@
+// R-7-9m: the host builds the outer record.
+pub struct Lines { line: [u8], used: i64,
+  invariant 0 <= used && used <= len(line),
+  invariant forall k in 0..used: line[k] != 10 }
+pub fn open_lines() -> Lines ! alloc {
+  let line: [u8] = alloc(16, 0);
+  return Lines { line: move line, used: 0 };
+}
+pub struct Outer { lines: Lines }
+pub fn read(o: Outer) -> i64 { return o.lines.used; }
+pub fn peek(s: Lines) -> i64 { return s.used; }

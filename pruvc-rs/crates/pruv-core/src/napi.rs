@@ -6,6 +6,7 @@ mod buffer;
 mod event;
 pub use event::check_loop_modes;
 mod inout;
+mod invariant;
 mod live;
 #[path = "napi_output.rs"]
 mod output;
@@ -13,6 +14,7 @@ mod state;
 mod text;
 mod units;
 mod worker;
+pub use invariant::sealed_states;
 
 pub(crate) use buffer::output_buffer;
 
@@ -490,6 +492,7 @@ struct Emitter<'a> {
     /// The current entry's first Pruv parameter is `take`. A small borrowed struct can also pass by value.
     taking: bool,
     llvm: bool,
+    seal: invariant::Seal,
     owned_output: bool,
     external_string: bool,
     /// Mapping the result of a sync entry: borrowed bytes copy straight into a Buffer.
@@ -1132,15 +1135,7 @@ impl Emitter<'_> {
             proc_state && lease.is_none(),
         )?;
         let name = &h.name;
-        let call = if leased && lease.is_some() {
-            // SAFETY: a0 is the opaque Pruv-owned state, never a decoded JS record.
-            format!(
-                "unsafe {{ super::pruv_impl::pruv_napi_lease_{name}({}) }}",
-                args.join(", ")
-            )
-        } else {
-            format!("super::pruv_impl::{name}({})", args.join(", "))
-        };
+        let call = self.entry_call(name, &args, leased && lease.is_some());
         let (proc_output, scope) = self.output_scope(&m, worker);
         if worker {
             let ts = m.promise_ts();
@@ -1188,7 +1183,7 @@ impl Emitter<'_> {
                         "|_| {}",
                     )
                 };
-                let call = format!("super::pruv_impl::{name}({})", args.join(", "));
+                let call = self.entry_call(name, &args, false);
                 return Ok(format!(
                     r#"    #[napi(js_name = {js:?}{ts})]
     pub fn export_{name}({}) -> napi::Result<PromiseRaw<'static, {result}>> {{
@@ -1415,6 +1410,8 @@ pub struct Options<'a> {
     pub fs_reader: bool,
     /// --napi-state public struct names.
     pub states: &'a [String],
+    /// Those of them with a struct invariant (sealed_states).
+    pub sealed: &'a [String],
 }
 
 // R-7-9d: map each --napi-state name to its Rust type and JS class name.
@@ -1465,7 +1462,7 @@ pub(crate) fn select_states(
 }
 
 // Every exported entry with the public Pruv name that --napi-sync and --napi-async use.
-fn exported(program: &Program) -> Vec<(usize, std::borrow::Cow<'_, str>)> {
+pub(crate) fn exported(program: &Program) -> Vec<(usize, std::borrow::Cow<'_, str>)> {
     // Legacy impl members are lowered into functions, then moved back into impl blocks.
     let methods: HashSet<_> = program.methods.iter().map(|m| m.func.as_str()).collect();
     let mut out = Vec::new();
@@ -1697,7 +1694,7 @@ fn emit_glue(
 ) -> Result<String, PruvError> {
     let headers: HashMap<_, _> = rs
         .lines()
-        .filter_map(parse_header)
+        .filter_map(invariant::entry_header)
         .map(|h| (h.name.clone(), h))
         .collect();
     let states = select_states(program, options.states)?;
@@ -1713,6 +1710,7 @@ fn emit_glue(
         states,
         taking: false,
         llvm,
+        seal: invariant::Seal::new(program, options.sealed, rs).map_err(|e| *e)?,
         owned_output: options.owned_output,
         external_string: options.external_string,
         view_output: false,
