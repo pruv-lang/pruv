@@ -1581,6 +1581,7 @@ trusted rust fn access(path: str, mode: i64, inout err: i64) -> bool ! fs ensure
 trusted rust fn stat(f: ReadFile, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::stat";
 trusted rust fn same_file(a: Info, b: Info) -> bool ensures true = "::pruv_fs::same_file";
 trusted rust fn open_read(path: str, inout err: i64) -> Option<ReadFile> ! fs ensures true = "::pruv_fs::open_read";
+trusted rust fn open_read_follow(path: str, inout err: i64) -> Option<ReadFile> ! fs ensures true = "::pruv_fs::open_read_follow";
 trusted rust fn close(take f: ReadFile) -> () ! fs ensures true = "::pruv_fs::close";
 trusted rust fn pread(inout f: ReadFile, offset: i64, count: i64, inout err: i64) -> Option<[u8]> ! fs, alloc
   requires offset >= 0 && count >= 0
@@ -1676,6 +1677,15 @@ trusted rust fn last_os_error() -> i64 ! fs ensures true = "::pruv_fs::last_os_e
   64-bit value is split into two unsigned 32-bit words carried as nonnegative i64 values, exact
   in JS Numbers. Reconstruct each as `(BigInt(hi) << 32n) | BigInt(lo)`. `same_file` compares
   all four words. Identity does not imply immutable contents.
+- `open_read_follow` opens what Node's `fs.openSync(path, 'r')` opens: links, link chains and on
+  Windows junctions are followed, and the handle is on the target. It never gives error 3. A dangling
+  link gives 1 and a loop 2. It does not strip trailing separators, so the OS rules of the host apply
+  to them (on Windows the path form above already drops them). On Windows the file system filters serve
+  every other reparse point, so a cloud file can be fetched by the open or a read, and devices open, as
+  in Node; on Unix a FIFO opens without waiting for a writer, where Node waits. Error classes are those
+  of the other calls here, so two Windows failures that Node reports as `ENOENT` give 2 (a directory
+  link whose target is a file, and a name holding a character such as `<`). Use it only where a link at
+  the path may choose the file; [tests](bridge/fs/tests/follow.rs).
 - `pread` reads at most `count` bytes from the given byte offset. A short read is valid.
   An interrupted read retries at the same offset. EOF returns a present empty buffer.
   The handle is lent exclusively so Windows can restore its cursor after a positioned read.

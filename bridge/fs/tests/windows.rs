@@ -147,6 +147,42 @@ fn symlink_targets() {
     assert_eq!(err, 0);
 }
 
+// A junction is a link to `open_read` and a folder to `open_read_follow`.
+#[test]
+fn junctions_are_followed_only_by_the_follow_open() {
+    let (dir, at) = folder("junction");
+    let mut err = -1;
+    mkdir(&at("target"), false, &mut err);
+    put(&at("target\\file"), b"through");
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J", &at("junction"), &at("target")])
+        .stdout(std::process::Stdio::null())
+        .status();
+    assert!(made.unwrap().success());
+    assert!(open_read(&at("junction"), &mut err).is_none());
+    assert_eq!(err, IS_LINK);
+    let file = open_read_follow(&at("junction"), &mut err).unwrap();
+    assert_eq!(stat(&file, &mut err).unwrap().kind, DIRECTORY);
+    drop(file);
+    let mut through = String::new();
+    let mut file = open_read_follow(&at("junction\\file"), &mut err).unwrap();
+    file.read_to_string(&mut through).unwrap();
+    assert_eq!(through, "through");
+    drop(file);
+    let flag = new_cancel(-1);
+    let scope = enter_cancel(&flag);
+    flag.cancel();
+    assert!(open_read_follow(&at("target\\file"), &mut err).is_none());
+    assert_eq!(err, CANCELLED);
+    leave_cancel(scope);
+    remove_tree(&at("target"), false, &mut err);
+    assert!(open_read_follow(&at("junction"), &mut err).is_none());
+    assert_eq!(err, NOT_FOUND);
+    remove_tree(&at(""), false, &mut err);
+    assert_eq!(err, 0);
+    assert!(!dir.exists());
+}
+
 // The by-name query used to cut a path at its first NUL.
 #[test]
 fn a_nul_is_refused() {
@@ -204,6 +240,8 @@ fn a_foreign_reparse_file_is_read_through_the_filters() {
     assert_eq!(lstat(&path, &mut err).unwrap().kind, FILE);
     assert!(open_read(&path, &mut err).is_none());
     // ERROR_CANT_ACCESS_FILE: the second open went to the filters.
+    assert_eq!((err, last_os_error()), (READ_FAILED, 1920));
+    assert!(open_read_follow(&path, &mut err).is_none());
     assert_eq!((err, last_os_error()), (READ_FAILED, 1920));
     unlink(&path, &mut err);
     assert_eq!(err, 0);
