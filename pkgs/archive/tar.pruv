@@ -9,7 +9,8 @@
 //
 // Symbolic links and what keeps an extractor inside its folder:
 //  - a link's name and target each pass the same check: relative, with no "..",
-//    "." or empty part. Following such a target only goes down from the folder
+//    "." or empty part; a target has no ':' either, so no system reads it as
+//    carrying a drive. Following such a target only goes down from the folder
 //    holding the link, so no link or chain of links leads out of the folder the
 //    archive is unpacked into. This does not depend on how the file system
 //    compares names.
@@ -18,7 +19,10 @@
 //    system folds case or normalises Unicode, another spelling still reaches the
 //    link, and then only the first point holds.
 //  - the caller unpacks into a new, empty folder (links already there are not
-//    seen here) and creates every file, folder and link exclusively.
+//    seen here), does not modify `s.links`, and creates every file and link
+//    exclusively. A folder may already be there (the parent of an earlier entry,
+//    or a directory named twice): look at it without following links and go on
+//    only if it is a real folder, else refuse.
 
 pub enum Event {
   More,                        // the chunk is used up
@@ -43,7 +47,7 @@ pub struct Tar {
   link: bool,      // a symbolic link to target[..target_len], relative to its folder
   target_len: i64,
   target: [u8],
-  links: Links,    // the names of the links handed out so far
+  links: Links,    // the names of the links handed out so far; not for the caller to change
   name_len: i64,
   used: i64,       // input bytes consumed by the last call
   head: [u8],
@@ -67,8 +71,7 @@ pub pred fn links_ok(l: Links) -> bool {
 
 // name[..n] is link `j` or lies under it.
 pub pred fn covered(l: Links, j: i64, name: [u8], n: i64) -> bool {
-  return l.size[j] <= n && (forall k in 0..l.size[j]: name[k] == l.bytes[l.at[j] + k])
-    && (l.size[j] == n || name[l.size[j]] == 47);
+  return l.size[j] <= n && eq_range(name, 0, l.bytes, l.at[j], l.size[j]) && (l.size[j] == n || name[l.size[j]] == 47);
 }
 
 // Every link of `was` is still in `now`, under the same number and name.
@@ -97,10 +100,11 @@ pub fn reader(entries: i64, budget: i64) -> Tar ! alloc
   return linked_reader(entries, budget, 0);
 }
 
-// Hands out up to `links` symbolic links, whose names may take 64 KiB together.
+// Hands out up to `links` symbolic links (at most 4096), whose names may take 64 KiB
+// together: 16 bytes each on average at the full count.
 // A link counts as an entry too.
 pub fn linked_reader(entries: i64, budget: i64, links: i64) -> Tar ! alloc
-  requires 0 <= entries && 0 <= budget && 0 <= links && links <= 65536
+  requires 0 <= entries && 0 <= budget && 0 <= links && links <= 4096
   ensures tar_ok(result) && result.left == entries && result.room == budget && result.body == 0 && !result.failed
   ensures len(result.links.at) == links && result.links.count == 0
 {
@@ -135,7 +139,8 @@ fn header(inout s: Tar) -> Head
   ensures !is_variant(result, Head::Entry) ==> s.links.count == old(s.links.count)
   ensures is_variant(result, Head::Entry) ==> (forall j in 0..old(s.links.count): !covered(s.links, j, s.name, s.name_len))
   ensures is_variant(result, Head::Entry) && !s.link ==> s.links.count == old(s.links.count)
-  ensures is_variant(result, Head::Entry) && s.link ==> s.size == 0 && crate::path::safe_name(s.target, 0, s.target_len)
+  ensures is_variant(result, Head::Entry) && s.link ==> !s.dir && s.size == 0
+    && crate::path::safe_name(s.target, 0, s.target_len) && (forall k in 0..s.target_len: s.target[k] != 58)
   ensures is_variant(result, Head::Entry) && s.link ==> s.links.count == old(s.links.count) + 1
     && covered(s.links, old(s.links.count), s.name, s.name_len)
 {
@@ -192,7 +197,9 @@ fn header(inout s: Tar) -> Head
   let mut to: i64 = 0;
   if link {
     to = text(s.head, 157, 100, inout s.target, 0);
-    if !crate::path::safe(s.target, 0, to) { return Head::Refused(crate::Why::UnsafeName); }
+    if !crate::path::safe(s.target, 0, to) || find_byte(s.target, 58, 0, to) < to {
+      return Head::Refused(crate::Why::UnsafeName);
+    }
   }
   if size > s.room { return Head::Refused(crate::Why::Limit); }
   let mut mode: i64 = 0;
@@ -232,7 +239,8 @@ pub fn next_event(inout s: Tar, chunk: [u8]) -> Event
   ensures is_variant(result, Event::Entry) ==> crate::path::safe_name(s.name, 0, s.name_len)
   ensures is_variant(result, Event::Entry) ==> 0 <= s.mode && s.mode <= 511
   ensures !is_variant(result, Event::Entry) ==> s.room == old(s.room)
-  ensures is_variant(result, Event::Entry) && s.link ==> s.size == 0 && crate::path::safe_name(s.target, 0, s.target_len)
+  ensures is_variant(result, Event::Entry) && s.link ==> !s.dir && s.size == 0
+    && crate::path::safe_name(s.target, 0, s.target_len) && (forall k in 0..s.target_len: s.target[k] != 58)
   // No entry is an earlier link or lies under one, and every link handed out is
   // remembered for good: so this holds of all the entries that follow it.
   ensures kept(old(s.links), s.links)
@@ -319,15 +327,9 @@ pub fn finished(s: Tar) -> bool
 // Whether name[..n] is bytes[at..at+size] or lies under it.
 fn under(bytes: [u8], at: i64, size: i64, name: [u8], n: i64) -> bool
   requires 0 <= at && 0 <= size && at <= len(bytes) - size && 0 <= n && n <= len(name)
-  ensures result == (size <= n && (forall k in 0..size: name[k] == bytes[at + k]) && (size == n || name[size] == 47))
+  ensures result == (size <= n && eq_range(name, 0, bytes, at, size) && (size == n || name[size] == 47))
 {
-  if size > n { return false; }
-  for k in 0..size
-    invariant forall m in 0..k: name[m] == bytes[at + m]
-  {
-    if name[k] != bytes[at + k] { return false; }
-  }
-  return size == n || name[size] == 47;
+  return size <= n && (size == n || name[size] == 47) && eq_range(name, 0, bytes, at, size);
 }
 
 fn through(l: Links, name: [u8], n: i64) -> bool

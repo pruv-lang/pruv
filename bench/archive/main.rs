@@ -1,6 +1,6 @@
 //! One case of bench/archive in one process. Build with --cfg hand for the hand Rust,
 //! or without it for pkgs/archive (through tests/archive/probe.pruv).
-//! Arguments: the archive, "zip" or "tar", the size of the output.
+//! Arguments: the archive, "zip", "tar" or "links" (a tar with symbolic links), the size of the output.
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -20,7 +20,11 @@ use hand as imp;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let data = std::fs::read(&args[1]).unwrap();
-    let dump: fn(&mut [u8], &[u8], i64, i64) -> i64 = if args[2] == "zip" { imp::zip_dump } else { imp::tar_dump };
+    let dump: fn(&mut [u8], &[u8], i64, i64) -> i64 = match args[2].as_str() {
+        "zip" => imp::zip_dump,
+        "tar" => imp::tar_dump,
+        _ => imp::link_dump,
+    };
     let mut out = vec![0u8; args[3].parse().unwrap()];
     let mut runs = 0u32;
     let mut made = 0;

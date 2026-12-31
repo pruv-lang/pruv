@@ -183,7 +183,7 @@ pub fn link_dump(inout out: [u8], data: [u8], budget: i64, piece: i64) -> i64 ! 
 }
 
 fn tar_read(inout out: [u8], data: [u8], budget: i64, piece: i64, links: i64) -> i64 ! alloc
-  requires 0 <= budget && 1 <= piece && piece <= 1048576 && len(data) <= 1099511627776 && 0 <= links && links <= 65536
+  requires 0 <= budget && 1 <= piece && piece <= 1048576 && len(data) <= 1099511627776 && 0 <= links && links <= 4096
   ensures -12 <= result && result <= len(out) && len(out) == old(len(out))
 {
   let mut s: crate::archive::tar::Tar = crate::archive::tar::linked_reader(1000000, budget, links);

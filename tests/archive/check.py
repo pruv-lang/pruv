@@ -343,11 +343,18 @@ def linked_tars():
                       member("topmost", b"t"), member("top.d/x", b"x"), member("d/lib.so.txt", b"y"),
                       symlink("n" * 100, "t" * 100), symlink("d/dots", "...")], fmt)
     yield tar_of([symlink("p" * 80 + "/" + "q" * 90, "f"), member("p" * 80 + "/f", b"long")])
+    # A ustar name split into prefix and name; names that are parents or longer spellings of a link's.
+    yield tar_of([symlink("p" * 90 + "/q/" + "r" * 40, "f"), member("p" * 90 + "/q/r", b"x"),
+                  member("p" * 90 + "/q", kind=tarfile.DIRTYPE, mode=0o755)], tarfile.USTAR_FORMAT)
+    # What follows the NUL in the target field is not part of the target.
+    for tail in (b"/..", b"/../../x", b":", b"\xff" * 90):
+        yield header(b"l", 0, b"2", link=(b"t\0" + tail)[:100]) + END
 
 
 def hostile_links():
     """(expected code, archive) for a reader that takes links."""
-    for to in ("/abs", "/", "..", "../x", "a/..", "a/../../x", "a/../b", ".", "./a", "a//b", "c:x", "a\\b", "a\x01"):
+    for to in ("/abs", "/", "..", "../x", "a/..", "a/../../x", "a/../b", ".", "./a", "a//b", "c:x", "a\\b", "a\x01",
+               "1:/x", "a:b", "d/e:", ":"):
         yield UNSAFE, tar_of([symlink("d/l", to)])
     yield UNSAFE, tar_of([symlink("l", "")])
     for name in ("../l", "/l", "a/../l"):
@@ -367,20 +374,23 @@ def hostile_links():
     yield LIMIT, tar_of([symlink(f"{i:02}" + "n" * 3998, "t") for i in range(17)])  # 68000 bytes of names
 
 
-def system_tar(work):
-    """The same files through the machine's own tar."""
+def system_tar(work, link=False):
+    """The same files through the machine's own tar; with a symbolic link among them if asked."""
     tool = shutil.which("tar")
-    if tool is None:
+    # Making a link on Windows needs a privilege.
+    if tool is None or link and os.name == "nt":
         return
-    tree = work / "tree"
+    tree = work / ("linked-tree" if link else "tree")
     (tree / "t" / ("deep" * 20) / "er").mkdir(parents=True)
     for i, data in enumerate(contents()):
         (tree / "t" / f"f{i}").write_bytes(data)
     (tree / "t" / ("deep" * 20) / "er" / ("x" * 60)).write_bytes(b"deep")
+    if link:
+        (tree / "t" / "link").symlink_to("f2")
     version = subprocess.run([tool, "--version"], capture_output=True, text=True).stdout
     for fmt in ("ustar", "gnutar" if "bsdtar" in version else "gnu"):
-        out = work / f"{fmt}.tar"
-        done = subprocess.run([tool, "--format", fmt, "-cf", out.name, "-C", "tree", "t"], cwd=work,
+        out = work / f"{tree.name}-{fmt}.tar"
+        done = subprocess.run([tool, "--format", fmt, "-cf", out.name, "-C", tree.name, "t"], cwd=work,
                               env={**os.environ, "COPYFILE_DISABLE": "1"}, capture_output=True, text=True)
         assert done.returncode == 0, done
         yield out.read_bytes()
@@ -475,7 +485,7 @@ def cases(work):
             yield TAR, BUDGET, piece, blob, want
     for code, budget, blob in hostile_tars():
         yield TAR, budget, rnd.choice((1, 512, 65536)), blob, code
-    linked = list(linked_tars())
+    linked = list(linked_tars()) + list(system_tar(work, link=True))
     for blob in linked:
         want = tar_expected(blob)
         for piece in PIECES:
