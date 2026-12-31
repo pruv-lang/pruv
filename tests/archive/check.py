@@ -16,7 +16,7 @@ import zlib
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 COMPILER = Path(sys.argv[1]).resolve()
-ZIP, TAR, TAR_LIMIT = 0, 1, 2
+ZIP, TAR, TAR_LIMIT, LINKS = 0, 1, 2, 3
 DAMAGED, UNSUPPORTED, ENCRYPTED, MULTIDISK, OUTSIDE, UNSAFE, LIMIT, BADDATA, BADSIZE, BADSUM = range(-1, -11, -1)
 CUT = -12
 BUDGET = 1 << 30
@@ -229,6 +229,9 @@ def tar_expected(blob):
             name = info.name.encode("utf-8", "surrogateescape")
             if info.isdir():  # some Python versions keep the slash of a GNU long directory name
                 name = name.rstrip(b"/") + b"/"
+            if info.issym():
+                out += record(name, 2, 0, info.linkname.encode("utf-8", "surrogateescape"))
+                continue
             out += record(name, info.isdir(), 0 if info.isdir() else info.mode & 0o777,
                           t.extractfile(info).read() if info.isreg() else b"")
     return out
@@ -248,7 +251,8 @@ def tar_of(members, fmt=tarfile.GNU_FORMAT):
     return sink.getvalue()
 
 
-def header(name=b"f", size=0, kind=b"0", mode=b"0000644\0", magic=b"ustar\x0000", sizes=None, total=None, prefix=b""):
+def header(name=b"f", size=0, kind=b"0", mode=b"0000644\0", magic=b"ustar\x0000", sizes=None, total=None, prefix=b"",
+           link=b""):
     """One hand-built header block."""
     h = bytearray(512)
     h[0:len(name)] = name
@@ -256,6 +260,7 @@ def header(name=b"f", size=0, kind=b"0", mode=b"0000644\0", magic=b"ustar\x0000"
     h[124:136] = sizes if sizes is not None else b"%011o\0" % size
     h[148:156] = b" " * 8
     h[156:157] = kind
+    h[157:157 + len(link)] = link
     h[257:265] = magic
     h[345:345 + len(prefix)] = prefix
     h[148:156] = total if total is not None else b"%06o\0 " % sum(h)
@@ -324,6 +329,44 @@ def hostile_tars():
     yield CUT, BUDGET, long
 
 
+def symlink(name, to):
+    return member(name, kind=tarfile.SYMTYPE, mode=0o777, link=to)
+
+
+def linked_tars():
+    """Archives whose symbolic links stay inside."""
+    for fmt in (tarfile.USTAR_FORMAT, tarfile.GNU_FORMAT):
+        yield tar_of([member("d", kind=tarfile.DIRTYPE, mode=0o755), member("d/lib.1.2.so", b"code", mode=0o755),
+                      symlink("d/lib.1.so", "lib.1.2.so"), symlink("d/lib.so", "lib.1.so"),
+                      symlink("d/later", "sub/not-there-yet"), symlink("top", "d/sub"),
+                      # Names that only start like a link are not under it.
+                      member("topmost", b"t"), member("top.d/x", b"x"), member("d/lib.so.txt", b"y"),
+                      symlink("n" * 100, "t" * 100), symlink("d/dots", "...")], fmt)
+    yield tar_of([symlink("p" * 80 + "/" + "q" * 90, "f"), member("p" * 80 + "/f", b"long")])
+
+
+def hostile_links():
+    """(expected code, archive) for a reader that takes links."""
+    for to in ("/abs", "/", "..", "../x", "a/..", "a/../../x", "a/../b", ".", "./a", "a//b", "c:x", "a\\b", "a\x01"):
+        yield UNSAFE, tar_of([symlink("d/l", to)])
+    yield UNSAFE, tar_of([symlink("l", "")])
+    for name in ("../l", "/l", "a/../l"):
+        yield UNSAFE, tar_of([symlink(name, "t")])
+    # Nothing is read under a link, or in its place.
+    for later in (member("l/f", b"x"), member("l", b"x"), member("l", kind=tarfile.DIRTYPE),
+                  member("l/d", kind=tarfile.DIRTYPE), symlink("l/m", "t"), symlink("l", "u"),
+                  member("l/" + "p" * 120, b"x")):
+        yield UNSAFE, tar_of([symlink("l", "t"), later])
+        yield UNSAFE, tar_of([symlink("first", "t"), symlink("l", "t"), member("other", b"o"), later])
+    yield UNSAFE, tar_of([symlink("a/b/c", "t"), member("a/b/c/d", b"x")])
+    yield DAMAGED, header(b"l", 3, b"2", link=b"t") + padded(b"abc") + END
+    yield UNSUPPORTED, header(b"l/", 0, b"2", link=b"t") + END
+    yield UNSUPPORTED, header(b"l", 0, b"1", link=b"t") + END
+    yield UNSUPPORTED, tar_of([symlink("l", "t" * 101)])  # a GNU long link name
+    yield LIMIT, tar_of([symlink(f"l{i}", "t") for i in range(1001)])
+    yield LIMIT, tar_of([symlink(f"{i:02}" + "n" * 3998, "t") for i in range(17)])  # 68000 bytes of names
+
+
 def system_tar(work):
     """The same files through the machine's own tar."""
     tool = shutil.which("tar")
@@ -370,7 +413,7 @@ def resum(blob, rnd):
         at = rnd.randrange(0, max(len(data) - 511, 1), 512)
         if len(data) < at + 512 or data[at + 257:at + 262] != b"ustar":
             continue
-        field = rnd.choice([(0, 100), (100, 8), (124, 12), (156, 1), (345, 155)])
+        field = rnd.choice([(0, 100), (100, 8), (124, 12), (156, 1), (157, 100), (345, 155)])
         where = at + field[0] + rnd.randrange(field[1])
         data[where] = rnd.choice(b"0123456789 /.\0L5\x80\xff")
         data[at + 148:at + 156] = b" " * 8
@@ -386,17 +429,23 @@ def safe(name):
 
 
 def parse(out, budget):
-    """A successful dump is well formed, its names are safe and it stays inside the budget."""
-    at, total = 0, 0
+    """A successful dump is well formed, its names are safe, nothing is under an earlier link and it
+    stays inside the budget."""
+    at, total, links = 0, 0, []
     while at < len(out):
         n = struct.unpack_from("<I", out, at)[0]
         name = out[at + 4:at + 4 + n]
         folder, size, _mode = struct.unpack_from("<BQI", out, at + 4 + n)
         at += 4 + n + 13
-        if not folder:
+        assert safe(name), name
+        assert not any(name == link or name.startswith(link + b"/") for link in links), name
+        if folder == 2:
+            assert safe(out[at:at + size]), out[at:at + size]
+            links.append(name)
+            at += size
+        elif not folder:
             total += size
             at += size
-        assert safe(name), name
     assert at == len(out) and total <= budget, (at, len(out), total, budget)
 
 
@@ -426,6 +475,17 @@ def cases(work):
             yield TAR, BUDGET, piece, blob, want
     for code, budget, blob in hostile_tars():
         yield TAR, budget, rnd.choice((1, 512, 65536)), blob, code
+    linked = list(linked_tars())
+    for blob in linked:
+        want = tar_expected(blob)
+        for piece in PIECES:
+            yield LINKS, BUDGET, piece, blob, want
+        yield TAR, BUDGET, 65536, blob, UNSUPPORTED
+    for code, blob in hostile_links():
+        yield LINKS, BUDGET, rnd.choice((1, 512, 65536)), blob, code
+    for _ in range(2000):
+        blob = rnd.choice(linked)
+        yield LINKS, BUDGET, rnd.choice(PIECES), (mutate if rnd.random() < 0.3 else resum)(blob, rnd), None
     small_zips = [b for b in zips if len(b) < 20000] or zips[-12:]
     small_tars = [b for b in tars if len(b) < 20000] + [tar_of([member("a/" + "b" * 120, b"abc" * 100)])]
     for _ in range(4000):
@@ -464,11 +524,11 @@ def main(work):
                 tally["accepted"] += 1
         elif isinstance(want, bytes):
             if code != len(want) or out != want:
-                wrong.append((index, "zip" if kind == ZIP else "tar", piece, code, len(want)))
+                wrong.append((index, kind, piece, code, len(want)))
             tally["same"] += 1
         else:
             if code != want:
-                wrong.append((index, "zip" if kind == ZIP else "tar", piece, code, want))
+                wrong.append((index, kind, piece, code, want))
             tally["refused"] += 1
     assert not wrong, wrong[:30]
     assert at == len(results)

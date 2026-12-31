@@ -13,6 +13,8 @@
 //
 // Not reported: the Unix modes and links of ZIP entries (every entry that is not
 // a directory reads as a plain file). A tar entry's mode is its permission bits.
+// tar symbolic links are handed out only by `tar::linked_reader`; tar.pruv says
+// what that guarantees.
 mod flate;
 mod zipfmt;
 mod path;

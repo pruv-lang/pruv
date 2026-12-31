@@ -1,7 +1,8 @@
 // A caller of pkgs/archive: reads a whole archive held in memory and writes one
 // record per entry into `out` (name length u32, name, directory u8, size u64,
 // mode u32, then the content; for ZIP the mode word holds the DOS time and,
-// above it, the date). The result is the number of bytes written, or a
+// above it, the date; for a tar symbolic link the directory byte is 2 and the
+// content is the target). The result is the number of bytes written, or a
 // negative code (see `code`). tests/archive and bench/archive drive it.
 mod archive;
 
@@ -61,17 +62,15 @@ fn put(inout out: [u8], at: i64, src: [u8]) -> i64
   return at + len(src);
 }
 
-fn head(inout out: [u8], at: i64, name: [u8], folder: bool, size: i64, mode: i64) -> i64
-  requires 0 <= at && at <= len(out) && 0 <= size && 0 <= mode && len(name) <= 65535
+fn head(inout out: [u8], at: i64, name: [u8], folder: i64, size: i64, mode: i64) -> i64
+  requires 0 <= at && at <= len(out) && 0 <= folder && 0 <= size && 0 <= mode && len(name) <= 65535
   ensures -1 <= result && result <= len(out) && len(out) == old(len(out))
 {
   let a: i64 = put4(inout out, at, len(name));
   if a < 0 { return -1; }
   let b: i64 = put(inout out, a, name);
   if b < 0 { return -1; }
-  let mut flag: i64 = 0;
-  if folder { flag = 1; }
-  let c: i64 = put1(inout out, b, flag);
+  let c: i64 = put1(inout out, b, folder);
   if c < 0 { return -1; }
   let d: i64 = put8(inout out, c, size);
   if d < 0 { return -1; }
@@ -120,7 +119,9 @@ pub fn zip_dump(inout out: [u8], data: [u8], budget: i64, piece: i64) -> i64 ! a
       crate::archive::zip::Next::End => { return at; }
       crate::archive::zip::Next::Refused(why) => { return code(why); }
       crate::archive::zip::Next::Entry(e) => {
-        let next: i64 = head(inout out, at, subview(cd, e.name_at, e.name_at + e.name_len), e.dir, e.size,
+        let mut folder: i64 = 0;
+        if e.dir { folder = 1; }
+        let next: i64 = head(inout out, at, subview(cd, e.name_at, e.name_at + e.name_len), folder, e.size,
           band(e.time, 65535) + 65536 * band(e.date, 65535));
         if next < 0 { return -11; }
         at = next;
@@ -170,7 +171,22 @@ pub fn tar_dump(inout out: [u8], data: [u8], budget: i64, piece: i64) -> i64 ! a
   requires 0 <= budget && 1 <= piece && piece <= 1048576 && len(data) <= 1099511627776
   ensures -12 <= result && result <= len(out) && len(out) == old(len(out))
 {
-  let mut s: crate::archive::tar::Tar = crate::archive::tar::reader(1000000, budget);
+  return tar_read(inout out, data, budget, piece, 0);
+}
+
+// The same with up to 1000 symbolic links.
+pub fn link_dump(inout out: [u8], data: [u8], budget: i64, piece: i64) -> i64 ! alloc
+  requires 0 <= budget && 1 <= piece && piece <= 1048576 && len(data) <= 1099511627776
+  ensures -12 <= result && result <= len(out) && len(out) == old(len(out))
+{
+  return tar_read(inout out, data, budget, piece, 1000);
+}
+
+fn tar_read(inout out: [u8], data: [u8], budget: i64, piece: i64, links: i64) -> i64 ! alloc
+  requires 0 <= budget && 1 <= piece && piece <= 1048576 && len(data) <= 1099511627776 && 0 <= links && links <= 65536
+  ensures -12 <= result && result <= len(out) && len(out) == old(len(out))
+{
+  let mut s: crate::archive::tar::Tar = crate::archive::tar::linked_reader(1000000, budget, links);
   let mut pos: i64 = 0;
   let mut at: i64 = 0;
   let turns: i64 = 2 * len(data) + 2;
@@ -187,9 +203,23 @@ pub fn tar_dump(inout out: [u8], data: [u8], budget: i64, piece: i64) -> i64 ! a
       crate::archive::tar::Event::More => {}
       crate::archive::tar::Event::Entry => {
         if s.name_len < 0 || s.name_len > len(s.name) || s.mode < 0 { return -1; }
-        let next: i64 = head(inout out, at, subview(s.name, 0, s.name_len), s.dir, s.size, s.mode);
+        if s.target_len < 0 || s.target_len > len(s.target) { return -1; }
+        let mut folder: i64 = 0;
+        let mut size: i64 = s.size;
+        if s.dir { folder = 1; }
+        if s.link {
+          folder = 2;
+          size = s.target_len;
+        }
+        if size < 0 { return -1; }
+        let next: i64 = head(inout out, at, subview(s.name, 0, s.name_len), folder, size, s.mode);
         if next < 0 { return -11; }
         at = next;
+        if s.link {
+          let moved: i64 = put(inout out, at, subview(s.target, 0, s.target_len));
+          if moved < 0 { return -11; }
+          at = moved;
+        }
       }
       crate::archive::tar::Event::Data(from, to) => {
         let moved: i64 = put(inout out, at, subview(chunk, from, to));
