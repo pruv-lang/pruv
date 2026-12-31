@@ -2067,7 +2067,7 @@ Also from [pruv_host](bridge/host/src/tether.rs), used by [pkgs/sys](pkgs/sys/RE
 ```pruv
 trusted rust fn build_os() -> String ! alloc ensures len(result) > 0 = "::pruv_host::build_os";
 trusted rust fn build_arch() -> String ! alloc ensures len(result) > 0 = "::pruv_host::build_arch";
-pub trusted rust type Tether = "::pruv_host::Tether" drop;
+pub trusted rust type Tether = "::pruv_host::Tether" drop ! proc;
 trusted rust fn tether(pid: i64, inout err: i64) -> Option<Tether> ! proc, alloc
   requires 1 < pid && pid <= 4294967295
   ensures is_some(result) == (err == 0) = "::pruv_host::tether";
@@ -2076,12 +2076,23 @@ trusted rust fn untether(take t: Tether) -> () ! proc ensures true = "::pruv_hos
 
 - R-6d-13d `build_os`, `build_arch` — Rust's `std::env::consts::OS` and `ARCH` of the compiled program (`linux`,
   `macos`, `windows`; `x86_64`, `aarch64`), not of the machine it runs on under emulation.
-- R-6d-13e `tether` — The process `pid` is killed when the `Tether` is dropped or when this process ends, however
-  it ends; `untether` removes the tie without killing. Windows uses a kill-on-close Job object. Linux and macOS run
-  `/bin/sh` in its own process group, which kills `pid` when a pipe held by this process closes without a release.
-  A process that ends between starting a child and tying it leaves the child running, and processes `pid` started
-  before it was tied are not covered. Call it while `pid` names the intended process, and `untether` after waiting
-  for it. Tests: [the unit tests](bridge/host/src/tether.rs), [the package test](tests/sys/host.rs).
+- R-6d-13e `tether` — The process `pid` is killed when the `Tether` is dropped or when this process ends, however it
+  ends; `untether` removes the tie without killing. `Tether` is declared `drop ! proc` (R-6d-12). What is killed
+  differs: Windows puts `pid` in a kill-on-close Job object, so processes `pid` starts after the tie die with it;
+  Linux and macOS kill `pid` alone. Processes `pid` started before the tie are covered nowhere. If Windows cannot take
+  the limit off the job in `untether`, it keeps the job and the process still ends with this one. Linux and macOS
+  record when `pid` started and compare that right before every kill, so a later process with the same id is left
+  alone; the comparison and the kill are two steps, and for the end of this process macOS compares to the second. A
+  drop kills `pid` itself. For the end of this process a `/bin/sh` watcher in its own process group waits on a pipe;
+  it uses `/proc` on Linux and `/bin/ps` and `/bin/date` on macOS, and `tether` fails when it cannot identify `pid`
+  with them. A process that inherited the pipe's write end delays that kill: the process operations of R-6l-14 do not
+  pass it on, but on macOS `proc_spawn_pty`, and process code outside them, can do so when it runs during `tether`. A
+  process that ends between starting a child and tying it leaves the child running. Windows nests one more job with
+  every tie of the same process, removed ties included, and refuses after a number of them (below a hundred on Windows
+  Server 2022): tie a process once. Call `tether` while `pid` names the intended process. A child that has ended and
+  was not waited for can still be tied on Linux and macOS; Windows refuses a process that has ended. Tests:
+  [accept](tests/spec/r6d_13e_accept.pruv), [reject](tests/spec/r6d_13e_reject.pruv), [the unit
+  tests](bridge/host/src/tether.rs), [the package test](tests/sys/host.rs).
 
 ### Raw DEFLATE and local time (Rust backend)
 

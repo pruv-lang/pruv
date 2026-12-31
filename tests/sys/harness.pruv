@@ -59,6 +59,48 @@ pub fn tie_and_exit(pid: i64) -> i64 ! proc, alloc {
   }
 }
 
+// Ties `pid`, starts `program flag script` and waits for it with the tie held, so that the end of this process is what
+// can end `pid`.
+pub fn hold(pid: i64, program: str, flag: str, script: str) -> i64 ! proc, alloc {
+  let mut err: i64 = 0;
+  match crate::sys::tether(pid, inout err) {
+    Some(t) => {
+      let mut args: ProcessArgs = proc_args_new();
+      args = proc_args_push(move args, flag);
+      args = proc_args_push(move args, script);
+      let child: Process = proc_spawn(program, args, "");
+      let ended: Result<i64> = proc_wait(move child);
+      return 0;
+    }
+    None => { return err; }
+  }
+}
+
+// Runs `program flag script` and reads all it says: the number of bytes of its standard output, -1 when it failed.
+pub fn output_size(program: str, flag: str, script: str) -> i64 ! proc, alloc {
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, flag);
+  args = proc_args_push(move args, script);
+  let mut p: Process = proc_spawn(program, args, "");
+  if !proc_ok(p) {
+    let failed: Result<i64> = proc_wait(move p);
+    return -1;
+  }
+  p = proc_close_stdin(move p);
+  if !proc_ok(p) {
+    let killed: Result<i64> = proc_kill(move p);
+    return -1;
+  }
+  p = proc_read_all(move p);
+  if !proc_ok(p) {
+    let killed: Result<i64> = proc_kill(move p);
+    return -1;
+  }
+  let n: i64 = proc_size(p, 1);
+  let ended: Result<i64> = proc_wait(move p);
+  return n;
+}
+
 // The value with a '+' in front when the variable is set, "-" when it is not.
 pub fn env(name: str) -> String ! fs, alloc {
   let mut found: bool = false;

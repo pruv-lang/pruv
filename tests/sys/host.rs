@@ -198,11 +198,127 @@ fn ties() {
     let out = child(&format!("tie {}", orphan.id()));
     assert!(out.status.success(), "{out:?}");
     assert!(ended_within(&mut orphan, limit), "holder ended");
-    assert!(!orphan.wait().unwrap().success());
+    assert_killed(orphan.wait().unwrap());
     drop(input);
 
     kept.kill().unwrap();
     kept.wait().unwrap();
+    gone();
+    spawns_while_tied();
+    owner_killed(false);
+    #[cfg(unix)]
+    owner_killed(true);
+}
+
+// A job that closes ends its processes with status 0 on Windows; only Unix tells a kill apart.
+fn assert_killed(status: std::process::ExitStatus) {
+    assert!(cfg!(windows) || !status.success(), "{status}");
+}
+
+// A program, its option and a script for it.
+#[cfg(unix)]
+const SHELL: (&str, &str) = ("/bin/sh", "-c");
+#[cfg(windows)]
+const SHELL: (&str, &str) = ("cmd.exe", "/c");
+
+// A child that has been waited for is no process any more.
+fn gone() {
+    let mut child = waiter();
+    let pid = i64::from(child.id());
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    drop(child);
+    // `true` unties at once, so nothing is killed even if the id were in use again
+    assert_ne!(sol::tie(pid, true), 0, "a process that is gone");
+}
+
+// Processes started and read to their end while ties are held: a watcher that kept a pipe of one of them would keep
+// its output from ending.
+fn spawns_while_tied() {
+    let mut kept = waiter();
+    let pid = i64::from(kept.id());
+    let (done, finished) = std::sync::mpsc::channel();
+    let spawners = 4;
+    for _ in 0..spawners {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            for _ in 0..25 {
+                assert!(sol::output_size(SHELL.0, SHELL.1, "echo pruv") >= 4);
+            }
+            done.send(()).unwrap();
+        });
+    }
+    let mut ties = std::collections::VecDeque::new();
+    let mut left = spawners;
+    let mut made = 0;
+    while left > 0 {
+        // Watchers keep starting while the spawners run. Windows nests one more job with every tie of the same
+        // process and refuses before a hundred, so their number is bounded.
+        if made < 50 {
+            made += 1;
+            let mut err = 0;
+            ties.push_back(pruv_host::tether(pid, &mut err).expect("tether"));
+            if ties.len() > 8 {
+                pruv_host::untether(ties.pop_front().unwrap());
+            }
+        }
+        match finished.recv_timeout(std::time::Duration::from_millis(1)) {
+            Ok(()) => left -= 1,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(e) => panic!("a spawner failed: {e}"),
+        }
+    }
+    ties.into_iter().for_each(pruv_host::untether);
+    assert!(!ended_within(&mut kept, std::time::Duration::from_millis(100)));
+    kept.kill().unwrap();
+    kept.wait().unwrap();
+}
+
+// The process holding a tie is killed while a child it started after the tie still runs: SIGKILL or TerminateProcess,
+// or with `group` a signal to its whole process group.
+fn owner_killed(group: bool) {
+    let here = std::env::temp_dir().join(format!("pruv_sys_hold_{}_{group}", std::process::id()));
+    std::fs::create_dir(&here).unwrap();
+    let ready = here.join("ready");
+    let mut orphan = waiter();
+    let input = orphan.stdin.take();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .env(ROLE, format!("hold {}", orphan.id()))
+        .current_dir(&here);
+    #[cfg(unix)]
+    if group {
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    }
+    let mut holder = command.spawn().unwrap();
+    let start = std::time::Instant::now();
+    while !ready.exists() {
+        assert!(holder.try_wait().unwrap().is_none(), "the holder ended");
+        assert!(start.elapsed().as_secs() < 30, "the holder is not ready");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!ended_within(&mut orphan, std::time::Duration::from_millis(100)));
+    if group {
+        let status = Command::new("/bin/sh")
+            .args(["-c", "kill -s KILL -- \"-$1\"", "sh"])
+            .arg(holder.id().to_string())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    } else {
+        holder.kill().unwrap();
+    }
+    holder.wait().unwrap();
+    // the child started by the holder runs for 30 seconds more
+    assert!(
+        ended_within(&mut orphan, std::time::Duration::from_secs(10)),
+        "owner killed, group {group}"
+    );
+    assert_killed(orphan.wait().unwrap());
+    drop(input);
+    std::fs::remove_file(ready).unwrap();
+    // Windows may hold the folder while the holder's job ends the sleeper
+    let _ = std::fs::remove_dir(&here);
 }
 
 fn main() {
@@ -213,7 +329,18 @@ fn main() {
             std::io::Read::read_to_end(&mut std::io::stdin(), &mut rest).unwrap();
         }
         Some(role) if role.starts_with("tie ") => {
-            std::process::exit(sol::tie_and_exit(role[4..].parse().unwrap()) as i32 + 1)
+            // the tie ends this process with status 0; it returns only when it failed
+            sol::tie_and_exit(role[4..].parse().unwrap());
+            std::process::exit(3)
+        }
+        Some(role) if role.starts_with("hold ") => {
+            // the sleeper says it runs by making the file `ready`
+            #[cfg(unix)]
+            let script = ": > ready; exec /bin/sleep 30";
+            #[cfg(windows)]
+            let script = "type nul > ready & ping -n 30 127.0.0.1 > nul";
+            sol::hold(role[5..].parse().unwrap(), SHELL.0, SHELL.1, script);
+            std::process::exit(3)
         }
         Some(role) => {
             let code = role.strip_prefix("exit ").unwrap().parse().unwrap();

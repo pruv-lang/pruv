@@ -25,6 +25,17 @@ pruv_host = {{ path = "{(ROOT / 'bridge/host').as_posix()}" }}
 """
 
 
+# A function that drops a Tether without the effect `proc` is refused.
+def reject(work):
+    project = HERE / "reject"
+    result = subprocess.run([COMPILER, project / "root.pruv", "--manifest", project / "pruv.json", "--emit", "rs",
+                             "--rust-extern", "pruv_host=adapter",
+                             "-o", work / "reject.rs"], capture_output=True, text=True)
+    if result.returncode != 1 or "missing_effect" not in result.stdout + result.stderr:
+        sys.exit(f"reject/root.pruv: expected effect/missing_effect, got {result.returncode}: {result.stdout}{result.stderr}")
+    print("reject ok")
+
+
 def run(work, mode):
     project = work / mode
     project.mkdir()
@@ -42,5 +53,6 @@ def run(work, mode):
 
 
 with tempfile.TemporaryDirectory() as directory:
+    reject(Path(directory).resolve())
     for name in ("off", "all"):
         run(Path(directory).resolve(), name)
