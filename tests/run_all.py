@@ -72,8 +72,8 @@ bytes of every tests/runtime row with each compiler, the g10p rows included.
 
 group runtime, G10 net: tests/runtime/g10n_r*.pruv (+ .rs driver, .json; both backends, except
 g10n_r16_requires_catch, whose catch_unwind driver stays "backends": ["rust"]). The .rs driver starts its own loopback
-peers (std::net, 127.0.0.1 only) in threads and passes the port to the Pruv `pub fn`; there is no fixture program. The
-spec field "net_hook" (string) sets the compile-time PRUV_NET_TEST_HOOK (accept, read, write, shutdown: test-only fault
+peers (std::net, loopback addresses only) in threads and passes the port to the Pruv `pub fn`; there is no fixture program. The
+spec field "net_hook" (string) sets the compile-time PRUV_NET_TEST_HOOK (accept, read, write, shutdown, connect_list: test-only fault
 lines of the generated Socket / Listener runtime; without it the generated code contains none). A g10n_ driver runs in
 the plain runtime environment.
 
@@ -1638,7 +1638,7 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
             hook_env["PRUV_PROC_TEST_HOOK"] = spec["proc_hook"]
         if spec.get("async_hook"):
             hook_env["PRUV_ASYNC_TEST_HOOK"] = spec["async_hook"]
-        if spec.get("net_hook"):   # G10 net: PRUV_NET_TEST_HOOK (accept, read, write, shutdown)
+        if spec.get("net_hook"):   # G10 net: PRUV_NET_TEST_HOOK (accept, read, write, shutdown, connect_list)
             hook_env["PRUV_NET_TEST_HOOK"] = spec["net_hook"]
             hook_env["PRUV_TEST_HOOKS"] = "1"   # The Rust compiler honours the net hook only with this switch
         if llvm:

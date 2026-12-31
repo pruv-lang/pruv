@@ -104,7 +104,13 @@ fn net_stop_prelude(mut text: String) -> String {
 /// Route the socket prelude (and the event one when `ev`), the last ones
 /// pushed, through the Stop runtime and append it. Other programs keep the
 /// plain text.
-pub(crate) fn add_net_stop(out: &mut Vec<String>, prog: &Program, ev: bool, proc: bool) {
+pub(crate) fn add_net_stop(
+    out: &mut Vec<String>,
+    prog: &Program,
+    ev: bool,
+    proc: bool,
+    hook: &str,
+) {
     if !crate::foreign::uses_net_stop(prog) {
         return;
     }
@@ -112,7 +118,7 @@ pub(crate) fn add_net_stop(out: &mut Vec<String>, prog: &Program, ev: bool, proc
     for text in &mut out[from..] {
         *text = net_stop_prelude(std::mem::take(text));
     }
-    out.push(net_stop_runtime(!(proc || ev)));
+    out.push(net_hooked(&net_stop_runtime(!(proc || ev)), hook));
 }
 
 /// `text` with the test-only fault line of `hook` switched on; every other `//@hook` line is dropped, so an empty or

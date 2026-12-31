@@ -3249,6 +3249,7 @@ runtime|runtime/g10n_r21_readable [--no-verify --foreign-checks all]	2 cases: ex
 runtime|runtime/g10n_r21_readable [--no-verify]	2 cases: exit 2	llvm=252e5b91867a	rust=d39d6682c4d5
 runtime|runtime/g10n_r21_readable [--trust-callers]	2 cases: exit 2	llvm=613804ebc14d	rust=5e3f68b58dd0
 runtime|runtime/g10n_r21_readable [default]	2 cases: exit 2	llvm=809061bb3155	rust=1eadd8e5bde8
+runtime|runtime/g10n_r22_connect_next [default]	2 cases: exit 2	llvm=da43cdc646d0	rust=da43cdc646d0
 runtime|runtime/g10n_self_connect [default]	2 cases: exit 2	llvm=d1751469ffd2	rust=d1751469ffd2
 runtime|runtime/g10p_live [--foreign-checks all]	2 cases: exit 2	llvm=f62eb78d42f5	rust=43d12ada43b4
 runtime|runtime/g10p_live [default]	2 cases: exit 2	llvm=f62eb78d42f5	rust=7de45ed6060c

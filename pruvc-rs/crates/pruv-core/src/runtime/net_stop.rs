@@ -215,6 +215,8 @@ mod pruv_net_stop {
     // The addresses of a host name. getaddrinfo cannot be interrupted, so it
     // runs on its own thread; a caller that stops waiting leaves it to finish.
     fn resolve(flag: &::pruv_fs::Cancel, host: &str, port: u16, deadline: Option<Instant>) -> Result<::std::vec::Vec<SocketAddr>, i64> {
+        // a test's own address list, so that no test depends on what a name resolves to
+        //@hook connect_list if host.contains(',') { return Ok(host.split(',').filter_map(|a| a.parse().ok()).map(|a: IpAddr| SocketAddr::new(a, port)).collect()); }
         if let Ok(ip) = host.parse::<IpAddr>() {
             return Ok(vec![SocketAddr::new(ip, port)]);
         }
@@ -247,7 +249,8 @@ mod pruv_net_stop {
         got.ok_or(2)
     }
 
-    // One address: Ok(None) means it refused, so the next one is tried.
+    // One address: Ok(None) means it refused, so the next one is tried; 6 means
+    // `deadline` passed.
     #[cfg(unix)]
     fn attempt(flag: &::pruv_fs::Cancel, addr: &SocketAddr, deadline: Option<Instant>) -> Result<Option<pruv_Socket>, i64> {
         let Ok(stream) = ::pruv_fs::connect_start(addr) else {
@@ -287,16 +290,51 @@ mod pruv_net_stop {
         (timeout_ms >= 0).then(|| Instant::now() + Duration::from_millis(timeout_ms as u64))
     }
 
+    // As Node's autoSelectFamily: the two families take turns, starting with that
+    // of the first address, and an address is tried once.
+    fn in_turn(found: ::std::vec::Vec<SocketAddr>) -> ::std::vec::Vec<SocketAddr> {
+        let v6 = found.first().is_some_and(SocketAddr::is_ipv6);
+        let mut same = ::std::vec::Vec::new();
+        let mut other = ::std::vec::Vec::new();
+        for addr in found {
+            let family = if addr.is_ipv6() == v6 { &mut same } else { &mut other };
+            if !family.contains(&addr) {
+                family.push(addr);
+            }
+        }
+        let count = same.len() + other.len();
+        let (mut same, mut other) = (same.into_iter(), other.into_iter());
+        let mut order = ::std::vec::Vec::with_capacity(count);
+        while order.len() < count {
+            order.extend(same.next());
+            order.extend(other.next());
+        }
+        order
+    }
+
+    // Node's autoSelectFamilyAttemptTimeout: an address before the last one gets
+    // this long, then it is dropped for the next one.
+    const ATTEMPT: Duration = Duration::from_millis(500);
+
     fn connect(flag: &::pruv_fs::Cancel, host: &str, port: u16, deadline: Option<Instant>) -> Result<pruv_Socket, i64> {
-        for addr in resolve(flag, host, port, deadline)? {
+        let mut addrs = in_turn(resolve(flag, host, port, deadline)?).into_iter().peekable();
+        while let Some(addr) = addrs.next() {
             if ::pruv_fs::cancelled(flag) {
                 return Err(7);
             }
             if deadline.is_some_and(|at| Instant::now() >= at) {
                 return Err(6);
             }
-            if let Some(socket) = attempt(flag, &addr, deadline)? {
-                return Ok(socket);
+            let mut until = deadline;
+            if addrs.peek().is_some() {
+                let next = Instant::now() + ATTEMPT;
+                until = Some(deadline.map_or(next, |at| at.min(next)));
+            }
+            match attempt(flag, &addr, until) {
+                Ok(Some(socket)) => return Ok(socket),
+                Ok(None) => {}
+                Err(6) if until != deadline => {}
+                Err(code) => return Err(code),
             }
         }
         Err(2)
