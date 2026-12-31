@@ -63,7 +63,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 189] = [
+pub const CATALOG_NAMES: [&str; 191] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
@@ -228,6 +228,8 @@ pub const CATALOG_NAMES: [&str; 189] = [
     "net_shutdown_write",
     "net_set_timeout",
     "net_readable",
+    "net_keep",
+    "net_resume",
     "net_read",
     "net_read_all",
     "net_read_into",
@@ -450,6 +452,10 @@ fn process_args_t() -> GType {
 
 fn socket_t() -> GType {
     GType::new("socket", Vec::new())
+}
+
+fn kept_socket_t() -> GType {
+    GType::new(crate::check::KEPT_SOCKET, Vec::new())
 }
 
 fn loop_t() -> GType {

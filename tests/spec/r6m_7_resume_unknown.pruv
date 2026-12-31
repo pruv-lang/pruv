@@ -1,0 +1,9 @@
+// spec: R-6m-7 reject
+// whether the socket is ok is not remembered while it is kept
+fn send(take s: Socket) -> Socket ! net, alloc
+  requires net_ok(s) && net_write_open(s)
+{
+  let k: KeptSocket = net_keep(move s);
+  let back: Socket = net_resume(move k);
+  return net_write_str(move back, "ping");
+}

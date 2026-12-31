@@ -15,6 +15,7 @@ use sealed::check_sealed;
 mod x_apply;
 
 mod live;
+pub(crate) use live::KEPT_SOCKET;
 mod resources;
 mod slice_ops;
 use slice_ops::{array_stmt_arity, is_deque_edit, is_vec_statement, whole_name_err};
@@ -300,7 +301,8 @@ pub(crate) fn expr_ty(e: &Expr) -> &Ty {
     }
 }
 
-pub(crate) const RESERVED_TYPE_NAMES: [&str; 8] = [
+pub(crate) const RESERVED_TYPE_NAMES: [&str; 9] = [
+    KEPT_SOCKET,
     "LiveProcess",
     "ExecStatus",
     "Option",
@@ -834,7 +836,7 @@ pub fn check_explicit_target(
     for (i, decl) in prog.types.iter().enumerate().skip(g4.ty_meta.len()) {
         g4.register_tuple(i, decl.name().to_owned());
         // The builtin result has a stable public name in the process runtime.
-        if matches!(decl.name(), "ExecStatus" | "LiveProcess") {
+        if matches!(decl.name(), "ExecStatus" | "LiveProcess" | KEPT_SOCKET) {
             g4.ty_meta[i].is_pub = true;
         }
     }
@@ -1783,7 +1785,7 @@ fn resizing_params(prog: &Program, length_only: bool) -> HashSet<(String, usize)
     if prog
         .types
         .iter()
-        .any(|t| matches!(t, TypeDecl::Struct(s) if live::injected(s)))
+        .any(|t| matches!(t, TypeDecl::Struct(s) if s.name == "LiveProcess" && live::injected(s)))
     {
         let (call, arg) = crate::foreign::LIVE_TAIL;
         resizes.insert((call.to_owned(), arg));
@@ -3218,8 +3220,23 @@ impl Checker {
 
     fn check_handle_signatures(&self, prog: &Program, napi_states: Option<&[String]>) -> Res<()> {
         let scoped = &self.scoped_handles;
+        let kept = crate::gtype::resource_owners(&prog.types, KEPT_SOCKET);
         for (i, f) in prog.functions.iter().enumerate() {
             let entry = self.host_entry.get(i) == Some(&true) && !f.trusted();
+            // R-6m-7: a host cannot name the socket a KeptSocket holds
+            if f.trusted()
+                && std::iter::once(&f.ret)
+                    .chain(f.params.iter().map(|p| &p.ty))
+                    .any(|ty| crate::gtype::key_contains_resource(ty, &kept))
+            {
+                return Err(terr(
+                    f.line,
+                    f.col,
+                    "foreign_signature",
+                    "a trusted rust fn cannot take or return a KeptSocket",
+                    "keep and resume the socket in Pruv",
+                ));
+            }
             let optional = crate::llvmgen::host_option_payload(&f.ret).filter(|ty| {
                 self.handles.contains(*ty)
                     && (!self.resources.contains(*ty) || scoped.contains(*ty))
@@ -3488,7 +3505,9 @@ impl Checker {
                 ));
             }
             if !self.explicit
-                && !(matches!(name, "ExecStatus" | "LiveProcess") && line == 0 && col == 0)
+                && !(matches!(name, "ExecStatus" | "LiveProcess" | KEPT_SOCKET)
+                    && line == 0
+                    && col == 0)
                 && (name == "subview" || RESERVED_TYPE_NAMES.contains(&name))
             {
                 return Err(terr(

@@ -105,21 +105,7 @@ fn validate(
     {
         return Err(fail(&format!("effect {effect} is not allowed")));
     }
-    let mut owners = HashSet::from(["LiveProcess".to_owned()]);
-    loop {
-        let n = owners.len();
-        for d in &program.types {
-            if d.all_fields()
-                .iter()
-                .any(|p| crate::gtype::key_contains_resource(&p.ty, &owners))
-            {
-                owners.insert(d.name().to_owned());
-            }
-        }
-        if owners.len() == n {
-            break;
-        }
-    }
+    let owners = crate::gtype::resource_owners(&program.types, "LiveProcess");
     let owns = |ty: &str| crate::gtype::key_contains_resource(ty, &owners);
     let functions: HashMap<_, _> = program
         .functions

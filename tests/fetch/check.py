@@ -1,4 +1,5 @@
-"""Compile pkgs/fetch with probe.pruv, then run it against servers on loopback (host.rs), with foreign checks on and off."""
+"""Compile pkgs/fetch with probe.pruv, then run it against servers on loopback (host.rs), with foreign checks on and off.
+Then build kept.pruv as a Node addon that keeps its connection between calls (R-6m-7) and run kept.cjs."""
 import gzip
 import os
 from pathlib import Path
@@ -14,11 +15,12 @@ COMPILER = Path(sys.argv[1]).resolve()
 BRIDGES = ("pruv_fs", "pruv_host", "pruv_tls", "pruv_brotli")
 
 
-def compile_pruv(source, manifest, out, mode, crates, *flags):
+def compile_pruv(source, manifest, out, mode, crates, *flags, emit="rs"):
     externs = [arg for crate in crates for arg in ("--rust-extern", f"{crate}=adapter")]
     # The second mode reuses the module proofs of the first one (same run, same directory).
     result = subprocess.run(
-        [COMPILER, source, "--manifest", manifest, "--emit", "rs", "--foreign-checks", mode, *externs, *flags,
+        [COMPILER, source, "--manifest", manifest, *(["--emit", emit] if emit else []), "--foreign-checks", mode,
+         *externs, *flags,
          "-o", out, "--module-cache", out.parent / "modules"],
         capture_output=True, text=True)
     assert result.returncode == 0, result
@@ -42,6 +44,36 @@ path = "{main}"
 rustls = {{ version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }}
 webpki-roots = "=1.0.10"
 """
+
+
+def check_kept(work, target):
+    """The addon of kept.pruv: a Conn and its KeptSocket in the --napi-state record, reused across calls."""
+    compile_pruv(HERE / "kept.pruv", HERE / "kept.json", work / "kept.rs", "all", BRIDGES,
+                 "--emit", "napi", "--napi-state", "Kept", emit=None)
+    crate = work / "kept"
+    (crate / "src").mkdir(parents=True)
+    shutil.copy(work / "kept.rs", crate / "src/lib.rs")
+    shutil.copy(ROOT / "bridge/node/build.rs", crate / "build.rs")
+    shutil.copy(ROOT / "bridge/tls/Cargo.lock", crate / "Cargo.lock")
+    paths = "".join(f'{name} = {{ path = "{(ROOT / "bridge" / name[5:]).as_posix()}" }}\n' for name in BRIDGES)
+    (crate / "Cargo.toml").write_text(f"""[package]
+name = "fetch_kept"
+version = "0.1.0"
+edition = "2021"
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+{paths}napi = {{ version = "=3.17.0", default-features = false, features = ["napi8"] }}
+napi-derive = "=3.8.0"
+[build-dependencies]
+napi-build = "=2.7.0"
+[workspace]
+""", encoding="utf-8")
+    subprocess.run(["cargo", "build", "--release", "--target-dir", target], cwd=crate, check=True)
+    lib = {"win32": "fetch_kept.dll", "darwin": "libfetch_kept.dylib", "linux": "libfetch_kept.so"}[sys.platform]
+    addon = work / "kept.node"
+    shutil.copy(target / "release" / lib, addon)
+    subprocess.run(["node", HERE / "kept.cjs", addon], check=True, timeout=60)
 
 
 def fixtures(work):
@@ -85,6 +117,7 @@ def main(work):
         compile_pruv(HERE / "probe.pruv", HERE / "pruv.json", work / "probe.rs", mode, (*BRIDGES, "probe_host"))
         subprocess.run(["cargo", "build", "--release", "--target-dir", target], cwd=work, check=True)
         subprocess.run([exe], cwd=work, check=True, timeout=600)
+    check_kept(work, target)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,5 @@
+// spec: R-6m-7 reject
+struct Pair { left: Option<KeptSocket>, right: Option<KeptSocket> }
+fn twice(take k: KeptSocket) -> Pair ! net {
+  return Pair { left: Some(k), right: Some(k) };
+}

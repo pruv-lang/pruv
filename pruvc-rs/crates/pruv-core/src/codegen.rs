@@ -2734,7 +2734,8 @@ impl<'a> Gen<'a> {
             proc: crate::foreign::first_proc_use(prog).is_some()
                 || prog.types.iter().any(|d| d.name() == "LiveProcess"),
             proc_hook: std::env::var("PRUV_PROC_TEST_HOOK").unwrap_or_default(),
-            net: crate::foreign::first_net_use(prog).is_some(),
+            net: crate::foreign::first_net_use(prog).is_some()
+                || crate::foreign_codegen::has_kept_socket(prog),
             net_hook: std::env::var("PRUV_NET_TEST_HOOK").unwrap_or_default(),
             ev: crate::foreign::first_async_use(prog).is_some(),
             async_hook: std::env::var("PRUV_ASYNC_TEST_HOOK").unwrap_or_default(),
@@ -3283,6 +3284,7 @@ impl<'a> Gen<'a> {
         );
         crate::foreign_codegen::add_net_write(&mut self.out, self.prog, &self.net_hook);
         crate::foreign_codegen::add_net_readable(&mut self.out, self.prog);
+        crate::foreign_codegen::add_kept_socket(&mut self.out, self.prog);
         crate::foreign_codegen::push_loop_runtime(&mut self.out, self.prog, &self.async_hook);
         if self.proc {
             self.out

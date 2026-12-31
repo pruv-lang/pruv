@@ -1,0 +1,5 @@
+// spec: R-6m-7 reject
+fn main() -> () ! net, alloc {
+  let s: Socket = net_connect("127.0.0.1", 9);
+  let k: KeptSocket = net_keep(move s);
+}

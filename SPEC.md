@@ -6994,7 +6994,8 @@ Full contract: `docs/G10_NET_SPEC.md`. Tests: `tests/g10_net/`, `tests/runtime/g
 
 `net` is the effect for blocking TCP, independent of `io`, `fs`, `proc` and `alloc`. `Socket` (a connection) and
 `Listener` (a bound server port) are owned types with the `File` placement rules, and both are **must-consume**
-like `Process`: every handle, including a failed one, must end in `net_close` or `net_listener_close`.
+like `Process`: every handle, including a failed one, must end in `net_close` or `net_listener_close`, or be handed
+on to an event loop (§6n) or, for a socket, to `net_keep` (R-6m-7), after which dropping it closes it.
 
 | Operation | Effects | Meaning / contract |
 |---|---|---|
@@ -7013,6 +7014,8 @@ like `Process`: every handle, including a failed one, must end in `net_close` or
 | `net_read_all(take s) -> Socket` | net, alloc | requires ok; the bytes up to EOF not delivered by earlier reads |
 | `net_read_into(take s: Socket, inout dst: [u8], inout n: i64) -> Socket` | net, alloc | requires ok, `len(dst) >= 1`; reads the next chunk into `dst[0..n)` (R-6m-4) |
 | `net_readable(s: Socket) -> bool` | net | borrows `s`: whether a read would return at once, without waiting (R-6m-6) |
+| `net_keep(take s: Socket) -> KeptSocket` | net | requires `net_ok(s) ==> net_write_open(s)`; puts the socket at rest so that it can be stored (R-6m-7) |
+| `net_resume(take k: KeptSocket) -> Socket` | net | no requires; ensures `net_ok(result) ==> net_write_open(result)` and nothing else (R-6m-7) |
 | `net_bytes(s) -> [u8]` | alloc | independent copy of the public buffer |
 | `net_close(take s)`, `net_listener_close(take l) -> Result<i64>` | net, alloc | no requires; release; `Ok(0)` or `Err(first error)` |
 | `net_ok(s)`, `net_error(s)`, `net_write_open(s)`, `net_eof(s)`, `net_size(s)`, `net_byte(s, i)`, `net_listener_ok(l)`, `net_listener_error(l)`, `net_listener_port(l)` | none | observers, usable in code and contracts; `net_byte` requires `0 <= i < net_size(s)` and returns 0..255 |
@@ -7079,6 +7082,28 @@ multiplexing are not part of this slice.
   that calls `net_listen_unix` anywhere, an ok `Listener` promises only `0 <= net_listener_port(l) <= 65535`; the
   result of `net_listen` still promises a port of at least 1. Programs without the call keep `1 <=` for every ok
   listener. Tests: [accept](tests/spec/r6m_5_unix_ok.pruv), [reject mode](tests/spec/r6m_5_unix_mode.pruv), [reject port](tests/spec/r6m_5_unix_port.pruv).
+- R-6m-7 **Keeping a socket.** A `Socket` must be consumed on every path, so it cannot be stored. `net_keep(take s)`
+  turns it into a `KeptSocket`, a built-in droppable handle (R-6d-12) with drop effect `net`: it may be a struct
+  field, an `Option`, a map value, a `Vec<Option<KeptSocket>>` slot and, through such a record, part of a
+  `--napi-state` value (R-7-9g), so one connection serves several calls of an addon. Dropping it closes the
+  connection and discards any error. On Windows, dropping a socket made by `net_connect_unix` or accepted from a
+  `net_listen_unix` listener may wait up to 5 s like `net_close` (R-6m-5), and the finalizer of a `--napi-state` record runs on the JS thread. It has no other operation: to read, write or close, take it back with
+  `net_resume`, which returns the same connection with its buffer, timeout and stop flag (R-6m-2) as they were.
+  The proof knows less. Of a resumed socket only `net_ok(result) ==> net_write_open(result)` holds, which is what
+  `net_keep` requires; its buffer, end of stream and error are unknown, and a state invariant cannot speak of them.
+  A failed socket may be kept. A `KeptSocket` is not copied (`type/foreign_move`) or compared (`type/eq_type`), is
+  not the parameter or result of a public entry (`type/entry_signature`), and no `trusted rust fn` takes or returns
+  one, alone or inside a record (`type/foreign_signature`), so a host cannot hand out a socket that does not meet
+  that condition. `KeptSocket`, `net_keep` and `net_resume` are reserved names. It needs the Rust backend
+  (`codegen/unsupported_type` with LLVM). Tests: [accept](tests/spec/r6m_7_kept.pruv),
+  [reject closed write side](tests/spec/r6m_7_keep_shut.pruv),
+  [reject forgotten state](tests/spec/r6m_7_resume_unknown.pruv), [copy](tests/must_reject/r6m_7_copy.pruv),
+  [equality](tests/must_reject/r6m_7_eq.pruv), [used twice](tests/must_reject/r6m_7_used_twice.pruv),
+  [lost socket](tests/must_reject/r6m_7_lost.pruv), [host parameter](tests/must_reject/r6m_7_trusted.pruv),
+  [host result](tests/must_reject/r6m_7_trusted_result.pruv),
+  [host handle parameter](tests/must_reject/r6m_7_trusted_param.pruv), [entry](tests/must_reject/r6m_7_entry.pruv),
+  [reserved name](tests/must_reject/r6m_7_reserved.pruv), [LLVM](tests/must_reject/r6m_7_llvm.pruv),
+  [run from Node](tests/fetch/kept.cjs).
 
 ```
 pub fn ask(host: str, port: i64, q: [u8]) -> Result<i64> ! net, alloc
@@ -7105,9 +7130,15 @@ manual), over the loopback.
 ### Kept HTTP connections (`pkgs/fetch`)
 
 `conn_fetch` and `conn_open` (`pkgs/fetch/conn.pruv`) send requests one after another on a connection the caller
-keeps: a `Conn` value from `conn_new(idle_ms)` and the `Socket` that goes with it. There is no hidden pool. The
-`Socket` cannot be a struct field, so each call takes it and returns the one to pass next; that the two belong
-together is the caller's duty and is not proved. `fetch` and `stream_open` still send `connection: close`.
+keeps: a `Conn` value from `conn_new(idle_ms)` and the `Socket` that goes with it. There is no hidden pool. Each call
+takes the socket and returns the one to pass next; that the two belong together is the caller's duty and is not
+proved. `fetch` and `stream_open` still send `connection: close`.
+
+To keep the connection between calls of a Node addon, hold both in the `--napi-state` record: the `Conn` with the
+state invariant `conn_ok(conn)`, and the socket as `Option<KeptSocket>` (R-6m-7), resumed before a request and kept
+after it. [`tests/fetch/kept.pruv`](tests/fetch/kept.pruv) is a complete program. The connection is reused only while
+the stop flag is the same, so JavaScript passes one `PruvCancel` object to every call that shares the connection;
+passing an `AbortSignal` makes a new flag, and with it a new connection, on each call.
 
 A request goes on the kept connection only if none of the following holds; otherwise a new connection is made. The
 items marked *proved* are postconditions of `may_carry` and `call_clean`; the rest are run-time checks covered by

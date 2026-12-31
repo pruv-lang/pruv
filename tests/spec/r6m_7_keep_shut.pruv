@@ -1,0 +1,8 @@
+// spec: R-6m-7 reject
+// an ok socket whose write side is closed cannot be kept: net_resume promises that an ok socket is write-open
+fn park(take s: Socket) -> KeptSocket ! net, alloc
+  requires net_ok(s) && net_write_open(s)
+{
+  let shut: Socket = net_shutdown_write(move s);
+  return net_keep(move shut);
+}

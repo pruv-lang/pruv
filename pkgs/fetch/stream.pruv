@@ -3,8 +3,8 @@
 
 // ---- the body as it arrives ----
 
-// For a body that is large, slow or never ends. The socket is a value of its own, passed in and returned, as a
-// Socket cannot be a struct field:
+// For a body that is large, slow or never ends. The socket is a value of its own, passed in and returned (a
+// Socket is stored only as a KeptSocket):
 //
 //   let mut st: Stream = stream_new();
 //   let mut s: Socket = stream_open(stop, inout st, request, 20000);
