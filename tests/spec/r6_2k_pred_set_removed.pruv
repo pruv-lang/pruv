@@ -1,0 +1,12 @@
+// spec: R-6-2k reject
+// the expanded pred reads the set where it is used: after set_remove the fact is gone
+pred fn has(seen: HashSet<i64>, k: i64) -> bool {
+  return set_contains::<i64>(seen, k);
+}
+fn drop_it(inout seen: HashSet<i64>) -> ()
+  requires has(seen, 1)
+  ensures has(seen, 1)
+{
+  let gone: bool = set_remove::<i64>(inout seen, 1);
+}
+pub fn main() -> () { }

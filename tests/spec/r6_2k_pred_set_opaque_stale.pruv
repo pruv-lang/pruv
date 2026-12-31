@@ -1,0 +1,14 @@
+// spec: R-6-2k reject
+// an opaque application is over the members of the set, so a changed set gets no fact from the old one
+struct S { seen: HashSet<i64> }
+opaque pred fn has(s: S, k: i64) -> bool {
+  return set_contains::<i64>(s.seen, k);
+}
+fn drop_it(inout s: S) -> ()
+  requires has(s, 1)
+  ensures has(s, 1)
+{
+  let gone: bool = set_remove::<i64>(inout s.seen, 1);
+  reveal has;
+}
+pub fn main() -> () { }

@@ -20555,6 +20555,10 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
                 || matches!(ty.args.as_slice(), [elem] if x_record(elem, decls) || x_enum(elem, decls))) {
             return false;
         }
+        // R-6-2k: a pred reads a set; members, size and elements are all arguments of an opaque symbol
+        if f.pred && ty.name == "hashset" && ty.owner.is_none() {
+            return false;
+        }
         if ty.name == "option" && ty.owner.is_none() && !f.opaque && GType::from_key(&f.ret) == boolt() {
             if ty == GType::option() { return false; }
             if let [payload] = ty.args.as_slice() {
@@ -20863,6 +20867,8 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
                 ));
             }
             if checker.funcs.contains_key(&c.name)
+                // R-6-2k: only a pred; a plain function reading a set keeps its ensures symbol
+                || checker.x_scan_pred && c.name == "set_contains"
                 || c.name == "len"
                 || is_bit_builtin(&c.name)
                 || matches!(

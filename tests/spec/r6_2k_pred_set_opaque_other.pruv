@@ -1,0 +1,10 @@
+// spec: R-6-2k reject
+// two sets of one size are different arguments of an opaque pred
+opaque pred fn has(seen: HashSet<i64>, k: i64) -> bool {
+  return set_contains::<i64>(seen, k);
+}
+fn two(a: HashSet<i64>, b: HashSet<i64>) -> ()
+  requires has(a, 1) && len(a) == 1 && len(b) == 1
+  ensures has(b, 1)
+{ }
+pub fn main() -> () { }

@@ -1,0 +1,24 @@
+// spec: R-6-2k accept
+// a pred over sets in a requires is checked at run time on both back ends (`--no-verify`)
+pred fn listed(names: HashSet<String>, ids: HashSet<i64>, name: str, k: i64) -> bool {
+  return set_contains::<String>(names, name) && set_contains::<i64>(ids, k);
+}
+
+fn pick(names: HashSet<String>, ids: HashSet<i64>, k: i64) -> i64
+  requires listed(names, ids, "n", k)
+{
+  return k;
+}
+
+pub fn run(k: i64) -> i64 ! alloc
+  requires k == 3 || k == 4
+{
+  let mut names: HashSet<String> = set_new::<String>();
+  let mut ids: HashSet<i64> = set_new::<i64>();
+  let a: bool = set_insert::<String>(inout names, "n");
+  let b: bool = set_insert::<i64>(inout ids, 3);
+  if k == 3 {
+    return pick(names, ids, k);
+  }
+  return 0;
+}
