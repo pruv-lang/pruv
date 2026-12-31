@@ -1,0 +1,26 @@
+// The same for a `Result<T, i64>` reached through the field of a generic struct
+struct S {
+  a: i64,
+  invariant a > 0
+}
+
+trait Get {
+  fn get(self) -> i64 ensures result > 0;
+}
+
+impl Get for S {
+  fn get(self) -> i64 ensures result > 0 { return self.a; }
+}
+
+struct Box<T> {
+  v: Option<Result<T, i64>>
+}
+
+fn g<T: Get>(b: Box<T>) -> i64 ensures result > 0 {
+  return 1;
+}
+
+pub fn run() -> i64 ensures result > 0 {
+  let r: Result<S, i64> = Ok(S { a: 0 });
+  return g::<S>(Box::<S> { v: Some::<Result<S, i64>>(r) });
+}

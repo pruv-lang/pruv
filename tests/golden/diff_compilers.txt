@@ -1626,7 +1626,16 @@ must_reject|must_reject/lg24_generic_call_arg.pruv	2 cases: exit 2	llvm=38d47872
 must_reject|must_reject/lg24_generic_call_domain.pruv	2 cases: exit 2	llvm=6ab2b02c0c1e	rust=6ab2b02c0c1e
 must_reject|must_reject/lg24_generic_call_some.pruv	2 cases: exit 2	llvm=b62225ce32c2	rust=b62225ce32c2
 must_reject|must_reject/lg24_generic_enum_invariant_call.pruv	2 cases: exit 2	llvm=43cd5ebc68a3	rust=43cd5ebc68a3
-must_reject|must_reject/lg24_generic_result_legacy.pruv	2 cases: exit 2	llvm=d8aff1414362	rust=d8aff1414362
+must_reject|must_reject/lg24_generic_inv_box_result.pruv	2 cases: exit 2	llvm=57f440d0e2e9	rust=57f440d0e2e9
+must_reject|must_reject/lg24_generic_inv_map_fx.pruv	2 cases: exit 2	llvm=4714c68a54f5	rust=4714c68a54f5
+must_reject|must_reject/lg24_generic_inv_map_param.pruv	2 cases: exit 2	llvm=8783a24e9c52	rust=8783a24e9c52
+must_reject|must_reject/lg24_generic_inv_map_return.pruv	2 cases: exit 2	llvm=86b0700b1eeb	rust=86b0700b1eeb
+must_reject|must_reject/lg24_generic_inv_result_name.pruv	2 cases: exit 2	llvm=c814330b4d2e	rust=c814330b4d2e
+must_reject|must_reject/lg24_generic_inv_result_param.pruv	2 cases: exit 2	llvm=28b57742c693	rust=28b57742c693
+must_reject|must_reject/lg24_generic_inv_trait_result.pruv	2 cases: exit 2	llvm=56e3dd242d2a	rust=56e3dd242d2a
+must_reject|must_reject/lg24_generic_inv_vec_result.pruv	2 cases: exit 2	llvm=4d75c0b4d63a	rust=4d75c0b4d63a
+must_reject|must_reject/lg24_generic_result_legacy.pruv	2 cases: exit 2	llvm=118e0708a7f3	rust=118e0708a7f3
+must_reject|must_reject/lg24_generic_result_map.pruv	2 cases: exit 2	llvm=f542dc53edd8	rust=f542dc53edd8
 must_reject|must_reject/lg25_alias_mutable.pruv	2 cases: exit 2	llvm=d6bae3697382	rust=d6bae3697382
 must_reject|must_reject/lg25_bytes_view_split.pruv	2 cases: exit 2	llvm=fa1bfdf31eee	rust=fa1bfdf31eee
 must_reject|must_reject/lg25_bytes_view_unproven.pruv	2 cases: exit 2	llvm=7ccc48b2a1b2	rust=7ccc48b2a1b2
@@ -4317,6 +4326,9 @@ runtime|runtime/lg23_old_elem [default]	2 cases: exit 2	llvm=9b95f3129110	rust=2
 runtime|runtime/lg23_payload_invariant [--no-verify]	2 cases: exit 2	llvm=00d11c742c55	rust=56db0ffbdf68
 runtime|runtime/lg23_payload_invariant [--trust-callers]	2 cases: exit 2	llvm=86a47bdfe4c2	rust=86d8320d49bc
 runtime|runtime/lg23_payload_invariant [default]	2 cases: exit 2	llvm=91e50d3cb327	rust=56c9c8931da4
+runtime|runtime/lg24_generic_inv_positions [--no-verify]	2 cases: exit 2	llvm=21d645d98bd1	rust=049fa64b002a
+runtime|runtime/lg24_generic_inv_positions [--trust-callers]	2 cases: exit 2	llvm=21d645d98bd1	rust=065f591af16b
+runtime|runtime/lg24_generic_inv_positions [default]	2 cases: exit 2	llvm=21d645d98bd1	rust=8473c4aef4b1
 runtime|runtime/lg24_generic_invariant [--no-verify]	2 cases: exit 2	llvm=daea3fea8713	rust=d13bf5fbe1ec
 runtime|runtime/lg24_generic_invariant [--trust-callers]	2 cases: exit 2	llvm=5a3e616a3f8e	rust=ca1d4c9e4512
 runtime|runtime/lg24_generic_invariant [default]	2 cases: exit 2	llvm=cc500ce788e0	rust=34318b604c2f

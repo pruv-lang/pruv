@@ -4609,6 +4609,55 @@ impl Checker {
         Ok(())
     }
 
+    /// No contract quantifies over map values, so a bounded type parameter cannot take a type with an invariant
+    /// when a parameter of the callee, or the result of a method of the bound, has a map of that parameter.
+    fn invariant_map_value_error(
+        &self,
+        line: i64,
+        col: i64,
+        name: &str,
+        f: &FuncInfo,
+        targs: &[GType],
+    ) -> Option<PruvError> {
+        for (index, (tp, a)) in f.tparams.iter().zip(targs).enumerate() {
+            let Some(bound) = tp.bound.as_deref().filter(|b| self.traits.is_trait(b)) else {
+                continue;
+            };
+            let Some(owner) = self.invariant_owner(&a.to_key()) else {
+                continue;
+            };
+            let in_params = f
+                .params
+                .iter()
+                .any(|p| map_value_mentions(p, &fn_owner(name), index));
+            // by prefix: a trait name may end in `_`, which `stub_parts` would split in the wrong place
+            let prefix = crate::traits::stub_name(crate::traits::last_segment(bound), "");
+            let in_methods = || {
+                self.funcs.iter().any(|(n, stub)| {
+                    crate::traits::last_segment(n).starts_with(&prefix)
+                        && map_value_mentions(&stub.ret, &fn_owner(n), 0)
+                })
+            };
+            if in_params || in_methods() {
+                return Some(terr(
+                    line,
+                    col,
+                    "type_argument",
+                    format!(
+                        "{} cannot be the type argument {} of {}: struct {} has an invariant, and HashMap values of {} would be read without a proof of it",
+                        tn(a),
+                        tp.name,
+                        name,
+                        owner.name,
+                        tp.name
+                    ),
+                    "keep the values in a Vec (its elements are proved at the call), not in HashMap values",
+                ));
+            }
+        }
+        None
+    }
+
     /// Steps 1-4 of G3_SPEC 3.4 for a call / literal / constructor written with `targs` (None = no type application)
     /// -> substitution, or None for a non-generic declaration.
     #[allow(clippy::too_many_arguments)]
@@ -19332,6 +19381,8 @@ impl Checker {
         }
         if cat.is_none() {
             if let Some(ta) = &targs {
+                self.invariant_map_value_error(line, col, &n, &f, ta)
+                    .map_or(Ok(()), Err)?;
                 self.targ_log.push((line, col, ta.clone(), n.clone()));
             }
         }
@@ -20251,6 +20302,8 @@ fn invariant_positions<'a>(
     }
     match (ty.name.as_str(), ty.args.as_slice()) {
         ("option", [payload]) => return (None, vec![InvariantStep::Some(payload.clone())]),
+        // `Result<T, i64>` is normalized to one argument
+        ("result", [ok]) => return (None, vec![InvariantStep::Ok(ok.clone())]),
         ("result", [ok, err]) => {
             return (
                 None,
@@ -20338,6 +20391,19 @@ fn reaches<'a>(
     }
     memo.insert(ty.clone(), found);
     found
+}
+
+/// Whether `ty` has a map whose values mention type parameter `index` of `owner`.
+fn map_value_mentions(ty: &GType, owner: &str, index: usize) -> bool {
+    fn mentions(ty: &GType, owner: &str, index: usize) -> bool {
+        ty.owner.as_deref() == Some(owner) && ty.index == index
+            || ty.args.iter().any(|a| mentions(a, owner, index))
+    }
+    if ty.owner.is_none() && ty.name == "hashmap" {
+        ty.args.get(1).is_some_and(|v| mentions(v, owner, index))
+    } else {
+        ty.args.iter().any(|a| map_value_mentions(a, owner, index))
+    }
 }
 
 /// Structs owning effective clauses, in preorder, with their paths from the root.

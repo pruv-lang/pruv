@@ -1,0 +1,29 @@
+// HashMap values carry no invariant, so a bounded type parameter held in them cannot take a type with one
+struct S {
+  a: i64,
+  invariant a > 0
+}
+
+trait Get {
+  fn get(self) -> i64 ensures result > 0;
+}
+
+impl Get for S {
+  fn get(self) -> i64 ensures result > 0 { return self.a; }
+}
+
+fn g<T: Get>(m: HashMap<i64, T>) -> i64 ensures result > 0 {
+  match map_get::<i64, T>(m, 1) {
+    Some(x) => {
+      let y: T = x;
+      return y.get();
+    }
+    None => { return 1; }
+  }
+}
+
+pub fn run() -> i64 ! alloc ensures result > 0 {
+  let mut m: HashMap<i64, S> = map_new::<i64, S>();
+  m = map_insert::<i64, S>(move m, 1, S { a: 0 });
+  return g::<S>(m);
+}

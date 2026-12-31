@@ -638,20 +638,24 @@ match e {                                  // statement; every variant exactly o
   (a struct already on the path is skipped), and a struct whose effective invariant is non-empty counts as having an
   invariant for every rule here. Nested clauses report the dotted path ("... for parameter p.log of F"). The effective
   invariant also covers guarded positions: the fields of a generic struct instance (type arguments substituted, label `b.v`), the payload
-  of an `Option` (under `is_some`, value `some_val`, label `o.some`), the Ok payload of a `Result<T, E>` with `E`
-  other than `i64` (`Result<T, i64>` is normalized to the legacy `Result<T>` and is not walked) (under
-  `is_ok`, value `ok_val`, label `r.ok`) and the fields of a variant of a non-generic enum (under `is_variant`, value
+  of an `Option` (under `is_some`, value `some_val`, label `o.some`), the Ok payload of a `Result<T, E>`
+  (including `Result<T, i64>`, the legacy `Result<T>`; under `is_ok`, value `ok_val`, label `r.ok`) and the fields of a variant of a non-generic enum (under `is_variant`, value
   `variant_field`, label `s.V.f`); a clause under guards g1..gn is `!g1 || ... || !gn || C`. A type already on the
   path is skipped. It also covers the Err payload of the same `Result<T, E>` (under `!is_ok`, value `err_val`, label
   `r.err`) and the fields of a variant of a generic enum instance (type arguments substituted, label `w.V.f`). At a
   call of a generic user function the rules apply to the instantiated signature: an argument whose instantiated
   parameter type has an effective invariant is checked ("... for parameter x of F", also through payloads such as
-  `x.some`, partial operations of the clause proved first); a parameter named `result` adds no clause there. A
+  `x.some`, partial operations of the clause proved first); a parameter named `result` is checked too, but adds no
+  clause after the call. A
   result whose instantiated type has one is assumed after the call only when each type parameter of the callee
-  occurs in its parameter types only directly, under `Option` or under a two-argument `Result<T, E>` (E not `i64`),
+  occurs in its parameter types only directly, under `Option` or under `Result`,
   none of those parameters is named `result`, and each type parameter of the result type occurs in a parameter;
   otherwise the uninstantiated result is assumed. The assumption rests on a generic body making a `T`
-  value only from its checked `T` arguments; the body itself sees an abstract `T` and assumes nothing about it.
+  value only from its checked `T` arguments. The body itself sees an abstract `T`; through the contracts of its
+  trait bound it relies on every `T` value satisfying the invariant of the type argument. No clause quantifies over
+  `HashMap` values, so a call that binds a type parameter with a trait bound to a type with an effective invariant
+  is `type/type_argument` when a parameter of the callee has a `HashMap` whose values mention that type parameter,
+  or the result of a method of the bound has a `HashMap` whose values mention `Self`.
   A parameter or result of type exactly `Vec<T>` (top level, not nested in a field, payload or `HashMap`),
   where `T` has an effective invariant, gets each clause of `T` as `forall $inv_e in 0..len(p): C[p[$inv_e]]`
   (label `p[]`, `p[].f`): assumed at entry, proved at call arguments, for the result and for an inout `Vec` at exit,

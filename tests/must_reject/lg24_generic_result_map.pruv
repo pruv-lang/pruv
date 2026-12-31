@@ -1,0 +1,21 @@
+// The instantiated result invariant is not assumed when a type parameter of the callee sits in a
+// position the invariant walk does not check (here HashMap values)
+struct R {
+  n: i64,
+  invariant n >= 0
+}
+
+fn first<T>(m: HashMap<i64, T>, fallback: T) -> T {
+  match map_get::<i64, T>(m, 0) {
+    Some(v) => { return v; }
+    None => { return fallback; }
+  }
+}
+
+pub fn run(k: i64) -> i64 ! alloc {
+  let mut m: HashMap<i64, R> = map_new::<i64, R>();
+  m = map_insert::<i64, R>(move m, 0, R { n: k });
+  let x: R = first::<R>(m, R { n: 0 });
+  assert x.n >= 0;
+  return x.n;
+}
