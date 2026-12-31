@@ -105,8 +105,8 @@ examples|examples/g6_string_build.pruv	1 case: obl=3 1	--infer=474615038623
 examples|examples/g6_vec_running_sum.pruv	1 case: obl=61 1	--infer=f9a7018a5f5f
 examples|examples/g7_disjoint.pruv	1 case: obl=15 1	--infer=7dc05fb15aee
 examples|examples/g7_shared_reads.pruv	1 case: obl=14 1	--infer=cb7a1eb84b5f
-examples|examples/g8_std_clamp.pruv	1 case: obl=415 1	--infer=151fd6f041cc
-examples|examples/g8_std_index.pruv	1 case: obl=419 1	--infer=4dd23db57ba7
+examples|examples/g8_std_clamp.pruv	1 case: obl=555 1	--infer=54ba9bdf46b6
+examples|examples/g8_std_index.pruv	1 case: obl=559 1	--infer=974f68fb2ec1
 examples|examples/g9_buffer_copy.pruv	1 case: obl=16 1	--infer=59c0a902e61e
 examples|examples/g9_even_odd.pruv	1 case: obl=17 1	--infer=61407ee3489f
 examples|examples/g9_json_build.pruv	1 case: obl=37 1	--infer=cf91956cdede
@@ -2811,6 +2811,7 @@ must_reject|tests/must_reject/shadow_ei_moved.pruv	1 case: obl=0 1	--infer=fb324
 must_reject|tests/must_reject/shadow_ei_set.pruv	1 case: obl=1 1	--infer=83109a088fcf
 must_reject|tests/must_reject/span_negative.pruv	1 case: obl=1 1	--infer=daf0d9f46a24
 must_reject|tests/must_reject/span_reversed.pruv	1 case: obl=1 1	--infer=377cbb1343e9
+must_reject|tests/must_reject/stdfive_load_be_width.pruv	1 case: obl=0 1	--infer=b4098125061a
 must_reject|tests/must_reject/streamprim_alloc.pruv	1 case: obl=0 1	--infer=be69490f25f8
 must_reject|tests/must_reject/streamprim_cancel_option.pruv	1 case: obl=0 1	--infer=ad6e47b5cefc
 must_reject|tests/must_reject/streamprim_cancel_return.pruv	1 case: obl=0 1	--infer=fdaad7cfd431

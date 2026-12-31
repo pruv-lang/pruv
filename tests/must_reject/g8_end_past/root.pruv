@@ -1,0 +1,3 @@
+// The field is one byte longer than the space left, so checked_end returns None.
+mod std;
+pub fn f() -> () { let r: Option<i64> = crate::std::checked_end(3, 6, 8); assert is_some(r); }

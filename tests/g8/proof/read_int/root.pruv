@@ -1,0 +1,23 @@
+mod std;
+// Each caller knows the bytes, so it relies on both the Some condition and the exact value.
+pub fn known() -> () ! alloc {
+ let mut a: [u8] = alloc(8, 0);
+ a[0] = 1; a[1] = 2; a[7] = 255;
+ match crate::std::read_u16_le(a, 0) { Some(v) => { assert i64(v) == 513; } None => { assert false; } }
+ match crate::std::read_u16_be(a, 0) { Some(v) => { assert i64(v) == 258; } None => { assert false; } }
+ match crate::std::read_u32_le(a, 0) { Some(v) => { assert i64(v) == 513; } None => { assert false; } }
+ match crate::std::read_u32_be(a, 0) { Some(v) => { assert i64(v) == 16908288; } None => { assert false; } }
+ match crate::std::read_u64_le(a, 0) { Some(v) => { assert v == 18374686479671624193; } None => { assert false; } }
+ match crate::std::read_u64_be(a, 0) { Some(v) => { assert v == 72620543991349503; } None => { assert false; } }
+ match crate::std::read_u16_le(a, 7) { Some(v) => { assert false; } None => {} }
+ match crate::std::read_u32_be(a, 5) { Some(v) => { assert false; } None => {} }
+ match crate::std::read_u64_le(a, 1) { Some(v) => { assert false; } None => {} }
+}
+// A stored word reads back.
+pub fn stored(inout a: [u8]) -> u64
+ requires len(a) == 16
+ ensures result == 513
+{
+ store_le(inout a, 8, 513, 8);
+ match crate::std::read_u64_le(a, 8) { Some(v) => { return v; } None => { assert false; return 0; } }
+}

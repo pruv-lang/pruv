@@ -1,0 +1,6 @@
+// The big-endian read of 01 02 is 258, not the little-endian 513.
+mod std;
+pub fn f() -> () ! alloc {
+ let mut a: [u8] = alloc(2, 1); a[1] = 2;
+ match crate::std::read_u16_be(a, 0) { Some(v) => { assert i64(v) == 513; } None => {} }
+}

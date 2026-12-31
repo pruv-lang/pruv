@@ -140,6 +140,26 @@
     {
       "name": "cross_module",
       "root": "tests/g8/proof/cross_module/root.pruv"
+    },
+    {
+      "name": "checked_end",
+      "root": "tests/g8/proof/checked_end/root.pruv"
+    },
+    {
+      "name": "read_int",
+      "root": "tests/g8/proof/read_int/root.pruv"
+    },
+    {
+      "name": "copy_at",
+      "root": "tests/g8/proof/copy_at/root.pruv"
+    },
+    {
+      "name": "checked_mul_i64",
+      "root": "tests/g8/proof/checked_mul_i64/root.pruv"
+    },
+    {
+      "name": "checked_sum",
+      "root": "tests/g8/proof/checked_sum/root.pruv"
     }
   ],
   "proof_reject": [
@@ -232,6 +252,36 @@
       "root": "tests/must_reject/g8_q_zero_maximum/root.pruv",
       "stage": "verify",
       "code": "invariant_entry"
+    },
+    {
+      "name": "end_past",
+      "root": "tests/must_reject/g8_end_past/root.pruv",
+      "stage": "verify",
+      "code": "assert"
+    },
+    {
+      "name": "read_order",
+      "root": "tests/must_reject/g8_read_order/root.pruv",
+      "stage": "verify",
+      "code": "assert"
+    },
+    {
+      "name": "copy_past",
+      "root": "tests/must_reject/g8_copy_past/root.pruv",
+      "stage": "verify",
+      "code": "call_requires"
+    },
+    {
+      "name": "mul_overflow",
+      "root": "tests/must_reject/g8_mul_overflow/root.pruv",
+      "stage": "verify",
+      "code": "assert"
+    },
+    {
+      "name": "sum_overflow",
+      "root": "tests/must_reject/g8_sum_overflow/root.pruv",
+      "stage": "verify",
+      "code": "assert"
     }
   ],
   "proof_checks": [
@@ -255,7 +305,8 @@
     "tests/runtime/g8_r15_module_names/root.pruv",
     "tests/runtime/g8_r16_trust_internal/root.pruv",
     "tests/runtime/g8_r17_first_duplicate/root.pruv",
-    "tests/runtime/g8_r18_reverse_index/root.pruv"
+    "tests/runtime/g8_r18_reverse_index/root.pruv",
+    "tests/runtime/g8_r19_stdfive/root.pruv"
   ],
   "examples": [
     "examples/g8_std_clamp.pruv",

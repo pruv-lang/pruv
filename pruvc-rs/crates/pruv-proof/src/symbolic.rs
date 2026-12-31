@@ -6027,6 +6027,20 @@ impl<'a> FnVerifier<'a> {
         }))
     }
 
+    /// The std-only `checked_add!` / `checked_mul!` (the checker allows them there alone): Some of the exact sum
+    /// or product when it fits i64, else None.
+    fn std_checked(&mut self, n: &str, l: Ast, r: Ast) -> R<Val> {
+        let exact = if n == "checked_add!" {
+            l.add(&r)
+        } else {
+            l.mul(&r)
+        };
+        let fits = self.z.and(&[exact.ge_i(i64::MIN), exact.le_i(i64::MAX)]);
+        let o = self.model.opt(None)?;
+        let value = self.z.ite(&fits, &o.some.apply1(&exact), &o.none);
+        Ok(Val::Dt(value, Ty::Opt))
+    }
+
     fn call(
         &mut self,
         e: &Expr,
@@ -6921,6 +6935,9 @@ impl<'a> FnVerifier<'a> {
                 } else {
                     l.modulo(&r)
                 }));
+            }
+            "checked_add!" | "checked_mul!" => {
+                return self.std_checked(n, arg(0)?.try_ast()?.clone(), arg(1)?.try_ast()?.clone());
             }
             "trailing_zeros" => {
                 let value = arg(0)?.try_ast()?;

@@ -1,0 +1,6 @@
+// The total fits i64 but an intermediate sum does not, so the result is None.
+mod std;
+pub fn f() -> () ! alloc {
+ let mut a: [i64] = alloc(2, 1); a[1] = -1;
+ let r: Option<i64> = crate::std::checked_sum_i64(9223372036854775807, a); assert is_some(r);
+}

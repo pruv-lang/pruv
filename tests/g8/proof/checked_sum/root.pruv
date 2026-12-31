@@ -1,0 +1,40 @@
+mod std;
+// Some gives the exact sum of any array.
+pub fn total_or_zero(a: [i64], start: i64) -> i64
+ ensures result == 0 || result == start + sum(k in 0..len(a): a[k])
+{
+ match crate::std::checked_sum_i64(start, a) { Some(v) => { return v; } None => { return 0; } }
+}
+pub fn bytes_or_zero(a: [u8], start: i64) -> i64
+ ensures result == 0 || result == start + sum(k in 0..len(a): a[k])
+{
+ match crate::std::checked_sum_u8(start, a) { Some(v) => { return v; } None => { return 0; } }
+}
+// The solver has no induction over sum: the caller's loop bounds every prefix, which makes None impossible.
+pub fn total_bounded(a: [i64]) -> i64
+ requires len(a) <= 1000000
+ requires forall k in 0..len(a): -1000000000 <= a[k] && a[k] <= 1000000000
+ ensures result == sum(k in 0..len(a): a[k])
+{
+ let mut i: i64 = 0;
+ while i < len(a)
+  invariant 0 <= i && i <= len(a)
+  invariant forall k in 0..i + 1: -1000000000 * k <= sum(j in 0..k: a[j]) && sum(j in 0..k: a[j]) <= 1000000000 * k
+  decreases len(a) - i
+ {
+  assert sum(j in 0..i + 1: a[j]) == sum(j in 0..i: a[j]) + a[i];
+  i = i + 1;
+ }
+ match crate::std::checked_sum_i64(0, a) { Some(v) => { return v; } None => { assert false; return 0; } }
+}
+pub fn edges() -> () ! alloc {
+ let empty: [i64] = alloc(0, 0);
+ let e: Option<i64> = crate::std::checked_sum_i64(-9223372036854775808, empty);
+ assert is_some(e) && some_val(e) == -9223372036854775808;
+ let a: [i64] = alloc(2, 1);
+ let over: Option<i64> = crate::std::checked_sum_i64(9223372036854775807, a);
+ assert !is_some(over);
+ let b: [u8] = alloc(1, 255);
+ let past: Option<i64> = crate::std::checked_sum_u8(9223372036854775807, b);
+ assert !is_some(past);
+}

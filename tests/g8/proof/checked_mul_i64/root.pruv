@@ -1,0 +1,15 @@
+mod std;
+pub fn area(w: i64, h: i64) -> i64
+ requires 0 <= w && w <= 1000000000 && 0 <= h && h <= 1000000000
+ ensures result == w * h
+{
+ match crate::std::checked_mul_i64(w, h) { Some(v) => { return v; } None => { assert false; return 0; } }
+}
+pub fn edges() -> () {
+ let low: Option<i64> = crate::std::checked_mul_i64(-4294967296, 2147483648);
+ assert is_some(low) && some_val(low) == -9223372036854775808;
+ let negated: Option<i64> = crate::std::checked_mul_i64(-9223372036854775808, -1);
+ assert !is_some(negated);
+ let over: Option<i64> = crate::std::checked_mul_i64(4294967296, 2147483648);
+ assert !is_some(over);
+}

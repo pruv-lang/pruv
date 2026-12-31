@@ -9,6 +9,7 @@ mod lease;
 mod parallel;
 mod slice_ops;
 use parallel::uses_budget;
+use slice_ops::word_read;
 
 use crate::ast::*;
 use crate::check::field_place;
@@ -12350,31 +12351,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     } else {
                         format!("&pruv_a[{}]", rng)
                     };
-                    let tail = if order == "le" && matches!(nb, 1 | 2 | 4 | 8) {
-                        let ty = if nb == 8 && x.ty.as_deref() != Some("u64") {
-                            "i64".into()
-                        } else {
-                            format!("u{}", 8 * nb)
-                        };
-                        let word = format!("{ty}::from_le_bytes(<[u8; {nb}] as ::std::convert::TryFrom<&[u8]>>::try_from({sl}).unwrap())");
-                        if x.ty.as_deref() == Some("i64") && nb < 8 {
-                            format!("{word} as i64")
-                        } else {
-                            word
-                        }
-                    } else if nb == 8 {
-                        format!("i64::from_{}_bytes(<[u8; 8] as ::std::convert::TryFrom<&[u8]>>::try_from({}).unwrap())", order, sl)
-                    } else {
-                        let byte_range = if order == "le" {
-                            format!("..{}", nb)
-                        } else {
-                            format!("{}..", 8 - nb)
-                        };
-                        format!(
-                            "let mut pruv_w = [0u8; 8]; pruv_w[{}].copy_from_slice({}); u64::from_{}_bytes(pruv_w) as i64",
-                            byte_range, sl, order
-                        )
-                    };
+                    let tail = word_read(x.ty.as_deref(), order, nb, &sl);
                     let buf = arg(a, 0)?;
                     let a0 = if let Expr::Var(v) = buf {
                         if expr_ty(buf).as_deref().and_then(fixed_key).is_some() {
@@ -12459,6 +12436,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     return Ok(format!(
                         "match i64::checked_{}({}, {}) {{ Some(pruv_v) => pruv_v, None => pruv_ovf(\"{} outside domain: need divisor != 0 and not i64::MIN / -1\") }}",
                         n, a0, a1, n
+                    ));
+                }
+                if n == "checked_add!" || n == "checked_mul!" {
+                    return Ok(format!(
+                        "i64::{}({}, {})",
+                        n.trim_end_matches('!'),
+                        self.e(arg(a, 0)?)?,
+                        self.e(arg(a, 1)?)?
                     ));
                 }
                 if n == "trailing_zeros" {

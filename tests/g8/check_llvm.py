@@ -32,7 +32,7 @@ MODES = (("verified", []), ("safe", ["--no-verify"]), ("trust", ["--no-verify", 
 def std_names():
     text = (ROOT / "stdlib/std.pruv").read_text()
     names = re.findall(r"^(?:pub\s+)?fn\s+(\w+)", text, re.M)
-    assert len(names) == 12, names
+    assert len(names) == 23, names
     return names
 
 

@@ -1,0 +1,22 @@
+{
+  "flags_matrix": [
+    [],
+    [
+      "--no-verify"
+    ]
+  ],
+  "exit": 0,
+  "llvm_exports": [
+    "pruv_abi_end",
+    "pruv_abi_u16le",
+    "pruv_abi_u32le",
+    "pruv_abi_u64le",
+    "pruv_abi_u16be",
+    "pruv_abi_u32be",
+    "pruv_abi_u64be",
+    "pruv_abi_cpy",
+    "pruv_abi_times",
+    "pruv_abi_s64",
+    "pruv_abi_s8"
+  ]
+}

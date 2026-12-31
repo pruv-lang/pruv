@@ -16429,7 +16429,7 @@ impl Checker {
                     line,
                     col,
                     "type_arity",
-                    "load_le takes one unsigned word type",
+                    format!("{n} takes one unsigned word type"),
                     "",
                 ));
             };
@@ -16441,7 +16441,7 @@ impl Checker {
                     line,
                     col,
                     "type_mismatch",
-                    "load_le requires an unsigned word type matching the byte count",
+                    format!("{n} requires an unsigned word type matching the byte count"),
                     "",
                 ));
             }
@@ -18181,7 +18181,7 @@ impl Checker {
                 || matches!(e.args.first(), Some(Expr::Var(v))
                 if scope.get(&v.name).is_some_and(|entry| entry.ty.is_vector())));
         if targs.is_some()
-            && n != "load_le"
+            && !matches!(n.as_str(), "load_be" | "load_le")
             && !self.funcs.contains_key(&n)
             && (is_builtin || contract_only(&n).is_some() || is_old)
         {
@@ -18668,6 +18668,16 @@ impl Checker {
                 }
                 self.text_position(&mut e.args[1], scope, c)?;
                 return Ok(boolt());
+            }
+            // G8: `i64::checked_add` / `checked_mul` for std's checked functions, known only to std code.
+            // The call is renamed to a spelling no user function can have, which is what the prover and
+            // backends match.
+            "checked_add" | "checked_mul" if !c && self.cur_name.starts_with("crate::std::") => {
+                arity(2)?;
+                self.expect(&mut e.args[0], &i64t(), scope, c, None)?;
+                self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
+                e.name.push('!');
+                return Ok(GType::from_key("option"));
             }
             // pure i64 bit operation, allowed in code and contracts
             _ if is_bit_builtin(&n) => {

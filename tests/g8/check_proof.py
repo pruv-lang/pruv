@@ -251,7 +251,9 @@ def rs_main(work, binary):
     aliases = 0
     for text in alias_roots(app, ROOT / "stdlib/std.pruv"):
         root.write_text(text)
-        success(compile(exe), "rust")
+        # The linked copy is an ordinary module, so the builtins only std may call are unknown in it.
+        ds = compile(exe)
+        assert ds and [(d["code"], d["file"]) for d in ds] == [("unknown_fn", "mirror.pruv")], ds
         aliases += 1
 
     broken = variant("pruvc_broken", source.replace(b"ensures len(result) == len(a)",

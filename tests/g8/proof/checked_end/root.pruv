@@ -1,0 +1,18 @@
+mod std;
+// The index end - 1 is in bounds only because Some says end == at + n and end <= len(a).
+pub fn last_of_field(a: [u8], at: i64, n: i64) -> i64
+ ensures (result == -1) == !(0 <= at && at <= len(a) && 0 < n && n <= len(a) - at)
+{
+ match crate::std::checked_end(at, n, len(a)) {
+  Some(end) => { if n > 0 { return i64(a[end - 1]); } return -1; }
+  None => { return -1; }
+ }
+}
+pub fn edges() -> () {
+ let full: Option<i64> = crate::std::checked_end(0, 9223372036854775807, 9223372036854775807);
+ assert is_some(full) && some_val(full) == 9223372036854775807;
+ let over: Option<i64> = crate::std::checked_end(1, 9223372036854775807, 9223372036854775807);
+ assert !is_some(over);
+ let low: Option<i64> = crate::std::checked_end(-9223372036854775808, -9223372036854775808, -9223372036854775808);
+ assert !is_some(low);
+}
