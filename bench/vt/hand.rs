@@ -331,7 +331,8 @@ impl Terminal {
             }
         }
         let state = 2 * w as u32;
-        if b.x + w > b.cols {
+        // A combining character stays on the line of the cell it joins.
+        if !joined && b.x + w > b.cols {
             if self.wrap {
                 let old_col = b.x;
                 b.x = 0;
