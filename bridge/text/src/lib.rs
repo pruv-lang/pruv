@@ -221,14 +221,19 @@ mod tests {
             ("http://a/C:/../x", Some("http://a/C:/x")),
             ("file:////C:/..", Some("file:////C:/")),
             ("file:///a:b/..", Some("file:///")),
-            // Node checks only the first joiner of a label.
+            // Node's joiner check is shorter: only the first joiner of a label, and
+            // for U+200C a joining letter anywhere on both sides of it.
             ("http://a\u{94d}\u{200c}\u{200c}", None),
-            // Node's bidi table lacks this code point, so it throws.
+            ("http://\u{628}a\u{200c}\u{628}", None),
+            // Node's bidi and joining tables lack these code points, so it throws.
             ("http://\u{c5c}\u{5d0}", Some("http://xn--4db564a/")),
+            ("http://\u{7ca}\u{200c}\u{7ca}", Some("http://xn--lsba347p/")),
             ("http://xn--xn--http", Some("http://xn--xn--http/")),
         ] {
             assert_eq!(url_parse(text).map(|u| u.href).as_deref(), href, "{text}");
         }
+        // A label over the Punycode length limit is refused.
+        assert!(url_parse(&format!("http://{}", "\u{e9}".repeat(1001))).is_none());
     }
 
     /// Each input keeps the offset contract that SPEC.md promises.

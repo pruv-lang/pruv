@@ -44,6 +44,6 @@ domain as RFC 5893 says, so that it rejects `3com.xn--4dbc.com`:
 - Otherwise it is right-to-left and may start with any character that may stand inside it,
   so also with a digit, `_` or `-`.
 
-Domain names that RFC 5893 rejects are accepted, as browsers do. Keep the change while the
+Domain names that RFC 5893 rejects are accepted, as Node does. Keep the change while the
 contract is "as `new URL`" (SPEC.md R-6d-13a); `keeps_what_javascript_keeps` in src/lib.rs
 holds the cases.

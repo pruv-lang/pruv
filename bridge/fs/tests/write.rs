@@ -205,6 +205,15 @@ fn create_append_writes_at_the_end() {
     close_write(second, &mut err);
     assert_eq!(err, 0);
     assert_eq!(fs::read(path("f")).unwrap(), b"onetwothreefour");
+
+    // A copy goes to the end as well.
+    fs::write(path("src"), b"five").unwrap();
+    let mut input = fs::File::open(path("src")).unwrap();
+    let mut dest = create_append_mode(&path("f"), 0o600, &mut err).unwrap();
+    copy_stream(&mut input, &mut dest, &new_cancel(-1), &mut err);
+    assert_eq!(err, 0);
+    close_write(dest, &mut err);
+    assert_eq!(fs::read(path("f")).unwrap(), b"onetwothreefourfive");
     let after = info(&path("f"));
     assert!(same_file(&before, &after));
     assert_eq!(before.mode, after.mode);
@@ -226,7 +235,7 @@ fn create_append_writes_at_the_end() {
         write_all(&mut file, b"!", &mut err);
         close_write(file, &mut err);
         assert_eq!(err, 0);
-        assert_eq!(fs::read(path("f")).unwrap(), b"onetwothreefour!");
+        assert_eq!(fs::read(path("f")).unwrap(), b"onetwothreefourfive!");
     }
     fs::remove_dir_all(dir).unwrap();
 }

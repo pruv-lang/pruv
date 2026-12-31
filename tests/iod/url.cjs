@@ -22,7 +22,8 @@ const hosts = [
   // Right-to-left domains: the bidi rule.
   "3com.xn--4dbc.com", "_dmarc.xn--4dbc.com", "1.xn--4dbc.com", "a-.\u05d0", "_\u05d0", "1\u05d0", "-\u05d0", "a\u05d0",
   "a\u05d0b", "\u05d0_", "\u05d01\u0661", "1\u05d0\u0661", "\u0627\u0661.a", "a\u0661", "xn--a-0hc", "xn--_-0hc",
-  "\u0628\u200c\u0628_", "a\u094d\u200c\u200c", "\u0c5c\u05d0",
+  "\u0628\u200c\u0628_", "a\u094d\u200c\u200c", "\u0c5c\u05d0", "\u0628a\u200c\u0628", "\u07ca\u200c\u07ca",
+  "\u0915\u094d\u200c\u0915\u094d\u200c\u0915",
 ];
 const ports = ["", "", "", ":", ":80", ":443", ":21", ":8080", ":0", ":65535", ":65536", ":8a", ":00080"];
 const paths = [
@@ -91,8 +92,11 @@ function expected(text) {
   };
 }
 
+// The URL parser drops tabs and newlines, so a host is looked for without them.
+const untabbed = (text) => text.replace(/[\t\n\r]/g, "");
+
 // Differences that SPEC.md R-6d-13a lists, by name. A difference outside them fails.
-const dotDot = (text) => /(\.|%2e){2}/i.test(text.replace(/[\t\n\r]/g, ""));
+const dotDot = (text) => /(\.|%2e){2}/i.test(untabbed(text));
 const known = {
   // Kept by url_parse, removed by new URL: a drive-letter segment before `..` outside the first segment of a
   // file path (`http://a/C:/..`).
@@ -103,12 +107,13 @@ const known = {
   // (`file:///a:b/..`). The URL Standard removes it.
   "file a:b segment": (text, got, want) => got.href !== null && want.href !== null && dotDot(text)
     && /^file:\/\/[^/]*\/[A-Za-z]:[^/?#]/.test(want.href) && got.href.length < want.href.length,
-  // Host names: the IDNA tables differ, and Node checks only the first joiner of a label. url_parse rejects
-  // `http://a\u094d\u200c\u200c` and accepts `http://xn--xn--http` and `http://\u0c5c\u05d0`; new URL does the
-  // opposite.
-  "idna rejected": (text, got, want) => got.href === null && want.href !== null && text.includes("\u200c\u200c"),
+  // Host names: the IDNA tables differ, and Node's joiner check is shorter. url_parse rejects
+  // `http://a\u094d\u200c\u200c` and `http://\u0628a\u200c\u0628` and accepts `http://xn--xn--http`,
+  // `http://\u0c5c\u05d0` and `http://\u07ca\u200c\u07ca`; new URL does the opposite.
+  "idna rejected": (text, got, want) => got.href === null && want.href !== null
+    && /\u200c\u200c|\u0628a\u200c\u0628/.test(untabbed(text)),
   "idna accepted": (text, got, want) => got.href !== null && want.href === null
-    && (got.href.includes("xn--xn--") || got.href.includes("xn--4db564a")),
+    && (/xn--xn--|xn--4db564a/.test(got.href) || untabbed(text).includes("\u07ca\u200c\u07ca")),
 };
 
 const unhex = (text) => Buffer.from(text, "hex").toString();

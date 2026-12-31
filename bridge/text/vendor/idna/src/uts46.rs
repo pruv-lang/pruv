@@ -1390,9 +1390,7 @@ impl Uts46 {
                 // first character is L. A label with a joiner is not checked (`check_label`
                 // above has applied the joiner rule to it).
                 if label.iter().any(|&c| matches!(c, '\u{200C}' | '\u{200D}'))
-                    || !label
-                        .iter()
-                        .any(|&c| RTL_MASK.intersects(self.data.bidi_class(c).to_mask()))
+                    || !self.is_bidi(label)
                 {
                     continue;
                 }
