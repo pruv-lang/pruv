@@ -26,7 +26,7 @@
 // stream_left: tests/fetch/probe.pruv `follow` proves that all pieces together are at most request.max_body.
 //
 // request.max_body bounds the bytes of all the pieces together. A compressed body (gzip, deflate, br) is decoded
-// as it arrives.
+// as it arrives, unless request.keep_coded: then the pieces are the bytes as they came.
 pub struct Stream {
   reply: crate::Reply,            // the head, then how it ended; its body stays empty
   call: crate::call::Call,
@@ -117,7 +117,7 @@ pub fn stream_open(stop: crate::tls::Stop, inout st: Stream, request: crate::Req
 
 // Waits for the next part of the body, at most timeout_ms (1 to 86400000), and puts it in `piece`. An empty
 // piece is the end: st.reply.error is No when the body is whole. A timeout or a cancel ends the stream, as does
-// any fault or a timeout_ms out of range; what was decoded before a fault is handed out first.
+// any fault or a timeout_ms out of range; the body bytes made before a fault are handed out first.
 // `input_socket` must be the one stream_open returned for `st` (the bytes of another would be read as this body),
 // and `stop` the flag given to it: a wait on the socket watches that one only.
 pub fn stream_read(take input_socket: Socket, inout st: Stream, stop: crate::tls::Stop, inout piece: [u8],

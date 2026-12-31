@@ -71,6 +71,11 @@ fn respond(wire: &mut dyn Wire, request: &[u8], nth: usize) -> bool {
         "/ok" => (ok, true),
         "/chunked" => (chunked(&pattern(70_000), 4000), true),
         "/big" => (sized("200 OK", "", &pattern(1 << 20)), true),
+        // 1 MiB under gzip (check.py)
+        "/coded" => {
+            let coded = std::fs::read("pattern.gz").unwrap();
+            (sized("200 OK", "content-encoding: gzip\r\n", &coded), true)
+        }
         "/none" => (b"HTTP/1.1 204 No Content\r\n\r\n".to_vec(), true),
         // the server keeps these open: not using them again is the client's part
         "/close" => (sized("200 OK", "connection: close\r\n", b"ok"), true),
@@ -268,6 +273,41 @@ fn kept(tls: Option<&Pki>) {
     assert_eq!(server.connections(), [1; 4]);
     let log = server.log.lock().unwrap();
     assert!(log[1].1.ends_with(&pattern(200_000)) && log[2].1.ends_with(&pattern(200_000)));
+}
+
+/// keep_coded is of the request, not of the connection: one that is decoded and one that is not share it.
+fn coded_and_not(tls: Option<&Pki>) {
+    let server = serve(tls, None);
+    let plain = to(&server, tls, "GET", "/coded");
+    let raw = Request {
+        keep_coded: true,
+        ..to(&server, tls, "GET", "/coded")
+    };
+    let steps = [0, STREAMED, SECOND, SECOND | STREAMED, 0];
+    let got = session(&raw, &plain, &steps);
+    all_ok(&got);
+    let coded = std::fs::read("pattern.gz").unwrap();
+    for (step, (_, status, body)) in steps.iter().zip(&got) {
+        let want = if step & SECOND == 0 {
+            coded.clone()
+        } else {
+            pattern(1 << 20)
+        };
+        assert!(
+            *status == 200 && *body == want,
+            "step {step}: {status} {}",
+            body.len()
+        );
+    }
+    assert_eq!(server.connections(), [1; 5]);
+    for (step, (_, request)) in steps.iter().zip(server.log.lock().unwrap().iter()) {
+        let want = if step & SECOND == 0 {
+            "accept-encoding: identity\r\n"
+        } else {
+            "accept-encoding: gzip, deflate, br\r\n"
+        };
+        assert!(String::from_utf8_lossy(request).contains(want), "step {step}");
+    }
 }
 
 /// Which replies leave the connection usable.
@@ -508,6 +548,21 @@ fn through_proxy(tls: Option<&Pki>, front: &Pki, kind: Via) {
     assert!(got.iter().all(|reply| reply.2 == pattern(1 << 20)));
     // both of them through one tunnel
     assert_eq!(proxy.connections()[6..], [3, 3, 3]);
+
+    // a body kept coded comes through the tunnel as it came, and identity is asked for inside it
+    let raw = Request {
+        target: "/coded".to_string(),
+        keep_coded: true,
+        ..named(via(""))
+    };
+    let got = session(&raw, &raw, &[0, STREAMED]);
+    all_ok(&got);
+    let coded = std::fs::read("pattern.gz").unwrap();
+    assert!(got.iter().all(|reply| reply.2 == coded));
+    let log = proxy.log.lock().unwrap();
+    for (_, request) in &log[log.len() - 2..] {
+        assert!(String::from_utf8_lossy(request).contains("accept-encoding: identity\r\n"));
+    }
 }
 
 /// A tunnel is opened once and carries request after request; another kind of proxy, user or password makes a
@@ -582,6 +637,7 @@ pub fn tests() {
     let front = certificates((2000, 2999));
     for tls in [None, Some(&p)] {
         kept(tls);
+        coded_and_not(tls);
         endings(tls);
         gone(tls);
         targets(tls);

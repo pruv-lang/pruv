@@ -34,7 +34,8 @@ pub fn kept_get(inout kept: Kept, stop: crate::tls::Stop, port: i64, target: str
     secure: false, host: string_from("127.0.0.1"), port: port, method: string_from("GET"),
     target: string_from(target), headers: vec_new::<crate::fetch::Header>(), body: move body, range_from: -1,
     proxy_kind: crate::fetch::ProxyKind::Http, proxy_host: string_new(), proxy_port: 0, proxy_auth: string_new(),
-    proxy_user: string_new(), proxy_password: string_new(), extra_ca: move extra_ca, max_body: 1000000 };
+    proxy_user: string_new(), proxy_password: string_new(), extra_ca: move extra_ca, max_body: 1000000,
+    keep_coded: false };
   let last: Option<KeptSocket> = replace(inout kept.sock, None::<KeptSocket>);
   let mut s: Socket = resume(move last, stop);
   s = crate::fetch::conn::conn_fetch(move s, inout kept.conn, stop, request, timeout_ms);

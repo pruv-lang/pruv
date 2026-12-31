@@ -231,13 +231,40 @@ fn has_chars(c: u32) -> bool
   return c % crate::buffer::WIDTH_UNIT != 0;
 }
 
+// Brings the reader past the last column of the alternate screen's row `line` (a wrap pending), where no cursor move
+// leads: the row's last character is written once more. False, writing nothing, when the row ends in no character.
+fn print_last(inout w: Walk, inout out: [u8], b: crate::buffer::Buf, line: i64) -> bool ! alloc
+  requires crate::buffer::ok(b) && crate::serialize::walk_ok(w) && 0 <= line && line <= 1500 && len(out) <= 1000000000
+  ensures crate::serialize::walk_ok(w) && len(out) <= len(old(out)) + 1024 && w.mark == old(w).mark
+{
+  let cols: i64 = b.cols;
+  let mut x: i64 = cols - 1;
+  if crate::buffer::width_of(crate::buffer::cell(b, line, x)) == 0 { x = x - 1; }
+  let c: crate::buffer::Cell = crate::buffer::cell(b, line, x);
+  if !has_chars(c.content) || crate::buffer::width_of(c) != cols - x { return false; }
+  crate::out::csi(inout out);
+  crate::out::num(inout out, line + 1);
+  crate::out::byte(inout out, 59);
+  crate::out::num(inout out, x + 1);
+  crate::out::byte(inout out, 72);
+  // From a reset: what the reader's pen is after the diffs above (22 ends both bold and dim) does not matter.
+  crate::out::csi(inout out);
+  crate::out::byte(inout out, 48);
+  crate::out::byte(inout out, 109);
+  sgr_diff(inout out, c.fg, c.bg, 0, 0);
+  crate::term::put_cell_text(b.pool, c.content, inout out);
+  w.fg = c.fg;
+  w.bg = c.bg;
+  return true;
+}
+
 // What joins a row to a soft-wrapped next one (`_rowEnd`): nothing when printing the next row's first character
-// wraps by itself, else characters that force the wrap and are then erased. With `keep` (the alternate screen, whose
-// first line is the reader's first row), the reader is moved to a next row that starts with no character by its number:
-// nothing else would move it there, and that row's erase would land on this one.
+// wraps by itself, else characters that force the wrap and are then erased. With `keep` (the alternate screen) the wrap
+// is also forced for a next row that starts with no character: nothing else would move the reader there, and only a
+// wrap keeps the two rows one line.
 fn wrap_joint(inout w: Walk, inout out: [u8], b: crate::buffer::Buf, line: i64, keep: bool) -> () ! alloc
   requires crate::buffer::ok(b) && crate::serialize::walk_ok(w) && 0 <= line && line < 1500
-  requires line + 1 < len(b.lines) && len(out) <= 1099000000000
+  requires line + 1 < len(b.lines) && len(out) <= 999000000
   ensures crate::serialize::walk_ok(w) && len(out) <= len(old(out)) + 8192
   ensures w.mark == old(w).mark
 {
@@ -248,26 +275,33 @@ fn wrap_joint(inout w: Walk, inout out: [u8], b: crate::buffer::Buf, line: i64, 
   let wide: bool = first.content / crate::buffer::WIDTH_UNIT > 1;
   let room: bool = if has_chars(first.content) && wide { w.nulls <= 1 } else { w.nulls <= 0 };
   let mut valid: bool = false;
-  if room {
+  if room && (has_chars(first.content) || !keep) {
     let last_bg: u32 = color_key(last.bg);
     let first_bg: u32 = color_key(first.bg);
     if (has_chars(last.content) || last.content / crate::buffer::WIDTH_UNIT == 0) && last_bg == first_bg { valid = true; }
     if wide && (has_chars(second.content) || second.content / crate::buffer::WIDTH_UNIT == 0) && last_bg == first_bg
       && color_key(second.bg) == first_bg { valid = true; }
   }
-  if valid {
-    if keep && !has_chars(first.content) {
+  if valid { return; }
+  // Only the wrap keeps a next row that starts with no character in place, so the reader is first put where the dash
+  // wraps even if a zero width character it could not be given left its cursor short. A row that ends in no character
+  // that fills it (a lone mark, a wide character the screen was narrowed through) gives no such place: the reader is
+  // moved to the next row by its number, and the two rows are two lines there.
+  if keep && !has_chars(first.content) && w.nulls <= 0 {
+    let placed: bool = print_last(inout w, inout out, b, line);
+    if !placed {
       csi_n(inout out, line + 2, 72);
       w.row = line + 1;
       w.col = 0;
+      return;
     }
-    return;
   }
   let dashes: i64 = w.nulls + 1;
+  let before: i64 = len(out);
   let mut i: i64 = 0;
   while i < dashes
-    invariant 0 <= i && i <= dashes && dashes <= 4001 && len(out) == len(old(out)) + i
-    invariant len(old(out)) <= 1099000000000
+    invariant 0 <= i && i <= dashes && dashes <= 4001 && len(out) == before + i
+    invariant before <= len(old(out)) + 1024 && len(old(out)) <= 999000000
     decreases dashes - i
   {
     crate::out::byte(inout out, 45);
@@ -279,11 +313,19 @@ fn wrap_joint(inout w: Walk, inout out: [u8], b: crate::buffer::Buf, line: i64, 
     let skip: i64 = crate::buffer::imax(cols - w.nulls, 0);
     crate::out::csi(inout out);
     crate::out::byte(inout out, 65);
-    csi_n(inout out, skip, 67);
+    // A row that holds nothing is erased from its first column: `CSI 0 C` would move one column and leave a `-`.
+    if skip > 0 { csi_n(inout out, skip, 67); }
     csi_n(inout out, w.nulls, 88);
-    csi_n(inout out, skip, 68);
+    if skip > 0 { csi_n(inout out, skip, 68); }
     crate::out::csi(inout out);
     crate::out::byte(inout out, 66);
+  }
+  // A next row that starts with no character gets nothing printed over the erased `-`: erase it in its own colour.
+  if keep && !has_chars(first.content) && color_key(first.bg) != color_key(w.bg) {
+    sgr_diff(inout out, first.fg, first.bg, w.fg, w.bg);
+    csi_n(inout out, 1, 88);
+    w.fg = first.fg;
+    w.bg = first.bg;
   }
   w.content_row = line + 1;
   w.content_col = 0;
@@ -385,8 +427,15 @@ fn lines(inout out: [u8], b: crate::buffer::Buf, start: i64, limit: i64, fg: u32
   }
   let down: i64 = b.ybase + b.y - row;
   let right: i64 = b.x - col;
-  relative(inout out, down, 66, 65);
-  relative(inout out, right, 67, 68);
+  let mut there: bool = false;
+  if keep && b.x == cols && (down != 0 || right != 0) && len(out) <= limit {
+    let cursor: i64 = b.ybase + b.y;
+    if 0 <= cursor && cursor <= 1500 { there = print_last(inout w, inout out, b, cursor); }
+  }
+  if !there {
+    relative(inout out, down, 66, 65);
+    relative(inout out, right, 67, 68);
+  }
   sgr_diff(inout out, fg, bg, w.fg, w.bg);
   return len(out) <= limit;
 }

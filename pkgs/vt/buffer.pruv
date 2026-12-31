@@ -11,12 +11,13 @@ pub const MIN_COLS: i64 = 2;
 pub const MAX_ROWS: i64 = 500;
 pub const SCROLLBACK: i64 = 1000;       // lines kept above the screen (Lair's setting)
 pub const TABS: i64 = 1001;             // MAX_COLS + 1
-pub const POOL_MAX: i64 = 2097152;      // bytes of combined characters; an offset must stay below COMBINED
+pub const POOL_MAX: i64 = 16777216;     // bytes of combined characters; an offset must stay below COMBINED
+pub const POOL_FIRST: i64 = 2097152;    // the pool is compacted when it first passes this
 pub const MAX_MARKS: i64 = 32;          // code points in one cell
 
-pub const COMBINED: u32 = 2097152;      // content flag: the low bits are an offset into the buffer's `pool`
-pub const WIDTH_UNIT: u32 = 4194304;    // content / WIDTH_UNIT is the width
-pub const NULL_CONTENT: u32 = 4194304;  // nothing, one cell wide
+pub const COMBINED: u32 = 16777216;      // content flag: the low bits are an offset into the buffer's `pool`
+pub const WIDTH_UNIT: u32 = 33554432;    // content / WIDTH_UNIT is the width
+pub const NULL_CONTENT: u32 = 33554432;  // nothing, one cell wide
 
 pub struct Cell {
   content: u32,
@@ -46,11 +47,13 @@ pub struct Buf {
   saved_cs: u32,
   tabs: [u8],         // tab stops
   pool: [u8],         // the text of the cells with more than one code point
+  pool_limit: i64,    // the pool is compacted when it passes this: twice what the last compaction kept
 }
 
 pub pred fn ok(b: crate::buffer::Buf) -> bool {
   return 2 <= b.cols && b.cols <= 1000 && 1 <= b.rows && b.rows <= 500 && b.rows <= b.cap && b.cap <= 1500
-    && len(b.lines) <= b.cap && len(b.tabs) == 1001 && len(b.pool) <= 2097152
+    && len(b.lines) <= b.cap && len(b.tabs) == 1001 && len(b.pool) <= 16777216
+    && 2097152 <= b.pool_limit && b.pool_limit <= 16777216
     && 0 <= b.ybase && b.ybase <= 1500 && 0 <= b.x && b.x <= b.cols && 0 <= b.y && b.y < b.rows
     && 0 <= b.top && b.top <= b.bot && b.bot < b.rows
     && 0 <= b.saved_x && b.saved_x <= 1000 && 0 <= b.saved_y && b.saved_y <= 4000
@@ -309,7 +312,7 @@ pub fn new_buf(cols: i64, rows: i64, cap: i64) -> Buf ! alloc
   return Buf {
     cols: cols, rows: rows, cap: cap, lines: move lines, ybase: 0, x: 0, y: 0,
     top: 0, bot: rows - 1, saved_x: 0, saved_y: 0, saved_fg: 0, saved_bg: 0, saved_cs: 0, tabs: move tabs,
-    pool: move pool,
+    pool: move pool, pool_limit: POOL_FIRST,
   };
 }
 
@@ -436,6 +439,7 @@ pub fn clear_all(inout b: Buf) -> () ! alloc
   b.tabs = move tabs;
   let pool: [u8] = alloc(0, 0);
   b.pool = move pool;
+  b.pool_limit = POOL_FIRST;
 }
 
 // ---------------------------------------------------------------- tab stops
@@ -493,7 +497,8 @@ pub fn restride(inout b: Buf, cols: i64) -> () ! alloc
   let mut i: i64 = 0;
   while i < count
     invariant 0 <= i && i <= count && count == len(b.lines) && count <= 1500
-    invariant same_shape(b, old(b)) && len(b.tabs) == 1001 && len(b.pool) <= 2097152 && count == len(old(b).lines) && count <= b.cap
+    invariant same_shape(b, old(b)) && len(b.tabs) == 1001 && len(b.pool) <= 16777216 && count == len(old(b).lines) && count <= b.cap
+    invariant 2097152 <= b.pool_limit && b.pool_limit <= 16777216
     invariant forall k in 0..len(b.lines): k < i ==> len(b.lines[k].cells) == cols
     decreases count - i
   {
