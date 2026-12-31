@@ -7,7 +7,7 @@ Libraries that Cargo downloads at build time are not copied here and keep their 
 Four bridges carry their own notices:
 
 - bridge/regex/NOTICE.md: regress (MIT OR Apache-2.0), modified.
-- bridge/text/NOTICE.md: url (MIT OR Apache-2.0), modified.
+- bridge/text/NOTICE.md: url and idna (MIT OR Apache-2.0), modified.
 - bridge/collate/NOTICE.md: ICU4X and compiled Unicode data (Unicode-3.0).
 - bridge/ocr/NOTICE.md: Tesseract, Leptonica, libjpeg, libpng, zlib, giflib, libtiff, libwebp
   and musl's smoothsort.

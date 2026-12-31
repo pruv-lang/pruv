@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -65,6 +66,19 @@ message: size"""
     return result
 
 
+def plain_extern_blocks():
+    """Bridge and package sources join crates of edition 2024, where `extern` blocks must be unsafe."""
+    found = []
+    for top in ("bridge", "pkgs"):
+        for directory, dirs, names in os.walk(WS.parent / top):
+            dirs[:] = [name for name in dirs if name not in ("target", "vendor")]
+            for path in (Path(directory) / name for name in names if name.endswith(".rs")):
+                for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                    if re.match(r'\s*(pub(\([^)]*\))?\s+)?extern\s+("[^"]*"\s*)?\{', line):
+                        found.append(f"{path.relative_to(WS.parent).as_posix()}:{number}: write `unsafe extern`")
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -72,6 +86,9 @@ def main():
     mode.add_argument("--refresh", action="store_true",
                       help="replace all limits after a reviewed tree-wide reformat")
     args = parser.parse_args()
+    found = plain_extern_blocks()
+    if found:
+        raise SystemExit("\n".join(found))
     files = []
     for directory, dirs, names in os.walk(WS):
         if "target" in dirs:

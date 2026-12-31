@@ -172,3 +172,70 @@ fn create_truncate_overwrites_in_place() {
     assert_eq!(fs::read(path("f")).unwrap(), b"two");
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// Every write of an append handle goes to the end the file has then, also after
+/// another handle grew it; `write_at` is refused and writes nothing.
+#[test]
+fn create_append_writes_at_the_end() {
+    let (dir, path) = folder("write_append");
+    let mut err = -1;
+    let mut file = create_append_mode(&path("f"), 0o600, &mut err).unwrap();
+    assert_eq!(err, 0);
+    write_all(&mut file, b"one", &mut err);
+    close_write(file, &mut err);
+    assert_eq!(err, 0);
+    #[cfg(unix)]
+    assert_eq!(info(&path("f")).mode & 0o7777 & !0o600, 0);
+    chmod(&path("f"), 0o640, &mut err);
+    let before = info(&path("f"));
+
+    let mut first = create_append_mode(&path("f"), 0o600, &mut err).unwrap();
+    let mut second = create_append_mode(&path("f"), 0o600, &mut err).unwrap();
+    write_all(&mut first, b"two", &mut err);
+    write_all(&mut second, b"three", &mut err);
+    write_all(&mut first, b"four", &mut err);
+    assert_eq!(err, 0);
+    for bytes in [b"X".as_slice(), b""] {
+        write_at(&mut first, 0, bytes, &mut err);
+        assert_eq!((err, last_os_error()), (2, 0));
+    }
+    sync_file(&mut first, &mut err);
+    assert_eq!(err, 0);
+    close_write(first, &mut err);
+    close_write(second, &mut err);
+    assert_eq!(err, 0);
+    assert_eq!(fs::read(path("f")).unwrap(), b"onetwothreefour");
+
+    // A copy goes to the end as well.
+    fs::write(path("src"), b"five").unwrap();
+    let mut input = fs::File::open(path("src")).unwrap();
+    let mut dest = create_append_mode(&path("f"), 0o600, &mut err).unwrap();
+    copy_stream(&mut input, &mut dest, &new_cancel(-1), &mut err);
+    assert_eq!(err, 0);
+    close_write(dest, &mut err);
+    assert_eq!(fs::read(path("f")).unwrap(), b"onetwothreefourfive");
+    let after = info(&path("f"));
+    assert!(same_file(&before, &after));
+    assert_eq!(before.mode, after.mode);
+
+    assert!(create_append_mode(&path("missing/f"), 0o600, &mut err).is_none());
+    assert_eq!(err, 1);
+    assert_ne!(last_os_error(), 0);
+    fs::create_dir(path("d")).unwrap();
+    assert!(create_append_mode(&path("d"), 0o600, &mut err).is_none());
+    assert_eq!(err, 2);
+    assert_eq!(last_os_error(), if cfg!(windows) { 5 } else { 21 });
+    assert!(create_append_mode(&path("f"), 0o10000, &mut err).is_none());
+    assert_eq!((err, last_os_error()), (2, 0));
+    // A final link is followed, as the sibling open does.
+    #[cfg(unix)]
+    {
+        symlink(&path("f"), &path("link"), false, &mut err);
+        let mut file = create_append_mode(&path("link"), 0o600, &mut err).unwrap();
+        write_all(&mut file, b"!", &mut err);
+        close_write(file, &mut err);
+        assert_eq!(err, 0);
+        assert_eq!(fs::read(path("f")).unwrap(), b"onetwothreefourfive!");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

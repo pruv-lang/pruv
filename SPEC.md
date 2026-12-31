@@ -1763,6 +1763,7 @@ trusted rust fn lock_file(f: ReadFile, inout err: i64) -> bool ! fs ensures true
 trusted rust fn create_new(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new";
 trusted rust fn create_new_mode(path: str, mode: i64, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_new_mode";
 trusted rust fn create_truncate_mode(path: str, mode: i64, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_truncate_mode";
+trusted rust fn create_append_mode(path: str, mode: i64, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::create_append_mode";
 trusted rust fn write_all(inout f: WriteFile, data: [u8], inout err: i64) -> () ! fs ensures true = "::pruv_fs::write_all";
 trusted rust fn write_at(inout f: WriteFile, offset: i64, data: [u8], inout err: i64) -> () ! fs
   requires offset >= 0
@@ -1818,6 +1819,7 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
 - R-6d-8k `create_new` — Use the exclusive open mode below. An existing name is never truncated.
 - R-6d-8k2 `create_new_mode` — create_new with requested permission bits 0 through 07777 subject to umask (Windows ignores them). Other modes give 2.
 - R-6d-8k3 `create_truncate_mode` — Create the file as `create_new_mode` does, or open the existing one and truncate it, as Node's `writeFile` does. An existing file keeps its mode and identity, and a final link is followed. A mode outside 0 through 07777 gives 2. An open, `write_all` or `close_write` that the OS fails leaves its error number in `last_os_error`; after a failure the file can be empty or partly written.
+- R-6d-8k4 `create_append_mode` — Create the file as `create_new_mode` does, or open the existing one, so that every `write_all` and `copy_stream` write goes to the end the file has at that write (O_APPEND on Unix, FILE_APPEND_DATA on Windows), as Node's `appendFile` does. An existing file keeps its content, mode and identity, and a final link is followed. Errors are those of `create_truncate_mode`; after a failed write the appended part can be partly there. `write_at` refuses such a handle with error 2 and writes nothing, since not every system can place its bytes. Copying a non-empty file into an append handle of itself never reaches the end of the input.
 - `mkdir` requests 0700 for each new directory on Unix, subject to umask. Recursive
   creation accepts an existing directory. Single creation requires a new name.
   `create_new` requests 0600 subject to umask and uses exclusive creation
@@ -1832,7 +1834,8 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
 - R-6d-8q `write_at` — Write the whole slice at byte `offset` of a `WriteFile`, such as a header rewritten
   after the body, or report an error. The position `write_all` continues from does not change, also
   when the write fails. A write past the end grows the file and the gap reads as zeros; an empty slice
-  writes nothing. A negative offset gives 2, and so does an offset the file system cannot hold.
+  writes nothing. A negative offset gives 2, and so does an offset the file system cannot hold, or a
+  handle of `create_append_mode`.
   Partial output can remain.
 - R-6d-8r `set_mtime` — Set the modification time to `ms` milliseconds since 1970, for a file or a
   folder. The access time stays. A final link is not followed (trailing separators are stripped as for
@@ -1951,7 +1954,9 @@ trusted rust fn url_parse(text: str) -> Option<UrlSpans> ! alloc
   |---|---|---|
   | `..` after a path segment that is a letter and `:` or `\|`, or begins with them and `\`: `http://a/C:/..`, `file:////C:/..` | keep the segment (`http://a/C:/`, `file:////C:/`); the first segment of a `file` path is kept by both | removes it (`http://a/`, `file:////`) |
   | `..` after a first `file` segment that only begins with a letter and `:`: `file:///a:b/..` | removes it (`file:///`), as the URL Standard says | keeps it (`file:///a:b/`) |
-  | some non-ASCII host names, such as Arabic-Indic digits: `http://\u{660}.com` | rejected, or accepted where `new URL` throws (the Unicode tables differ) | the opposite |
+  | a host label where a joiner fails the IDNA joiner rule but passes Node's shorter check (only the first joiner of a label counts, and for U+200C a joining letter anywhere before and after it is enough): `http://a\u{94d}\u{200c}\u{200c}`, `http://\u{628}a\u{200c}\u{628}` | rejected | accepted |
+  | a host label with code points that only one side's Unicode tables (mapping, bidi or joining) know: `http://\u{c5c}\u{5d0}`, `http://\u{7ca}\u{200c}\u{7ca}` | accepted, or rejected | the opposite |
+  | a non-ASCII host label of more than 1000 code points, or an `xn--` label with more than 2000 characters after the prefix | rejected | accepted |
   | some `xn--` labels, such as `http://xn--xn--http` | accepted | throws |
 
   Where both accept a host name they give the same one. A relative reference has no base and does not
