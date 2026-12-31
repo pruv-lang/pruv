@@ -1760,7 +1760,8 @@ trusted rust fn last_os_error() -> i64 ! fs ensures true = "::pruv_fs::last_os_e
     Here every link is replaced (through a linked folder `sub`, `sub/fifo` is named by its real
     folder) and a name below it is error 2. On Linux a `/dev/stdin` that is a pipe links to
     `pipe:[N]`, a name Node returns and which gives 1 here.
-  - Node does not check the target of a hard-linked symbolic link a second time.
+  - On Unix, Node does not check the target of a hard-linked symbolic link a second time, so it can
+    return a path where this gives 1.
   - On Windows a name the system rejects as invalid (`a<b`) and a folder link that points at a file
     give 2 where Node reports a missing path; the device path `\\.\NUL`, which Node returns, gives
     2; a server that cannot be reached gives 1.
