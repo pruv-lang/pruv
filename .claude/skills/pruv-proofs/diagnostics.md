@@ -13,6 +13,7 @@ Set `PRUVC=pruvc-rs/target/release/pruvc` (or `target/fast-release/pruvc` while 
 | `$PRUVC f.pruv -o f.rs --emit rs --infer --show-inferred` | Let the compiler propose loop invariants; prints one JSON record per loop to stderr: `invariants` kept, `dropped` candidates with the obligation that killed them. Copy the kept ones you need into the source. |
 | `$PRUVC f.pruv -o f.rs --emit rs --proof-cache DIR` | Reuse proved queries between runs (only proofs are stored, never failures). |
 | `$PRUVC f.pruv -o f.rs --emit rs --jobs N` | Prove up to N functions in parallel (`PRUV_JOBS` env is the same; the flag wins). |
+| `PRUV_PROGRESS_SECONDS=10 $PRUVC f.pruv -o f.rs --emit rs` | Slow proof: stderr names the function, line and `code` of the condition in progress (default every 60 s, 0 = off). |
 | `pruvc-rs/target/release/pruv-trace-dump f.pruv > trace.json` | One JSON line with every obligation: `fn`, `line`, `code`, and `attempts[]` with `status` (`proved`/`not_proved`/...), `result` (`unsat`/`sat`/`unknown`), `reason_unknown`, `rlimit`, `seed`, `smt2` (the query text). Use it to find which obligation is slow or unknown and to read the exact SMT query. |
 
 Packages and modules take `--lib DIR` (repeatable); see SPEC §6f and the package's own README for its build line.

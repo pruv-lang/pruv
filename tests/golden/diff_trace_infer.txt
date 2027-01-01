@@ -2,9 +2,9 @@
 bench_noinv|bench/inference/agg_noinv/p01.pruv	1 case: obl=51 1	--infer=3b1e52c22152
 bench_noinv|bench/inference/agg_noinv/p02.pruv	1 case: obl=119 1	--infer=a55213a9d4bd
 bench_noinv|bench/inference/agg_noinv/p03.pruv	1 case: obl=32 1	--infer=5a72fc9751be
-bench_noinv|bench/inference/agg_noinv/p04.pruv	1 case: obl=30 1	--infer=d72eabb4e927
-bench_noinv|bench/inference/agg_noinv/p05.pruv	1 case: obl=87 1	--infer=a5215e5adfab
-bench_noinv|bench/inference/agg_noinv/p06.pruv	1 case: obl=97 1	--infer=34a381a8bf47
+bench_noinv|bench/inference/agg_noinv/p04.pruv	1 case: obl=30 1	--infer=842b08b970ce
+bench_noinv|bench/inference/agg_noinv/p05.pruv	1 case: obl=87 1	--infer=833fb1e708c2
+bench_noinv|bench/inference/agg_noinv/p06.pruv	1 case: obl=97 1	--infer=b98c7fb69264
 bench_noinv|bench/inference/agg_noinv/p07.pruv	1 case: obl=72 1	--infer=a897d06df2f4
 bench_noinv|bench/inference/agg_noinv/p08.pruv	1 case: obl=48 1	--infer=83aff2df355c
 bench_noinv|bench/inference/agg_noinv/p09.pruv	1 case: obl=59 1	--infer=d468d1f38259
@@ -983,7 +983,7 @@ must_reject|tests/must_reject/g5p_refine_not_preserved.pruv	1 case: obl=14 1	--i
 must_reject|tests/must_reject/g5p_relation_callee.pruv	1 case: obl=6 1	--infer=779d9f089be6
 must_reject|tests/must_reject/g5p_relation_caller.pruv	1 case: obl=10 1	--infer=ce01645a9964
 must_reject|tests/must_reject/g5p_return_call_refine.pruv	1 case: obl=9 1	--infer=dd361b5fb97d
-must_reject|tests/must_reject/g5p_rotate_wrong_range.pruv	1 case: obl=31 1	--infer=130b6b860d56
+must_reject|tests/must_reject/g5p_rotate_wrong_range.pruv	1 case: obl=31 1	--infer=b75fe83a5eff
 must_reject|tests/must_reject/g5p_stale_contents.pruv	1 case: obl=2 1	--infer=2a37de84a728
 must_reject|tests/must_reject/g5p_u8_domain_upper.pruv	1 case: obl=2 1	--infer=b63bb5b247c4
 must_reject|tests/must_reject/g5p_u8_range_store.pruv	1 case: obl=2 1	--infer=ab32dfa02a2f
@@ -2371,7 +2371,7 @@ must_reject|tests/must_reject/r6t_4d_fixed_inout_push.pruv	1 case: obl=0 1	--inf
 must_reject|tests/must_reject/r6z1_14_reserved_round.pruv	1 case: obl=0 1	--infer=563f846e4c7e
 must_reject|tests/must_reject/r6z1_9a_char.pruv	1 case: obl=6 1	--infer=3a709fabb190
 must_reject|tests/must_reject/r6z1_9a_nocond.pruv	1 case: obl=6 1	--infer=c307137ce872
-must_reject|tests/must_reject/r6z1_9a_odd.pruv	1 case: obl=3 1	--infer=f001b624207a
+must_reject|tests/must_reject/r6z1_9a_odd.pruv	1 case: obl=3 1	--infer=1f2ceabdf239
 must_reject|tests/must_reject/r6z1_9a_offset.pruv	1 case: obl=6 1	--infer=db4b470a1225
 must_reject|tests/must_reject/r6z1_arr_index.pruv	1 case: obl=1 1	--infer=479a8ab4d5bc
 must_reject|tests/must_reject/r6z1_arr_search.pruv	1 case: obl=0 1	--infer=bce46a7c0720

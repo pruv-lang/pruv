@@ -10912,6 +10912,15 @@ wall-clock or Z3 heap limit during parallel verification is checked again alone 
 is committed. A parallel proof failure involving deterministic resource exhaustion is also rechecked
 serially before reporting. Near the resource limit, a parallel proof may succeed where a serial run gives up.
 
+A verification that takes long says where it is, one JSON line at a time on stderr; verdicts, stdout and exit codes
+do not depend on these lines. Every `PRUV_PROGRESS_SECONDS` seconds (default 60, fractions allowed, 0 turns the
+lines off) a function still being verified prints `{"status": "still_proving", "function", "seconds",
+"conditions_done"}`, with `line`, `col`, `code`, `condition_seconds` (and `file` in a package) of the condition in
+progress. A condition that took at least that long prints `{"status": "slow_condition", ...}` with the same keys
+when it ends, proved or not. A function checked again alone starts a new count.
+A run reports every `requires` clause that fails at a call and every `ensures` clause that fails at a return, each
+as its own error line. A later clause is proved assuming the earlier ones.
+
 Other command-line options (both compilers unless noted): `--infer` turns on loop-invariant inference and
 `--show-inferred` (needs `--infer`) prints the per-loop inference record to stderr; `--rust-search PATH` (repeatable,
 not empty) is recorded with `--rust-extern` in the trust report and opens no file; `--also-llvm LL RS` (Rust source

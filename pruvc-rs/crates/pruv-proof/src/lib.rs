@@ -25,6 +25,7 @@ pub mod infer;
 pub mod model;
 pub mod obligation;
 mod pool;
+mod progress;
 pub mod proof_cache;
 pub mod samples;
 pub mod store;

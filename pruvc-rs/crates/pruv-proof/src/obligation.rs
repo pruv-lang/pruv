@@ -538,6 +538,10 @@ impl<'a> FnVerifier<'a> {
         if skipped {
             return;
         }
+        let _progress =
+            crate::progress::condition(crate::symbolic::pos_line(node), node.1, code, || {
+                self.file_of(node)
+            });
         if probing {
             self.probe_attempts(&st.pc, g, ob, code, cand.unwrap_or(""), idx);
             return;
