@@ -20,6 +20,8 @@ extern crate self as path_host;
 #[path = "../../../pkgs/engineimport/native/fs/src/path.rs"]
 mod path;
 pub use path::*;
+#[path = "realpath_generated.rs"]
+mod spelled;
 
 pub const FILE: i64 = 1;
 pub const DIRECTORY: i64 = 2;
@@ -38,6 +40,8 @@ pub struct Info {
     pub size: i64,
     pub mtime_ms: f64,
     pub mode: i64,
+    /// Owner's user id; always 0 on Windows, which has none (as in Node).
+    pub uid: i64,
     pub mtime_ns: i64,
     pub ctime_ns: i64,
     pub atime_ns: i64,
@@ -99,6 +103,7 @@ fn info(
     dev: u64,
     ino: u64,
     mode: i64,
+    uid: u32,
     times: [i64; 3],
     nlink: u64,
 ) -> io::Result<Info> {
@@ -109,6 +114,7 @@ fn info(
         size: size.try_into().map_err(|_| io::ErrorKind::InvalidData)?,
         mtime_ms: millis_since_epoch(time),
         mode,
+        uid: uid.into(),
         mtime_ns,
         ctime_ns,
         atime_ns,
@@ -180,6 +186,7 @@ fn metadata(m: fs::Metadata) -> io::Result<Info> {
         m.dev(),
         m.ino(),
         m.mode().into(),
+        m.uid(),
         [
             stamp(m.mtime(), m.mtime_nsec()),
             stamp(m.ctime(), m.ctime_nsec()),
@@ -318,6 +325,7 @@ mod win {
             } else {
                 0o666
             },
+            0,
             [ns(data.write), ns(data.change), ns(data.access)],
             data.links.into(),
         ))
@@ -716,6 +724,7 @@ mod win {
             } else {
                 0o666
             },
+            0,
             [
                 ns(ticks.into()),
                 ns(basic.ChangeTime.into()),
@@ -1038,6 +1047,16 @@ fn utf8(name: std::ffi::OsString) -> io::Result<String> {
 
 pub fn realpath(path: &str, err: &mut i64) -> String {
     canonical_text(fs::canonicalize(&*native(path)), err)
+}
+
+/// The path with every symbolic link replaced by its target and every other
+/// component spelled as given, as Node's `fs.realpathSync` returns it (not
+/// `.native`). `realpath` gives the spelling the file system records instead.
+/// The walk is in ../realpath.pruv.
+pub fn realpath_spelled(path: &str, err: &mut i64) -> String {
+    let (out, code) = spelled::spelled(path);
+    *err = code;
+    out
 }
 
 /// The path the OS records now for the open file, in the form of `realpath`.

@@ -16712,8 +16712,10 @@ impl Checker {
             if sort && !is_concrete_int_buffer(&dty) {
                 return Err(sort_elem_err(aline, acol, builtin, &dty));
             }
+            let push = builtin == "arr_push";
             if !(is_concrete_int_buffer(&dty)
                 || grow && !append && dty == GType::array_bool()
+                || push && crate::typeinfo::array_elem_name(&dty.to_key()) == Some("f64")
                 || fill && dty.is_array()
                 || listed)
             {
@@ -16721,7 +16723,12 @@ impl Checker {
                     aline,
                     acol,
                     "type_mismatch",
-                    if grow && !append {
+                    if push {
+                        format!(
+                            "{builtin} takes [i64], [u8], [u16], [bool] or [f64], found {}",
+                            tn(&dty)
+                        )
+                    } else if grow && !append {
                         format!(
                             "{builtin} takes [i64], [u8], [u16] or [bool], found {}",
                             tn(&dty)

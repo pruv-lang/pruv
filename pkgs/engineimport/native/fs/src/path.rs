@@ -68,6 +68,12 @@ pub fn join(win: bool, a: &str, b: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The length of the root of `p` (path.pruv), for the walk of realpath.pruv.
+#[allow(dead_code)]
+pub(crate) fn root_end(win: bool, p: &str) -> i64 {
+    text(p).map_or(0, |p| generated::root_end(win, p))
+}
+
 pub fn resolve(win: bool, a: &str, b: &str, err: &mut i64) -> String {
     let (text, code) = text(a)
         .zip(text(b))

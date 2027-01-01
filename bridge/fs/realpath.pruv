@@ -1,0 +1,136 @@
+// realpath as Node's fs.realpathSync (the JavaScript one, not .native) computes it: every
+// symbolic link of the path is replaced by its target and every other component keeps the
+// spelling the caller gave. The walk follows lib/fs.js: resolve the text, lstat one component
+// at a time and, after a link, start over at the root of the new path. SPEC.md R-6d-8s.
+
+trusted rust struct Info {
+  kind: i64, size: i64, mtime_ms: f64,
+  mode: i64, uid: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
+  dev_hi: i64, dev_lo: i64, ino_hi: i64, ino_lo: i64
+} = "::path_host::Info";
+
+trusted rust fn lstat(path: str, inout err: i64) -> Option<Info> ! fs ensures true = "::path_host::lstat";
+trusted rust fn access(path: str, mode: i64, inout err: i64) -> bool ! fs ensures true = "::path_host::access";
+trusted rust fn readlink(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::path_host::readlink";
+trusted rust fn refuse(inout err: i64) -> () ensures err == 2 = "::path_host::refuse";
+trusted rust fn is_windows() -> bool ensures true = "::path_host::is_windows";
+// Both are proved in path.pruv.
+trusted rust fn resolve(win: bool, a: str, b: str, inout err: i64) -> String ! fs, alloc
+  ensures (err == 0) == (len(result) > 0) = "::path_host::resolve";
+trusted rust fn root_end(win: bool, p: str) -> i64
+  ensures 0 <= result && result <= len(p) && is_char_boundary(p, result) = "::path_host::path::root_end";
+
+// Where the walk of p starts: after its root. As Node does, check that a Windows root exists.
+fn start(win: bool, p: str, inout err: i64) -> i64 ! fs
+  requires err == 0
+  ensures 0 <= result && result <= len(p) && is_char_boundary(p, result)
+{
+  let n: i64 = root_end(win, p);
+  if win {
+    let root: ref str = subview(p, 0, n);
+    let found: bool = access(root, 0, inout err);
+  }
+  return n;
+}
+
+// The end of the component that starts at from: the next separator or the end of p.
+fn component_end(p: str, sep: i64, from: i64) -> i64
+  requires 0 <= from && from <= len(p) && 0 <= sep && sep < 128
+  ensures from <= result && result <= len(p) && is_char_boundary(p, result)
+  ensures result < len(p) ==> p[result] == sep
+{
+  return find_byte(p, sep, from, len(p));
+}
+
+// Whether the path up to end names a symbolic link (kind 3).
+fn is_link(p: str, end: i64, inout err: i64) -> bool ! fs
+  requires 0 <= end && end <= len(p) && is_char_boundary(p, end) && err == 0
+{
+  let base: ref str = subview(p, 0, end);
+  let info: Option<Info> = lstat(base, inout err);
+  if err != 0 { return false; }
+  let Some(entry) = info else {
+    refuse(inout err);
+    return false;
+  };
+  return entry.kind == 3;
+}
+
+// p with the link p[pos..end] replaced by its target; p[next..] follows it. A relative target
+// starts at the folder of the link, p[..pos].
+fn follow(win: bool, p: str, pos: i64, end: i64, next: i64, inout err: i64) -> String ! fs, alloc
+  requires 0 <= pos && pos <= end && end <= next && next <= len(p) && err == 0
+  requires is_char_boundary(p, pos) && is_char_boundary(p, end) && is_char_boundary(p, next)
+  ensures (err == 0) == (len(result) > 0)
+{
+  // Node stats the link before reading it, which reports a dangling one and a cycle.
+  let base: ref str = subview(p, 0, end);
+  let found: bool = access(base, 0, inout err);
+  if err != 0 { return string_new(); }
+  let target: String = readlink(base, inout err);
+  if err != 0 { return string_new(); }
+  let folder: ref str = subview(p, 0, pos);
+  let to: String = resolve(win, folder, target, inout err);
+  if err != 0 { return string_new(); }
+  let rest: ref str = subview(p, next, len(p));
+  return resolve(win, to, rest, inout err);
+}
+
+// Walk the resolved path `full`. `links` counts the links that were replaced: with none, the
+// result is `full` itself, spelling and all. More than 1024 links give error 2. lstat and
+// access report real cycles first, so the bound ends a path that ".." keeps rewriting; it
+// also refuses a finite path that passes more than 1024 links.
+fn walk(win: bool, full: str, inout links: i64, inout err: i64) -> String ! fs, alloc
+  requires len(full) > 0 && links == 0 && err == 0
+  ensures (err == 0) == (len(result) > 0)
+  ensures 0 <= links && links <= 1024
+  ensures err == 0 && links == 0 ==> string_eq(result, full)
+{
+  let mut sep: i64 = 47;
+  if win { sep = 92; }
+  let mut p: String = string_from(full);
+  let mut pos: i64 = start(win, p, inout err);
+  while err == 0 && pos < len(p)
+    invariant len(p) > 0 && 0 <= pos && pos <= len(p) && is_char_boundary(p, pos)
+    invariant 0 <= links && links <= 1024
+    invariant links == 0 ==> string_eq(p, full)
+    decreases (1024 - links) * 2199023255552 + len(p) - pos
+  {
+    let end: i64 = component_end(p, sep, pos);
+    let mut next: i64 = len(p);
+    if end < len(p) { next = end + 1; }
+    let link: bool = is_link(p, end, inout err);
+    if err != 0 { break; }
+    if !link {
+      pos = next;
+    } else if links == 1024 {
+      refuse(inout err);
+      break;
+    } else {
+      let joined: String = follow(win, p, pos, end, next, inout err);
+      if err != 0 { break; }
+      links = links + 1;
+      p = move joined;
+      pos = start(win, p, inout err);
+    }
+  }
+  if err != 0 { return string_new(); }
+  return move p;
+}
+
+// (path, error code). A pub function cannot take the error as inout; lib.rs does that.
+pub fn spelled(path: str) -> (String, i64) ! fs, alloc
+  ensures (result.1 == 0) == (len(result.0) > 0)
+{
+  let mut err: i64 = 0;
+  if path.contains("\0") {
+    refuse(inout err);
+    return (string_new(), err);
+  }
+  let win: bool = is_windows();
+  let full: String = resolve(win, path, "", inout err);
+  if err != 0 { return (string_new(), err); }
+  let mut links: i64 = 0;
+  let out: String = walk(win, full, inout links, inout err);
+  return (move out, err);
+}

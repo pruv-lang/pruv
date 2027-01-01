@@ -1,7 +1,7 @@
 trusted rust type ReadFile = "::std::fs::File";
 trusted rust struct Info {
   kind: i64, size: i64, mtime_ms: f64,
-  mode: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
+  mode: i64, uid: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
   dev_hi: i64, dev_lo: i64, ino_hi: i64, ino_lo: i64
 } = "::pruv_fs::Info";
 trusted rust struct Entry { name: String, kind: i64 } = "::pruv_fs::Entry";
@@ -17,6 +17,8 @@ trusted rust fn pread(inout f: ReadFile, offset: i64, count: i64, inout err: i64
   ensures is_some(result) ==> len(some_val(result)) <= count = "::pruv_fs::pread";
 trusted rust fn readdir(path: str, inout err: i64) -> Vec<Entry> ! fs, alloc ensures true = "::pruv_fs::readdir";
 trusted rust fn realpath(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::realpath";
+trusted rust fn realpath_spelled(path: str, inout err: i64) -> String ! fs, alloc
+  ensures (err == 0) == (len(result) > 0) = "::pruv_fs::realpath_spelled";
 trusted rust fn under_home(win: bool, home: str, real: str) -> bool ensures true = "::pruv_fs::under_home";
 trusted rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
 trusted rust fn is_absolute(win: bool, path: str) -> bool ensures true = "::pruv_fs::is_absolute";
@@ -117,6 +119,10 @@ pub fn child_kind(path: str, name: str) -> i64 ! fs, alloc {
 pub fn canonical(path: str) -> String ! fs, alloc {
   let mut err: i64 = 0;
   return realpath(path, inout err);
+}
+pub fn spelled(path: str) -> String ! fs, alloc {
+  let mut err: i64 = 0;
+  return realpath_spelled(path, inout err);
 }
 pub fn within(win: bool, home: str, real: str) -> bool { return under_home(win, home, real); }
 pub fn absolute(win: bool, path: str) -> bool { return is_absolute(win, path); }

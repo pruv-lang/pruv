@@ -76,6 +76,14 @@ fn read_snapshot() {
     let before = lstat(name, &mut err).unwrap();
     assert_eq!((before.kind, before.size), (FILE, 6));
     assert!(before.mtime_ms > 0.);
+    // The test user owns the file it just made; Windows has no user ids.
+    #[cfg(unix)]
+    let owner = i64::from(std::os::unix::fs::MetadataExt::uid(
+        &fs::metadata(&path).unwrap(),
+    ));
+    #[cfg(windows)]
+    let owner = 0;
+    assert_eq!(before.uid, owner);
     let mut f = open_read(name, &mut err).unwrap();
     assert_eq!(err, 0);
     assert_eq!(before, stat(&f, &mut err).unwrap());

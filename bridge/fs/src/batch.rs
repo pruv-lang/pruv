@@ -175,7 +175,7 @@ fn setup<'a>(paths: &'a [u8], workers: i64, err: &mut i64) -> Option<Vec<&'a str
 
 fn missing() -> Info {
     Info {
-        kind: 0, size: 0, mtime_ms: 0.0, mode: 0, mtime_ns: 0, ctime_ns: 0, atime_ns: 0, nlink: 0,
+        kind: 0, size: 0, mtime_ms: 0.0, mode: 0, uid: 0, mtime_ns: 0, ctime_ns: 0, atime_ns: 0, nlink: 0,
         dev_hi: 0, dev_lo: 0, ino_hi: 0, ino_lo: 0,
     }
 }

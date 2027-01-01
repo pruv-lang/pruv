@@ -2343,6 +2343,8 @@ must_reject|must_reject/r6f_7_utf8_invalid.pruv	2 cases: exit 2	llvm=1a0c3cd392f
 must_reject|must_reject/r6f_8_option_param.pruv	2 cases: exit 2	llvm=688027feb4a7	rust=688027feb4a7
 must_reject|must_reject/r6f_8_string_error.pruv	2 cases: exit 2	llvm=9ca4f4ea50a2	rust=9ca4f4ea50a2
 must_reject|must_reject/r6f_9_inout_vec_string.pruv	2 cases: exit 2	llvm=306fe407e2ed	rust=306fe407e2ed
+must_reject|must_reject/r6g4_1_reserve_f64.pruv	2 cases: exit 2	llvm=b48e0351428d	rust=b48e0351428d
+must_reject|must_reject/r6g4_2_push_f64_value.pruv	2 cases: exit 2	llvm=c6906c98631a	rust=c6906c98631a
 must_reject|must_reject/r6g8_3_branch_let_scope.pruv	2 cases: exit 2	llvm=d59aa2b24a9f	rust=d59aa2b24a9f
 must_reject|must_reject/r6g8_3_mut_ref_branch.pruv	2 cases: exit 2	llvm=8ef3eea7c2ab	rust=8ef3eea7c2ab
 must_reject|must_reject/r6g8_3_owned_branch_effect.pruv	2 cases: exit 2	llvm=88598601c4e5	rust=88598601c4e5

@@ -372,7 +372,7 @@ fn pruv_m_f_1_3_unc(p: &str) -> pruv_m_t_1_5_Share {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
-#[inline(always)]
+#[inline]
 fn pruv_m_f_1_8_root_len(win: bool, p: &str) -> i64 {
     if win {
         let u: pruv_m_t_1_5_Share = pruv_m_f_1_3_unc(p);
@@ -393,6 +393,21 @@ fn pruv_m_f_1_8_root_len(win: bool, p: &str) -> i64 {
         return 1i64;
     }
     return 0i64;
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+fn root_end__pruv_body(win: bool, p: &str) -> i64 {
+    return pruv_m_f_1_8_root_len(win, p);
+}
+
+#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
+#[inline(always)]
+pub fn root_end(win: bool, p: &str) -> i64 {
+    let pruv_big_0 = (p.len() as u64) > (1u64 << 40);
+    #[cold] #[inline(never)] fn pruv_len_slow(p: usize) -> ! { panic!("pruv: invalid representation: {} (str length)", p) }
+    if pruv_big_0 { pruv_len_slow(p.len()) }
+    root_end__pruv_body(win, p)
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]

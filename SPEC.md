@@ -1584,7 +1584,7 @@ keeps handles inside Pruv and lends directory entries without copying their name
 trusted rust type ReadFile = "::std::fs::File";
 trusted rust struct Info {
   kind: i64, size: i64, mtime_ms: f64,
-  mode: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
+  mode: i64, uid: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
   dev_hi: i64, dev_lo: i64, ino_hi: i64, ino_lo: i64
 } = "::pruv_fs::Info";
 trusted rust struct Entry { name: String, kind: i64 } = "::pruv_fs::Entry";
@@ -1603,6 +1603,8 @@ trusted rust fn pread_into(inout f: ReadFile, offset: i64, inout buf: [u8], coun
   ensures 0 <= result && result <= count && result <= len(buf) = "::pruv_fs::pread_into";
 trusted rust fn readdir(path: str, inout err: i64) -> Vec<Entry> ! fs, alloc ensures true = "::pruv_fs::readdir";
 trusted rust fn realpath(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::realpath";
+trusted rust fn realpath_spelled(path: str, inout err: i64) -> String ! fs, alloc
+  ensures (err == 0) == (len(result) > 0) = "::pruv_fs::realpath_spelled";
 trusted rust fn opened_path(f: ReadFile, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::opened_path";
 trusted rust fn under_home(win: bool, home: str, real: str) -> bool ensures true = "::pruv_fs::under_home";
 trusted rust fn is_windows() -> bool ensures true = "::pruv_fs::is_windows";
@@ -1667,6 +1669,8 @@ trusted rust fn last_os_error() -> i64 ! fs ensures true = "::pruv_fs::last_os_e
   the listing. From `bridge/fs`, run
   `pruvc kind.pruv --emit rs -o src/kind_generated.rs`. The filesystem integration test checks it.
   `realpath` follows links and returns an absolute canonical path. Paths use the host grammar.
+  `realpath` gives each name as the file system records it; `realpath_spelled` (R-6d-8s) keeps
+  the spelling of the caller.
   A `str` is UTF-8, so a canonical path that is not (arbitrary bytes on Linux, an unpaired
   surrogate on Windows) is refused: error 2, an empty string and `last_os_error` 0, as for
   `readlink` and `opened_path`. There is no byte-returning variant: every path argument here is a
@@ -1739,6 +1743,34 @@ trusted rust fn last_os_error() -> i64 ! fs ensures true = "::pruv_fs::last_os_e
   `/System/Volumes/Data` prefix that this path drops, so such a root rejects its own files.
   A path that is not UTF-8 gives 2, and a Linux host without `/proc` gives 1. An error returns an
   empty string.
+- R-6d-8s `realpath_spelled` — The path with every symbolic link replaced by its target and every
+  other component spelled as given, as Node's `fs.realpathSync` returns it (the JavaScript one,
+  not `.native`). On a file system that folds case, `data/F` stays `data/F` where `realpath` gives
+  `Data/f`; a link target keeps the letters stored in the link. The path is first resolved as text
+  against the working directory (so `..` drops the name before it, also when that name is a link),
+  then each component is read with `lstat`; after a link the walk starts over at the root of the
+  new path. A missing component or a dangling link gives 1; a cycle of links, a name below a file
+  (1 on Windows) and a path holding NUL give 2, and so does a link target that is not UTF-8.
+  An error returns an empty string. Differences from Node:
+  - More than 1024 replaced links give 2, also for a finite path that passes that many links, which
+    Node finishes. The bound ends a path that `..` in a target keeps leading back to as text, where
+    Node loops forever.
+  - After following a link to a FIFO or socket, Node stops at the first name it has already
+    checked, so it can return a path that still holds links, or a name below that FIFO or socket.
+    Here every link is replaced (through a linked folder `sub`, `sub/fifo` is named by its real
+    folder) and a name below it is error 2. On Linux a `/dev/stdin` that is a pipe links to
+    `pipe:[N]`, a name Node returns and which gives 1 here.
+  - On Unix, Node does not check the target of a hard-linked symbolic link a second time, so it can
+    return a path where this gives 1.
+  - On Windows a name the system rejects as invalid (`a<b`) and a folder link that points at a file
+    give 2 where Node reports a missing path; the device path `\\.\NUL`, which Node returns, gives
+    2; a server that cannot be reached gives 1.
+  The walk is [realpath.pruv](bridge/fs/realpath.pruv): `err == 0` exactly when the result is not
+  empty, and when no link was replaced the result is the resolved text itself. From `bridge/fs`, run
+  `pruvc realpath.pruv --emit rs --rust-extern path_host=adapter -o src/realpath_generated.rs`
+  and delete the `.foreign.json` file written beside it. The filesystem integration test checks the
+  generated file. [Tests](bridge/fs/tests/realpath.rs), [a caller](tests/spec/realpath_spelled.pruv)
+  and [an unchecked error](tests/spec/realpath_spelled_unchecked.pruv).
 - Directory watches use `bridge/watch/watch.pruv`. Empty or invalid UTF-8 names cause a rescan.
   Depth, suffix and exact-name filters precede hiding. Dot hiding includes the leaf, component
   hiding only ancestors. Only Windows treats backslash as a separator. A fixed window starts
@@ -1814,7 +1846,7 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
   `cancel_wake_handle` lends a manual-reset event. Never drain, reset or close
   either one. Registration racing with cancellation observes a signalled source.
   See [wake tests](bridge/fs/tests/cancel.rs).
-- R-6d-8a `stat` — Both stat and lstat expose Unix st_mode (Windows synthesizes 0444 for read-only and 0666 otherwise, without file type bits), hard link count nlink and signed epoch nanoseconds mtime_ns, ctime_ns and atime_ns, saturated to i64. Values reflect filesystem resolution. Windows uses ChangeTime, queried separately on the same handle, so the fields need not be simultaneous.
+- R-6d-8a `stat` — Both stat and lstat expose Unix st_mode (Windows synthesizes 0444 for read-only and 0666 otherwise, without file type bits), the owner's user id uid (st_uid; always 0 on Windows, which has no user ids, as in Node), hard link count nlink and signed epoch nanoseconds mtime_ns, ctime_ns and atime_ns, saturated to i64. Values reflect filesystem resolution. Windows uses ChangeTime, queried separately on the same handle, so the fields need not be simultaneous.
 - R-6d-8m `lstat_many`, `readdir_many` — One call runs `lstat` or `readdir` on every NUL-terminated path
   of `paths` (each path ends with a 0 byte; an empty buffer is an empty list) on up to `workers` threads,
   the caller included (1–64, otherwise error 2). Helper threads are shared by the process, start on demand and
@@ -1832,7 +1864,7 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
   Errors are those of `readdir` with no entries; a negative cap or time gives 2 and a set flag gives 5
   and an empty result.
 - R-6d-8b `readlink` — Read the stored link target as UTF-8 without resolving it. Invalid text fails.
-- R-6d-8c `symlink` — Create a link at path to target. Windows requires the directory hint and may require privileges. Unix ignores the hint.
+- R-6d-8c `symlink` — Create a link at path to target; the target need not exist, and an existing path gives 4. Unix ignores the directory hint. Windows has two kinds of link and the hint chooses one: true makes a folder link, false a file link, whatever the target is (a link of the wrong kind does not open). Windows creates a link only with the create-symbolic-link privilege or in Developer Mode; without it the call gives error 2 and `last_os_error` 1314.
 - R-6d-8d `unlink` — Remove a non-directory entry, including a directory symlink, without following the final link. Like readlink, strip trailing separators as for lstat. Windows filesystems without extended disposition support can defer removal until last close and reject read-only entries.
 - R-6d-8e `rmdir_if_empty` — Reject final . and .. components and attempt one nonrecursive directory removal. True means removed. False with zero error means not empty. Final links are rejected on stable paths. On Windows the reparse check precedes removal, so callers must prevent simultaneous replacement.
 - R-6d-8f `chmod` — Follow links and request Unix permission and special bits (0 through 07777 octal). Windows changes only the read-only attribute, clearing it when owner-write (0200) is set and setting it otherwise. Invalid modes give error 2.
@@ -5003,7 +5035,9 @@ borrowed value is live.
   [nested call](tests/spec/r6g4_1_reserve_statement.pruv), [reserved name](tests/spec/r6g4_1_reserve_reserved.pruv),
   [resizable small result](tests/spec/r6g4_1_reserve_small.pruv), [bounded growth](tests/spec/r6g4_1_bounded_growth.pruv).
 - R-6g4-2 **Append an array element.** `arr_push(inout a, v) -> ()` is a whole statement, accepts the
-  same destinations as R-6g4-1, and requires `! alloc`. The verifier requires, for `[u8]`, `0 <= v <= 255`
+  same destinations as R-6g4-1 and also `[f64]` ones (`arr_reserve` does not take `[f64]`: `type/type_mismatch`),
+  and requires `! alloc`. A pushed `[f64]` value is an `f64` and keeps its IEEE value (R-6z1). The verifier
+  requires, for `[u8]`, `0 <= v <= 255`
   (`elem_range`); the length bound is a run-time stop (R-6g4-2a). The new length is the old length
   plus one. The old prefix is preserved and the new last element is `v`. The operation assigns to `a` for
   loop framing and conflicts with live views under R-6g-11. Rust calls `Vec::push`. If the buffer is full,
@@ -5013,7 +5047,8 @@ borrowed value is live.
   [byte range](tests/spec/r6g4_2_push_byte_range.pruv), [loop framing](tests/spec/r6g4_2_push_loop_frame.pruv),
   [read-only parameter](tests/spec/r6g4_2_push_readonly.pruv), [live view](tests/spec/r6g4_2_push_borrow.pruv),
   [missing effect](tests/spec/r6g4_2_push_effect.pruv), [nested call](tests/spec/r6g4_2_push_statement.pruv),
-  [reserved name](tests/spec/r6g4_2_push_reserved.pruv).
+  [reserved name](tests/spec/r6g4_2_push_reserved.pruv), [`[f64]` elements](tests/spec/r6g4_2_push_f64.pruv),
+  [value type](tests/must_reject/r6g4_2_push_f64_value.pruv), [no `[f64]` reserve](tests/must_reject/r6g4_1_reserve_f64.pruv).
 - R-6g4-2a **Push length stop.** Hand `Vec::push` has no length precondition: a
   push past the capacity limit stops the program (capacity overflow). `arr_push(inout a, v1, .., vk)` (R-6g4-2, R-6g5-5)
   therefore has no `len(a) + k <= 2^40` precondition. Both back ends emit, in verified code too, one length test before
@@ -9971,7 +10006,7 @@ and R-6z1-7.
   `[i64]`; the binder is the element's IEEE value, and the facts `x == P[k]` there are read as "x is the same IEEE
   value as `P[k]`", so a NaN element binds NaN), `alloc(n, v)`, fixed literals `[a, b, c]` and `[x; N]` (an `f64`
   element is 8 bytes under the R-6t-4 size limit), element writes `a[i] = x` (also through a struct field and in
-  loops), with the usual index obligations (`verify/index_oob`). `alloc(n, v)` is `[f64]` when the expected type is
+  loops), with the usual index obligations (`verify/index_oob`), and `arr_push` (R-6g4-2). `alloc(n, v)` is `[f64]` when the expected type is
   `[f64]` (a `let` annotation or a parameter), else `[i64]` as before. A `[f64; N]` argument is borrowed as a `[f64]`
   parameter (R-6t-4). The proof keeps each element as the same IEEE value (a written NaN reads back as NaN). `==` and
   `!=` on a whole array are `type/eq_type` for `[f64]` and `type/fixed_array_operation` for `[f64; N]`;
