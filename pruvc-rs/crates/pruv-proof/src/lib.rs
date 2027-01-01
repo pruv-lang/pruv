@@ -103,6 +103,7 @@ pub fn verify_program_opts(
     opts: &VerifyOptions,
     report: Option<&mut Vec<pruv_core::pyjson::Json>>,
 ) -> Result<Vec<PruvError>, String> {
+    let _drain = progress::Drain;
     // G3: the verifier handles generics (no guard here); the code generators and the driver still reject them.
     // The structured `[T]` is never a G2 hit (the plain `[i64]` is not either), so "array" needs no skip entry.
     if let Some(e) = pruv_core::typeinfo::g2_unimplemented_error(

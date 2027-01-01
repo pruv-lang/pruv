@@ -10913,13 +10913,17 @@ is committed. A parallel proof failure involving deterministic resource exhausti
 serially before reporting. Near the resource limit, a parallel proof may succeed where a serial run gives up.
 
 A verification that takes long says where it is, one JSON line at a time on stderr; verdicts, stdout and exit codes
-do not depend on these lines, and a line that cannot be written is lost. `PRUV_PROGRESS_SECONDS` is the interval
-(default 60, fractions allowed, 0 turns the lines off, anything that is not a non-negative number counts as unset).
+do not depend on these lines. Proving never waits for stderr: a line that cannot be written, or finds too many
+waiting, is lost, and a run waits at most a second for the last ones before it ends. `PRUV_PROGRESS_SECONDS` is the
+interval (default 60, fractions allowed, 0 turns the lines off). A value that is not such a number of seconds counts
+as unset: a word, a negative number, or one too large to be a duration (`1e30`, `inf`).
 Once per interval a function still being verified prints `{"status": "still_proving", "function", "seconds",
 "conditions_done"}`, plus `line`, `col`, `code` and `condition_seconds` of the condition in progress; these lines
-start with the first solver query of the run. A condition that took at least an interval prints
+start with the first solver query of the run, and one printed between two conditions has none of these four. A
+condition that took at least an interval prints
 `{"status": "slow_condition", "function", "condition_seconds", "line", "col", "code"}` when it ends, proved or not.
-In explicit mode (§6f) both lines carry `file`, as diagnostics do. A function checked again alone starts a new count.
+In explicit mode (§6f) a line that names a condition also carries `file`, as diagnostics do. A function checked again
+alone starts a new count.
 
 A run reports every `requires` clause that fails at a call of a function of the program and every `ensures` clause
 that fails at a return, each as its own error line. No clause is assumed when another is proved: a `requires` clause

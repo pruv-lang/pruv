@@ -1,20 +1,22 @@
 //! Says what the verifier is working on when it takes long: one JSON line on stderr per interval for every function
 //! still being verified after that long, naming the condition in progress, and one line when a condition that took at
-//! least an interval is finished. Verdicts, stdout and exit codes do not depend on it: a line that cannot be written is
-//! lost.
+//! least an interval is finished. Verdicts, stdout and exit codes do not depend on it: no proving thread writes to
+//! stderr, and a line that cannot be written is lost.
 //!
-//! `PRUV_PROGRESS_SECONDS` sets the interval (default 60, fractions allowed, 0 turns the lines off, anything that is
-//! not a non-negative number counts as unset).
+//! `PRUV_PROGRESS_SECONDS` sets the interval (default 60, fractions allowed, 0 turns the lines off, anything else that
+//! is not a duration counts as unset).
 
 use pruv_core::diagnostic::method_text;
 use pruv_core::pyjson::{dumps_sorted, Json};
 use std::io::Write;
 use std::sync::mpsc::{sync_channel, SyncSender};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
-const DEFAULT_SECONDS: f64 = 60.0;
+const DEFAULT_INTERVAL: Duration = Duration::from_secs(60);
+/// How long the end of a verification waits for lines that are not written yet.
+const DRAIN_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
 struct Condition {
@@ -44,33 +46,59 @@ fn functions() -> MutexGuard<'static, Vec<Function>> {
 
 fn interval() -> Option<Duration> {
     static INTERVAL: OnceLock<Option<Duration>> = OnceLock::new();
-    *INTERVAL.get_or_init(|| {
-        let every = std::env::var("PRUV_PROGRESS_SECONDS")
-            .ok()
-            .and_then(|v| v.parse::<f64>().ok())
-            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
-            .unwrap_or(Duration::from_secs_f64(DEFAULT_SECONDS));
-        Some(every).filter(|d| !d.is_zero())
-    })
+    *INTERVAL.get_or_init(|| parse_interval(std::env::var("PRUV_PROGRESS_SECONDS").ok().as_deref()))
 }
 
-/// `eprintln!` panics when stderr cannot be written (its reader is gone), which would change the verdict.
-fn write_line(line: &str) {
-    let _ = std::io::stderr().write_all(format!("{line}\n").as_bytes());
+/// The interval a value of `PRUV_PROGRESS_SECONDS` asks for; `None` turns the lines off.
+fn parse_interval(value: Option<&str>) -> Option<Duration> {
+    let every = value
+        .and_then(|v| v.parse::<f64>().ok())
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .unwrap_or(DEFAULT_INTERVAL);
+    Some(every).filter(|d| !d.is_zero())
 }
 
-/// Hands a line to a writer thread without waiting. The watcher thread must not block on a full stderr pipe, because
-/// it also enforces the solver memory limit; a line that finds the queue full is dropped.
+/// Lines handed to the writer thread and not written yet.
+static UNWRITTEN: Mutex<usize> = Mutex::new(0);
+static WRITTEN: Condvar = Condvar::new();
+
+fn unwritten() -> MutexGuard<'static, usize> {
+    UNWRITTEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Hands a line to the writer thread without waiting. A full stderr pipe must stop neither a proof (its time counts
+/// against the inference limit) nor the watcher thread (it enforces the solver memory limit); a line that finds the
+/// queue full is dropped.
 fn write_later(line: String) {
     static QUEUE: OnceLock<SyncSender<String>> = OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
-        let (sender, lines) = sync_channel::<String>(64);
+        let (sender, lines) = sync_channel::<String>(256);
         // If no thread can be started the receiver is dropped with the closure and every line is lost.
-        let _ =
-            std::thread::Builder::new().spawn(move || lines.iter().for_each(|l| write_line(&l)));
+        let _ = std::thread::Builder::new().spawn(move || {
+            for line in lines {
+                // `eprintln!` panics when stderr cannot be written (its reader is gone).
+                let _ = std::io::stderr().write_all(format!("{line}\n").as_bytes());
+                *unwritten() -= 1;
+                WRITTEN.notify_all();
+            }
+        });
         sender
     });
-    let _ = queue.try_send(line);
+    // Counted under the lock, so the writer cannot count the line down first.
+    let mut count = unwritten();
+    if queue.try_send(line).is_ok() {
+        *count += 1;
+    }
+}
+
+/// Dropped when a verification run returns: gives the writer thread a moment to write the last lines before the
+/// process ends, and gives up on a stderr that takes none.
+pub(crate) struct Drain;
+
+impl Drop for Drain {
+    fn drop(&mut self) {
+        let _ = WRITTEN.wait_timeout_while(unwritten(), DRAIN_WAIT, |n| *n > 0);
+    }
 }
 
 /// One function being verified on this thread; dropping it ends the report for it.
@@ -132,7 +160,6 @@ impl Drop for ConditionGuard {
         let (Some(thread), Some(every)) = (self.0, interval()) else {
             return;
         };
-        // Written after the list is unlocked: a full stderr pipe must not stop the other threads.
         let line = {
             let mut list = functions();
             let Some(f) = list.iter_mut().find(|f| f.thread == thread) else {
@@ -146,7 +173,7 @@ impl Drop for ConditionGuard {
             (took >= every).then(|| slow_line(&f.name, &c, took))
         };
         if let Some(line) = line {
-            write_line(&line);
+            write_later(line);
         }
     }
 }
@@ -204,4 +231,28 @@ fn slow_line(function: &str, c: &Condition, took: Duration) -> String {
     ];
     condition_keys(&mut kv, c);
     dumps_sorted(&Json::Obj(kv))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_interval, DEFAULT_INTERVAL};
+    use std::time::Duration;
+
+    #[test]
+    fn a_value_that_is_not_a_duration_counts_as_unset() {
+        assert_eq!(parse_interval(None), Some(DEFAULT_INTERVAL));
+        for value in ["", "soon", "-1", "nan", "inf", "1e30"] {
+            assert_eq!(
+                parse_interval(Some(value)),
+                Some(DEFAULT_INTERVAL),
+                "{value:?}"
+            );
+        }
+        assert_eq!(parse_interval(Some("0")), None);
+        assert_eq!(
+            parse_interval(Some("0.5")),
+            Some(Duration::from_millis(500))
+        );
+        assert_eq!(parse_interval(Some("7")), Some(Duration::from_secs(7)));
+    }
 }

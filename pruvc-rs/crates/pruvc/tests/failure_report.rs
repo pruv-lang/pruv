@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 const PROGRAM: &str = r#"fn need(a: i64, b: i64) -> i64
   requires a > 0
@@ -27,14 +28,14 @@ fn two(x: i64) -> i64
 }
 "#;
 
-/// A passing program whose one function has a method name and enough conditions to stay in the verifier for many
-/// periods of the watcher thread (20 ms).
-fn long_program() -> String {
+/// A passing program whose one function, the method `Number::{method}`, has enough conditions to stay in the verifier
+/// for many periods of the watcher thread (20 ms).
+fn long_program(method: &str) -> String {
     let asserts: String = (1..=400)
         .map(|k| format!("  assert (x + {k}) * 3 > x * 3 + {k};\n"))
         .collect();
     format!(
-        "struct Number {{ value: i64 }}\n\nimpl Number {{\n  fn steps(self, x: i64) -> i64\n    \
+        "struct Number {{ value: i64 }}\n\nimpl Number {{\n  fn {method}(self, x: i64) -> i64\n    \
          requires 0 <= x && x < 1000\n  {{\n{asserts}    return x;\n  }}\n}}\n"
     )
 }
@@ -124,7 +125,7 @@ fn progress_lines_name_the_condition() {
 
 #[test]
 fn a_function_in_progress_is_named_as_written() {
-    let (code, _, progress) = compile(&long_program(), "0.001");
+    let (code, _, progress) = compile(&long_program("steps"), "0.001");
     assert_eq!(code, Some(0));
     assert!(
         progress
@@ -136,7 +137,7 @@ fn a_function_in_progress_is_named_as_written() {
 
 #[test]
 fn an_unreadable_stderr_keeps_the_verdict() {
-    let (mut command, dir) = pruvc(&long_program(), "0.000001");
+    let (mut command, dir) = pruvc(&long_program("steps"), "0.000001");
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -155,11 +156,25 @@ fn an_unreadable_stderr_keeps_the_verdict() {
 }
 
 #[test]
-fn an_invalid_interval_counts_as_unset() {
-    for value in ["soon", "-1", ""] {
-        let (code, _, progress) = compile(&long_program(), value);
-        assert_eq!(code, Some(0), "{value:?}");
-        // Nothing here takes the default minute.
-        assert!(progress.is_empty(), "{value:?}: {progress:?}");
+fn a_stderr_that_is_never_read_keeps_the_verdict() {
+    // Every condition prints a line that carries the function name: far more than any pipe holds.
+    let (mut command, dir) = pruvc(&long_program(&"s".repeat(600)), "0.000001");
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run pruvc");
+    let started = Instant::now();
+    while child.try_wait().expect("poll pruvc").is_none() {
+        if started.elapsed() > Duration::from_secs(300) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("pruvc is stuck on its stderr");
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
+    // `child` still holds the unread end of the stderr pipe here.
+    let status = child.wait().expect("wait for pruvc");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(status.code(), Some(0));
 }
