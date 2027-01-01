@@ -1,0 +1,10 @@
+// spec: R-6d-13j reject
+trusted rust struct EnvVar { name: String, value: String } = "::pruv_host::EnvVar";
+trusted rust fn env_list(inout left_out: i64) -> Vec<EnvVar> ! fs, alloc
+  ensures 0 <= left_out = "::pruv_host::env_list";
+// The environment may be empty.
+pub fn first_value() -> String ! fs, alloc {
+  let mut left_out: i64 = 0;
+  let vars: Vec<EnvVar> = env_list(inout left_out);
+  return string_from(vec_get::<EnvVar>(vars, 0).value);
+}

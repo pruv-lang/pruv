@@ -10,6 +10,7 @@ build with `--rust-extern` for `pruv_host` (bridge/host). Linux, macOS and Windo
 | `self_rss()` | resident memory in bytes (working set on Windows); -1 when the system does not give it |
 | `env_get(name, inout found)` | the value of a variable; `found` separates unset from empty |
 | `env_name_ok(name)` | not empty, no `=`, no NUL |
+| `env_list(inout left_out)` | the environment as `EnvVar { name, value }`, each name once; `left_out` counts the entries that are not Unicode and so are missing |
 | `self_uid()` | the real user id; 0 on Windows, as the owner `uid` of `stat` there |
 | `self_args(inout ok)` | the command line, the program name first; `ok` is false when an argument is not Unicode |
 | `self_exe(inout ok)` | the path of the running executable |
@@ -26,7 +27,19 @@ build with `--rust-extern` for `pruv_host` (bridge/host). Linux, macOS and Windo
 On Windows the parent id is the one recorded when the process was created, so that parent may have exited. Parts of an
 environment value that are not Unicode become U+FFFD, and names are case-insensitive on Windows.
 
-`self_args` and `self_exe` copy what the system holds once. `stdin_read` reads into the caller's buffer
+`env_list` gives each name and value as text that `env_names` and `env_values` of the process operations take: push
+the pairs the child should have into two `ProcessArgs` (`let name: ref str = vec_get::<EnvVar>(vars, i).name;`) and
+start it with `inherit_env` false (`proc_exec`, `proc_exec_tail`, `proc_live_spawn`). What the list cannot carry:
+
+- an entry whose name or value is not UTF-8 (Unix) or has an unpaired UTF-16 surrogate (Windows). It is never altered:
+  it is left out and counted in `left_out`, so 0 means every variable with a settable name is in the list.
+- the hidden `=C:`-style entries of Windows (the current folder of each drive) and any other name `env_name_ok`
+  refuses. They are left out and not counted, and a child with an explicit environment does not have them.
+- on Unix, a later entry of the same name (the list has the first one that is Unicode, which is what `env_get`
+  reads unless an entry before it was left out) and an entry without `=`, which is not a variable. These two
+  are not what `left_out` counts.
+
+`self_args`, `self_exe` and `env_list` copy what the system holds once. `stdin_read` reads into the caller's buffer
 and `stdout_write` writes from it, through std's buffered `Stdin` and `Stdout`.
 
 `tether` is for a child that must not outlive its parent. Tie it right after starting it; a parent that dies between

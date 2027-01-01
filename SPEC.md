@@ -2135,7 +2135,7 @@ trusted rust fn child_ended(pid: i64) -> bool ! proc ensures true = "::pruv_host
   wait on. Tests: [accept](tests/spec/r6d_13f_accept.pruv), [reject](tests/spec/r6d_13f_reject.pruv), [the unit
   tests](bridge/host/src/tether.rs), [the package test](tests/sys/host.rs).
 
-### Command line, standard streams and user (Rust backend)
+### Command line, standard streams, user and environment (Rust backend)
 
 Also from [pruv_host](bridge/host/src/proc.rs), used by [pkgs/sys](pkgs/sys/README.md):
 
@@ -2150,6 +2150,9 @@ trusted rust fn stdin_read(inout out: [u8], start: i64) -> i64 ! io
   ensures forall k in 0..start: out[k] == old(out)[k] = "::pruv_host::stdin_read";
 trusted rust fn stdout_write(data: [u8]) -> bool ! io ensures true = "::pruv_host::stdout_write";
 trusted rust fn self_uid() -> i64 ! fs ensures 0 <= result && result <= 4294967295 = "::pruv_host::self_uid";
+trusted rust struct EnvVar { name: String, value: String } = "::pruv_host::EnvVar";
+trusted rust fn env_list(inout left_out: i64) -> Vec<EnvVar> ! fs, alloc
+  ensures 0 <= left_out = "::pruv_host::env_list";
 ```
 
 - R-6d-13g `args`, `self_exe` — `args` is the command line, the program name first. When an argument is
@@ -2172,6 +2175,18 @@ trusted rust fn self_uid() -> i64 ! fs ensures 0 <= result && result <= 42949672
   effective one. Windows has no numeric user ids and gives 0, as the `uid` of `stat` there (R-6d-8a), so
   a file's owner compares equal. Tests: [accept](tests/spec/r6d_13i_accept.pruv),
   [reject](tests/spec/r6d_13i_reject.pruv), [the package test](tests/sys/host.rs).
+- R-6d-13j `env_list` — The environment as name and value pairs in the system's order. An entry whose name
+  or value is not Unicode (arbitrary bytes on Unix, unpaired UTF-16 on Windows) is left out, and `left_out`
+  is the number of such entries: they are inherited by a child but cannot be carried in a `ProcessArgs`, so a
+  child given only the listed pairs does not get them. An entry without `=` is not a variable: the standard
+  library skips it, and it is neither listed nor counted. The host function lists a repeated name each time;
+  `pkgs/sys` keeps only the first listed entry of a name (compared byte for byte, also on Windows), which is
+  the one `env_get` and `getenv` read unless an earlier entry of that name was left out as not Unicode.
+  `pkgs/sys` also leaves out the names that cannot be set (`env_name_ok`): on Windows the hidden `=C:`-style
+  entries that hold the current folder of each drive, so a child started with an explicit environment does
+  not have them. What `pkgs/sys` leaves out is not added to `left_out`.
+  Tests: [accept](tests/spec/r6d_13j_accept.pruv), [reject](tests/spec/r6d_13j_reject.pruv), [the package
+  test](tests/sys/host.rs).
 
 ### Raw DEFLATE and local time (Rust backend)
 

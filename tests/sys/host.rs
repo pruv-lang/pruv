@@ -210,6 +210,102 @@ fn streams() {
     }
 }
 
+// --- env list ---
+
+// The listing is the environment std sees; a child given the list without one name has the rest and not that one.
+fn listed_environment() {
+    std::env::set_var("PRUV_SYS_KEPT", "k =\u{e9}");
+    std::env::set_var("PRUV_SYS_EMPTY", "");
+    std::env::set_var("PRUV_SYS_DROPPED", "d");
+    std::env::set_var("PRUV_SYS_RAW", not_unicode());
+    let (names, values) = (sol::env_names(), sol::env_values());
+    let left_out = sol::env_left_out();
+    let all: Vec<_> = std::env::vars_os().collect();
+    let text: Vec<(String, String)> = all
+        .iter()
+        .filter_map(|(n, v)| Some((n.to_str()?.to_owned(), v.to_str()?.to_owned())))
+        .collect();
+    assert_eq!(left_out, (all.len() - text.len()) as i64);
+    assert!(left_out >= 1);
+    let settable: Vec<(String, String)> = text
+        .into_iter()
+        .filter(|(n, _)| !n.is_empty() && !n.contains('='))
+        .collect();
+    let listed: Vec<(String, String)> = names.into_iter().zip(values).collect();
+    assert_eq!(listed, settable);
+
+    std::env::set_var(ROLE, "environment");
+    let exe = std::env::current_exe().unwrap();
+    let flag = pruv_fs::new_cancel(-1);
+    let out = sol::run_without(&flag, exe.to_str().unwrap(), "PRUV_SYS_DROPPED");
+    std::env::remove_var(ROLE);
+    let seen = String::from_utf8(out).unwrap();
+    let has = |name: &str| seen.lines().any(|l| l.starts_with(&format!("{name:?}=")));
+    assert!(
+        seen.lines()
+            .any(|l| l == format!("{:?}={:?}", "PRUV_SYS_KEPT", "k =\u{e9}")),
+        "{seen}"
+    );
+    assert!(has("PRUV_SYS_EMPTY"), "{seen}");
+    assert!(!has("PRUV_SYS_DROPPED"), "{seen}");
+    // not carried: the child would have inherited it, the count above says so
+    assert!(!has("PRUV_SYS_RAW"), "{seen}");
+    for (name, _) in &listed {
+        if name != "PRUV_SYS_DROPPED" {
+            assert!(has(name), "{name} is missing: {seen}");
+        }
+    }
+    std::env::remove_var("PRUV_SYS_DROPPED");
+}
+
+// A name given twice is listed once, with the value this process reads; entries that are not settable variables are
+// not listed and not counted. std's Command cannot pass such a block, so the child is started with execve.
+#[cfg(unix)]
+fn repeated_names() {
+    use std::ffi::{c_char, c_int, CString};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::process::CommandExt;
+    extern "C" {
+        fn execve(
+            path: *const c_char,
+            argv: *const *const c_char,
+            envp: *const *const c_char,
+        ) -> c_int;
+    }
+    let exe = std::env::current_exe().unwrap();
+    let path = CString::new(exe.as_os_str().as_bytes()).unwrap();
+    let vars: Vec<CString> = [
+        "PRUV_SYS_ROLE=duplicates",
+        "PRUV_SYS_TWICE=1",
+        "PRUV_SYS_NOEQ",
+        "=PRUV=x",
+        "PRUV_SYS_TWICE=2",
+        "PRUV_SYS_LAST=z",
+    ]
+    .iter()
+    .map(|v| CString::new(*v).unwrap())
+    .collect();
+    let mut command = Command::new(&exe);
+    // SAFETY: the closure only calls execve with null-terminated arrays of strings it owns.
+    unsafe {
+        command.pre_exec(move || {
+            let argv = [path.as_ptr(), std::ptr::null()];
+            let mut envp = [std::ptr::null(); 7];
+            for (slot, var) in envp.iter_mut().zip(&vars) {
+                *slot = var.as_ptr();
+            }
+            execve(path.as_ptr(), argv.as_ptr(), envp.as_ptr());
+            Err(std::io::Error::last_os_error())
+        });
+    }
+    let out = command.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 // A child that lives until its input ends or something kills it.
 fn waiter() -> std::process::Child {
     Command::new(std::env::current_exe().unwrap())
@@ -409,6 +505,29 @@ fn main() {
             }
         }
         Some("cat") => assert!(sol::copy_input() >= 0),
+        // --- env list ---
+        Some("environment") => {
+            for (name, value) in std::env::vars_os() {
+                println!("{name:?}={value:?}");
+            }
+        }
+        Some("duplicates") => {
+            // macOS libraries add this one to the environment when the program starts
+            let listed: Vec<(String, String)> = sol::env_names()
+                .into_iter()
+                .zip(sol::env_values())
+                .filter(|(n, _)| n != "__CF_USER_TEXT_ENCODING")
+                .collect();
+            let want = [
+                (ROLE, "duplicates"),
+                ("PRUV_SYS_TWICE", "1"),
+                ("PRUV_SYS_LAST", "z"),
+            ]
+            .map(|(n, v)| (n.to_owned(), v.to_owned()));
+            assert_eq!(listed, want);
+            assert_eq!(sol::env_left_out(), 0);
+            assert_eq!(std::env::var("PRUV_SYS_TWICE").unwrap(), "1");
+        }
         Some("wait") => {
             let mut rest = Vec::new();
             std::io::Read::read_to_end(&mut std::io::stdin(), &mut rest).unwrap();
@@ -441,6 +560,9 @@ fn main() {
             uuids();
             command_line();
             streams();
+            listed_environment();
+            #[cfg(unix)]
+            repeated_names();
             exits();
             ties();
             println!("sys ok");

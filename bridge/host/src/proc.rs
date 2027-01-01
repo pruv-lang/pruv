@@ -74,6 +74,27 @@ pub fn self_exe(ok: &mut bool) -> String {
     path.unwrap_or_default()
 }
 
+/// One environment entry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnvVar {
+    pub name: String,
+    pub value: String,
+}
+
+/// Every environment entry whose name and value are both Unicode, in the
+/// system's order. `left_out` counts the entries where one of the two is not.
+pub fn env_list(left_out: &mut i64) -> Vec<EnvVar> {
+    *left_out = 0;
+    let mut vars = Vec::new();
+    for (name, value) in std::env::vars_os() {
+        match (name.into_string(), value.into_string()) {
+            (Ok(name), Ok(value)) => vars.push(EnvVar { name, value }),
+            _ => *left_out += 1,
+        }
+    }
+    vars
+}
+
 /// Resident memory of this process in bytes, or -1 where this call does not
 /// give it (Linux: use `self_statm`).
 #[cfg(target_os = "macos")]
