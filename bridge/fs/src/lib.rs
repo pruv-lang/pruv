@@ -24,7 +24,7 @@ extern crate self as path_host;
 mod path_rs;
 pub use path_rs::*;
 // The generated files reach the host through `path_host::path` only, so a crate that mounts this
-// file as a module has to provide just that name at its root (tests/module_mount.rs).
+// file as a module has to provide just that name at its root (examples/module_mount.rs).
 mod path {
     pub(crate) use super::path_rs::*;
     pub(crate) use super::{access, lstat, readlink, refuse, Info};
