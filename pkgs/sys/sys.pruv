@@ -1,5 +1,5 @@
-// Facts about the own process (id, parent id, resident memory, environment, build target, exit), random UUIDs and a
-// tie that kills another process when this one ends. The operating
+// Facts about the own process (id, parent id, resident memory, environment, build target, exit), random UUIDs, whether
+// a child has ended and a tie that kills another process when this one ends. The operating
 // system calls are in bridge/host; what is decided or computed from their answers is here. Rust back end only.
 // Build with --rust-extern for pruv_host. See README.md.
 mod wire;
@@ -18,6 +18,7 @@ trusted rust fn os_tether(pid: i64, inout err: i64) -> Option<Tether> ! proc, al
   requires 1 < pid && pid <= 4294967295
   ensures is_some(result) == (err == 0) = "::pruv_host::tether";
 trusted rust fn os_untether(take t: Tether) -> () ! proc ensures true = "::pruv_host::untether";
+trusted rust fn os_child_ended(pid: i64) -> bool ! proc ensures true = "::pruv_host::child_ended";
 trusted rust fn os_exit(code: i64) -> () ! proc
   requires 0 <= code && code <= 255
   ensures false = "::pruv_host::exit_now";
@@ -167,7 +168,8 @@ pub fn build_arch() -> String ! alloc
 // Ties the process `pid` to this one: it is killed when the returned Tether is dropped or when this process ends,
 // however it ends (also by SIGKILL or a task manager). None, with `err` not 0, when it cannot be tied; an id that does
 // not name one process is refused without asking the system (`err` -1). Call it while `pid` is known to name the
-// intended process: for a child, before it is waited for. Windows refuses a process that has already ended.
+// intended process: for a child, before it is waited for. Windows refuses a process that has already ended. Linux and
+// macOS refuse a process that this one may not signal, and the call can take up to ten seconds there.
 // What dies with it differs: on Windows also the processes `pid` starts after the tie (a Job object), on Linux and
 // macOS `pid` alone. Processes `pid` had already started are covered nowhere.
 pub fn tether(pid: i64, inout err: i64) -> Option<Tether> ! proc, alloc
@@ -185,4 +187,12 @@ pub fn tether(pid: i64, inout err: i64) -> Option<Tether> ! proc, alloc
 // process then still ends with this one.
 pub fn untether(take t: Tether) -> () ! proc {
   os_untether(move t);
+}
+
+// Whether the child process `pid` has ended and was not waited for yet. It does not wait, and `proc_wait` still gives
+// the child's result afterwards. False for a child that runs, for an id that does not name one process and when the
+// system cannot be asked.
+pub fn child_ended(pid: i64) -> bool ! proc {
+  if pid <= 1 || pid > 4294967295 { return false; }
+  return os_child_ended(pid);
 }

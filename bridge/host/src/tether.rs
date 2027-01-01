@@ -5,7 +5,8 @@
 //! watcher waits on a pipe whose only write end is here. The watcher stands in
 //! for the Job object, so it is part of this glue. Before either one kills, it
 //! checks that the id still names the process that started when it did at the
-//! tie. That check and the kill are two steps, not one.
+//! tie. That check and the kill are two steps, not one. A drop that cannot read
+//! the start has the watcher do the kill.
 
 /// A tie to one process. Dropping it kills that process; [`untether`] does not.
 pub struct Tether(Option<imp::Tie>);
@@ -15,7 +16,8 @@ pub struct Tether(Option<imp::Tie>);
 /// `pid` is known to name the intended process, for a child before it is waited
 /// for. On Linux and macOS a child
 /// that has ended and was not waited for can still be tied; Windows refuses a
-/// process that has ended.
+/// process that has ended. On Linux and macOS a process that this one may not
+/// signal is refused, and the call can take up to ten seconds.
 pub fn tether(pid: i64, err: &mut i64) -> Option<Tether> {
     *err = 0;
     match imp::tie(pid) {
@@ -47,9 +49,10 @@ impl Drop for Tether {
 #[cfg(unix)]
 mod imp {
     use std::ffi::CString;
-    use std::io::{self, Read};
+    use std::io::{self, Read, Write};
     use std::os::fd::{AsRawFd, OwnedFd};
     use std::ptr;
+    use std::time::{Duration, Instant};
 
     /// When a process started: seconds and microseconds on macOS, clock ticks
     /// since boot and 0 elsewhere. With the id it names one process.
@@ -60,8 +63,8 @@ mod imp {
         pub(super) since: Start,
         /// The watcher process, a child of this one.
         pub(super) watcher: libc::pid_t,
-        /// Its end tells the watcher that this process has ended.
-        _input: OwnedFd,
+        /// A line on it, or its end, tells the watcher to kill.
+        pub(super) input: OwnedFd,
     }
 
     // The watcher's script: $0 is the target and $1 the first part of its start.
@@ -85,37 +88,41 @@ now() { s=$(/bin/cat "/proc/$0/stat") || return; set -- ${s##*)}; echo "${20}"; 
 "#
         };
     }
-    // It answers "ok" once it has seen the same process itself. Then the end of
-    // its input means that the process holding the tie has ended.
-    const SCRIPT: &str = concat!(
-        identity!(),
-        r#"[ -n "$want" ] && [ "$(now)" = "$want" ] || exit 1
+    // It answers "ok" once it has seen the same process itself. Then a line, or
+    // the end of its input, which means that the process holding the tie has
+    // ended, has it look again and kill.
+    pub(super) const BODY: &str = r#"[ -n "$want" ] && [ "$(now)" = "$want" ] || exit 1
 echo ok
 IFS= read -r line
 [ "$(now)" = "$want" ] && kill -9 "$0"
-"#
-    );
+"#;
 
+    // `struct kinfo_proc` is 648 bytes and begins with the start time, a
+    // `timeval`. sysctl, unlike proc_pidinfo, also answers for a child that runs
+    // as another user, such as a setuid program, and for an ended one.
     #[cfg(target_os = "macos")]
     fn start(pid: libc::pid_t) -> io::Result<Start> {
-        // SAFETY: the structure is plain numbers and bytes.
-        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-        // The argument 1 asks for an ended, not yet waited for, process too.
-        // SAFETY: `info` is writable for `size` bytes.
-        let n = unsafe {
-            libc::proc_pidinfo(
-                pid,
-                libc::PROC_PIDTBSDINFO,
-                1,
-                ptr::addr_of_mut!(info).cast(),
-                size,
+        let mut info = [0_u64; 81];
+        let mut size = std::mem::size_of_val(&info);
+        let mut name = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid];
+        // SAFETY: `name` has four numbers and `info` is writable for `size` bytes.
+        let done = unsafe {
+            libc::sysctl(
+                name.as_mut_ptr(),
+                4,
+                info.as_mut_ptr().cast(),
+                &mut size,
+                ptr::null_mut(),
+                0,
             )
         };
-        if n != size {
+        if done != 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok((info.pbi_start_tvsec, info.pbi_start_tvusec))
+        if size == 0 {
+            return Err(io::Error::from_raw_os_error(libc::ESRCH));
+        }
+        Ok((info[0], info[1] & 0xffff_ffff))
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -153,7 +160,8 @@ IFS= read -r line
     // this process: one holding a pipe of another child would keep that pipe
     // open. Linux opens pipes close-on-exec.
     fn spawn(args: [&str; 2], input: &OwnedFd, output: &OwnedFd) -> io::Result<libc::pid_t> {
-        let text = ["sh", "-c", SCRIPT, args[0], args[1]].map(|a| CString::new(a).unwrap());
+        let script = [identity!(), BODY].concat();
+        let text = ["sh", "-c", &script, args[0], args[1]].map(|a| CString::new(a).unwrap());
         let mut argv = [ptr::null_mut(); 6];
         for (at, a) in argv.iter_mut().zip(&text) {
             *at = a.as_ptr().cast_mut();
@@ -237,16 +245,21 @@ IFS= read -r line
         Ok(pid)
     }
 
-    // Waits at most ten seconds for the watcher's "ok".
+    // How long a watcher is waited for.
+    const WAIT: Duration = Duration::from_secs(10);
+
+    // Waits at most ten seconds, signals or not, for the watcher's "ok".
     fn confirmed(mut answer: std::io::PipeReader) -> io::Result<()> {
         let mut ready = libc::pollfd {
             fd: answer.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         };
+        let until = Instant::now() + WAIT;
         loop {
+            let left = until.saturating_duration_since(Instant::now()).as_millis();
             // SAFETY: one `pollfd` is passed.
-            match unsafe { libc::poll(&mut ready, 1, 10_000) } {
+            match unsafe { libc::poll(&mut ready, 1, left as libc::c_int) } {
                 0 => return Err(io::Error::from_raw_os_error(libc::ETIMEDOUT)),
                 n if n > 0 => break,
                 _ => {
@@ -281,7 +294,7 @@ IFS= read -r line
             target,
             since,
             watcher,
-            _input: held,
+            input: held,
         })
     }
 
@@ -290,7 +303,30 @@ IFS= read -r line
             .ok()
             .filter(|p| *p > 1)
             .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+        // SAFETY: signal 0 sends nothing; it asks whether the target may be
+        // signalled from here.
+        if unsafe { libc::kill(target, 0) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
         watch(target, start(target)?)
+    }
+
+    // WNOWAIT leaves the child to be waited for.
+    pub fn ended(pid: i64) -> bool {
+        let Some(id) = libc::pid_t::try_from(pid).ok().filter(|p| *p > 1) else {
+            return false;
+        };
+        // SAFETY: `info` is writable, and stays zeroed while the child runs.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(
+                libc::P_PID,
+                id as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            ) == 0
+                && info.si_signo != 0
+        }
     }
 
     // Ends and reaps the watcher. SIGKILL cannot be held off, so this does not
@@ -317,25 +353,72 @@ IFS= read -r line
     }
 
     pub fn cut(tie: Tie) {
-        if start(tie.target).is_ok_and(|now| now == tie.since) {
+        let now = start(tie.target);
+        cut_as(tie, now);
+    }
+
+    // Kills the target if `now` says that it is still the tied process. When that
+    // cannot be read, the watcher, which asks in its own way, is told to do it.
+    pub(super) fn cut_as(tie: Tie, now: io::Result<Start>) {
+        match now {
             // SAFETY: sends a signal; the id still names the tied process.
-            unsafe { libc::kill(tie.target, libc::SIGKILL) };
+            Ok(now) if now == tie.since => unsafe {
+                libc::kill(tie.target, libc::SIGKILL);
+            },
+            Ok(_) => {}
+            Err(_) if gone(tie.target) => {}
+            Err(_) => return hand_over(tie),
         }
         dismiss(tie.watcher);
     }
+
+    // Whether the system says that no process has this id.
+    fn gone(pid: libc::pid_t) -> bool {
+        // SAFETY: signal 0 sends nothing.
+        let none = unsafe { libc::kill(pid, 0) } != 0;
+        none && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
+
+    // Has the watcher do the kill and waits for it at most ten seconds. One that
+    // is slower is left to finish, and stays unreaped.
+    fn hand_over(tie: Tie) {
+        let mut status = 0;
+        let mut running = || {
+            // SAFETY: `status` is writable. 0 says that the watcher still runs.
+            unsafe { libc::waitpid(tie.watcher, &mut status, libc::WNOHANG) == 0 }
+        };
+        if !running() {
+            return;
+        }
+        // A line ends the watcher's wait, whoever else may hold the pipe.
+        let _ = std::fs::File::from(tie.input).write_all(b"\n");
+        let until = Instant::now() + WAIT;
+        while running() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+/// Whether the child `pid` of this process has ended and was not waited for.
+/// Asks without waiting and leaves the child to be waited for. False for a
+/// child that runs, and when the system cannot be asked. Linux and macOS
+/// answer only for a child of this process; Windows for any process it may
+/// wait on.
+pub fn child_ended(pid: i64) -> bool {
+    imp::ended(pid)
 }
 
 #[cfg(windows)]
 mod imp {
     use std::io;
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
         SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+        OpenProcess, WaitForSingleObject, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
 
     /// The job holding the process. The system closes it when this process ends.
@@ -394,6 +477,22 @@ mod imp {
         Ok(Tie(job as isize))
     }
 
+    pub fn ended(pid: i64) -> bool {
+        let Some(id) = u32::try_from(pid).ok().filter(|p| *p > 1) else {
+            return false;
+        };
+        // SAFETY: no pointers; the handle is closed once, below.
+        unsafe {
+            let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, id);
+            if process.is_null() {
+                return false;
+            }
+            let ended = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+            CloseHandle(process);
+            ended
+        }
+    }
+
     pub fn release(Tie(job): Tie) {
         let job = job as HANDLE;
         // If the flag cannot be cleared, keeping the handle keeps the process
@@ -416,9 +515,10 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::{tether, untether};
+    use super::{child_ended, tether, untether};
     use std::process::{Child, Command, Stdio};
     use std::sync::{Mutex, MutexGuard};
+    use std::time::{Duration, Instant};
 
     // One test at a time: a test that makes an inheritable descriptor must not
     // have it picked up by another test's child.
@@ -452,6 +552,135 @@ mod tests {
         let status = child.wait().unwrap();
         drop(input);
         !status.success()
+    }
+
+    // Whether `done` turns true within ten seconds.
+    fn soon(mut done: impl FnMut() -> bool) -> bool {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
+
+    // Whether the child ends. One that was left alive is killed here, so that
+    // it cannot hang the test.
+    #[cfg(unix)]
+    fn ends(mut child: Child) -> bool {
+        let ended = soon(|| child.try_wait().unwrap().is_some());
+        if !ended {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        ended
+    }
+
+    // A child that runs /usr/bin/top, a program that is setuid root, once it
+    // has been told to.
+    #[cfg(target_os = "macos")]
+    fn setuid_child(tie: impl FnOnce(i64) -> super::imp::Tie) -> (Child, super::imp::Tie) {
+        use std::io::Write;
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "read line; exec /usr/bin/top -l 0 -s 10 >/dev/null"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id().to_string();
+        let tie = tie(i64::from(child.id()));
+        child.stdin.as_mut().unwrap().write_all(b"go\n").unwrap();
+        assert!(soon(|| {
+            let ps = Command::new("/bin/ps")
+                .args(["-o", "user=,comm=", "-p", &pid])
+                .output()
+                .unwrap();
+            let line = String::from_utf8_lossy(&ps.stdout);
+            line.starts_with("root") && line.trim_end().ends_with("top")
+        }));
+        (child, tie)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_child_that_became_setuid_is_still_killed() {
+        let _one = alone();
+        let (child, tie) = setuid_child(|pid| super::imp::tie(pid).unwrap());
+        super::imp::cut(tie);
+        assert!(ends(child), "the drop");
+
+        let (child, tie) = setuid_child(|pid| super::imp::tie(pid).unwrap());
+        super::imp::cut_as(tie, Err(std::io::Error::from_raw_os_error(libc::EPERM)));
+        assert!(ends(child), "the watcher");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_watcher_kills_when_the_drop_cannot_read_the_start() {
+        let _one = alone();
+        let child = sleeper();
+        let tie = super::imp::tie(i64::from(child.id())).unwrap();
+        super::imp::cut_as(tie, Err(std::io::Error::from_raw_os_error(libc::EMFILE)));
+        assert!(ends(child));
+    }
+
+    // The watcher looks again before it kills: here what `now` prints changes
+    // between its "ok" and the end of its input.
+    #[cfg(unix)]
+    #[test]
+    fn the_watcher_looks_again_before_it_kills() {
+        use std::io::Read;
+        let _one = alone();
+        let state = std::env::temp_dir().join(format!("pruv-tether-{}", std::process::id()));
+        let script = [
+            "state=$1\nwant=A\nnow() { /bin/cat \"$state\"; }\n",
+            super::imp::BODY,
+        ]
+        .concat();
+        for (later, killed_then) in [("A", true), ("B", false)] {
+            std::fs::write(&state, "A").unwrap();
+            let child = sleeper();
+            let mut watcher = Command::new("/bin/sh")
+                .args(["-c", &script, &child.id().to_string()])
+                .arg(&state)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut ok = [0; 3];
+            watcher
+                .stdout
+                .as_mut()
+                .unwrap()
+                .read_exact(&mut ok)
+                .unwrap();
+            std::fs::write(&state, later).unwrap();
+            drop(watcher.stdin.take());
+            watcher.wait().unwrap();
+            if killed_then {
+                assert!(ends(child), "the same process");
+            } else {
+                assert!(survived(child), "another process");
+            }
+        }
+        std::fs::remove_file(state).unwrap();
+    }
+
+    #[test]
+    fn an_ended_child_is_seen_and_left_to_be_waited_for() {
+        let _one = alone();
+        let mut child = sleeper();
+        let pid = i64::from(child.id());
+        assert!(!child_ended(pid));
+        drop(child.stdin.take());
+        assert!(soon(|| child_ended(pid)));
+        assert!(child.wait().unwrap().success());
+        #[cfg(unix)]
+        assert!(!child_ended(pid));
+        for other in [-1, 0, 1, i64::MAX] {
+            assert!(!child_ended(other), "{other}");
+        }
     }
 
     #[test]

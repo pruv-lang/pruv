@@ -204,6 +204,7 @@ fn ties() {
     kept.kill().unwrap();
     kept.wait().unwrap();
     gone();
+    ends_seen();
     spawns_while_tied();
     owner_killed(false);
     #[cfg(unix)]
@@ -230,6 +231,23 @@ fn gone() {
     drop(child);
     // `true` unties at once, so nothing is killed even if the id were in use again
     assert_ne!(sol::tie(pid, true), 0, "a process that is gone");
+}
+
+// `child_ended` sees the end of a child without waiting for it.
+fn ends_seen() {
+    let mut child = waiter();
+    let pid = i64::from(child.id());
+    assert!(!sol::ended(pid));
+    drop(child.stdin.take());
+    let start = std::time::Instant::now();
+    while !sol::ended(pid) {
+        assert!(start.elapsed().as_secs() < 20, "the end is not seen");
+        std::thread::yield_now();
+    }
+    assert!(child.wait().unwrap().success());
+    for other in [-1, 0, 1, 1 << 32] {
+        assert!(!sol::ended(other), "{other}");
+    }
 }
 
 // Processes started and read to their end while ties are held: a watcher that kept a pipe of one of them would keep

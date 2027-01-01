@@ -13,6 +13,7 @@ build with `--rust-extern` for `pruv_host` (bridge/host). Linux, macOS and Windo
 | `build_os()`, `build_arch()` | what the program was compiled for, in Rust's names |
 | `tether(pid, inout err)` | a `Tether`: `pid` is killed when it is dropped or this process ends, however it ends |
 | `untether(t)` | removes the tie and leaves the process running |
+| `child_ended(pid)` | whether a child has ended and was not waited for; does not wait |
 | `exit_now(code)` | ends the process with `code` (0..=255); destructors do not run, `ensures false` |
 | `uuid_v4(inout ok)` | a random UUID as 36 characters; `ok` is false when the random source fails |
 | `statm_resident_bytes(text, n, page)` | the parser of Linux `/proc/self/statm` behind `self_rss` |
@@ -30,8 +31,10 @@ same process. A `Tether` dropped kills, so a function that can drop one declares
 Linux and macOS compare the process's start time right before killing it, so that a process that got the same id
 later is normally left alone. A gap remains: the comparison and the kill are two steps, and when this process has
 ended macOS compares to the second only. The kill at the end of this process is done by a `/bin/sh` watcher in its
-own process group, which also needs `/proc` on Linux and `/bin/ps` and `/bin/date` on macOS (a sandbox that forbids
-`ps` makes `tether` fail). See SPEC.md R-6d-13e.
+own process group, which also needs `/proc` and `/bin/cat` on Linux and `/bin/ps` and `/bin/date` on macOS (a sandbox
+that forbids `ps` makes `tether` fail). A drop that cannot read the start time has the watcher do the kill, and
+`tether` and such a drop wait at most ten seconds for it. A process this one may no longer signal is not killed. See
+SPEC.md R-6d-13e.
 
 The system calls are in bridge/host and only convert values, with one exception: the watcher of Linux and macOS is
 the operating system mechanism that stands in for a Windows Job object, and it lives in that glue. Name checks, the `statm` parser and the UUID text are

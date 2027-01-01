@@ -11,7 +11,7 @@ mod zone;
 mod zstream;
 pub use proc::*;
 pub use sys::*;
-pub use tether::{tether, untether, Tether};
+pub use tether::{child_ended, tether, untether, Tether};
 pub use zone::{local_offset_minutes, local_zone, offset_minutes, release_zone, LocalZone};
 pub use zstream::*;
 

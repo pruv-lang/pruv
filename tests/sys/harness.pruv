@@ -46,6 +46,10 @@ pub fn tie(pid: i64, keep: bool) -> i64 ! proc, alloc {
   }
 }
 
+pub fn ended(pid: i64) -> bool ! proc {
+  return crate::sys::child_ended(pid);
+}
+
 // Ties `pid` and ends this process at once, with no destructor run, so only the system can act on the tie.
 pub fn tie_and_exit(pid: i64) -> i64 ! proc, alloc {
   let mut err: i64 = 0;

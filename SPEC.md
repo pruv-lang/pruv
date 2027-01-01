@@ -2060,7 +2060,7 @@ trusted rust fn js_number_to_string(x: f64) -> String ! alloc
   (R-6z1-8). Tests: [the edge values](bridge/text/src/lib.rs),
   [random bit patterns against Node](tests/iod/fs.py).
 
-### Build target and tying a process to this one (Rust backend)
+### Build target, ended children and tying a process to this one (Rust backend)
 
 Also from [pruv_host](bridge/host/src/tether.rs), used by [pkgs/sys](pkgs/sys/README.md):
 
@@ -2072,6 +2072,7 @@ trusted rust fn tether(pid: i64, inout err: i64) -> Option<Tether> ! proc, alloc
   requires 1 < pid && pid <= 4294967295
   ensures is_some(result) == (err == 0) = "::pruv_host::tether";
 trusted rust fn untether(take t: Tether) -> () ! proc ensures true = "::pruv_host::untether";
+trusted rust fn child_ended(pid: i64) -> bool ! proc ensures true = "::pruv_host::child_ended";
 ```
 
 - R-6d-13d `build_os`, `build_arch` — Rust's `std::env::consts::OS` and `ARCH` of the compiled program (`linux`,
@@ -2084,14 +2085,24 @@ trusted rust fn untether(take t: Tether) -> () ! proc ensures true = "::pruv_hos
   record when `pid` started and compare that right before every kill, so a later process with the same id is left
   alone; the comparison and the kill are two steps, and for the end of this process macOS compares to the second. A
   drop kills `pid` itself. For the end of this process a `/bin/sh` watcher in its own process group waits on a pipe;
-  it uses `/proc` on Linux and `/bin/ps` and `/bin/date` on macOS, and `tether` fails when it cannot identify `pid`
-  with them. A process that inherited the pipe's write end delays that kill: the process operations of R-6l-14 do not
-  pass it on, but on macOS `proc_spawn_pty`, and process code outside them, can do so when it runs during `tether`. A
-  process that ends between starting a child and tying it leaves the child running. Windows nests one more job with
+  it uses `/proc` and `/bin/cat` on Linux and `/bin/ps` and `/bin/date` on macOS, and `tether` fails when it cannot
+  identify `pid` with them, or when this process may not signal `pid`. `tether` waits at most ten seconds for the
+  watcher. A drop that cannot read when `pid` started, although a process has that id, has the watcher do the kill and
+  waits at most ten seconds for it; a slower watcher is left to finish. Not killed on Linux and macOS: a `pid` that this
+  process may no longer signal, such as one that changed its real user, and a `pid` whose start the watcher itself
+  cannot read at the time of the kill (no new process can be started, or on Linux `/proc` is unreadable). A process
+  that inherited the pipe's write end delays the kill at the end of this process: the process operations of R-6l-14 do
+  not pass it on, but on macOS `proc_spawn_pty`, and process code outside them, can do so when it runs during `tether`.
+  A process that ends between starting a child and tying it leaves the child running. Windows nests one more job with
   every tie of the same process, removed ties included, and refuses after a number of them (below a hundred on Windows
   Server 2022): tie a process once. Call `tether` while `pid` names the intended process. A child that has ended and
   was not waited for can still be tied on Linux and macOS; Windows refuses a process that has ended. Tests:
   [accept](tests/spec/r6d_13e_accept.pruv), [reject](tests/spec/r6d_13e_reject.pruv), [the unit
+  tests](bridge/host/src/tether.rs), [the package test](tests/sys/host.rs).
+- R-6d-13f `child_ended` — True when the child process `pid` has ended and was not waited for yet. It does not wait
+  and leaves the child to be waited for. False for a child that runs and when the system cannot be asked. Linux and
+  macOS answer only for a child of this process (`waitid` with `WNOWAIT`); Windows answers for any process this one may
+  wait on. Tests: [accept](tests/spec/r6d_13f_accept.pruv), [reject](tests/spec/r6d_13f_reject.pruv), [the unit
   tests](bridge/host/src/tether.rs), [the package test](tests/sys/host.rs).
 
 ### Raw DEFLATE and local time (Rust backend)
