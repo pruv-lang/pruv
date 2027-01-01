@@ -748,6 +748,37 @@ async function fsParallel() {
   }
 }
 
+// V8 is told what a large state holds, so allocating alone collects dropped
+// ones. Without that the small class objects never bring on a collection.
+async function largeStates() {
+  // externalBytes reads V8's total, which also counts array buffers: collect the
+  // earlier ones first. No finalizer runs between synchronous calls.
+  global.gc();
+  await new Promise(resolve => setImmediate(resolve));
+  global.gc();
+  const before = m.externalBytes();
+  const told = () => m.externalBytes() - before;
+  const s = m.bulkStart(1 << 20);
+  const made = told();
+  assert.ok(made >= 8 << 20 && made < 9 << 20, `told ${made}`);
+  assert.equal(m.bulkPush(s, 1), (1 << 20) + 1);
+  assert.ok(told() >= 16 << 20 && told() < 17 << 20, `told ${told()}`);
+  assert.equal(m.bulkEnd(s), (1 << 20) + 1);
+  assert.equal(told(), 0);
+  const deep = m.deepStart(1000);
+  assert.ok(told() >= 0 && told() < 1 << 20, `told ${told()}`);
+  assert.equal(m.indexCount(deep), 0);
+  assert.throws(() => m.bulkPush(s, 1), consumed);
+  assert.equal(m.indexCount(await m.indexStart()), 0);
+  let freed = 0;
+  const registry = new FinalizationRegistry(() => ++freed);
+  for (let i = 0; i < 40; ++i) {
+    registry.register(m.bulkStart(1 << 20), i);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.ok(freed > 0, 'no large state was collected');
+}
+
 (async () => {
   if (parallel) { await fsParallel(); return; }
   if (process.argv[3] !== 'lease') {
@@ -772,6 +803,7 @@ async function fsParallel() {
   await procStates();
   await leases();
   await reader();
+  await largeStates();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(unhandled, 0);
 })().catch(e => { console.error(e); process.exitCode = 1; });

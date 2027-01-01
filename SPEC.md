@@ -11078,6 +11078,12 @@ Pruv entries create and change it. This also holds when trusted functions make a
 `--foreign-checks requires` or `all`, which keep every growth check at run time. With such functions and
 `--foreign-checks off`, every call checks the whole state. The ordinary Rust entry always does.
 A state with a struct invariant has no ordinary Rust entry (R-7-9m).
+The object tells V8 how much native memory a state of 1 KiB or more holds (`napi_adjust_external_memory`),
+so that V8 collects dropped objects early enough. The figure is set when the object is created, updated
+after an entry that may write the state, and taken back when the state is consumed, fails or is collected.
+It is an estimate for the garbage collector, not a measurement, and can be far from the real size: it reads at
+most 256 values and 8 entries of a collection, and does not follow every nested value. A deeply nested value
+such as a large tree is reported far smaller than it is.
 A synchronous `inout` state entry can take JS string pieces through a read-only `[u16]` (R-7-9k).
 The usual parameter rules still apply. For example, the map-backed Tracker below can be read or
 updated in place, while the Registry with a vector of records also supports a consuming parameter.

@@ -1,0 +1,50 @@
+// States large enough that V8 is told their size, over the field types that
+// the size estimate reads.
+pub enum BulkShape { Empty, Named(text: String), Held(item: BulkItem) }
+pub enum BulkTree { Leaf, Fork(name: String, left: BulkTree, right: BulkTree) }
+pub struct BulkItem { id: i64, name: String, tag: Option<String> }
+pub struct BulkNode { name: String, kids: Vec<BulkNode> }
+pub struct Bulk { rows: Vec<i64>, items: Vec<BulkItem>, words: Vec<String>, shape: BulkShape, maybe: Option<Vec<String>> }
+pub struct Index { table: HashMap<i64, String>, seen: HashSet<String>, tree: BulkTree, node: BulkNode, pair: (i64, String) }
+
+pub fn bulk_start(n: i64) -> Bulk ! alloc requires 0 <= n && n <= 1048576 {
+  let mut rows: Vec<i64> = vec_new::<i64>();
+  for i in 0..n
+    invariant len(rows) == i
+  {
+    rows = vec_push::<i64>(move rows, i);
+  }
+  return Bulk { rows: move rows, items: vec_new::<BulkItem>(), words: vec_new::<String>(), shape: BulkShape::Empty, maybe: None };
+}
+
+pub fn bulk_push(inout s: Bulk, n: i64) -> i64 ! alloc requires len(s.rows) < 2097152 {
+  s.rows = vec_push::<i64>(move s.rows, n);
+  return len(s.rows);
+}
+
+pub fn bulk_end(take s: Bulk) -> i64 { return len(s.rows); }
+
+pub fn index_start() -> Index ! alloc {
+  return Index {
+    table: map_new::<i64, String>(), seen: set_new::<String>(), tree: BulkTree::Leaf,
+    node: BulkNode { name: string_from("root"), kids: vec_new::<BulkNode>() },
+    pair: (1, string_from("pair"))
+  };
+}
+
+pub fn index_count(s: Index) -> i64 { return len(s.table); }
+
+// A deep chain: the estimate must not multiply the little it reads of it.
+pub fn deep_start(n: i64) -> Index ! alloc requires 0 <= n && n <= 1000 {
+  let mut node: BulkNode = BulkNode { name: string_from("leaf"), kids: vec_new::<BulkNode>() };
+  for i in 0..n {
+    let mut kids: Vec<BulkNode> = vec_new::<BulkNode>();
+    kids = vec_push::<BulkNode>(move kids, move node);
+    kids = vec_push::<BulkNode>(move kids, BulkNode { name: string_from("leaf"), kids: vec_new::<BulkNode>() });
+    node = BulkNode { name: string_from("fork"), kids: move kids };
+  }
+  return Index {
+    table: map_new::<i64, String>(), seen: set_new::<String>(), tree: BulkTree::Leaf,
+    node: move node, pair: (1, string_from("pair"))
+  };
+}

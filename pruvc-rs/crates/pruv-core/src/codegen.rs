@@ -13567,7 +13567,7 @@ fn gen_rust_concrete_core(
     }
     text.push_str(&g.bound_entries);
     // last, so the modules above (which find items by their generated headers and copy bodies) are shaped too
-    let text = crate::impl_shape::impl_shape(text, prog);
+    let text = crate::napi::heap::append(crate::impl_shape::impl_shape(text, prog), prog, napi);
     let text = hide_bodies(text);
     Ok((text, manifest, trust))
 }

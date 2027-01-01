@@ -358,9 +358,10 @@ def check_async(work, compile_entry):
     # Ordinary JS records still cannot expose a native process index.
     ordinary = compile_entry(tracker, dest=work / "ordinary.rs")
     assert ordinary.returncode == 1 and json.loads(ordinary.stdout)["code"] == "entry_signature", ordinary
-    sources = [src, tracker]
+    sources = [src, tracker, HERE / "large.pruv"]
     flags = ("--rust-extern", "pruv_fs=adapter", *ASYNC, "--napi-async", "digest",
-             "--napi-state", "Tracker", "--napi-state", "Registry")
+             "--napi-state", "Tracker", "--napi-state", "Registry",
+             "--napi-state", "Bulk", "--napi-state", "Index", "--napi-async", "index_start")
     combined.write_text("\n".join(p.read_text(encoding="utf-8") for p in sources), encoding="utf-8")
     result = compile_entry(combined, *flags, dest=out)
     assert result.returncode == 0, result
@@ -404,13 +405,13 @@ def check_async(work, compile_entry):
     assert 'a0: &pruv_async::PruvBytes, a1: String, #[napi(ts_arg_type = "PruvBytes")] a2: &pruv_async::PruvBytes' in text
     # Submission clones the Arc. No byte input is copied on the async path.
     tasks = [part.split("\n    }\n", 1)[0] for part in text.split("pub fn export_")[1:] if "pruv_async::start(" in part.split("\n    }\n", 1)[0]]
-    assert len(tasks) == 11 and not any(".to_vec()" in task for task in tasks)
+    assert len(tasks) == 12 and not any(".to_vec()" in task for task in tasks)
     # R-7-9h: the contract selects the output buffer. It exists before the lease.
     assert 'a2: f64, #[napi(ts_arg_type = "AbortSignal")] signal' in text
     assert 'let a2 = pruv_async::Output::new(&env, integer(a2, 0.0, 4294967295.0)? as usize, c"out")?;\n        let mut a0 = pruv_state::lease(' in text
-    assert "let value = hold.2.attach(env, value, used)?; hold.0.restore(); Ok(value)" in text
+    assert "let value = hold.2.attach(env, value, used)?; hold.0.restore(Some(env)); Ok(value)" in text
     assert "let a0 = a0.bytes.clone();" in text
-    assert "fn export_acc_start(a0: f64) -> napi::Result<PruvState_Acc>" in text
+    assert "fn export_acc_start(a0: f64) -> napi::Result<pruv_state::Made<super::pruv_impl::Acc, PruvState_Acc>>" in text
     assert "pruv_state::Access::Write)?;\n        pruv_async::start(" in text
     assert "fn export_acc_count(a0: &PruvState_Acc) -> napi::Result<f64>" in text
     # A settled writer returns an opaque JS handle to napi-rs. Keep the
@@ -532,6 +533,8 @@ def run_async(work, out, text, streams):
     probe_fn = """
     #[napi(js_name = "bytesRefs")]
     pub fn bytes_refs(b: &pruv_async::PruvBytes) -> u32 { std::sync::Arc::strong_count(&b.bytes) as u32 }
+    #[napi(js_name = "externalBytes")]
+    pub fn external_bytes(env: napi::Env) -> napi::Result<i64> { env.adjust_external_memory(0) }
 """
     text = text.replace("mod pruv_node {", "mod pruv_node {" + probe_fn, 1)
     # The gate sits after the entry check, so a held task is running its checked call.
