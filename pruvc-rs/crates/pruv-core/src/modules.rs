@@ -755,6 +755,12 @@ impl<'g> Loader<'g> {
 
 /// (file, replacement bytes) read in place of that one source file (`pruvc mutants` compiles an edited copy).
 static OVERRIDE: std::sync::OnceLock<(PathBuf, Vec<u8>)> = std::sync::OnceLock::new();
+static OVERRIDE_READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// False when a replacement was set and the loader never read that file.
+pub fn override_was_read() -> bool {
+    OVERRIDE.get().is_none() || OVERRIDE_READ.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 pub fn override_source(file: &Path, bytes: Vec<u8>) -> std::io::Result<()> {
     let _ = OVERRIDE.set((std::fs::canonicalize(file)?, bytes));
@@ -764,6 +770,7 @@ pub fn override_source(file: &Path, bytes: Vec<u8>) -> std::io::Result<()> {
 fn read_source(path: &Path) -> std::io::Result<Vec<u8>> {
     match OVERRIDE.get() {
         Some((file, bytes)) if std::fs::canonicalize(path).is_ok_and(|p| p == *file) => {
+            OVERRIDE_READ.store(true, std::sync::atomic::Ordering::Relaxed);
             Ok(bytes.clone())
         }
         _ => std::fs::read(path),

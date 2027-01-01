@@ -49,7 +49,7 @@ pub struct ParsedFile {
     pub ty_pub: Vec<bool>,
 }
 
-fn normalized_chars(src: &str) -> Vec<char> {
+pub(crate) fn normalized_chars(src: &str) -> Vec<char> {
     let norm = src.replace("\r\n", "\n").replace('\r', "\n");
     norm.chars().collect()
 }

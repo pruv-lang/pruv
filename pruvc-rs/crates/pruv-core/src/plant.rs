@@ -3,16 +3,23 @@
 //! checked against the source token at that position, so a string, a comment, a contract clause, an `assert` or
 //! code the parser made up (a `for` loop's step) is never edited.
 
-use crate::ast::{ChildMode, Expr, Function, Item, LitKind, Program, Stmt, TypeDecl};
+use crate::ast::{ChildMode, Expr, Function, Item, LitKind, Param, Program, Stmt, TypeDecl};
 use crate::diagnostic::plain_line;
 use crate::lexer::{lex_tagged, Kind, Tok};
 use crate::modules::G4;
+use crate::parser::normalized_chars;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+/// The bodies of the closure literals of a program, by the number in their `@closure` placeholder.
+type Literals = [(Vec<Param>, String, Vec<Stmt>)];
 
 /// One planted bug: replace `chars[start..end]` of the normalized text of `file` with `new`.
 pub struct Site {
     pub function: String,
+    /// `a::b` of the module; empty for the root. Names the file whatever folder the sources are in.
+    pub module: String,
+    /// Canonical path.
     pub file: PathBuf,
     pub line: i64,
     pub col: i64,
@@ -26,10 +33,26 @@ pub struct Site {
     pub ensures: Vec<String>,
 }
 
+#[derive(Default)]
 pub struct Plan {
     pub sites: Vec<Site>,
     /// Functions with a body that contracts apply: their bodies are part of the specification and are not edited.
     pub spec_functions: Vec<String>,
+    /// Every function of the planted files.
+    pub functions: Vec<String>,
+    /// Functions with code that is edited but where no operator applies.
+    pub without_sites: Vec<String>,
+    /// The files that are planted: the program's package and its `--lib` modules.
+    pub files: Vec<PathBuf>,
+    /// Dependency packages of the program: nothing is planted in them.
+    pub skipped_packages: Vec<String>,
+}
+
+/// The text the parser sees (universal newlines).
+fn chars_of(bytes: &[u8]) -> Result<Vec<char>, String> {
+    std::str::from_utf8(bytes)
+        .map(normalized_chars)
+        .map_err(|e| e.to_string())
 }
 
 struct Source {
@@ -41,8 +64,8 @@ struct Source {
 }
 
 impl Source {
-    fn read(path: &Path) -> Result<Source, String> {
-        let chars = read_normalized(path)?;
+    fn new(bytes: &[u8]) -> Result<Source, String> {
+        let chars = chars_of(bytes)?;
         let toks = lex_tagged(&chars, 0).map_err(|e| e.message)?;
         let at = toks
             .iter()
@@ -88,16 +111,6 @@ impl Source {
     }
 }
 
-/// The text the parser sees (universal newlines).
-pub fn read_normalized(path: &Path) -> Result<Vec<char>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(text
-        .replace("\r\n", "\n")
-        .replace('\r', "\n")
-        .chars()
-        .collect())
-}
-
 /// `name` without module path, method owner and unresolved-method marker.
 fn short_name(name: &str) -> &str {
     let name = name.rsplit('|').next().unwrap_or(name);
@@ -108,26 +121,42 @@ fn short_name(name: &str) -> &str {
 fn calls(e: &Expr, out: &mut BTreeSet<String>) {
     e.walk(&mut |x| {
         if let Expr::Call(c) = x {
-            out.insert(short_name(&c.name).to_string());
+            out.insert(c.name.clone());
         }
     });
 }
 
-fn each_stmt<'a>(stmts: &'a [Stmt], visit: &mut dyn FnMut(&'a Stmt)) {
+/// Every statement of a body, with the bodies of the closure literals it passes (a single-file program keeps those
+/// aside until it is type-checked).
+fn each_stmt<'a>(stmts: &'a [Stmt], literals: &'a Literals, visit: &mut dyn FnMut(&'a Stmt)) {
     for s in stmts {
         visit(s);
+        for e in code_exprs(s, &HashSet::new()) {
+            e.walk(&mut |x| {
+                let Expr::Call(c) = x else { return };
+                if c.name != "@closure" {
+                    return;
+                }
+                if let Some(Expr::IntLit(n)) = c.args.first() {
+                    let literal = n.value.parse::<usize>().ok();
+                    if let Some((_, _, body)) = literal.and_then(|n| literals.get(n)) {
+                        each_stmt(body, literals, visit);
+                    }
+                }
+            });
+        }
         match s {
             Stmt::If(x) => {
-                each_stmt(&x.then, visit);
-                each_stmt(&x.els, visit);
+                each_stmt(&x.then, literals, visit);
+                each_stmt(&x.els, literals, visit);
             }
-            Stmt::While(x) => each_stmt(&x.body, visit),
-            Stmt::ForMap(x) => each_stmt(&x.body, visit),
+            Stmt::While(x) => each_stmt(&x.body, literals, visit),
+            Stmt::ForMap(x) => each_stmt(&x.body, literals, visit),
             Stmt::Match(x) => {
                 for a in &x.arms {
-                    each_stmt(&a.body, visit);
+                    each_stmt(&a.body, literals, visit);
                 }
-                each_stmt(&x.els, visit);
+                each_stmt(&x.els, literals, visit);
             }
             _ => {}
         }
@@ -148,7 +177,7 @@ fn code_exprs<'a>(s: &'a Stmt, lemmas: &HashSet<&str>) -> Vec<&'a Expr> {
         Stmt::Return(x) => x.value.iter().collect(),
         Stmt::ExprStmt(x) => match &x.expr {
             // a lemma call is a proof step
-            Expr::Call(c) if lemmas.contains(short_name(&c.name)) => vec![],
+            Expr::Call(c) if lemmas.contains(c.name.as_str()) => vec![],
             e => vec![e],
         },
         Stmt::Match(x) => vec![&x.scrutinee],
@@ -158,10 +187,11 @@ fn code_exprs<'a>(s: &'a Stmt, lemmas: &HashSet<&str>) -> Vec<&'a Expr> {
     }
 }
 
-/// Short names of the functions whose bodies a contract depends on: applied in a contract, directly or through
-/// another such function.
-fn spec_names(prog: &Program) -> BTreeSet<String> {
-    let mut seen = BTreeSet::new();
+/// The functions whose bodies a contract depends on: applied in a contract, directly or through another such
+/// function. `prog` has its call names resolved, so two functions that only share a short name stay apart.
+fn spec_functions(prog: &Program) -> HashSet<usize> {
+    let literals = prog.closures.literals.as_slice();
+    let mut named = BTreeSet::new();
     for f in &prog.functions {
         let contracts = f
             .requires
@@ -170,19 +200,19 @@ fn spec_names(prog: &Program) -> BTreeSet<String> {
             .chain(&f.decreases)
             .chain(&f.cost);
         for e in contracts {
-            calls(e, &mut seen);
+            calls(e, &mut named);
         }
-        each_stmt(&f.body, &mut |s| match s {
-            Stmt::Assert(a) => calls(&a.cond, &mut seen),
-            Stmt::Let(l) if l.ghost => calls(&l.value, &mut seen),
+        each_stmt(&f.body, literals, &mut |s| match s {
+            Stmt::Assert(a) => calls(&a.cond, &mut named),
+            Stmt::Let(l) if l.ghost => calls(&l.value, &mut named),
             Stmt::While(w) => {
                 for e in w.invariants.iter().chain([&w.decreases]) {
-                    calls(e, &mut seen);
+                    calls(e, &mut named);
                 }
             }
             Stmt::ForMap(m) => {
                 for e in &m.invariants {
-                    calls(e, &mut seen);
+                    calls(e, &mut named);
                 }
             }
             _ => {}
@@ -191,35 +221,63 @@ fn spec_names(prog: &Program) -> BTreeSet<String> {
     for t in &prog.types {
         if let TypeDecl::Struct(s) = t {
             for e in &s.invariants {
-                calls(e, &mut seen);
+                calls(e, &mut named);
             }
         }
     }
+    let exact: HashMap<&str, usize> = prog
+        .functions
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.name.as_str(), i))
+        .collect();
+    let targets = |name: &str| -> Vec<usize> {
+        if let Some(&i) = exact.get(name) {
+            return vec![i];
+        }
+        // a method or trait call that is only bound by the type checker: any function it could be
+        if !name.contains('|') && !name.contains("::") {
+            return vec![];
+        }
+        (0..prog.functions.len())
+            .filter(|&i| short_name(&prog.functions[i].name) == short_name(name))
+            .collect()
+    };
     // a pred or lemma is specification itself, and what any specification function calls is specification too
-    let mut todo: Vec<String> = seen.iter().cloned().collect();
-    for f in prog.functions.iter().filter(|f| f.pred || f.lemma) {
-        todo.push(short_name(&f.name).to_string());
-    }
-    while let Some(name) = todo.pop() {
-        for f in prog
-            .functions
-            .iter()
-            .filter(|f| short_name(&f.name) == name)
-        {
-            let mut inner = BTreeSet::new();
-            each_stmt(&f.body, &mut |s| {
-                for e in code_exprs(s, &HashSet::new()) {
-                    calls(e, &mut inner);
-                }
-            });
-            for n in inner {
-                if seen.insert(n.clone()) {
-                    todo.push(n);
-                }
+    let mut todo: Vec<usize> = named.iter().flat_map(|n| targets(n)).collect();
+    todo.extend(
+        (0..prog.functions.len()).filter(|&i| prog.functions[i].pred || prog.functions[i].lemma),
+    );
+    let mut seen: HashSet<usize> = todo.iter().copied().collect();
+    while let Some(i) = todo.pop() {
+        let mut inner = BTreeSet::new();
+        each_stmt(&prog.functions[i].body, literals, &mut |s| {
+            for e in code_exprs(s, &HashSet::new()) {
+                calls(e, &mut inner);
+            }
+        });
+        for t in inner.iter().flat_map(|n| targets(n)) {
+            if seen.insert(t) {
+                todo.push(t);
             }
         }
     }
     seen
+}
+
+/// The function that wrote a lifted closure body (`pruv_cl<n>_<caller>`, `pruv_cls<n>_<caller>`), else `name`.
+fn writer(mut name: &str) -> &str {
+    while let Some(rest) = name
+        .strip_prefix("pruv_cls")
+        .or_else(|| name.strip_prefix("pruv_cl"))
+    {
+        let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        match after.strip_prefix('_') {
+            Some(caller) if after.len() < rest.len() => name = caller,
+            _ => break,
+        }
+    }
+    name
 }
 
 /// The edits one expression node allows: (start, end, replacement) in source offsets.
@@ -329,74 +387,133 @@ fn ensures_text(src: &Source, f: &Function) -> Vec<String> {
     clauses
 }
 
-/// Every planted bug of the program's own package, in file and source order. `root` is the input file.
-pub fn plan(prog: &Program, g4: Option<&G4>, root: &Path) -> Result<Plan, String> {
+/// The text of a file with one planted bug: `bytes` are those the site was planned from.
+pub fn apply(bytes: &[u8], site: &Site) -> Result<String, String> {
+    let chars = chars_of(bytes)?;
+    let mut text: String = chars[..site.start].iter().collect();
+    text.push_str(&site.new);
+    text.extend(&chars[site.end..]);
+    Ok(text)
+}
+
+/// Every planted bug of the program, in file and source order. `root` is the input file, `sources` the bytes of every
+/// loaded file by canonical path. Resolves the names of `prog` in place.
+pub fn plan(
+    prog: &mut Program,
+    mut g4: Option<&mut G4>,
+    root: &Path,
+    sources: &HashMap<PathBuf, Vec<u8>>,
+) -> Result<Plan, String> {
+    // names as written, for the report; resolution renames them and keeps their order
+    let written: Vec<String> = prog.functions.iter().map(|f| f.name.clone()).collect();
+    if let Some(g) = g4.as_deref_mut() {
+        crate::modules::resolve(prog, g).map_err(|e| e.message)?;
+    }
+    crate::methods::resolve(prog).map_err(|e| e.message)?;
+    let canonical =
+        |p: &Path| std::fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
+    let mut plan = Plan::default();
     // (file, function indices, module path)
     let mut files: Vec<(PathBuf, Vec<usize>, String)> = Vec::new();
-    match g4 {
+    match g4.as_deref() {
         None => files.push((
-            root.to_path_buf(),
-            (0..prog.functions.len()).collect(),
+            canonical(root)?,
+            (0..written.len()).collect(),
             String::new(),
         )),
         Some(g) => {
-            for m in g.modules.iter().filter(|m| m.pkg.is_none()) {
+            let mut skipped = BTreeSet::new();
+            for m in &g.modules {
+                if let Some(package) = &m.pkg {
+                    skipped.insert(package.clone());
+                    continue;
+                }
                 let Some(path) = &m.src_path else { continue };
                 let fns = m
                     .items
                     .iter()
                     .filter_map(|i| match i {
-                        Item::Fn(i) => Some(*i),
-                        Item::Ty(_) => None,
+                        // a pred that was removed as specification keeps no function
+                        Item::Fn(i) if *i < written.len() => Some(*i),
+                        _ => None,
                     })
                     .collect();
-                files.push((path.clone(), fns, m.path.join("::")));
+                files.push((canonical(path)?, fns, m.path.join("::")));
             }
+            plan.skipped_packages = skipped.into_iter().collect();
         }
     }
-    let spec = spec_names(prog);
+    let spec = spec_functions(prog);
+    let literals = prog.closures.literals.as_slice();
     let lemmas: HashSet<&str> = prog
         .functions
         .iter()
         .filter(|f| f.lemma)
-        .map(|f| short_name(&f.name))
+        .map(|f| f.name.as_str())
         .collect();
-    let mut plan = Plan {
-        sites: Vec::new(),
-        spec_functions: Vec::new(),
-    };
     for (file, fns, module) in files {
-        let src = Source::read(&file)?;
-        for i in fns {
-            let f = &prog.functions[i];
-            if f.pred || f.lemma || f.foreign.is_some() {
+        let bytes = sources
+            .get(&file)
+            .ok_or_else(|| format!("{}: not read", file.display()))?;
+        let src = Source::new(bytes)?;
+        plan.files.push(file.clone());
+        let full = |name: &str| {
+            if module.is_empty() {
+                name.to_string()
+            } else {
+                format!("{module}::{name}")
+            }
+        };
+        // lifted closure bodies are edited as code of the function that wrote them
+        let mut bodies: Vec<(usize, Vec<usize>)> = Vec::new();
+        for &i in &fns {
+            if prog.functions[i].foreign.is_some() {
                 continue;
             }
-            let name = if module.is_empty() {
-                f.name.clone()
-            } else {
-                format!("{module}::{}", f.name)
-            };
-            if spec.contains(short_name(&f.name)) {
+            let owner = writer(&written[i]);
+            let owner = fns
+                .iter()
+                .copied()
+                .find(|&j| written[j] == owner)
+                .unwrap_or(i);
+            match bodies.iter_mut().find(|(o, _)| *o == owner) {
+                Some((_, all)) => all.push(i),
+                None => bodies.push((owner, vec![i])),
+            }
+        }
+        for (owner, all) in bodies {
+            let f = &prog.functions[owner];
+            let name = full(&written[owner]);
+            plan.functions.push(name.clone());
+            if f.pred || f.lemma {
+                continue;
+            }
+            if spec.contains(&owner) {
                 plan.spec_functions.push(name);
                 continue;
             }
             let mut found = Vec::new();
-            each_stmt(&f.body, &mut |s| {
-                for e in code_exprs(s, &lemmas) {
-                    expr_edits(&src, e, &mut found);
-                }
-                match s {
-                    Stmt::Let(x) if !x.ghost => flip_init(&src, &x.value, &mut found),
-                    Stmt::Assign(x) => flip_init(&src, &x.value, &mut found),
-                    Stmt::IndexAssign(x) => flip_init(&src, &x.value, &mut found),
-                    Stmt::FieldAssign(x) => flip_init(&src, &x.value, &mut found),
-                    _ => {}
-                }
-            });
+            for &i in &all {
+                each_stmt(&prog.functions[i].body, literals, &mut |s| {
+                    for e in code_exprs(s, &lemmas) {
+                        expr_edits(&src, e, &mut found);
+                    }
+                    match s {
+                        Stmt::Let(x) if !x.ghost => flip_init(&src, &x.value, &mut found),
+                        Stmt::Assign(x) => flip_init(&src, &x.value, &mut found),
+                        Stmt::IndexAssign(x) => flip_init(&src, &x.value, &mut found),
+                        Stmt::FieldAssign(x) => flip_init(&src, &x.value, &mut found),
+                        _ => {}
+                    }
+                });
+            }
             // a parser copy of an expression (an or-pattern arm) names the same edit twice
             found.sort();
             found.dedup();
+            if found.is_empty() {
+                plan.without_sites.push(name.clone());
+                continue;
+            }
             let mut ensures = ensures_text(&src, f);
             if ensures.is_empty() && !f.ensures.is_empty() {
                 ensures.push(format!(
@@ -423,6 +540,7 @@ pub fn plan(prog: &Program, g4: Option<&G4>, root: &Path) -> Result<Plan, String
                     .to_string();
                 plan.sites.push(Site {
                     function: name.clone(),
+                    module: module.clone(),
                     file: file.clone(),
                     line: line as i64,
                     col: (start - from) as i64 + 1,
