@@ -50,6 +50,7 @@ pub mod napi;
 pub mod napi_exec;
 pub mod parallel_shim;
 pub mod parser;
+pub mod plant;
 pub mod pyio;
 pub mod pyjson;
 pub mod pyrepr;

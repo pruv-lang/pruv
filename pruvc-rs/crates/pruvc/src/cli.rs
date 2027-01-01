@@ -92,6 +92,8 @@ pub struct Args {
     pub target: Option<Target>,
     #[cfg_attr(not(feature = "llvm"), allow(dead_code))]
     pub cpu: Cpu,
+    /// `pruvc mutants`: stop after verification, write nothing.
+    pub verify_only: bool,
 }
 
 /// Reports a usage error in the same format as Python: USAGE on stdout, details on stderr, exit code 2.
@@ -896,6 +898,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         also_llvm: r.also_llvm,
         target,
         cpu,
+        verify_only: false,
     })
 }
 

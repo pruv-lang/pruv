@@ -2,11 +2,15 @@
 
 mod cli;
 mod driver;
+mod mutants;
 mod trust_report;
 
 use std::io::Write;
 
 fn run(argv: Vec<String>) -> i32 {
+    if let Some(code) = mutants::dispatch(&argv) {
+        return code;
+    }
     match cli::parse(&argv) {
         Ok(args) => driver::run(&args),
         Err(msg) => cli::usage_error(&msg),
@@ -46,12 +50,14 @@ fn main() {
         return;
     }
     // Hash the running binary right at start, before it could be replaced on disk
-    if argv.iter().any(|a| {
-        matches!(
-            a.split('=').next(),
-            Some("--module-cache" | "--proof-cache")
-        )
-    }) {
+    if argv.first().is_some_and(|a| a.starts_with("mutants"))
+        || argv.iter().any(|a| {
+            matches!(
+                a.split('=').next(),
+                Some("--module-cache" | "--proof-cache")
+            )
+        })
+    {
         let _ = pruv_proof::proof_cache::code_identity();
     }
     // Run on a large-stack thread for deeply nested input.

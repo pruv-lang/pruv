@@ -433,7 +433,7 @@ impl<'g> Loader<'g> {
         };
         let rel = format!("@pkg/{}/{}", dpkg.name, dpkg.root);
         let fpath = crate::manifest::join_rel(&dpkg.dir, &dpkg.root);
-        let text = match std::fs::read(&fpath) {
+        let text = match read_source(&fpath) {
             Ok(bytes) => match String::from_utf8(bytes) {
                 Ok(s) => s,
                 Err(_) => {
@@ -649,7 +649,7 @@ impl<'g> Loader<'g> {
                     })?
                     .to_string()
             } else {
-                match std::fs::read(&fpath) {
+                match read_source(&fpath) {
                     Ok(bytes) => match String::from_utf8(bytes) {
                         Ok(s) => s,
                         Err(_) => {
@@ -753,6 +753,23 @@ impl<'g> Loader<'g> {
     }
 }
 
+/// (file, replacement bytes) read in place of that one source file (`pruvc mutants` compiles an edited copy).
+static OVERRIDE: std::sync::OnceLock<(PathBuf, Vec<u8>)> = std::sync::OnceLock::new();
+
+pub fn override_source(file: &Path, bytes: Vec<u8>) -> std::io::Result<()> {
+    let _ = OVERRIDE.set((std::fs::canonicalize(file)?, bytes));
+    Ok(())
+}
+
+fn read_source(path: &Path) -> std::io::Result<Vec<u8>> {
+    match OVERRIDE.get() {
+        Some((file, bytes)) if std::fs::canonicalize(path).is_ok_and(|p| p == *file) => {
+            Ok(bytes.clone())
+        }
+        _ => std::fs::read(path),
+    }
+}
+
 /// Reads the root file (same failures as Python `open(path).read()`) and loads the program.
 pub fn load_program(path: &Path) -> Result<Loaded, LoadError> {
     load_program_with_libs(path, &[])
@@ -777,7 +794,7 @@ fn load_program_full(
     libs: &[PathBuf],
     graph: Option<&crate::manifest::Graph>,
 ) -> Result<Loaded, LoadError> {
-    let bytes = std::fs::read(path).map_err(|e| LoadError::Io(io_error_message(path, &e)))?;
+    let bytes = read_source(path).map_err(|e| LoadError::Io(io_error_message(path, &e)))?;
     let src = match std::str::from_utf8(&bytes) {
         Ok(s) => s.to_string(),
         Err(e) => return Err(LoadError::Decode(utf8_error_message(&bytes, &e))),
