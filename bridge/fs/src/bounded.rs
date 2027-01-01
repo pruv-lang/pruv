@@ -64,7 +64,7 @@ pub fn readdir_bounded_checked(
         gone: AtomicBool::new(false),
     });
     let helper = shared.clone();
-    let stop = crate::share_cancel(flag);
+    let stop = super::share_cancel(flag);
     let dir = path.to_owned();
     let cap = max as usize;
     let spawned = std::thread::Builder::new()
