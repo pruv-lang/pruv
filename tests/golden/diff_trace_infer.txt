@@ -2262,6 +2262,8 @@ must_reject|tests/must_reject/r6f_7_utf8_invalid.pruv	1 case: obl=2 1	--infer=5b
 must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: obl=0 1	--infer=df5cc8acef53
 must_reject|tests/must_reject/r6f_8_string_error.pruv	1 case: obl=0 1	--infer=4e69c535dd76
 must_reject|tests/must_reject/r6f_9_inout_vec_string.pruv	1 case: obl=0 1	--infer=a1edfa7309a1
+must_reject|tests/must_reject/r6g4_1_reserve_f64.pruv	1 case: obl=0 1	--infer=b9ee1a802284
+must_reject|tests/must_reject/r6g4_2_push_f64_value.pruv	1 case: obl=0 1	--infer=be3e304e3193
 must_reject|tests/must_reject/r6g8_3_branch_let_scope.pruv	1 case: obl=0 1	--infer=0b43b61bf9ca
 must_reject|tests/must_reject/r6g8_3_mut_ref_branch.pruv	1 case: obl=0 1	--infer=3afed31638ff
 must_reject|tests/must_reject/r6g8_3_owned_branch_effect.pruv	1 case: obl=0 1	--infer=f1e14ff1b967
