@@ -10913,13 +10913,19 @@ is committed. A parallel proof failure involving deterministic resource exhausti
 serially before reporting. Near the resource limit, a parallel proof may succeed where a serial run gives up.
 
 A verification that takes long says where it is, one JSON line at a time on stderr; verdicts, stdout and exit codes
-do not depend on these lines. Every `PRUV_PROGRESS_SECONDS` seconds (default 60, fractions allowed, 0 turns the
-lines off) a function still being verified prints `{"status": "still_proving", "function", "seconds",
-"conditions_done"}`, with `line`, `col`, `code`, `condition_seconds` (and `file` in a package) of the condition in
-progress. A condition that took at least that long prints `{"status": "slow_condition", ...}` with the same keys
-when it ends, proved or not. A function checked again alone starts a new count.
-A run reports every `requires` clause that fails at a call and every `ensures` clause that fails at a return, each
-as its own error line. A later clause is proved assuming the earlier ones.
+do not depend on these lines, and a line that cannot be written is lost. `PRUV_PROGRESS_SECONDS` is the interval
+(default 60, fractions allowed, 0 turns the lines off, anything that is not a non-negative number counts as unset).
+Once per interval a function still being verified prints `{"status": "still_proving", "function", "seconds",
+"conditions_done"}`, plus `line`, `col`, `code` and `condition_seconds` of the condition in progress; these lines
+start with the first solver query of the run. A condition that took at least an interval prints
+`{"status": "slow_condition", "function", "condition_seconds", "line", "col", "code"}` when it ends, proved or not.
+In explicit mode (§6f) both lines carry `file`, as diagnostics do. A function checked again alone starts a new count.
+
+A run reports every `requires` clause that fails at a call of a function of the program and every `ensures` clause
+that fails at a return, each as its own error line. No clause is assumed when another is proved: a `requires` clause
+is proved from the state at the call, an `ensures` clause from the state at the return (earlier `ensures` clauses are
+assumed only to check that a later one is well defined). Calls of built-in and catalog operations, and the
+definedness checks of a postcondition at a return, still report only the first failure of each code at a place.
 
 Other command-line options (both compilers unless noted): `--infer` turns on loop-invariant inference and
 `--show-inferred` (needs `--infer`) prints the per-loop inference record to stderr; `--rust-search PATH` (repeatable,

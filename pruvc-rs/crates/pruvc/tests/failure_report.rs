@@ -2,7 +2,9 @@
 //! lines on stderr (`PRUV_PROGRESS_SECONDS`), which change nothing else.
 
 use serde_json::Value;
-use std::process::Command;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const PROGRAM: &str = r#"fn need(a: i64, b: i64) -> i64
   requires a > 0
@@ -25,20 +27,40 @@ fn two(x: i64) -> i64
 }
 "#;
 
-/// Exit code, stdout lines and stderr lines of `pruvc` on `PROGRAM` with this progress interval.
-fn compile(seconds: &str) -> (Option<i32>, Vec<Value>, Vec<Value>) {
+/// A passing program whose one function has a method name and enough conditions to stay in the verifier for many
+/// periods of the watcher thread (20 ms).
+fn long_program() -> String {
+    let asserts: String = (1..=400)
+        .map(|k| format!("  assert (x + {k}) * 3 > x * 3 + {k};\n"))
+        .collect();
+    format!(
+        "struct Number {{ value: i64 }}\n\nimpl Number {{\n  fn steps(self, x: i64) -> i64\n    \
+         requires 0 <= x && x < 1000\n  {{\n{asserts}    return x;\n  }}\n}}\n"
+    )
+}
+
+/// `pruvc` on `program` with this progress interval, in a scratch directory of its own.
+fn pruvc(program: &str, seconds: &str) -> (Command, PathBuf) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "pruv-failure-report-{seconds}-{}",
-        std::process::id()
+        "pruv-failure-report-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).expect("scratch directory");
-    std::fs::write(dir.join("p.pruv"), PROGRAM).expect("write program");
-    let out = Command::new(env!("CARGO_BIN_EXE_pruvc"))
+    std::fs::write(dir.join("p.pruv"), program).expect("write program");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pruvc"));
+    command
         .current_dir(&dir)
         .args(["p.pruv", "--emit", "rs", "-o", "p.rs"])
-        .env("PRUV_PROGRESS_SECONDS", seconds)
-        .output()
-        .expect("run pruvc");
+        .env("PRUV_PROGRESS_SECONDS", seconds);
+    (command, dir)
+}
+
+/// Exit code, stdout lines and stderr lines.
+fn compile(program: &str, seconds: &str) -> (Option<i32>, Vec<Value>, Vec<Value>) {
+    let (mut command, dir) = pruvc(program, seconds);
+    let out = command.output().expect("run pruvc");
     let _ = std::fs::remove_dir_all(&dir);
     let lines = |bytes: &[u8]| {
         String::from_utf8_lossy(bytes)
@@ -51,7 +73,7 @@ fn compile(seconds: &str) -> (Option<i32>, Vec<Value>, Vec<Value>) {
 
 #[test]
 fn every_failing_clause_is_reported() {
-    let (code, errors, progress) = compile("0");
+    let (code, errors, progress) = compile(PROGRAM, "0");
     assert_eq!(code, Some(1));
     assert!(progress.is_empty(), "0 turns the lines off: {progress:?}");
     let got: Vec<(&str, i64, &str)> = errors
@@ -85,9 +107,9 @@ fn every_failing_clause_is_reported() {
 
 #[test]
 fn progress_lines_name_the_condition() {
-    let quiet = compile("0");
+    let quiet = compile(PROGRAM, "0");
     // Every condition takes longer than a microsecond.
-    let (code, errors, progress) = compile("0.000001");
+    let (code, errors, progress) = compile(PROGRAM, "0.000001");
     assert_eq!((code, &errors), (quiet.0, &quiet.1));
     let slow: Vec<&Value> = progress
         .iter()
@@ -98,4 +120,46 @@ fn progress_lines_name_the_condition() {
             .any(|l| l["function"] == "two" && l["code"] == "ensures" && l["line"] == 18),
         "{progress:?}"
     );
+}
+
+#[test]
+fn a_function_in_progress_is_named_as_written() {
+    let (code, _, progress) = compile(&long_program(), "0.001");
+    assert_eq!(code, Some(0));
+    assert!(
+        progress
+            .iter()
+            .any(|l| l["status"] == "still_proving" && l["function"] == "Number::steps"),
+        "{progress:?}"
+    );
+}
+
+#[test]
+fn an_unreadable_stderr_keeps_the_verdict() {
+    let (mut command, dir) = pruvc(&long_program(), "0.000001");
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run pruvc");
+    // The reader goes away before the first line: every write to stderr fails.
+    drop(child.stderr.take());
+    let out = child.wait_with_output().expect("wait for pruvc");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+#[test]
+fn an_invalid_interval_counts_as_unset() {
+    for value in ["soon", "-1", ""] {
+        let (code, _, progress) = compile(&long_program(), value);
+        assert_eq!(code, Some(0), "{value:?}");
+        // Nothing here takes the default minute.
+        assert!(progress.is_empty(), "{value:?}: {progress:?}");
+    }
 }
