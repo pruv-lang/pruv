@@ -12,7 +12,7 @@ Pruv는 AI가 짠 코드가 사람이 정한 조건을 항상 지킨다는 것�
 
 증명 덕분에 필요 없어진 검사는 지워서 Rust만큼 빠르게 돌린다.
 
-**상태: 시제품(v0.1).** 언어는 아직 바뀐다. AI 코딩 에이전트용 데스크톱 앱 **[Lair](https://github.com/elitekid/lair)**가
+**상태: 1.0 전의 시제품.** 언어는 아직 바뀐다. AI 코딩 에이전트용 데스크톱 앱 **[Lair](https://github.com/elitekid/lair)**가
 실제 제품에서 [Pruv 코드 약 83,000줄](https://github.com/elitekid/lair/tree/main/native)을 쓰고 있다.
 
 [English](README.md) · [언어 명세](SPEC.md) · [무엇을 믿어야 하는지](docs/TRUST_MODEL.md) ·

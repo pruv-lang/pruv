@@ -13,7 +13,7 @@ The guarantee has two levels:
 
 Checks that the proof makes unnecessary are removed, so the program runs as fast as Rust.
 
-**Status: prototype (v0.1).** The language is still changing. It is already used in production by
+**Status: prototype, before 1.0.** The language is still changing. It is already used in production by
 **[Lair](https://github.com/elitekid/lair)**, a desktop app for AI coding agents, with
 [about 83,000 lines of Pruv](https://github.com/elitekid/lair/tree/main/native).
 
