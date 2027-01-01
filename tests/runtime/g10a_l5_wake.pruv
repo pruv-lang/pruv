@@ -106,9 +106,10 @@ fn connect_dropped(ip: str) -> i64 ! async, net, proc, alloc {
  match r { Ok(n) => { return k; } Err(e) => { return -e; } }
 }
 
-// reads signal bytes until `want` have come: 1 when an interrupt was among them, plus 2 for a termination
+// reads signal bytes until `want` have come: 1 when an interrupt was among them, plus 2 for a termination, plus 4 for
+// a hang-up
 fn signals(set: i64, want: i64) -> i64 ! async, net, proc, alloc
- requires 1 <= set && set <= 3
+ requires 1 <= set && set <= 7
 {
  let mut l: Loop = ev_new(1);
  l = ev_add_signals(move l, set);
@@ -116,6 +117,7 @@ fn signals(set: i64, want: i64) -> i64 ! async, net, proc, alloc
  let mut seen: i64 = 0;
  let mut ones: bool = false;
  let mut twos: bool = false;
+ let mut fours: bool = false;
  let mut got: i64 = 0;
  let mut rounds: i64 = 10000;
  while ev_ok(l) && got < want && rounds > 0 decreases rounds {
@@ -125,7 +127,7 @@ fn signals(set: i64, want: i64) -> i64 ! async, net, proc, alloc
    l = ev_read(move l, 0, 4096);
    let mut i: i64 = 0;
    while i < ev_size(l) decreases ev_size(l) - i {
-    if ev_byte(l, i) == 1 { ones = true; } else { if ev_byte(l, i) == 2 { twos = true; } else { seen = 100; } }
+    if ev_byte(l, i) == 1 { ones = true; } else { if ev_byte(l, i) == 2 { twos = true; } else { if ev_byte(l, i) == 4 { fours = true; } else { seen = 100; } } }
     got = got + 1;
     i = i + 1;
    }
@@ -134,6 +136,7 @@ fn signals(set: i64, want: i64) -> i64 ! async, net, proc, alloc
  }
  if ones { seen = seen + 1; }
  if twos { seen = seen + 2; }
+ if fours { seen = seen + 4; }
  let r: Result<i64> = ev_close(move l);
  return seen;
 }

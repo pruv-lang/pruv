@@ -1827,6 +1827,15 @@ trusted rust fn write_at(inout f: WriteFile, offset: i64, data: [u8], inout err:
   ensures true = "::pruv_fs::write_at";
 trusted rust fn set_mtime(path: str, ms: i64, inout err: i64) -> () ! fs ensures true = "::pruv_fs::set_mtime";
 trusted rust fn close_write(take f: WriteFile, inout err: i64) -> () ! fs ensures true = "::pruv_fs::close_write";
+trusted rust fn open_update(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::open_update";
+trusted rust fn stat_write(f: WriteFile, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::stat_write";
+trusted rust fn pread_into_write(inout f: WriteFile, offset: i64, inout buf: [u8], count: i64, inout err: i64) -> i64 ! fs
+  requires offset >= 0 && 0 <= count && count <= len(buf)
+  ensures 0 <= result && result <= count && result <= len(buf) = "::pruv_fs::pread_into_write";
+trusted rust fn set_len(inout f: WriteFile, length: i64, inout err: i64) -> () ! fs
+  requires length >= 0
+  ensures true = "::pruv_fs::set_len";
+trusted rust fn statfs_type(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::statfs_type";
 trusted rust fn copy_stream(inout src: ReadFile, inout dst: WriteFile, cancel: Cancel, inout err: i64) -> () ! fs ensures true = "::pruv_fs::copy_stream";
 trusted rust fn rename_exclusive(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_exclusive";
 trusted rust fn rename_replace(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_replace";
@@ -1901,6 +1910,27 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
   otherwise 2. A file system may store a coarser or nearer value than asked. A later write sets the
   time again, so call it after `close_write`.
   [Tests](bridge/fs/tests/write.rs) of both calls.
+- R-6d-8t `open_update` — Open an existing file for reading and writing, keeping its content and
+  creating nothing; a missing path gives 1. As `open_read`, it strips trailing separators and refuses a
+  final link with 3 without following it, also a link put at the path meanwhile; earlier components may
+  follow links. A folder gives 2. A FIFO opens without waiting and a device opens as it is, so check the
+  kind with `stat_write` where that matters. The position starts at 0: `write_all` overwrites from there,
+  and `write_at` places bytes. `pread_into_write` is `pread_into` on such a handle; the handles of the
+  `create_*` functions cannot read and give 2. `set_len` cuts the file or grows it with zeros to `length`
+  bytes without moving the position; it refuses a handle of `create_append_mode` with 2, and gives 2 for
+  a length the file system cannot hold. None of these calls truncates on open or allocates. Tests:
+  [accept](tests/spec/r6d_8t_accept.pruv), [reject](tests/spec/r6d_8t_reject.pruv), [the
+  calls](bridge/fs/tests/update.rs).
+- R-6d-8u `statfs_type` — The type of the file system that holds an existing file or folder, following
+  links. macOS gives the name `statfs` records (`apfs`, `hfs`, `nfs`, `smbfs`, ...) and Windows the name
+  `GetVolumeInformationByHandleW` reports (`NTFS`, `ReFS`, `FAT32`, `exFAT`; for a network share the
+  server's). Linux has only a magic number, which [fstype.pruv](bridge/fs/fstype.pruv) names
+  (`ext2/ext3` also for ext4, `btrfs`, `xfs`, `tmpfs`, `overlayfs`, `nfs`, `cifs`, `smb2`, `fuse`, ...)
+  and writes as `0x` and eight hex digits when it is not in the list. The names differ between systems;
+  compare them per system. Failure gives an empty string. From `bridge/fs`, run
+  `pruvc fstype.pruv --emit rs -o src/fstype_generated.rs`; the filesystem integration test checks it.
+  Tests: [accept](tests/spec/r6d_8u_accept.pruv), [reject](tests/spec/r6d_8u_reject.pruv), [the
+  call](bridge/fs/tests/update.rs).
 - `copy_stream` reads the supplied handle from its current position until EOF, advancing
   both cursors. The caller first checks the opened file against the expected identity.
   The operation never reopens the source. It reuses one 64 KiB buffer, retries interrupted
@@ -2104,6 +2134,59 @@ trusted rust fn child_ended(pid: i64) -> bool ! proc ensures true = "::pruv_host
   macOS answer only for a child of this process (`waitid` with `WNOWAIT`); Windows answers for any process this one may
   wait on. Tests: [accept](tests/spec/r6d_13f_accept.pruv), [reject](tests/spec/r6d_13f_reject.pruv), [the unit
   tests](bridge/host/src/tether.rs), [the package test](tests/sys/host.rs).
+
+### Command line, standard streams, user and environment (Rust backend)
+
+Also from [pruv_host](bridge/host/src/proc.rs), used by [pkgs/sys](pkgs/sys/README.md):
+
+```pruv
+trusted rust fn args(inout ok: bool) -> Vec<String> ! fs, alloc
+  ensures !ok ==> len(result) == 0 = "::pruv_host::args";
+trusted rust fn self_exe(inout ok: bool) -> String ! fs, alloc
+  ensures ok == (len(result) > 0) = "::pruv_host::self_exe";
+trusted rust fn stdin_read(inout out: [u8], start: i64) -> i64 ! io
+  requires 0 <= start && start < len(out)
+  ensures len(out) == len(old(out)) && -1 <= result && start + result <= len(out)
+  ensures forall k in 0..start: out[k] == old(out)[k] = "::pruv_host::stdin_read";
+trusted rust fn stdout_write(data: [u8]) -> bool ! io ensures true = "::pruv_host::stdout_write";
+trusted rust fn self_uid() -> i64 ! fs ensures 0 <= result && result <= 4294967295 = "::pruv_host::self_uid";
+trusted rust struct EnvVar { name: String, value: String } = "::pruv_host::EnvVar";
+trusted rust fn env_list(inout left_out: i64) -> Vec<EnvVar> ! fs, alloc
+  ensures 0 <= left_out = "::pruv_host::env_list";
+```
+
+- R-6d-13g `args`, `self_exe` — `args` is the command line, the program name first. When an argument is
+  not Unicode (arbitrary bytes on Unix, an unpaired surrogate on Windows), `ok` is false and the list
+  empty: none is altered or left out. `self_exe` is the path of the running executable as the system
+  reports it (Rust's `std::env::current_exe`: it may keep a symbolic link of the path, and Linux appends
+  ` (deleted)` once the file is removed); `ok` is false and the path empty when it cannot be told or is
+  not Unicode. Tests: [accept](tests/spec/r6d_13g_accept.pruv), [reject](tests/spec/r6d_13g_reject.pruv),
+  [the package test](tests/sys/host.rs).
+- R-6d-13h `stdin_read`, `stdout_write` — `stdin_read` reads once into `out[start..]` and gives the number
+  of bytes, 0 only at the end of the input and -1 when the system refuses; it waits for input, retries
+  interruptions and leaves the bytes before `start` alone. `stdout_write` writes all of `data` and
+  flushes, so it keeps its order with `print` and survives `exit_now`; false when the system refuses,
+  with a part possibly written. Both use Rust's `Stdin` and `Stdout`: other reads and prints of the same
+  program share their buffers. A Windows console takes only UTF-8, and a process without a standard
+  handle reads the end of the input and writes with success to nowhere, as in Rust. Tests:
+  [accept](tests/spec/r6d_13h_accept.pruv), [reject](tests/spec/r6d_13h_reject.pruv), [the package
+  test](tests/sys/host.rs).
+- R-6d-13i `self_uid` — The real user id of the process (`getuid`, as Node's `process.getuid`), not the
+  effective one. Windows has no numeric user ids and gives 0, as the `uid` of `stat` there (R-6d-8a), so
+  a file's owner compares equal. Tests: [accept](tests/spec/r6d_13i_accept.pruv),
+  [reject](tests/spec/r6d_13i_reject.pruv), [the package test](tests/sys/host.rs).
+- R-6d-13j `env_list` — The environment as name and value pairs in the system's order. An entry whose name
+  or value is not Unicode (arbitrary bytes on Unix, unpaired UTF-16 on Windows) is left out, and `left_out`
+  is the number of such entries: they are inherited by a child but cannot be carried in a `ProcessArgs`, so a
+  child given only the listed pairs does not get them. An entry without `=` is not a variable: the standard
+  library skips it, and it is neither listed nor counted. The host function lists a repeated name each time;
+  `pkgs/sys` keeps only the first listed entry of a name (compared byte for byte, also on Windows), which is
+  the one `env_get` and `getenv` read unless an earlier entry of that name was left out as not Unicode.
+  `pkgs/sys` also leaves out the names that cannot be set (`env_name_ok`): on Windows the hidden `=C:`-style
+  entries that hold the current folder of each drive, so a child started with an explicit environment does
+  not have them. What `pkgs/sys` leaves out is not added to `left_out`.
+  Tests: [accept](tests/spec/r6d_13j_accept.pruv), [reject](tests/spec/r6d_13j_reject.pruv), [the package
+  test](tests/sys/host.rs).
 
 ### Raw DEFLATE and local time (Rust backend)
 
@@ -7399,10 +7482,13 @@ Wait scans round-robin, reports one event, and frees fired timers. End and error
   whatever the interest of the slot. A write before event 6 cannot
   be proved. Trying the addresses of a name one after another is program code. Tests: [accept](tests/spec/r6n_7_connect_ok.pruv), [reject early write](tests/spec/r6n_7_connect_early_write.pruv).
 - R-6n-8 **Signals and terminal size.** `ev_add_signals(take l, set)` requires `ev_ok(l)`, `ev_count(l) < ev_cap(l)`
-  and `1 <= set <= 3` (bit 1 interrupt, bit 2 terminate; on Windows Ctrl-C and console close) and adds a slot of kind
-  1 with the write side closed, or sets the loop error. Each received signal of the set is one byte, 1 or 2, read
-  with `ev_read` (which needs `net`). `ev_proc_resize(take l, slot, cols, rows, inout ok)` requires `ev_ok(l)` and a
-  process slot; `ok` is true when the child has a terminal and it took the size. The loop error stays 0. Tests: [accept](tests/spec/r6n_8_signals_resize_ok.pruv), [reject signal set](tests/spec/r6n_8_signals_set.pruv).
+  and `1 <= set <= 7` (bit 1 interrupt, bit 2 terminate, bit 4 hang-up; `SIGINT`, `SIGTERM` and `SIGHUP`) and adds a
+  slot of kind 1 with the write side closed, or sets the loop error. Each received signal of the set is one byte with
+  its bit, 1, 2 or 4, read with `ev_read` (which needs `net`). While a slot wants a signal its action is replaced,
+  also an ignored one such as `SIGHUP` under `nohup`, and the earlier action comes back with the last such slot. On
+  Windows the interrupt is Ctrl-C and the termination the console close; there is no hang-up, so bit 4 is accepted
+  and never delivers (the console close stays byte 2, where Node reports `SIGHUP`).
+  `ev_proc_resize(take l, slot, cols, rows, inout ok)` requires `ev_ok(l)` and a process slot; `ok` is true when the child has a terminal and it took the size. The loop error stays 0. Tests: [accept](tests/spec/r6n_8_signals_resize_ok.pruv), [reject signal set](tests/spec/r6n_8_signals_set.pruv).
 - R-6n-9 **Peer user id.** `ev_peer_uid(l, slot)` borrows the loop, requires `ev_ok(l)` and a socket slot, and returns
   the user id of the process at the other end of a Unix socket, or -1 when it is unknown:
   `-1 <= result <= 4294967295`. Tests: [accept](tests/spec/r6n_9_peer_uid_ok.pruv), [reject assumed id](tests/spec/r6n_9_peer_uid_known.pruv).

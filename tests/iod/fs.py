@@ -46,6 +46,10 @@ def check(work):
     subprocess.run([compiler, BRIDGE / "fs/kind.pruv", "--emit", "rs", "-o", generated], check=True)
     if generated.read_text(encoding="utf-8") != (BRIDGE / "fs/src/kind_generated.rs").read_text(encoding="utf-8"):
         raise SystemExit("Stale kind_generated.rs. Regenerate it as described in SPEC.md.")
+    generated = work / "fstype_generated.rs"
+    subprocess.run([compiler, BRIDGE / "fs/fstype.pruv", "--emit", "rs", "-o", generated], check=True)
+    if generated.read_text(encoding="utf-8") != (BRIDGE / "fs/src/fstype_generated.rs").read_text(encoding="utf-8"):
+        raise SystemExit("Stale fstype_generated.rs. Regenerate it as described in SPEC.md.")
     generated = work / "realpath_generated.rs"
     subprocess.run([compiler, BRIDGE / "fs/realpath.pruv", "--emit", "rs", "--rust-extern",
                     "path_host=adapter", "-o", generated], check=True)

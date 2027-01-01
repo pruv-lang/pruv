@@ -2924,7 +2924,7 @@ runtime|tests/runtime/g10a_a3l1_stale_wait.pruv	1 case: obl=64 1	default=760f1d8
 runtime|tests/runtime/g10a_l3_io.pruv	1 case: obl=595 1	default=8e7ef221190b
 runtime|tests/runtime/g10a_l4_pty.pruv	1 case: obl=1169 1	default=ecaa1bb2c1f8
 runtime|tests/runtime/g10a_l5_stop.pruv	1 case: obl=0 1	default=f53fee784f77
-runtime|tests/runtime/g10a_l5_wake.pruv	1 case: obl=236 1	default=35cd9decb56a
+runtime|tests/runtime/g10a_l5_wake.pruv	1 case: obl=244 1	default=a28b3201476b
 runtime|tests/runtime/g10a_l7_pty_limit.pruv	1 case: obl=0 1	default=f52d7e361097
 runtime|tests/runtime/g10a_r01_timer.pruv	1 case: obl=142 1	default=148a90e9c583
 runtime|tests/runtime/g10a_r02_echo.pruv	1 case: obl=142 1	default=148a90e9c583

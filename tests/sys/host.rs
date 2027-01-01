@@ -152,6 +152,160 @@ fn exits() {
     assert_eq!(sol::leave(256), 256);
 }
 
+// The command line, the executable and the user of a child started with arguments, and of one started with an
+// argument that is not Unicode.
+fn command_line() {
+    let exe = std::env::current_exe().unwrap();
+    assert_eq!(sol::exe(), exe.to_str().unwrap());
+    #[cfg(unix)]
+    {
+        let mine = std::fs::metadata(&exe).unwrap();
+        // the build made the file, so its owner is who runs the test
+        assert_eq!(sol::uid(), i64::from(std::os::unix::fs::MetadataExt::uid(&mine)));
+    }
+    #[cfg(windows)]
+    assert_eq!(sol::uid(), 0);
+    let given = ["", "a b", "--x=\u{e9}", "\"q\""];
+    let out = Command::new(&exe)
+        .args(given)
+        .env(ROLE, "args")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let seen = String::from_utf8(out.stdout).unwrap();
+    let mut expected = vec![format!("{:?}", exe.to_str().unwrap())];
+    expected.extend(given.iter().map(|a| format!("{a:?}")));
+    assert_eq!(seen.lines().skip(1).collect::<Vec<_>>(), expected[1..]);
+    assert_eq!(seen.lines().count(), expected.len());
+    let out = Command::new(&exe)
+        .arg(not_unicode())
+        .env(ROLE, "args")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "refused");
+}
+
+// The child copies its input to its output between two prints.
+fn streams() {
+    use std::io::Write;
+    for size in [0usize, 5, 7, 70_000] {
+        let data: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .env(ROLE, "cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let sent = data.clone();
+        let writer = std::thread::spawn(move || input.write_all(&sent).unwrap());
+        let out = child.wait_with_output().unwrap();
+        writer.join().unwrap();
+        assert!(out.status.success(), "{size}: {:?}", out.status);
+        let mut expected = b"1\n".to_vec();
+        expected.extend(&data);
+        expected.extend(b"2\n");
+        assert!(out.stdout == expected, "{size}: {} bytes", out.stdout.len());
+    }
+}
+
+// --- env list ---
+
+// The listing is the environment std sees; a child given the list without one name has the rest and not that one.
+fn listed_environment() {
+    std::env::set_var("PRUV_SYS_KEPT", "k =\u{e9}");
+    std::env::set_var("PRUV_SYS_EMPTY", "");
+    std::env::set_var("PRUV_SYS_DROPPED", "d");
+    std::env::set_var("PRUV_SYS_RAW", not_unicode());
+    let (names, values) = (sol::env_names(), sol::env_values());
+    let left_out = sol::env_left_out();
+    let all: Vec<_> = std::env::vars_os().collect();
+    let text: Vec<(String, String)> = all
+        .iter()
+        .filter_map(|(n, v)| Some((n.to_str()?.to_owned(), v.to_str()?.to_owned())))
+        .collect();
+    assert_eq!(left_out, (all.len() - text.len()) as i64);
+    assert!(left_out >= 1);
+    let settable: Vec<(String, String)> = text
+        .into_iter()
+        .filter(|(n, _)| !n.is_empty() && !n.contains('='))
+        .collect();
+    let listed: Vec<(String, String)> = names.into_iter().zip(values).collect();
+    assert_eq!(listed, settable);
+
+    std::env::set_var(ROLE, "environment");
+    let exe = std::env::current_exe().unwrap();
+    let flag = pruv_fs::new_cancel(-1);
+    let out = sol::run_without(&flag, exe.to_str().unwrap(), "PRUV_SYS_DROPPED");
+    std::env::remove_var(ROLE);
+    let seen = String::from_utf8(out).unwrap();
+    let has = |name: &str| seen.lines().any(|l| l.starts_with(&format!("{name:?}=")));
+    assert!(
+        seen.lines()
+            .any(|l| l == format!("{:?}={:?}", "PRUV_SYS_KEPT", "k =\u{e9}")),
+        "{seen}"
+    );
+    assert!(has("PRUV_SYS_EMPTY"), "{seen}");
+    assert!(!has("PRUV_SYS_DROPPED"), "{seen}");
+    // not carried: the child would have inherited it, the count above says so
+    assert!(!has("PRUV_SYS_RAW"), "{seen}");
+    for (name, _) in &listed {
+        if name != "PRUV_SYS_DROPPED" {
+            assert!(has(name), "{name} is missing: {seen}");
+        }
+    }
+    std::env::remove_var("PRUV_SYS_DROPPED");
+}
+
+// A name given twice is listed once, with the value this process reads; entries that are not settable variables are
+// not listed and not counted. std's Command cannot pass such a block, so the child is started with execve.
+#[cfg(unix)]
+fn repeated_names() {
+    use std::ffi::{c_char, c_int, CString};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::process::CommandExt;
+    extern "C" {
+        fn execve(
+            path: *const c_char,
+            argv: *const *const c_char,
+            envp: *const *const c_char,
+        ) -> c_int;
+    }
+    let exe = std::env::current_exe().unwrap();
+    let path = CString::new(exe.as_os_str().as_bytes()).unwrap();
+    let vars: Vec<CString> = [
+        "PRUV_SYS_ROLE=duplicates",
+        "PRUV_SYS_TWICE=1",
+        "PRUV_SYS_NOEQ",
+        "=PRUV=x",
+        "PRUV_SYS_TWICE=2",
+        "PRUV_SYS_LAST=z",
+    ]
+    .iter()
+    .map(|v| CString::new(*v).unwrap())
+    .collect();
+    let mut command = Command::new(&exe);
+    // SAFETY: the closure only calls execve with null-terminated arrays of strings it owns.
+    unsafe {
+        command.pre_exec(move || {
+            let argv = [path.as_ptr(), std::ptr::null()];
+            let mut envp = [std::ptr::null(); 7];
+            for (slot, var) in envp.iter_mut().zip(&vars) {
+                *slot = var.as_ptr();
+            }
+            execve(path.as_ptr(), argv.as_ptr(), envp.as_ptr());
+            Err(std::io::Error::last_os_error())
+        });
+    }
+    let out = command.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 // A child that lives until its input ends or something kills it.
 fn waiter() -> std::process::Child {
     Command::new(std::env::current_exe().unwrap())
@@ -342,6 +496,38 @@ fn owner_killed(group: bool) {
 fn main() {
     match std::env::var(ROLE).ok().as_deref() {
         Some("ppid") => println!("{}", sol::ppid()),
+        Some("args") => {
+            let list = sol::args();
+            if list.is_empty() {
+                println!("refused");
+            } else {
+                list.iter().for_each(|a| println!("{a:?}"));
+            }
+        }
+        Some("cat") => assert!(sol::copy_input() >= 0),
+        // --- env list ---
+        Some("environment") => {
+            for (name, value) in std::env::vars_os() {
+                println!("{name:?}={value:?}");
+            }
+        }
+        Some("duplicates") => {
+            // macOS libraries add this one to the environment when the program starts
+            let listed: Vec<(String, String)> = sol::env_names()
+                .into_iter()
+                .zip(sol::env_values())
+                .filter(|(n, _)| n != "__CF_USER_TEXT_ENCODING")
+                .collect();
+            let want = [
+                (ROLE, "duplicates"),
+                ("PRUV_SYS_TWICE", "1"),
+                ("PRUV_SYS_LAST", "z"),
+            ]
+            .map(|(n, v)| (n.to_owned(), v.to_owned()));
+            assert_eq!(listed, want);
+            assert_eq!(sol::env_left_out(), 0);
+            assert_eq!(std::env::var("PRUV_SYS_TWICE").unwrap(), "1");
+        }
         Some("wait") => {
             let mut rest = Vec::new();
             std::io::Read::read_to_end(&mut std::io::stdin(), &mut rest).unwrap();
@@ -372,6 +558,11 @@ fn main() {
             resident_memory();
             environment();
             uuids();
+            command_line();
+            streams();
+            listed_environment();
+            #[cfg(unix)]
+            repeated_names();
             exits();
             ties();
             println!("sys ok");

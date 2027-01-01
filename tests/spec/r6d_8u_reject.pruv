@@ -1,0 +1,6 @@
+// spec: R-6d-8u reject
+trusted rust fn statfs_type(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::statfs_type";
+pub fn kind_of(path: str) -> String ! alloc {
+  let mut err: i64 = 0;
+  return statfs_type(path, inout err);
+}

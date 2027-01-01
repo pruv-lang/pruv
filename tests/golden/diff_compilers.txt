@@ -3070,12 +3070,12 @@ runtime|runtime/g10a_a3l1_stale_wait [--no-verify --foreign-checks all]	2 cases:
 runtime|runtime/g10a_a3l1_stale_wait [--no-verify]	2 cases: exit 2	llvm=56027a30941b	rust=6c43f9ee1b5f
 runtime|runtime/g10a_l3_io [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=a1d87cbcee5c	rust=c7970f5df78d
 runtime|runtime/g10a_l3_io [--no-verify]	2 cases: exit 2	llvm=6b79ccbeeaf2	rust=58ae256b5761
-runtime|runtime/g10a_l4_pty [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=fbd4f6f6dbf9	rust=c8e4d5fba2b8
-runtime|runtime/g10a_l4_pty [--no-verify]	2 cases: exit 2	llvm=f8db811b0f4d	rust=2c3948b79536
+runtime|runtime/g10a_l4_pty [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=b2aecd275765	rust=264a713e3c12
+runtime|runtime/g10a_l4_pty [--no-verify]	2 cases: exit 2	llvm=7be2d03b2547	rust=d4625aedcd4f
 runtime|runtime/g10a_l5_stop [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=12f431df7f1c	rust=12f431df7f1c
 runtime|runtime/g10a_l5_stop [--no-verify]	2 cases: exit 2	llvm=12f431df7f1c	rust=12f431df7f1c
-runtime|runtime/g10a_l5_wake [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=6bde534bae00	rust=33bbc53dff6f
-runtime|runtime/g10a_l5_wake [--no-verify]	2 cases: exit 2	llvm=eef2e0109061	rust=29a1de228d70
+runtime|runtime/g10a_l5_wake [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=4178133c8cfe	rust=27e11339a71d
+runtime|runtime/g10a_l5_wake [--no-verify]	2 cases: exit 2	llvm=b0ca2cf6d932	rust=9d4e2b753680
 runtime|runtime/g10a_l7_pty_limit [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=214c3aa40908	rust=214c3aa40908
 runtime|runtime/g10a_l7_pty_limit [--no-verify]	2 cases: exit 2	llvm=214c3aa40908	rust=214c3aa40908
 runtime|runtime/g10a_r01_timer [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=6819d04499ce	rust=af538d35c7fd

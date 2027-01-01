@@ -1,0 +1,11 @@
+// spec: R-6d-13g reject
+trusted rust fn args(inout ok: bool) -> Vec<String> ! fs, alloc
+  ensures !ok ==> len(result) == 0 = "::pruv_host::args";
+trusted rust fn self_exe(inout ok: bool) -> String ! fs, alloc
+  ensures ok == (len(result) > 0) = "::pruv_host::self_exe";
+// A path is not there when `ok` is false.
+pub fn first() -> i64 ! fs, alloc {
+  let mut ok: bool = false;
+  let path: String = self_exe(inout ok);
+  return path[0];
+}

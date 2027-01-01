@@ -20,6 +20,7 @@ name = "sys_probe"
 path = "main.rs"
 [dependencies]
 pruv_crypto = {{ path = "{(ROOT / 'bridge/crypto').as_posix()}" }}
+pruv_fs = {{ path = "{(ROOT / 'bridge/fs').as_posix()}" }}
 pruv_host = {{ path = "{(ROOT / 'bridge/host').as_posix()}" }}
 [workspace]
 """
@@ -39,7 +40,7 @@ def reject(work):
 def run(work, mode):
     project = work / mode
     project.mkdir()
-    externs = [arg for crate in ("pruv_crypto", "pruv_host") for arg in ("--rust-extern", f"{crate}=adapter")]
+    externs = [arg for crate in ("pruv_crypto", "pruv_fs", "pruv_host") for arg in ("--rust-extern", f"{crate}=adapter")]
     subprocess.run([COMPILER, HERE / "harness.pruv", "--manifest", HERE / "pruv.json", "--emit", "rs",
                     "--foreign-checks", mode, *externs, "-o", project / "sol.rs"], check=True)
     shutil.copy(HERE / "host.rs", project / "main.rs")

@@ -2,8 +2,106 @@ pub struct Ocr { confidence: f64, blurry: bool }
 pub enum Loc { Cells(sheet: String, range: String, row1: i64, row2: i64, col1: i64, col2: i64), Page(page: usize), Lines(first: usize, last: usize), Block(first: usize, last: usize), Image }
 pub struct Draft { loc: Loc, text: String, ocr: Option<Ocr> }
 
-pub fn space(c: char) -> bool {
-  return i64(c) == 65279 || (i64(c) != 133 && c.is_whitespace());
+// ECMAScript whitespace and line terminators, by code point.
+pub fn space_code(x: i64) -> bool {
+  return (9 <= x && x <= 13) || x == 32 || x == 160 || x == 5760 || (8192 <= x && x <= 8202) ||
+    x == 8232 || x == 8233 || x == 8239 || x == 8287 || x == 12288 || x == 65279;
+}
+
+pub fn space(c: char) -> bool
+  ensures result == space_code(i64(c))
+{
+  return space_code(i64(c));
+}
+
+// The code point of the character that starts at byte i of s; -1 where no character starts.
+pub fn code_at(s: str, i: i64) -> i64 {
+  if i < 0 || i >= len(s) { return -1; }
+  let a: i64 = i64(s[i]);
+  if a < 128 { return a; }
+  if a >= 194 && a < 224 && i + 1 < len(s) { return (a - 192) * 64 + (i64(s[i + 1]) - 128); }
+  if a >= 224 && a < 240 && i + 2 < len(s) { return (a - 224) * 4096 + (i64(s[i + 1]) - 128) * 64 + (i64(s[i + 2]) - 128); }
+  if a >= 240 && a < 245 && i + 3 < len(s) {
+    return (a - 240) * 262144 + (i64(s[i + 1]) - 128) * 4096 + (i64(s[i + 2]) - 128) * 64 + (i64(s[i + 3]) - 128);
+  }
+  return -1;
+}
+
+// The character that starts at byte i is whitespace.
+pub opaque pred fn space_at(s: str, i: i64) -> bool {
+  return space_code(code_at(s, i));
+}
+
+// Only whitespace between `from` and `to`: every character that starts there is whitespace.
+pub opaque pred fn blank(s: str, from: usize, to: usize) -> bool {
+  return 0 <= from && to <= len(s) &&
+    forall i in i64(from)..i64(to): (s[i] < 128 || s[i] >= 192) ==> space_at(s, i);
+}
+
+// A character that is not whitespace ends at byte e.
+pub pred fn text_ends(s: str, e: i64) -> bool {
+  return (1 <= e && e <= len(s) && s[e - 1] < 128 && !space_at(s, e - 1)) ||
+    (2 <= e && e <= len(s) && s[e - 2] >= 192 && s[e - 1] >= 128 && s[e - 1] < 192 && !space_at(s, e - 2)) ||
+    (3 <= e && e <= len(s) && s[e - 3] >= 192 && s[e - 2] >= 128 && s[e - 2] < 192 && s[e - 1] >= 128 && s[e - 1] < 192 &&
+      !space_at(s, e - 3)) ||
+    (4 <= e && e <= len(s) && s[e - 4] >= 192 && s[e - 3] >= 128 && s[e - 3] < 192 && s[e - 2] >= 128 && s[e - 2] < 192 &&
+      s[e - 1] >= 128 && s[e - 1] < 192 && !space_at(s, e - 4));
+}
+
+// The first byte at or after `from`, before `to`, that starts a character which is not whitespace.
+pub fn skip_blank(s: str, from: usize, to: usize) -> usize
+  requires from <= to && to <= len(s) && is_char_boundary(s, from) && is_char_boundary(s, to)
+  ensures from <= result && result <= to && is_char_boundary(s, result)
+  ensures blank(s, from, result)
+  ensures result < to ==> !space_at(s, i64(result))
+{
+  reveal blank;
+  reveal space_at;
+  let part: ref str = subview(s, from, to);
+  for (i, c) in part.char_indices()
+    invariant blank(s, from, from + usize(index(c)))
+  {
+    if !space(c) { return from + usize(i); }
+  }
+  return to;
+}
+
+// The end of the last character before `to` that is not whitespace; `from` when there is none.
+pub fn text_end(s: str, from: usize, to: usize) -> usize
+  requires from <= to && to <= len(s) && is_char_boundary(s, from) && is_char_boundary(s, to)
+  ensures from <= result && result <= to && is_char_boundary(s, result)
+  ensures blank(s, result, to)
+  ensures result > from ==> text_ends(s, i64(result))
+{
+  reveal blank;
+  reveal space_at;
+  let mut end: usize = to;
+  while end > from
+    invariant from <= end && end <= to && is_char_boundary(s, end) && blank(s, end, to)
+    decreases end - from
+  {
+    // ASCII whitespace needs no decoding.
+    if s[end - 1] == 32 || (9 <= s[end - 1] && s[end - 1] <= 13) {
+      assert space_at(s, i64(end) - 1);
+      end = end - 1;
+      continue;
+    }
+    let at: usize = usize(floor_char_boundary(s, i64(end) - 1));
+    let part: ref str = subview(s, at, end);
+    for (k, c) in part.char_indices()
+      invariant index(c) == 0 || space_at(s, i64(at))
+    {
+      if !space(c) {
+        // One character, and it starts at `at`.
+        assert k == 0;
+        assert !space_at(s, i64(at));
+        assert end - at <= 4;
+        return end;
+      }
+    }
+    end = at;
+  }
+  return from;
 }
 
 pub fn trim_bounds(s: str) -> (usize, usize)
@@ -19,91 +117,326 @@ pub fn trim_bounds(s: str) -> (usize, usize)
       return (0,len(s));
     }
   }
-  let mut lo: usize = 0;
-  let mut hi: usize = 0;
-  for (i, c) in s.char_indices()
-    invariant 0 <= lo && lo <= hi && hi <= index(c)
-    invariant is_char_boundary(s, lo) && is_char_boundary(s, hi)
-  {
-    if i>=32768 && i%32768<4 && crate::stopped() { break; }
-    if !space(c) {
-      if hi == 0 { lo = usize(i); }
-      hi = usize(i) + c.len_utf8();
-    }
-  }
-  return (lo, hi);
+  let lo: usize = skip_blank(s, 0, len(s));
+  if lo == len(s) { return (0, 0); }
+  return (lo, text_end(s, lo, len(s)));
 }
 
-// The caller has already trimmed the tail. A leading gap is free.
-fn cut(s: str, limit: i64) -> usize
-  requires 2 <= limit && limit <= 10000000 && len(s) > 0
-  ensures result > 0 && result <= len(s) && is_char_boundary(s, result)
+// The UTF-16 units one UTF-8 byte stands for: a character counts one, a four-byte one two.
+pub fn byte_units(b: i64) -> i64 {
+  if b >= 240 { return 2; }
+  if b >= 128 && b < 192 { return 0; }
+  return 1;
+}
+
+// The length of the first `n` bytes in the unit `cut` counts (`c.len_utf16()`). Contracts only.
+pub fn units_to(s: str, n: usize) -> i64
+  requires n <= len(s)
+  ensures n == 0 ==> result == 0
+  ensures n > 0 ==> result == units_to(s, n - 1) + byte_units(i64(s[n - 1]))
+  ensures 0 <= result && result <= 2 * n
+  decreases n
 {
+  if n == 0 { return 0; }
+  return units_to(s, n - 1) + byte_units(i64(s[n - 1]));
+}
+
+lemma fn units_grow(s: str, a: usize, b: usize) -> ()
+  requires a <= b && b <= len(s)
+  ensures units_to(s, a) <= units_to(s, b)
+{
+  let mut i: usize = a;
+  while i < b
+    invariant a <= i && i <= b && units_to(s, a) <= units_to(s, i)
+    decreases b - i
+  {
+    i = i + 1;
+  }
+}
+
+// A character boundary after `at` is not inside the `w` bytes of the character there.
+lemma fn past_char(s: str, at: usize, w: usize, next: usize) -> ()
+  requires 1 <= w && w <= 4 && at < len(s) && w <= len(s) - at
+  requires w >= 2 ==> s[at + 1] >= 128 && s[at + 1] < 192
+  requires w >= 3 ==> s[at + 2] >= 128 && s[at + 2] < 192
+  requires w == 4 ==> s[at + 3] >= 128 && s[at + 3] < 192
+  requires at < next && next <= len(s) && is_char_boundary(s, next)
+  ensures at + w <= next
+{
+}
+
+// The `w` bytes of one character at `at` count the `u` units that character counts.
+lemma fn char_units(s: str, at: usize, w: usize, u: i64) -> ()
+  requires 1 <= w && w <= 4 && at < len(s) && w <= len(s) - at
+  requires s[at] < 128 || s[at] >= 192
+  requires w >= 2 ==> s[at + 1] >= 128 && s[at + 1] < 192
+  requires w >= 3 ==> s[at + 2] >= 128 && s[at + 2] < 192
+  requires w == 4 ==> s[at + 3] >= 128 && s[at + 3] < 192
+  requires s[at] >= 240 ==> u == 2
+  requires s[at] < 240 ==> u == 1
+  ensures units_to(s, at + w) == units_to(s, at) + u
+{
+  assert units_to(s, at + 1) == units_to(s, at) + u;
+  if w >= 2 { assert units_to(s, at + 2) == units_to(s, at + 1); }
+  if w >= 3 { assert units_to(s, at + 3) == units_to(s, at + 2); }
+  if w == 4 { assert units_to(s, at + 4) == units_to(s, at + 3); }
+}
+
+// `piece` holds the bytes of s from `at`, so it has their length in units.
+lemma fn same_units(s: str, piece: str, at: usize) -> ()
+  requires at <= len(s) && len(piece) <= len(s) - at
+  requires forall t in 0..i64(len(piece)): piece[t] == s[i64(at) + t]
+  ensures units_to(piece, len(piece)) == units_to(s, at + len(piece)) - units_to(s, at)
+{
+  let mut i: usize = 0;
+  while i < len(piece)
+    invariant i <= len(piece)
+    invariant units_to(piece, i) == units_to(s, at + i) - units_to(s, at)
+    decreases len(piece) - i
+  {
+    i = i + 1;
+  }
+}
+
+// Where the piece that starts at `from` ends. A leading gap is free.
+pub fn cut(s: str, from: usize, to: usize, limit: i64) -> usize
+  requires 2 <= limit && limit <= 10000000
+  requires from < to && to <= len(s) && is_char_boundary(s, from) && is_char_boundary(s, to)
+  ensures from < result && result <= to && is_char_boundary(s, result)
+  ensures !blank(s, from, to) ==> !blank(s, from, result)
+  ensures units_to(s, result) - units_to(s, skip_blank(s, from, result)) <= limit
+{
+  reveal blank;
+  reveal space_at;
   let mut units: i64 = 0;
   let mut line: usize = 0;
   let mut word: usize = 0;
-  for (i, c) in s.char_indices()
+  ghost let first: i64 = i64(skip_blank(s, from, to));
+  let part: ref str = subview(s, from, to);
+  for (i, c) in part.char_indices()
     invariant 0 <= units && units <= limit && units <= 2 * index(c)
-    invariant 0 <= line && line <= index(c) && is_char_boundary(s, line)
-    invariant 0 <= word && word <= index(c) && is_char_boundary(s, word)
+    invariant 0 <= line && line <= index(c) && from + line <= to && is_char_boundary(s, from + line)
+    invariant 0 <= word && word <= index(c) && from + word <= to && is_char_boundary(s, from + word)
+    invariant units == 0 ==> i64(from) + index(c) <= first
+    invariant units > 0 ==> first < i64(from) + index(c)
+    invariant line > 0 ==> first < i64(from + line)
+    invariant word > 0 ==> first < i64(from + word)
+    invariant units > 0 ==> units == units_to(s, from + usize(index(c))) - units_to(s, usize(first))
+    invariant line > 0 ==> units_to(s, from + line) - units_to(s, usize(first)) <= limit
+    invariant word > 0 ==> units_to(s, from + word) - units_to(s, usize(first)) <= limit
   {
-    if units == 0 && space(c) { continue; }
+    if units == 0 && space(c) {
+      assert space_at(s, i64(from + usize(i)));
+      ghost let here: usize = from + usize(i);
+      ghost let width: usize = c.len_utf8();
+      ghost let next: usize = usize(first);
+      assert here < next;
+      past_char(s, here, width, next);
+      continue;
+    }
+    ghost let at: usize = from + usize(i);
+    ghost let w: usize = c.len_utf8();
+    ghost let u: i64 = i64(c.len_utf16());
+    char_units(s, at, w, u);
     if units * 2 >= limit {
       if c == '\n' { line = usize(i); }
       if c == ' ' { word = usize(i); }
     }
     units = units + i64(c.len_utf16());
     if units > limit {
-      if line > 0 { return line; }
-      if word > 0 { return word; }
-      return usize(i);
+      if line > 0 { return from + line; }
+      if word > 0 { return from + word; }
+      return from + usize(i);
     }
   }
-  return len(s);
+  return to;
 }
 
-fn trimmed(s: str) -> String ! alloc {
-  let bounds: (usize, usize) = trim_bounds(s);
-  return string_from(subview(s, bounds.0, bounds.1));
+// The byte where the search for piece k begins; the text is cut at these marks. Contracts only.
+pub fn mark(s: str, limit: i64, k: i64) -> usize
+  requires 2 <= limit && limit <= 10000000 && 0 <= k
+  ensures result <= len(s) && is_char_boundary(s, result)
+  ensures k > 0 ==> mark(s, limit, k - 1) <= result
+  ensures k == 0 ==> result == skip_blank(s, 0, len(s))
+  ensures k > 0 && mark(s, limit, k - 1) < text_end(s, 0, len(s)) ==>
+    result == cut(s, mark(s, limit, k - 1), text_end(s, 0, len(s)), limit)
+  decreases k
+{
+  if k == 0 { return skip_blank(s, 0, len(s)); }
+  let from: usize = mark(s, limit, k - 1);
+  let end: usize = text_end(s, 0, len(s));
+  if from < end { return cut(s, from, end, limit); }
+  return from;
 }
 
-pub fn split_text(s: str, limit: i64) -> Vec<String> ! alloc
+// `piece` is the text between `from` and `to` without the whitespace at its two ends.
+pub pred fn is_piece(s: str, piece: str, from: usize, to: usize) -> bool {
+  return len(piece) > 0 && from <= to && to <= len(s) &&
+    len(piece) == text_end(s, from, to) - skip_blank(s, from, to) &&
+    forall t in 0..i64(len(piece)): piece[t] == s[i64(skip_blank(s, from, to)) + t];
+}
+
+// Piece k of the text: what `is_piece` says between marks k and k + 1, or, for the last piece, from mark k
+// to the last non-whitespace character; and it is at most `limit` UTF-16 units long. A contract calls it
+// as a symbol, so a fact about a piece is carried without its body (an opaque pred would be expanded under
+// a quantifier, SPEC R-6o-2). Contracts only.
+pub fn piece_ok(s: str, piece: str, limit: i64, k: i64, last: bool) -> bool
+  ensures !last ==> result == (2 <= limit && limit <= 10000000 && 0 <= k && k < len(s) &&
+    mark(s, limit, k) <= mark(s, limit, k + 1) && is_piece(s, piece, mark(s, limit, k), mark(s, limit, k + 1)) &&
+    units_to(piece, len(piece)) <= limit)
+  ensures last ==> result == (2 <= limit && limit <= 10000000 && 0 <= k && k < len(s) &&
+    mark(s, limit, k) <= text_end(s, 0, len(s)) && is_piece(s, piece, mark(s, limit, k), text_end(s, 0, len(s))) &&
+    units_to(piece, len(piece)) <= limit)
+{
+  if limit < 2 || limit > 10000000 || k < 0 || k >= i64(len(s)) { return false; }
+  let from: usize = mark(s, limit, k);
+  let mut to: usize = 0;
+  if last { to = text_end(s, 0, len(s)); } else { to = mark(s, limit, k + 1); }
+  if from > to { return false; }
+  let lo: usize = skip_blank(s, from, to);
+  let hi: usize = text_end(s, from, to);
+  if len(piece) == 0 || hi < lo || len(piece) != hi - lo || units_to(piece, len(piece)) > limit { return false; }
+  for t in 0..len(piece)
+    invariant forall u in 0..i64(t): piece[u] == s[i64(lo) + u]
+  {
+    if piece[usize(t)] != s[lo + usize(t)] { return false; }
+  }
+  return true;
+}
+
+fn trimmed(s: str, from: usize, to: usize) -> String ! alloc
+  requires from < to && to <= len(s) && is_char_boundary(s, from) && is_char_boundary(s, to)
+  requires !blank(s, from, to)
+  ensures is_piece(s, result, from, to)
+  ensures units_to(result, len(result)) <= units_to(s, to) - units_to(s, skip_blank(s, from, to))
+{
+  reveal blank;
+  reveal space_at;
+  let lo: usize = skip_blank(s, from, to);
+  let hi: usize = text_end(s, from, to);
+  let piece: String = string_from(subview(s, lo, hi));
+  same_units(s, piece, lo);
+  units_grow(s, hi, to);
+  return move piece;
+}
+
+lemma fn text_left(s: str, from: usize, to: usize) -> ()
+  requires from < to && to <= len(s) && is_char_boundary(s, from) && is_char_boundary(s, to)
+  requires text_ends(s, i64(to))
+  ensures !blank(s, from, to)
+{
+  reveal blank;
+  reveal space_at;
+}
+
+lemma fn nothing_left(s: str, lo: usize, hi: usize) -> ()
+  requires lo <= len(s) && hi <= lo && is_char_boundary(s, lo) && is_char_boundary(s, hi)
+  requires blank(s, 0, lo) && blank(s, hi, len(s))
+  ensures blank(s, 0, len(s))
+{
+  reveal blank;
+}
+
+// Each of out[0 .. n - 1] is piece k. Opaque so the loop carries it without reading it.
+pub opaque pred fn pieces_to(s: str, out: Vec<String>, limit: i64, n: i64) -> bool {
+  return 2 <= limit && limit <= 10000000 &&
+    forall k in 0..n: 0 <= k && k < i64(len(out)) && k < i64(len(s)) ==> piece_ok(s, out[k], limit, k, false);
+}
+
+// `out.push(piece)`, on its own so the facts about the pieces are proved in a small context.
+fn keep(inout out: Vec<String>, take piece: String, s: str, limit: i64, last: bool) -> () ! alloc
+  requires len(out) < len(s)
+  requires forall k in 0..i64(len(out)): len(out[k]) > 0
+  requires len(piece) > 0
+  requires pieces_to(s, out, limit, i64(len(out)))
+  requires piece_ok(s, piece, limit, i64(len(out)), last)
+  ensures len(out) == old(len(out)) + 1
+  ensures forall k in 0..i64(len(out)): len(out[k]) > 0
+  ensures pieces_to(s, out, limit, i64(len(out)) - 1)
+  ensures piece_ok(s, out[len(out) - 1], limit, i64(len(out)) - 1, last)
+{
+  reveal pieces_to;
+  out = vec_push::<String>(move out, move piece);
+}
+
+lemma fn one_more(s: str, out: Vec<String>, limit: i64, n: i64) -> ()
   requires 2 <= limit && limit <= 10000000
-  ensures len(result) <= len(s)
+  requires 0 <= n && n < i64(len(out)) && n < i64(len(s))
+  requires pieces_to(s, out, limit, n)
+  requires piece_ok(s, out[n], limit, n, false)
+  ensures pieces_to(s, out, limit, n + 1)
+{
+  reveal pieces_to;
+}
+
+lemma fn no_pieces(s: str, out: Vec<String>, limit: i64) -> ()
+  requires 2 <= limit && limit <= 10000000
+  ensures pieces_to(s, out, limit, 0)
+{
+  reveal pieces_to;
+}
+
+// `Some`: the pieces are the text, in order, with nothing lost and nothing repeated; only whitespace is left
+// out, at both ends and where the text was cut; no piece is empty or longer than `limit` UTF-16 units.
+// Piece k is the text between marks k and k + 1 without the whitespace at its two ends; the marks never go
+// back, the text before mark 0 and after the last non-whitespace character is whitespace, and the last piece
+// runs to that character.
+// `None`: the call was cancelled before the text was cut to its end, so there is no partial result to mistake
+// for a whole one. That `None` means cancelled is read from the code (its one `return None`), not proved.
+pub fn split_text(s: str, limit: i64) -> Option<Vec<String>> ! alloc
+  requires 2 <= limit && limit <= 10000000
+  ensures is_some(result) ==> len(some_val(result)) <= len(s)
+  ensures is_some(result) && len(some_val(result)) == 0 ==> blank(s, 0, len(s))
+  ensures is_some(result) ==> forall k in 0..i64(len(some_val(result))): len(some_val(result)[k]) > 0
+  ensures blank(s, 0, mark(s, limit, 0))
+  ensures blank(s, text_end(s, 0, len(s)), len(s))
+  ensures is_some(result) && len(some_val(result)) > 0 ==>
+    pieces_to(s, some_val(result), limit, i64(len(some_val(result))) - 1)
+  ensures is_some(result) && len(some_val(result)) > 0 ==>
+    piece_ok(s, some_val(result)[len(some_val(result)) - 1], limit, i64(len(some_val(result))) - 1, true)
 {
   let mut out: Vec<String> = vec_new::<String>();
-  let bounds: (usize, usize) = trim_bounds(s);
-  let mut lo: usize = bounds.0;
-  let hi: usize = bounds.1;
+  no_pieces(s, out, limit);
+  let mut lo: usize = skip_blank(s, 0, len(s));
+  if lo == len(s) { return Some::<Vec<String>>(move out); }
+  let hi: usize = text_end(s, 0, len(s));
+  if lo < hi { text_left(s, lo, hi); } else { nothing_left(s, lo, hi); }
   while lo < hi
-    invariant 0 <= lo && lo <= hi && is_char_boundary(s, lo) && len(out) <= lo
-    decreases hi - lo
+    invariant lo <= len(s) && hi <= len(s) && is_char_boundary(s, lo) && len(out) <= lo
+    invariant lo < hi ==> lo == mark(s, limit, i64(len(out))) && !blank(s, lo, hi)
+    invariant len(out) == 0 && lo >= hi ==> blank(s, 0, len(s))
+    invariant forall k in 0..i64(len(out)): len(out[k]) > 0
+    invariant lo < hi ==> pieces_to(s, out, limit, i64(len(out)))
+    invariant len(out) > 0 && lo >= hi ==> pieces_to(s, out, limit, i64(len(out)) - 1)
+    invariant len(out) > 0 && lo >= hi ==> piece_ok(s, out[len(out) - 1], limit, i64(len(out)) - 1, true)
+    decreases len(s) - lo
   {
-    if crate::stopped() { break; }
-    let at: usize = lo + cut(subview(s, lo, hi), limit);
-    out = vec_push::<String>(move out, trimmed(subview(s, lo, at)));
+    ghost let k: i64 = i64(len(out));
+    if crate::stopped() { return None; }
+    let at: usize = cut(s, lo, hi, limit);
+    if at < hi { text_left(s, at, hi); }
+    let piece: String = trimmed(s, lo, at);
+    assert piece_ok(s, piece, limit, k, at == hi);
+    let last: bool = at == hi;
+    keep(inout out, move piece, s, limit, last);
+    if !last { one_more(s, out, limit, k); }
     lo = at;
   }
-  return move out;
+  return Some::<Vec<String>>(move out);
 }
 
+// One draft for each piece of `split_text`; a cancelled call adds none.
 pub fn extend(take drafts: Vec<Draft>, s: str, limit: i64, loc: Loc, ocr: Option<Ocr>) -> Vec<Draft> ! alloc
   requires 2 <= limit && limit <= 10000000
 {
   let mut out: Vec<Draft> = move drafts;
-  let bounds: (usize, usize) = trim_bounds(s);
-  let mut lo: usize = bounds.0;
-  let hi: usize = bounds.1;
-  while lo < hi
-    invariant 0 <= lo && lo <= hi && is_char_boundary(s, lo)
-    decreases hi - lo
-  {
-    if crate::stopped() { break; }
-    let at: usize = lo + cut(subview(s, lo, hi), limit);
+  let Some(found) = split_text(s, limit) else { return move out; };
+  let mut parts: Vec<String> = move found;
+  for i in 0..len(parts) {
     if len(out) < 1099511627776 {
-      out = vec_push::<Draft>(move out, Draft { loc: loc, text: trimmed(subview(s, lo, at)), ocr: ocr });
+      let text: String = replace(inout parts[i], string_new());
+      out = vec_push::<Draft>(move out, Draft { loc: loc, text: move text, ocr: ocr });
     }
-    lo = at;
   }
   return move out;
 }

@@ -16,6 +16,9 @@ pub use checkpoint::*;
 #[cfg_attr(not(windows), allow(dead_code))]
 #[path = "kind_generated.rs"]
 mod kind;
+#[cfg_attr(not(any(target_os = "linux", target_os = "android")), allow(dead_code))]
+#[path = "fstype_generated.rs"]
+mod fstype;
 extern crate self as path_host;
 #[path = "../../../pkgs/engineimport/native/fs/src/path.rs"]
 mod path;
@@ -579,12 +582,12 @@ mod win {
     // ReOpenFile starts from the open file, not from its path, so a rename or a
     // link put at the path meanwhile is never followed. The identity check
     // refuses a reparse point changed on the file itself into a link to another.
-    pub(super) fn reopen_through(entry: &File) -> io::Result<File> {
+    pub(super) fn reopen_through(entry: &File, access: u32) -> io::Result<File> {
         // SAFETY: the source handle is live; a valid result is a new owned handle.
         let handle = unsafe {
             ReOpenFile(
                 entry.as_raw_handle(),
-                FILE_GENERIC_READ,
+                access,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 FILE_FLAG_BACKUP_SEMANTICS,
             )
@@ -776,6 +779,18 @@ pub fn stat(file: &File, err: &mut i64) -> Option<Info> {
 }
 
 pub fn open_read(path: &str, err: &mut i64) -> Option<File> {
+    open_entry(path, false, err)
+}
+
+/// Opens the existing file at `path` for reading and writing, keeping its
+/// content; a final link is refused with `IS_LINK`, as by `open_read`, and so
+/// is a folder (class 2). Nothing is created.
+pub fn open_update(path: &str, err: &mut i64) -> Option<WriteFile> {
+    open_entry(path, true, err).map(|file| WriteFile(file, false))
+}
+
+/// The entry at `path` itself, for reading and, with `update`, also writing.
+fn open_entry(path: &str, update: bool, err: &mut i64) -> Option<File> {
     let path = &*native(entry_path(path));
     #[cfg(unix)]
     {
@@ -807,6 +822,7 @@ pub fn open_read(path: &str, err: &mut i64) -> Option<File> {
         let (no_follow, non_block, eloop) = OPEN_ABI;
         let result = OpenOptions::new()
             .read(true)
+            .write(update)
             .custom_flags(no_follow | non_block)
             .open(path);
         if let Err(e) = &result {
@@ -824,9 +840,10 @@ pub fn open_read(path: &str, err: &mut i64) -> Option<File> {
     }
     #[cfg(windows)]
     {
-        let access = windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
+        let access = FILE_GENERIC_READ | if update { FILE_GENERIC_WRITE } else { 0 };
         let entry = win::checked(err, || win::open(path, access))?;
-        match win::checked(err, || win::content(entry))? {
+        let file = match win::checked(err, || win::content(entry))? {
             win::Content::Link => {
                 OS_ERROR.set(0);
                 *err = IS_LINK;
@@ -834,8 +851,16 @@ pub fn open_read(path: &str, err: &mut i64) -> Option<File> {
             }
             win::Content::Entry(file) => Some(file),
             // Its own call, so a cancel also stops a filter that is slow to answer.
-            win::Content::Filtered(entry) => win::checked(err, || win::reopen_through(&entry)),
+            win::Content::Filtered(entry) => {
+                win::checked(err, || win::reopen_through(&entry, access))
+            }
+        }?;
+        // Windows opens folders with write access too; Unix refuses them.
+        if update && output(file.metadata(), err)?.is_dir() {
+            refuse(err);
+            return None;
         }
+        Some(file)
     }
 }
 
@@ -1273,6 +1298,35 @@ pub fn write_at(file: &mut WriteFile, offset: i64, bytes: &[u8], err: &mut i64) 
         };
         output(result, err)
     });
+}
+
+/// `stat` of a file open for writing.
+pub fn stat_write(file: &WriteFile, err: &mut i64) -> Option<Info> {
+    stat(&file.0, err)
+}
+
+/// `pread_into` on a file open for reading and writing (`open_update`). The
+/// handles of the `create_*` functions cannot read: class 2.
+#[inline]
+pub fn pread_into_write(
+    file: &mut WriteFile,
+    offset: i64,
+    buf: &mut [u8],
+    count: i64,
+    err: &mut i64,
+) -> i64 {
+    pread_into(&mut file.0, offset, buf, count, err)
+}
+
+/// Cuts or grows the file to `len` bytes, new bytes reading as zeros, and
+/// leaves the position `write_all` continues from unchanged. An append handle
+/// is refused, as by `write_at`.
+pub fn set_len(file: &mut WriteFile, len: i64, err: &mut i64) {
+    if len < 0 || file.1 {
+        refuse(err);
+        return;
+    }
+    output(file.0.set_len(len as u64), err);
 }
 
 pub fn close_write(file: WriteFile, err: &mut i64) {
@@ -2215,13 +2269,11 @@ mod tests {
     fn reopen_reads_the_same_file() {
         let path = std::env::temp_dir().join(format!("pruv_fs_reopen_{}", std::process::id()));
         fs::write(&path, b"data").unwrap();
-        let entry = win::open(
-            path.to_str().unwrap(),
-            windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ,
-        )
-        .unwrap();
+        let access = windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+        let entry = win::open(path.to_str().unwrap(), access).unwrap();
         let mut read = String::new();
-        io::Read::read_to_string(&mut win::reopen_through(&entry).unwrap(), &mut read).unwrap();
+        let mut reopened = win::reopen_through(&entry, access).unwrap();
+        io::Read::read_to_string(&mut reopened, &mut read).unwrap();
         assert_eq!(read, "data");
         drop(entry);
         fs::remove_file(path).unwrap();

@@ -222,7 +222,7 @@ in Rust on the first try.
 - [Constant-time compare](pkgs/ct/README.md) of secrets such as tags and tokens
 - [HTTP and HTTPS client](pkgs/fetch/fetch.pruv), written in Pruv: a whole reply, or a body read piece by piece, on a new connection or one the caller keeps
   (server-sent events), with a deadline, a cancel flag, gzip, deflate and br decoding that a request can turn off, and a CONNECT proxy
-- [Facts about the running process](pkgs/sys/README.md): process ids, resident memory, environment, exit, UUID v4
+- [Facts about the running process](pkgs/sys/README.md): process ids and user, resident memory, command line, environment, standard input and output, exit, UUID v4
 - [Ordering functions in a release library with `pruv-order`](docs/PRUV_ORDER.md): the tool places the functions a
   call uses next to each other, so the call loads fewer pages of code
 - [Contributing](CONTRIBUTING.md) · [Reporting a security problem](SECURITY.md)

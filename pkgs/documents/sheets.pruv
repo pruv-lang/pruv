@@ -146,7 +146,7 @@ fn field(inout b: Book, inout g: Group, inout l: Line, name: str, row: i64, c: i
   if len(s)<=bound || crate::archive::units(s)<=bound {
     segment(inout b,inout g,inout l,name,row,c,s,max);
   } else {
-    let parts: Vec<String> = crate::chunker::split_text(s,bound);
+    let Some(parts) = crate::chunker::split_text(s,bound) else { return; };
     for part in parts.iter() { segment(inout b,inout g,inout l,name,row,c,part,max); }
   }
 }

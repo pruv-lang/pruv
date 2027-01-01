@@ -2,6 +2,8 @@
 mod sys;
 mod ct;
 
+pub trusted rust type Stop = "::pruv_fs::Cancel";
+
 pub fn same(a: [u8], b: [u8]) -> bool {
   return crate::ct::bytes_equal_ct(a, b);
 }
@@ -131,4 +133,114 @@ pub fn leave(code: i64) -> i64 ! proc
     assert false;
   }
   return code;
+}
+
+pub fn uid() -> i64 ! fs {
+  return crate::sys::self_uid();
+}
+
+// The command line, or an empty list when it is refused (it otherwise starts with the program name).
+pub fn args() -> Vec<String> ! fs, alloc {
+  let mut ok: bool = false;
+  let list: Vec<String> = crate::sys::self_args(inout ok);
+  assert !ok ==> len(list) == 0;
+  return move list;
+}
+
+// The executable's path, "" when it cannot be told.
+pub fn exe() -> String ! fs, alloc {
+  let mut ok: bool = false;
+  let path: String = crate::sys::self_exe(inout ok);
+  assert ok == (len(path) > 0);
+  return move path;
+}
+
+// Prints 1, copies the input to the output in small pieces and prints 2, so that the order of the two kinds of write
+// shows. The number of bytes copied, -1 when a read or a write failed.
+pub fn copy_input() -> i64 ! io, alloc {
+  print(1);
+  let mut buf: [u8] = alloc(7, 0);
+  let mut total: i64 = 0;
+  for round in 0..100000
+    invariant 0 <= total && total <= round * 7
+  {
+    let n: i64 = crate::sys::stdin_read(inout buf, 0);
+    if n < 0 { return -1; }
+    if n == 0 {
+      print(2);
+      return total;
+    }
+    if !crate::sys::stdout_write(subview(buf, 0, n)) { return -1; }
+    total = total + n;
+  }
+  return -1;
+}
+
+// --- env list ---
+
+// The environment as the child of `run_without` would get it: env_names()[i] with env_values()[i].
+pub fn env_names() -> Vec<String> ! fs, alloc {
+  let mut left_out: i64 = 0;
+  let vars: Vec<crate::sys::EnvVar> = crate::sys::env_list(inout left_out);
+  let mut names: Vec<String> = vec_new::<String>();
+  let mut i: i64 = 0;
+  while i < len(vars)
+    invariant 0 <= i && i <= len(vars) && len(names) == i
+    decreases len(vars) - i
+  {
+    names = vec_push::<String>(move names, string_from(vec_get::<crate::sys::EnvVar>(vars, i).name));
+    i = i + 1;
+  }
+  return move names;
+}
+
+pub fn env_values() -> Vec<String> ! fs, alloc {
+  let mut left_out: i64 = 0;
+  let vars: Vec<crate::sys::EnvVar> = crate::sys::env_list(inout left_out);
+  let mut values: Vec<String> = vec_new::<String>();
+  let mut i: i64 = 0;
+  while i < len(vars)
+    invariant 0 <= i && i <= len(vars) && len(values) == i
+    decreases len(vars) - i
+  {
+    values = vec_push::<String>(move values, string_from(vec_get::<crate::sys::EnvVar>(vars, i).value));
+    i = i + 1;
+  }
+  return move values;
+}
+
+pub fn env_left_out() -> i64 ! fs, alloc {
+  let mut left_out: i64 = 0;
+  let vars: Vec<crate::sys::EnvVar> = crate::sys::env_list(inout left_out);
+  return left_out;
+}
+
+// Runs `program` with the listed environment without `dropped`, and nothing inherited. The output of the child, or
+// nothing when the run failed.
+pub fn run_without(flag: Stop, program: str, dropped: str) -> [u8] ! fs, proc, alloc {
+  let mut left_out: i64 = 0;
+  let vars: Vec<crate::sys::EnvVar> = crate::sys::env_list(inout left_out);
+  let mut env_names: ProcessArgs = proc_args_new();
+  let mut env_values: ProcessArgs = proc_args_new();
+  let mut i: i64 = 0;
+  while i < len(vars)
+    invariant 0 <= i && i <= len(vars)
+    invariant proc_args_len(env_names) <= i && proc_args_len(env_values) <= i
+    decreases len(vars) - i
+  {
+    if !string_eq(vec_get::<crate::sys::EnvVar>(vars, i).name, dropped) {
+      let name: ref str = vec_get::<crate::sys::EnvVar>(vars, i).name;
+      let value: ref str = vec_get::<crate::sys::EnvVar>(vars, i).value;
+      env_names = proc_args_push(move env_names, name);
+      env_values = proc_args_push(move env_values, value);
+    }
+    i = i + 1;
+  }
+  let args: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  let mut out: [u8] = alloc(0, 0);
+  let mut err: [u8] = alloc(0, 0);
+  let status: ExecStatus = proc_exec_tail(program, args, false, "", env_names, env_values, false,
+    inout out, 1048576, 0, inout err, 4096, 60000, 1000, 1000, flag);
+  if !status.exited || status.code != 0 || status.overflow { return alloc(0, 0); }
+  return move out;
 }

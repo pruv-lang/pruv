@@ -1,0 +1,24 @@
+// spec: R-6d-8t reject
+trusted rust type WriteFile = "::pruv_fs::WriteFile";
+trusted rust struct Info {
+  kind: i64, size: i64, mtime_ms: f64,
+  mode: i64, uid: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
+  dev_hi: i64, dev_lo: i64, ino_hi: i64, ino_lo: i64
+} = "::pruv_fs::Info";
+trusted rust fn open_update(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::open_update";
+trusted rust fn stat_write(f: WriteFile, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::stat_write";
+trusted rust fn pread_into_write(inout f: WriteFile, offset: i64, inout buf: [u8], count: i64, inout err: i64) -> i64 ! fs
+  requires offset >= 0 && 0 <= count && count <= len(buf)
+  ensures 0 <= result && result <= count && result <= len(buf) = "::pruv_fs::pread_into_write";
+trusted rust fn set_len(inout f: WriteFile, length: i64, inout err: i64) -> () ! fs
+  requires length >= 0
+  ensures true = "::pruv_fs::set_len";
+trusted rust fn close_write(take f: WriteFile, inout err: i64) -> () ! fs ensures true = "::pruv_fs::close_write";
+// The length must not be negative.
+pub fn cut(path: str, keep: i64) -> () ! fs {
+  let mut err: i64 = 0;
+  let Some(opened) = open_update(path, inout err) else { return; };
+  let mut f: WriteFile = move opened;
+  set_len(inout f, keep, inout err);
+  close_write(move f, inout err);
+}

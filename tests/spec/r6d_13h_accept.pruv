@@ -1,0 +1,15 @@
+// spec: R-6d-13h accept
+trusted rust fn stdin_read(inout out: [u8], start: i64) -> i64 ! io
+  requires 0 <= start && start < len(out)
+  ensures len(out) == len(old(out)) && -1 <= result && start + result <= len(out)
+  ensures forall k in 0..start: out[k] == old(out)[k] = "::pruv_host::stdin_read";
+trusted rust fn stdout_write(data: [u8]) -> bool ! io ensures true = "::pruv_host::stdout_write";
+// A range of a buffer reaches the host through a Pruv function, as in pkgs/sys.
+fn write(data: [u8]) -> bool ! io { return stdout_write(data); }
+// Copies at most one buffer of the input to the output.
+pub fn echo_once() -> bool ! io, alloc {
+  let mut buf: [u8] = alloc(64, 0);
+  let n: i64 = stdin_read(inout buf, 0);
+  if n <= 0 { return n == 0; }
+  return write(subview(buf, 0, n));
+}

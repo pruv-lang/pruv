@@ -75,7 +75,7 @@ impl FnVerifier<'_> {
             }
             "ev_add_signals" => {
                 let set = arg(1)?.try_ast()?.clone();
-                let range = z.and(&[set.ge_i(1), set.le_i(3)]);
+                let range = z.and(&[set.ge_i(1), set.le_i(7)]);
                 self.proc_need(st, g, e, code, &what, range);
             }
             _ => {}

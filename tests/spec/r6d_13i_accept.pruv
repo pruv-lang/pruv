@@ -1,0 +1,5 @@
+// spec: R-6d-13i accept
+trusted rust fn self_uid() -> i64 ! fs ensures 0 <= result && result <= 4294967295 = "::pruv_host::self_uid";
+pub fn owns(uid: i64) -> bool ! fs {
+  return self_uid() == uid;
+}

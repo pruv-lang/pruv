@@ -2781,7 +2781,7 @@ must_reject|tests/must_reject/sdl38_f64_foreign_optf_param.pruv	4 cases: error t
 must_reject|tests/must_reject/sdl38_f64_foreign_resf_ensures.pruv	4 cases: error type/foreign_path 4	VT=76eb7e0d84f1	Vt=76eb7e0d84f1	vT=76eb7e0d84f1	vt=76eb7e0d84f1
 must_reject|tests/must_reject/sdl38_f64_nested17_llvm.pruv	4 cases: ok 4	VT=f629a1978439	Vt=f629a1978439	vT=487e1f48174e	vt=487e1f48174e
 must_reject|tests/must_reject/sdl38_f64_raw_c_ident_ensures.pruv	4 cases: ok 4	VT=5bbb431e94ce	Vt=5bbb431e94ce	vT=86199b6a4108	vt=86199b6a4108
-must_reject|tests/must_reject/sdl39_ev_add_may_fail.pruv	4 cases: ok 4	VT=6372bf777d57	Vt=276b409d4cca	vT=7982b68ce485	vt=58a6a698f06c
+must_reject|tests/must_reject/sdl39_ev_add_may_fail.pruv	4 cases: ok 4	VT=12e5cb568eee	Vt=6bbac5c73463	vT=f0c26cfcee9d	vt=c263e6bdff24
 must_reject|tests/must_reject/sdl39_ev_interest_after_shutdown.pruv	4 cases: ok 4	VT=12cb3ca12d57	Vt=4a063b4b7581	vT=daf665f17973	vt=561adc75e6e9
 must_reject|tests/must_reject/sdl39_ev_resolve_effect.pruv	4 cases: error effect/missing_effect 4	VT=036b34e91411	Vt=036b34e91411	vT=036b34e91411	vt=036b34e91411
 must_reject|tests/must_reject/sdl39_unix_listener_live_path.pruv	4 cases: ok 4	VT=d83c2adab45f	Vt=d83c2adab45f	vT=6d91f1b953a8	vt=6d91f1b953a8
@@ -6882,9 +6882,9 @@ runtime|tests/runtime/g10a_a3l1_core.pruv	4 cases: ok 4	VT=480cc394b2f8	Vt=480cc
 runtime|tests/runtime/g10a_a3l1_end_race.pruv	4 cases: ok 4	VT=9e12f433f2e3	Vt=24d24cc18987	vT=d50ff21497a6	vt=229bf6710be0
 runtime|tests/runtime/g10a_a3l1_stale_wait.pruv	4 cases: ok 4	VT=d0653cae4173	Vt=d1c65d2d5094	vT=fcd4c5e08662	vt=63a63ec65cf2
 runtime|tests/runtime/g10a_l3_io.pruv	4 cases: ok 4	VT=e8956c4a1c65	Vt=e8956c4a1c65	vT=dcb812357dcb	vt=dcb812357dcb
-runtime|tests/runtime/g10a_l4_pty.pruv	4 cases: ok 4	VT=9c267a102412	Vt=524b0228fa3f	vT=8950e6be6020	vt=bf9495ffbd9e
+runtime|tests/runtime/g10a_l4_pty.pruv	4 cases: ok 4	VT=434388b3a369	Vt=212d458836fa	vT=05588274e626	vt=14b614840a22
 runtime|tests/runtime/g10a_l5_stop.pruv	4 cases: error type/foreign_path 4	VT=fef798bb1707	Vt=fef798bb1707	vT=fef798bb1707	vt=fef798bb1707
-runtime|tests/runtime/g10a_l5_wake.pruv	4 cases: ok 4	VT=381c7439012d	Vt=f1a6bd923106	vT=5b94e24af079	vt=201b7ab91cad
+runtime|tests/runtime/g10a_l5_wake.pruv	4 cases: ok 4	VT=a61541a3c2ec	Vt=fb0101af720b	vT=cb927b699bf1	vt=d3411034fe6d
 runtime|tests/runtime/g10a_l7_pty_limit.pruv	4 cases: error type/foreign_path 4	VT=06af08bad21e	Vt=06af08bad21e	vT=06af08bad21e	vt=06af08bad21e
 runtime|tests/runtime/g10a_r01_timer.pruv	4 cases: ok 4	VT=d3b35122076f	Vt=d3b35122076f	vT=99cb2b567bf6	vt=99cb2b567bf6
 runtime|tests/runtime/g10a_r02_echo.pruv	4 cases: ok 4	VT=d3b35122076f	Vt=d3b35122076f	vT=99cb2b567bf6	vt=99cb2b567bf6
