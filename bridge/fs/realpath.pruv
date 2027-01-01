@@ -7,16 +7,16 @@ trusted rust struct Info {
   kind: i64, size: i64, mtime_ms: f64,
   mode: i64, uid: i64, mtime_ns: i64, ctime_ns: i64, atime_ns: i64, nlink: i64,
   dev_hi: i64, dev_lo: i64, ino_hi: i64, ino_lo: i64
-} = "::path_host::Info";
+} = "::path_host::path::Info";
 
-trusted rust fn lstat(path: str, inout err: i64) -> Option<Info> ! fs ensures true = "::path_host::lstat";
-trusted rust fn access(path: str, mode: i64, inout err: i64) -> bool ! fs ensures true = "::path_host::access";
-trusted rust fn readlink(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::path_host::readlink";
-trusted rust fn refuse(inout err: i64) -> () ensures err == 2 = "::path_host::refuse";
-trusted rust fn is_windows() -> bool ensures true = "::path_host::is_windows";
+trusted rust fn lstat(path: str, inout err: i64) -> Option<Info> ! fs ensures true = "::path_host::path::lstat";
+trusted rust fn access(path: str, mode: i64, inout err: i64) -> bool ! fs ensures true = "::path_host::path::access";
+trusted rust fn readlink(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::path_host::path::readlink";
+trusted rust fn refuse(inout err: i64) -> () ensures err == 2 = "::path_host::path::refuse";
+trusted rust fn is_windows() -> bool ensures true = "::path_host::path::is_windows";
 // Both are proved in path.pruv.
 trusted rust fn resolve(win: bool, a: str, b: str, inout err: i64) -> String ! fs, alloc
-  ensures (err == 0) == (len(result) > 0) = "::path_host::resolve";
+  ensures (err == 0) == (len(result) > 0) = "::path_host::path::resolve";
 trusted rust fn root_end(win: bool, p: str) -> i64
   ensures 0 <= result && result <= len(p) && is_char_boundary(p, result) = "::path_host::path::root_end";
 

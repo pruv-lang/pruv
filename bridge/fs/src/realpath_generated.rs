@@ -16,7 +16,7 @@ macro_rules! unreachable { ($($t:tt)*) => { core::unreachable!($($t)*) } }
 #[allow(unused_macros)]
 macro_rules! vec { ($($t:tt)*) => { std::vec!($($t)*) } }
 #[allow(unused_imports)]
-use ::path_host::Info as pruv_m_t_1_4_Info;
+use ::path_host::path::Info as pruv_m_t_1_4_Info;
 
 
 #[allow(dead_code)]
@@ -98,7 +98,7 @@ fn pruv_m_f_1_6_access(path: &str, mode: i64, err: &mut i64) -> bool {
     struct pruv_ForeignGuard;
     impl ::std::ops::Drop for pruv_ForeignGuard { #[cold] fn drop(&mut self) { let m: &str = "pruv: foreign panic: crate::access\u{a}"; #[cfg(unix)] { if let Ok(mut f) = ::std::fs::OpenOptions::new().append(true).open("/dev/stderr") { let _ = ::std::io::Write::write_all(&mut f, m.as_bytes()); return; } } let _ = ::std::io::Write::write_all(&mut ::std::io::stderr(), m.as_bytes()); } }
     let pruv_fg = pruv_ForeignGuard;
-    let result: bool = ::path_host::access(path, mode, err);
+    let result: bool = ::path_host::path::access(path, mode, err);
     ::std::mem::forget(pruv_fg);
     result
 }
@@ -109,7 +109,7 @@ fn pruv_m_f_1_5_lstat(path: &str, err: &mut i64) -> ::std::option::Option<pruv_m
     struct pruv_ForeignGuard;
     impl ::std::ops::Drop for pruv_ForeignGuard { #[cold] fn drop(&mut self) { let m: &str = "pruv: foreign panic: crate::lstat\u{a}"; #[cfg(unix)] { if let Ok(mut f) = ::std::fs::OpenOptions::new().append(true).open("/dev/stderr") { let _ = ::std::io::Write::write_all(&mut f, m.as_bytes()); return; } } let _ = ::std::io::Write::write_all(&mut ::std::io::stderr(), m.as_bytes()); } }
     let pruv_fg = pruv_ForeignGuard;
-    let result: ::std::option::Option<pruv_m_t_1_4_Info> = ::path_host::lstat(path, err);
+    let result: ::std::option::Option<pruv_m_t_1_4_Info> = ::path_host::path::lstat(path, err);
     ::std::mem::forget(pruv_fg);
     result
 }
@@ -120,7 +120,7 @@ fn pruv_m_f_1_6_refuse(err: &mut i64) {
     struct pruv_ForeignGuard;
     impl ::std::ops::Drop for pruv_ForeignGuard { #[cold] fn drop(&mut self) { let m: &str = "pruv: foreign panic: crate::refuse\u{a}"; #[cfg(unix)] { if let Ok(mut f) = ::std::fs::OpenOptions::new().append(true).open("/dev/stderr") { let _ = ::std::io::Write::write_all(&mut f, m.as_bytes()); return; } } let _ = ::std::io::Write::write_all(&mut ::std::io::stderr(), m.as_bytes()); } }
     let pruv_fg = pruv_ForeignGuard;
-    let result: () = ::path_host::refuse(err);
+    let result: () = ::path_host::path::refuse(err);
     ::std::mem::forget(pruv_fg);
     result
 }
@@ -138,7 +138,7 @@ fn pruv_m_f_1_8_readlink(path: &str, err: &mut i64) -> ::std::string::String {
     struct pruv_ForeignGuard;
     impl ::std::ops::Drop for pruv_ForeignGuard { #[cold] fn drop(&mut self) { let m: &str = "pruv: foreign panic: crate::readlink\u{a}"; #[cfg(unix)] { if let Ok(mut f) = ::std::fs::OpenOptions::new().append(true).open("/dev/stderr") { let _ = ::std::io::Write::write_all(&mut f, m.as_bytes()); return; } } let _ = ::std::io::Write::write_all(&mut ::std::io::stderr(), m.as_bytes()); } }
     let pruv_fg = pruv_ForeignGuard;
-    let result: ::std::string::String = ::path_host::readlink(path, err);
+    let result: ::std::string::String = ::path_host::path::readlink(path, err);
     ::std::mem::forget(pruv_fg);
     if (result.len() as u128) > (1u128 << 40) { pruv_g6_repr("crate::readlink: result length"); }
     result
@@ -150,7 +150,7 @@ fn pruv_m_f_1_7_resolve(win: bool, a: &str, b: &str, err: &mut i64) -> ::std::st
     struct pruv_ForeignGuard;
     impl ::std::ops::Drop for pruv_ForeignGuard { #[cold] fn drop(&mut self) { let m: &str = "pruv: foreign panic: crate::resolve\u{a}"; #[cfg(unix)] { if let Ok(mut f) = ::std::fs::OpenOptions::new().append(true).open("/dev/stderr") { let _ = ::std::io::Write::write_all(&mut f, m.as_bytes()); return; } } let _ = ::std::io::Write::write_all(&mut ::std::io::stderr(), m.as_bytes()); } }
     let pruv_fg = pruv_ForeignGuard;
-    let result: ::std::string::String = ::path_host::resolve(win, a, b, err);
+    let result: ::std::string::String = ::path_host::path::resolve(win, a, b, err);
     ::std::mem::forget(pruv_fg);
     if (result.len() as u128) > (1u128 << 40) { pruv_g6_repr("crate::resolve: result length"); }
     result
@@ -170,7 +170,7 @@ fn pruv_m_f_1_10_is_windows() -> bool {
     struct pruv_ForeignGuard;
     impl ::std::ops::Drop for pruv_ForeignGuard { #[cold] fn drop(&mut self) { let m: &str = "pruv: foreign panic: crate::is_windows\u{a}"; #[cfg(unix)] { if let Ok(mut f) = ::std::fs::OpenOptions::new().append(true).open("/dev/stderr") { let _ = ::std::io::Write::write_all(&mut f, m.as_bytes()); return; } } let _ = ::std::io::Write::write_all(&mut ::std::io::stderr(), m.as_bytes()); } }
     let pruv_fg = pruv_ForeignGuard;
-    let result: bool = ::path_host::is_windows();
+    let result: bool = ::path_host::path::is_windows();
     ::std::mem::forget(pruv_fg);
     result
 }
