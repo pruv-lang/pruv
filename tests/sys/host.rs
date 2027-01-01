@@ -152,6 +152,64 @@ fn exits() {
     assert_eq!(sol::leave(256), 256);
 }
 
+// The command line, the executable and the user of a child started with arguments, and of one started with an
+// argument that is not Unicode.
+fn command_line() {
+    let exe = std::env::current_exe().unwrap();
+    assert_eq!(sol::exe(), exe.to_str().unwrap());
+    #[cfg(unix)]
+    {
+        let mine = std::fs::metadata(&exe).unwrap();
+        // the build made the file, so its owner is who runs the test
+        assert_eq!(sol::uid(), i64::from(std::os::unix::fs::MetadataExt::uid(&mine)));
+    }
+    #[cfg(windows)]
+    assert_eq!(sol::uid(), 0);
+    let given = ["", "a b", "--x=\u{e9}", "\"q\""];
+    let out = Command::new(&exe)
+        .args(given)
+        .env(ROLE, "args")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let seen = String::from_utf8(out.stdout).unwrap();
+    let mut expected = vec![format!("{:?}", exe.to_str().unwrap())];
+    expected.extend(given.iter().map(|a| format!("{a:?}")));
+    assert_eq!(seen.lines().skip(1).collect::<Vec<_>>(), expected[1..]);
+    assert_eq!(seen.lines().count(), expected.len());
+    let out = Command::new(&exe)
+        .arg(not_unicode())
+        .env(ROLE, "args")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "refused");
+}
+
+// The child copies its input to its output between two prints.
+fn streams() {
+    use std::io::Write;
+    for size in [0usize, 5, 7, 70_000] {
+        let data: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .env(ROLE, "cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let sent = data.clone();
+        let writer = std::thread::spawn(move || input.write_all(&sent).unwrap());
+        let out = child.wait_with_output().unwrap();
+        writer.join().unwrap();
+        assert!(out.status.success(), "{size}: {:?}", out.status);
+        let mut expected = b"1\n".to_vec();
+        expected.extend(&data);
+        expected.extend(b"2\n");
+        assert!(out.stdout == expected, "{size}: {} bytes", out.stdout.len());
+    }
+}
+
 // A child that lives until its input ends or something kills it.
 fn waiter() -> std::process::Child {
     Command::new(std::env::current_exe().unwrap())
@@ -342,6 +400,15 @@ fn owner_killed(group: bool) {
 fn main() {
     match std::env::var(ROLE).ok().as_deref() {
         Some("ppid") => println!("{}", sol::ppid()),
+        Some("args") => {
+            let list = sol::args();
+            if list.is_empty() {
+                println!("refused");
+            } else {
+                list.iter().for_each(|a| println!("{a:?}"));
+            }
+        }
+        Some("cat") => assert!(sol::copy_input() >= 0),
         Some("wait") => {
             let mut rest = Vec::new();
             std::io::Read::read_to_end(&mut std::io::stdin(), &mut rest).unwrap();
@@ -372,6 +439,8 @@ fn main() {
             resident_memory();
             environment();
             uuids();
+            command_line();
+            streams();
             exits();
             ties();
             println!("sys ok");

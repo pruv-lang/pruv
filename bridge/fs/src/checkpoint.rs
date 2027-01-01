@@ -252,6 +252,62 @@ pub fn statfs_free(path: &str, err: &mut i64) -> i64 {
     output(result, err).unwrap_or(0).min(i64::MAX as u64) as i64
 }
 
+/// The type of the file system that holds an existing file or folder, following
+/// links: the name the system gives (macOS, Windows), or on Linux the name
+/// fstype.pruv gives the magic number. Empty on failure.
+pub fn statfs_type(path: &str, err: &mut i64) -> String {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let result = rustix::fs::statfs(path)
+        // f_type's width and sign differ between ABIs; the magic is 32 bits.
+        .map(|s| crate::fstype::fs_type_name((s.f_type as u64 & 0xffff_ffff) as i64))
+        .map_err(io::Error::from);
+    #[cfg(target_vendor = "apple")]
+    let result = rustix::fs::statfs(path)
+        .map_err(io::Error::from)
+        .and_then(|s| {
+            let name = s.f_fstypename.iter().take_while(|&&c| c != 0);
+            String::from_utf8(name.map(|&c| c as u8).collect())
+                .map_err(|_| io::ErrorKind::InvalidData.into())
+        });
+    #[cfg(windows)]
+    let result = (|| {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+        let file = win::open_following(&native(path), 0)?;
+        let mut name = [0u16; 261];
+        // SAFETY: the handle is live, the name buffer has the given length and
+        // every other output is declined with a null pointer.
+        if unsafe {
+            GetVolumeInformationByHandleW(
+                file.as_raw_handle(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                name.as_mut_ptr(),
+                name.len() as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+        String::from_utf16(&name[..end]).map_err(|_| io::ErrorKind::InvalidData.into())
+    })();
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple",
+        windows
+    )))]
+    let result: io::Result<String> = {
+        let _ = path;
+        Err(io::ErrorKind::Unsupported.into())
+    };
+    output(result, err).unwrap_or_default()
+}
+
 pub fn lock_file(file: &File, err: &mut i64) -> bool {
     output(
         match file.try_lock() {

@@ -1,5 +1,6 @@
-// Facts about the own process (id, parent id, resident memory, environment, build target, exit), random UUIDs, whether
-// a child has ended and a tie that kills another process when this one ends. The operating
+// Facts about the own process (id, parent id, user id, resident memory, command line, executable, environment, build
+// target, exit), its standard input and output, random UUIDs, whether a child has ended and a tie that kills another
+// process when this one ends. The operating
 // system calls are in bridge/host; what is decided or computed from their answers is here. Rust back end only.
 // Build with --rust-extern for pruv_host. See README.md.
 mod wire;
@@ -11,6 +12,16 @@ trusted rust fn os_self_statm(inout out: [u8], inout page: i64) -> i64 ! fs
   ensures 0 <= result && result <= len(out) = "::pruv_host::self_statm";
 trusted rust fn os_env_get(name: str, inout found: bool) -> String ! fs, alloc
   ensures !found ==> len(result) == 0 = "::pruv_host::env_get";
+trusted rust fn os_self_uid() -> i64 ! fs ensures 0 <= result && result <= 4294967295 = "::pruv_host::self_uid";
+trusted rust fn os_args(inout ok: bool) -> Vec<String> ! fs, alloc
+  ensures !ok ==> len(result) == 0 = "::pruv_host::args";
+trusted rust fn os_self_exe(inout ok: bool) -> String ! fs, alloc
+  ensures ok == (len(result) > 0) = "::pruv_host::self_exe";
+trusted rust fn os_stdin_read(inout out: [u8], start: i64) -> i64 ! io
+  requires 0 <= start && start < len(out)
+  ensures len(out) == len(old(out)) && -1 <= result && start + result <= len(out)
+  ensures forall k in 0..start: out[k] == old(out)[k] = "::pruv_host::stdin_read";
+trusted rust fn os_stdout_write(data: [u8]) -> bool ! io ensures true = "::pruv_host::stdout_write";
 trusted rust fn os_build_os() -> String ! alloc ensures len(result) > 0 = "::pruv_host::build_os";
 trusted rust fn os_build_arch() -> String ! alloc ensures len(result) > 0 = "::pruv_host::build_arch";
 pub trusted rust type Tether = "::pruv_host::Tether" drop ! proc;
@@ -115,6 +126,47 @@ pub fn env_get(name: str, inout found: bool) -> String ! fs, alloc
     return string_new();
   }
   return os_env_get(name, inout found);
+}
+
+// The real user id of this process (Node's `process.getuid`); always 0 on Windows, which has no numeric user ids, as
+// the `uid` of `stat` there.
+pub fn self_uid() -> i64 ! fs
+  ensures 0 <= result && result <= 4294967295
+{
+  return os_self_uid();
+}
+
+// The command line of this process, the program name first. `ok` is false, and the list empty, when an argument is not
+// Unicode: none is altered or left out.
+pub fn self_args(inout ok: bool) -> Vec<String> ! fs, alloc
+  ensures !ok ==> len(result) == 0
+{
+  return os_args(inout ok);
+}
+
+// The path of the running executable as the system reports it. `ok` is false, and the path empty, when it cannot be
+// told or is not Unicode.
+pub fn self_exe(inout ok: bool) -> String ! fs, alloc
+  ensures ok == (len(result) > 0)
+{
+  return os_self_exe(inout ok);
+}
+
+// One read from standard input into buf[start..]: the number of bytes read, 0 only at the end of the input, -1 when
+// the system refuses. It waits for input. A short read is usual. Bytes before `start` are not touched.
+pub fn stdin_read(inout buf: [u8], start: i64) -> i64 ! io
+  requires 0 <= start && start < len(buf)
+  ensures len(buf) == len(old(buf))
+  ensures -1 <= result && start + result <= len(buf)
+  ensures forall k in 0..start: buf[k] == old(buf)[k]
+{
+  return os_stdin_read(inout buf, start);
+}
+
+// Writes all of `data` to standard output and flushes it, in order with `print`. False when the system refuses; a part
+// of `data` may then have been written.
+pub fn stdout_write(data: [u8]) -> bool ! io {
+  return os_stdout_write(data);
 }
 
 // Ends the process at once with `code`. Nothing after the call runs and no destructor runs.

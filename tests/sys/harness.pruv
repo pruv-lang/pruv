@@ -132,3 +132,44 @@ pub fn leave(code: i64) -> i64 ! proc
   }
   return code;
 }
+
+pub fn uid() -> i64 ! fs {
+  return crate::sys::self_uid();
+}
+
+// The command line, or an empty list when it is refused (it otherwise starts with the program name).
+pub fn args() -> Vec<String> ! fs, alloc {
+  let mut ok: bool = false;
+  let list: Vec<String> = crate::sys::self_args(inout ok);
+  assert !ok ==> len(list) == 0;
+  return move list;
+}
+
+// The executable's path, "" when it cannot be told.
+pub fn exe() -> String ! fs, alloc {
+  let mut ok: bool = false;
+  let path: String = crate::sys::self_exe(inout ok);
+  assert ok == (len(path) > 0);
+  return move path;
+}
+
+// Prints 1, copies the input to the output in small pieces and prints 2, so that the order of the two kinds of write
+// shows. The number of bytes copied, -1 when a read or a write failed.
+pub fn copy_input() -> i64 ! io, alloc {
+  print(1);
+  let mut buf: [u8] = alloc(7, 0);
+  let mut total: i64 = 0;
+  for round in 0..100000
+    invariant 0 <= total && total <= round * 7
+  {
+    let n: i64 = crate::sys::stdin_read(inout buf, 0);
+    if n < 0 { return -1; }
+    if n == 0 {
+      print(2);
+      return total;
+    }
+    if !crate::sys::stdout_write(subview(buf, 0, n)) { return -1; }
+    total = total + n;
+  }
+  return -1;
+}

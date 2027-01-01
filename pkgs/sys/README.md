@@ -1,6 +1,6 @@
 # sys
 
-Facts about the own process, random UUIDs, and tying another process to this one. Add `sys` to the package's dependencies (it depends on `pkgs/wire`) and
+Facts about the own process, its standard input and output, random UUIDs, and tying another process to this one. Add `sys` to the package's dependencies (it depends on `pkgs/wire`) and
 build with `--rust-extern` for `pruv_host` (bridge/host). Linux, macOS and Windows; Rust back end only.
 
 | Function | Result |
@@ -10,6 +10,11 @@ build with `--rust-extern` for `pruv_host` (bridge/host). Linux, macOS and Windo
 | `self_rss()` | resident memory in bytes (working set on Windows); -1 when the system does not give it |
 | `env_get(name, inout found)` | the value of a variable; `found` separates unset from empty |
 | `env_name_ok(name)` | not empty, no `=`, no NUL |
+| `self_uid()` | the real user id; 0 on Windows, as the owner `uid` of `stat` there |
+| `self_args(inout ok)` | the command line, the program name first; `ok` is false when an argument is not Unicode |
+| `self_exe(inout ok)` | the path of the running executable |
+| `stdin_read(inout buf, start)` | one read into `buf[start..]`; 0 only at the end of the input, -1 on failure |
+| `stdout_write(data)` | writes all of `data` and flushes, in order with `print`; false on failure |
 | `build_os()`, `build_arch()` | what the program was compiled for, in Rust's names |
 | `tether(pid, inout err)` | a `Tether`: `pid` is killed when it is dropped or this process ends, however it ends |
 | `untether(t)` | removes the tie and leaves the process running |
@@ -20,6 +25,9 @@ build with `--rust-extern` for `pruv_host` (bridge/host). Linux, macOS and Windo
 
 On Windows the parent id is the one recorded when the process was created, so that parent may have exited. Parts of an
 environment value that are not Unicode become U+FFFD, and names are case-insensitive on Windows.
+
+`self_args` and `self_exe` copy what the system holds once. `stdin_read` reads into the caller's buffer
+and `stdout_write` writes from it, through std's buffered `Stdin` and `Stdout`.
 
 `tether` is for a child that must not outlive its parent. Tie it right after starting it; a parent that dies between
 the two calls leaves the child running. What dies differs: on Windows the process joins a kill-on-close Job object,

@@ -1,0 +1,12 @@
+// spec: R-6d-13h reject
+trusted rust fn stdin_read(inout out: [u8], start: i64) -> i64 ! io
+  requires 0 <= start && start < len(out)
+  ensures len(out) == len(old(out)) && -1 <= result && start + result <= len(out)
+  ensures forall k in 0..start: out[k] == old(out)[k] = "::pruv_host::stdin_read";
+trusted rust fn stdout_write(data: [u8]) -> bool ! io ensures true = "::pruv_host::stdout_write";
+// A full buffer has no room: a 0 would then not mean the end of the input.
+pub fn fill(inout buf: [u8], start: i64) -> i64 ! io
+  requires 0 <= start && start <= len(buf)
+{
+  return stdin_read(inout buf, start);
+}

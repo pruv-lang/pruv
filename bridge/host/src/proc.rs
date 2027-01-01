@@ -1,6 +1,7 @@
-//! Facts about the own process: its id, its parent's id, its resident memory,
-//! its environment, and leaving it. Each function only asks the operating
-//! system and converts the answer; pkgs/sys holds the decisions and contracts.
+//! Facts about the own process: its id, its parent's id, its user, its resident
+//! memory, its command line, executable and environment, and leaving it. Each
+//! function only asks the operating system and converts the answer; pkgs/sys
+//! holds the decisions and contracts.
 
 /// The id of this process.
 pub fn self_pid() -> i64 {
@@ -38,6 +39,39 @@ pub fn self_ppid() -> i64 {
         return -1;
     }
     i64::try_from(info.InheritedFromUniqueProcessId).unwrap_or(-1)
+}
+
+/// The real user id, as Node's `process.getuid` gives it.
+#[cfg(unix)]
+pub fn self_uid() -> i64 {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    i64::from(unsafe { libc::getuid() })
+}
+
+/// Windows has no numeric user ids: 0, as `pruv_fs::Info::uid` there.
+#[cfg(windows)]
+pub fn self_uid() -> i64 {
+    0
+}
+
+/// The command line, the program name first. `ok` is false, and the list empty,
+/// when an argument is not Unicode: none is altered or left out.
+pub fn args(ok: &mut bool) -> Vec<String> {
+    let list: Result<Vec<String>, _> = std::env::args_os()
+        .map(std::ffi::OsString::into_string)
+        .collect();
+    *ok = list.is_ok();
+    list.unwrap_or_default()
+}
+
+/// The path of the running executable as the operating system reports it.
+/// `ok` is false, and the path empty, when it cannot be told or is not Unicode.
+pub fn self_exe(ok: &mut bool) -> String {
+    let path = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.into_os_string().into_string().ok());
+    *ok = path.is_some();
+    path.unwrap_or_default()
 }
 
 /// Resident memory of this process in bytes, or -1 where this call does not

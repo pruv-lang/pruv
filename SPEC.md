@@ -1827,6 +1827,15 @@ trusted rust fn write_at(inout f: WriteFile, offset: i64, data: [u8], inout err:
   ensures true = "::pruv_fs::write_at";
 trusted rust fn set_mtime(path: str, ms: i64, inout err: i64) -> () ! fs ensures true = "::pruv_fs::set_mtime";
 trusted rust fn close_write(take f: WriteFile, inout err: i64) -> () ! fs ensures true = "::pruv_fs::close_write";
+trusted rust fn open_update(path: str, inout err: i64) -> Option<WriteFile> ! fs ensures true = "::pruv_fs::open_update";
+trusted rust fn stat_write(f: WriteFile, inout err: i64) -> Option<Info> ! fs ensures true = "::pruv_fs::stat_write";
+trusted rust fn pread_into_write(inout f: WriteFile, offset: i64, inout buf: [u8], count: i64, inout err: i64) -> i64 ! fs
+  requires offset >= 0 && 0 <= count && count <= len(buf)
+  ensures 0 <= result && result <= count && result <= len(buf) = "::pruv_fs::pread_into_write";
+trusted rust fn set_len(inout f: WriteFile, length: i64, inout err: i64) -> () ! fs
+  requires length >= 0
+  ensures true = "::pruv_fs::set_len";
+trusted rust fn statfs_type(path: str, inout err: i64) -> String ! fs, alloc ensures true = "::pruv_fs::statfs_type";
 trusted rust fn copy_stream(inout src: ReadFile, inout dst: WriteFile, cancel: Cancel, inout err: i64) -> () ! fs ensures true = "::pruv_fs::copy_stream";
 trusted rust fn rename_exclusive(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_exclusive";
 trusted rust fn rename_replace(src: str, dst: str, inout err: i64) -> () ! fs ensures true = "::pruv_fs::rename_replace";
@@ -1901,6 +1910,27 @@ trusted rust fn drop_cancel(take flag: Cancel) -> () ensures true = "::std::mem:
   otherwise 2. A file system may store a coarser or nearer value than asked. A later write sets the
   time again, so call it after `close_write`.
   [Tests](bridge/fs/tests/write.rs) of both calls.
+- R-6d-8t `open_update` — Open an existing file for reading and writing, keeping its content and
+  creating nothing; a missing path gives 1. As `open_read`, it strips trailing separators and refuses a
+  final link with 3 without following it, also a link put at the path meanwhile; earlier components may
+  follow links. A folder gives 2. A FIFO opens without waiting and a device opens as it is, so check the
+  kind with `stat_write` where that matters. The position starts at 0: `write_all` overwrites from there,
+  and `write_at` places bytes. `pread_into_write` is `pread_into` on such a handle; the handles of the
+  `create_*` functions cannot read and give 2. `set_len` cuts the file or grows it with zeros to `length`
+  bytes without moving the position; it refuses a handle of `create_append_mode` with 2, and gives 2 for
+  a length the file system cannot hold. None of these calls truncates on open or allocates. Tests:
+  [accept](tests/spec/r6d_8t_accept.pruv), [reject](tests/spec/r6d_8t_reject.pruv), [the
+  calls](bridge/fs/tests/update.rs).
+- R-6d-8u `statfs_type` — The type of the file system that holds an existing file or folder, following
+  links. macOS gives the name `statfs` records (`apfs`, `hfs`, `nfs`, `smbfs`, ...) and Windows the name
+  `GetVolumeInformationByHandleW` reports (`NTFS`, `ReFS`, `FAT32`, `exFAT`; for a network share the
+  server's). Linux has only a magic number, which [fstype.pruv](bridge/fs/fstype.pruv) names
+  (`ext2/ext3` also for ext4, `btrfs`, `xfs`, `tmpfs`, `overlayfs`, `nfs`, `cifs`, `smb2`, `fuse`, ...)
+  and writes as `0x` and eight hex digits when it is not in the list. The names differ between systems;
+  compare them per system. Failure gives an empty string. From `bridge/fs`, run
+  `pruvc fstype.pruv --emit rs -o src/fstype_generated.rs`; the filesystem integration test checks it.
+  Tests: [accept](tests/spec/r6d_8u_accept.pruv), [reject](tests/spec/r6d_8u_reject.pruv), [the
+  call](bridge/fs/tests/update.rs).
 - `copy_stream` reads the supplied handle from its current position until EOF, advancing
   both cursors. The caller first checks the opened file against the expected identity.
   The operation never reopens the source. It reuses one 64 KiB buffer, retries interrupted
@@ -2104,6 +2134,44 @@ trusted rust fn child_ended(pid: i64) -> bool ! proc ensures true = "::pruv_host
   macOS answer only for a child of this process (`waitid` with `WNOWAIT`); Windows answers for any process this one may
   wait on. Tests: [accept](tests/spec/r6d_13f_accept.pruv), [reject](tests/spec/r6d_13f_reject.pruv), [the unit
   tests](bridge/host/src/tether.rs), [the package test](tests/sys/host.rs).
+
+### Command line, standard streams and user (Rust backend)
+
+Also from [pruv_host](bridge/host/src/proc.rs), used by [pkgs/sys](pkgs/sys/README.md):
+
+```pruv
+trusted rust fn args(inout ok: bool) -> Vec<String> ! fs, alloc
+  ensures !ok ==> len(result) == 0 = "::pruv_host::args";
+trusted rust fn self_exe(inout ok: bool) -> String ! fs, alloc
+  ensures ok == (len(result) > 0) = "::pruv_host::self_exe";
+trusted rust fn stdin_read(inout out: [u8], start: i64) -> i64 ! io
+  requires 0 <= start && start < len(out)
+  ensures len(out) == len(old(out)) && -1 <= result && start + result <= len(out)
+  ensures forall k in 0..start: out[k] == old(out)[k] = "::pruv_host::stdin_read";
+trusted rust fn stdout_write(data: [u8]) -> bool ! io ensures true = "::pruv_host::stdout_write";
+trusted rust fn self_uid() -> i64 ! fs ensures 0 <= result && result <= 4294967295 = "::pruv_host::self_uid";
+```
+
+- R-6d-13g `args`, `self_exe` — `args` is the command line, the program name first. When an argument is
+  not Unicode (arbitrary bytes on Unix, an unpaired surrogate on Windows), `ok` is false and the list
+  empty: none is altered or left out. `self_exe` is the path of the running executable as the system
+  reports it (Rust's `std::env::current_exe`: it may keep a symbolic link of the path, and Linux appends
+  ` (deleted)` once the file is removed); `ok` is false and the path empty when it cannot be told or is
+  not Unicode. Tests: [accept](tests/spec/r6d_13g_accept.pruv), [reject](tests/spec/r6d_13g_reject.pruv),
+  [the package test](tests/sys/host.rs).
+- R-6d-13h `stdin_read`, `stdout_write` — `stdin_read` reads once into `out[start..]` and gives the number
+  of bytes, 0 only at the end of the input and -1 when the system refuses; it waits for input, retries
+  interruptions and leaves the bytes before `start` alone. `stdout_write` writes all of `data` and
+  flushes, so it keeps its order with `print` and survives `exit_now`; false when the system refuses,
+  with a part possibly written. Both use Rust's `Stdin` and `Stdout`: other reads and prints of the same
+  program share their buffers. A Windows console takes only UTF-8, and a process without a standard
+  handle reads the end of the input and writes with success to nowhere, as in Rust. Tests:
+  [accept](tests/spec/r6d_13h_accept.pruv), [reject](tests/spec/r6d_13h_reject.pruv), [the package
+  test](tests/sys/host.rs).
+- R-6d-13i `self_uid` — The real user id of the process (`getuid`, as Node's `process.getuid`), not the
+  effective one. Windows has no numeric user ids and gives 0, as the `uid` of `stat` there (R-6d-8a), so
+  a file's owner compares equal. Tests: [accept](tests/spec/r6d_13i_accept.pruv),
+  [reject](tests/spec/r6d_13i_reject.pruv), [the package test](tests/sys/host.rs).
 
 ### Raw DEFLATE and local time (Rust backend)
 
