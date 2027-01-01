@@ -1325,7 +1325,7 @@ SPEC R-6n-3 to R-6n-10. Catalog signatures and effects:
 | `ev_add_stop(take l: Loop, flag: Stop) -> Loop` | async, alloc | `count < cap` |
 | `ev_resolve(take l: Loop, host: str) -> Loop` | async, net, alloc | `count < cap` |
 | `ev_connect(take l: Loop, ip: str, port: i64) -> Loop` | async, net, alloc | `count < cap`, `1 <= port <= 65535` |
-| `ev_add_signals(take l: Loop, set: i64) -> Loop` | async, proc, alloc | `count < cap`, `1 <= set <= 3` |
+| `ev_add_signals(take l: Loop, set: i64) -> Loop` | async, proc, alloc | `count < cap`, `1 <= set <= 7` |
 | `ev_proc_resize(take l: Loop, slot: i64, cols: i64, rows: i64, inout ok: bool) -> Loop` | async, proc | kind 3 |
 | `ev_peer_uid(l: Loop, slot: i64) -> i64` | async | kind 1 |
 

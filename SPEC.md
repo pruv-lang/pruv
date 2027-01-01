@@ -7467,10 +7467,13 @@ Wait scans round-robin, reports one event, and frees fired timers. End and error
   whatever the interest of the slot. A write before event 6 cannot
   be proved. Trying the addresses of a name one after another is program code. Tests: [accept](tests/spec/r6n_7_connect_ok.pruv), [reject early write](tests/spec/r6n_7_connect_early_write.pruv).
 - R-6n-8 **Signals and terminal size.** `ev_add_signals(take l, set)` requires `ev_ok(l)`, `ev_count(l) < ev_cap(l)`
-  and `1 <= set <= 3` (bit 1 interrupt, bit 2 terminate; on Windows Ctrl-C and console close) and adds a slot of kind
-  1 with the write side closed, or sets the loop error. Each received signal of the set is one byte, 1 or 2, read
-  with `ev_read` (which needs `net`). `ev_proc_resize(take l, slot, cols, rows, inout ok)` requires `ev_ok(l)` and a
-  process slot; `ok` is true when the child has a terminal and it took the size. The loop error stays 0. Tests: [accept](tests/spec/r6n_8_signals_resize_ok.pruv), [reject signal set](tests/spec/r6n_8_signals_set.pruv).
+  and `1 <= set <= 7` (bit 1 interrupt, bit 2 terminate, bit 4 hang-up; `SIGINT`, `SIGTERM` and `SIGHUP`) and adds a
+  slot of kind 1 with the write side closed, or sets the loop error. Each received signal of the set is one byte with
+  its bit, 1, 2 or 4, read with `ev_read` (which needs `net`). While a slot wants a signal its action is replaced,
+  also an ignored one such as `SIGHUP` under `nohup`, and the earlier action comes back with the last such slot. On
+  Windows the interrupt is Ctrl-C and the termination the console close; there is no hang-up, so bit 4 is accepted
+  and never delivers (the console close stays byte 2, where Node reports `SIGHUP`).
+  `ev_proc_resize(take l, slot, cols, rows, inout ok)` requires `ev_ok(l)` and a process slot; `ok` is true when the child has a terminal and it took the size. The loop error stays 0. Tests: [accept](tests/spec/r6n_8_signals_resize_ok.pruv), [reject signal set](tests/spec/r6n_8_signals_set.pruv).
 - R-6n-9 **Peer user id.** `ev_peer_uid(l, slot)` borrows the loop, requires `ev_ok(l)` and a socket slot, and returns
   the user id of the process at the other end of a Unix socket, or -1 when it is unknown:
   `-1 <= result <= 4294967295`. Tests: [accept](tests/spec/r6n_9_peer_uid_ok.pruv), [reject assumed id](tests/spec/r6n_9_peer_uid_known.pruv).

@@ -5,7 +5,7 @@ fn add(take l0: Loop) -> Loop ! async, net, proc, alloc
   requires ev_count(l0) < ev_cap(l0)
 {
   let mut l: Loop = move l0;
-  l = ev_add_signals(move l, 3);
+  l = ev_add_signals(move l, 7);
   if !ev_ok(l) || ev_last(l) < 0 { return move l; }
   let s: i64 = ev_last(l);
   assert ev_kind(l, s) == 1 && !ev_write_open(l, s);

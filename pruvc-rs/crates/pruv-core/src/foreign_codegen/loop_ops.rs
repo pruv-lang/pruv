@@ -271,7 +271,7 @@ pub(super) fn wrapper(op: &str) -> Option<Wrapper> {
         "ev_add_stop" => ("l: pruv_Loop, flag: &::pruv_fs::Cancel", "pruv_Loop", "l.error == 0 && pruv_ev_count(&l) < l.slots.len() as i64", "pruv_ev_add_stop(l, flag)", ""),
         "ev_watch_exit" => ("l: pruv_Loop, slot: i64", "pruv_Loop", "pruv_ev_valid(&l, slot, 3)", "pruv_ev_watch_exit(l, slot)", ""),
         "ev_proc_resize" => ("l: pruv_Loop, slot: i64, cols: i64, rows: i64, ok: &mut bool", "pruv_Loop", "pruv_ev_valid(&l, slot, 3)", "pruv_ev_proc_resize(l, slot, cols, rows, ok)", ""),
-        "ev_add_signals" => ("l: pruv_Loop, set: i64", "pruv_Loop", "l.error == 0 && pruv_ev_count(&l) < l.slots.len() as i64 && set >= 1 && set <= 3", "pruv_ev_add_signals(l, set)", ""),
+        "ev_add_signals" => ("l: pruv_Loop, set: i64", "pruv_Loop", "l.error == 0 && pruv_ev_count(&l) < l.slots.len() as i64 && set >= 1 && set <= 7", "pruv_ev_add_signals(l, set)", ""),
         _ => return None,
     })
 }

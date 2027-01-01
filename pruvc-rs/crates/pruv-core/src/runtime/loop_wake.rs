@@ -158,9 +158,9 @@ fn pruv_ev_connected(st: &::std::net::TcpStream, revents: i16, s: &mut PruvEvQue
     }
 }
 
-// The signal slots: what each wants (1 interrupt, 2 terminate) and the write end of its socket pair
-struct PruvEvSigTable { slots: Vec<(u64, i64, ::std::net::TcpStream)>, next: u64, old: [Option<PruvEvSigAction>; 2] }
-static PRUV_EV_SIGNALS: ::std::sync::Mutex<PruvEvSigTable> = ::std::sync::Mutex::new(PruvEvSigTable { slots: Vec::new(), next: 0, old: [None, None] });
+// The signal slots: what each wants (1 interrupt, 2 terminate, 4 hang-up) and the write end of its socket pair
+struct PruvEvSigTable { slots: Vec<(u64, i64, ::std::net::TcpStream)>, next: u64, old: [Option<PruvEvSigAction>; 3] }
+static PRUV_EV_SIGNALS: ::std::sync::Mutex<PruvEvSigTable> = ::std::sync::Mutex::new(PruvEvSigTable { slots: Vec::new(), next: 0, old: [None, None, None] });
 // one byte to every slot that wants the signal; true when one took it
 fn pruv_ev_deliver(n: u8) -> bool {
     let t = PRUV_EV_SIGNALS.lock().unwrap_or_else(|e| e.into_inner());
@@ -199,7 +199,7 @@ extern "C" fn pruv_ev_on_signal(sig: i32) {
         #[cfg(any(target_os="solaris",target_os="illumos"))]
         #[link_name = "___errno"] fn errno() -> *mut i32;
     }
-    let n: u8 = if sig == 2 { 1 } else { 2 };
+    let n: u8 = match sig { 2 => 1, 15 => 2, _ => 4 };
     unsafe {
         let saved = *errno();
         write(PRUV_EV_SIG_PIPE.load(::std::sync::atomic::Ordering::SeqCst), &n, 1);
@@ -214,7 +214,7 @@ fn pruv_ev_sig_handlers(t: &mut PruvEvSigTable) -> bool {
         fn signal(sig: i32, handler: usize) -> usize;
     }
     let wanted = t.slots.iter().fold(0, |w, s| w | s.1);
-    for (at, (bit, sig)) in [(1i64, 2i32), (2, 15)].into_iter().enumerate() {
+    for (at, (bit, sig)) in [(1i64, 2i32), (2, 15), (4, 1)].into_iter().enumerate() {
         if wanted & bit != 0 && t.old[at].is_none() {
             let mut old = PruvEvSigAction([0; 512]);
             if unsafe { sigaction(sig, ::std::ptr::null(), &mut old) } != 0 { return false; }
@@ -255,7 +255,8 @@ fn pruv_ev_sig_pair() -> ::std::io::Result<(::std::net::TcpStream, ::std::net::T
     pruv_unix::quiet(b.as_raw_fd());
     Ok((::std::net::TcpStream::from(OwnedFd::from(a)), ::std::net::TcpStream::from(OwnedFd::from(b))))
 }
-// Windows: Ctrl-C is the interrupt and the console close the termination; the handler runs on a thread of its own
+// Windows: Ctrl-C is the interrupt and the console close the termination; there is no hang-up. The handler runs on a
+// thread of its own
 #[cfg(windows)]
 unsafe extern "system" fn pruv_ev_on_console(kind: u32) -> i32 {
     let n = match kind { 0 => 1u8, 2 => 2, _ => return 0 };
@@ -299,7 +300,7 @@ fn pruv_ev_signal_slot(set: i64) -> Option<PruvEvSignals> {
 #[allow(dead_code)]
 fn pruv_ev_add_signals(mut l: pruv_Loop, set: i64) -> pruv_Loop {
     let Some(i) = pruv_ev_new_slot(&mut l) else { return l; };
-    if !(1..=3).contains(&set) { pruv_ev_fail(&mut l, 1); return l; }
+    if !(1..=7).contains(&set) { pruv_ev_fail(&mut l, 1); return l; }
     let Some(s) = pruv_ev_signal_slot(set) else { pruv_ev_fail(&mut l, 2); return l; };
     l.shared.state.lock().unwrap()[i] = PruvEvQueue::default();
     pruv_ev_filled(&mut l, i, 1, PruvEvResource::Signals(s));

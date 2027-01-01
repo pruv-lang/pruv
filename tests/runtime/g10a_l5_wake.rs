@@ -22,22 +22,24 @@ fn signals() {
         fn kill(pid: i32, sig: i32) -> i32;
     }
     // ignored outside the loop: a signal sent too early is lost instead of ending the test
-    unsafe { signal(2, 1); signal(15, 1); }
+    unsafe { signal(1, 1); signal(2, 1); signal(15, 1); }
     static DONE: AtomicBool = AtomicBool::new(false);
     let pid = std::process::id() as i32;
     let sender = std::thread::spawn(move || {
         while !DONE.load(Ordering::SeqCst) {
-            for sig in [2, 15] {
+            for sig in [1, 2, 15] {
                 unsafe { kill(pid, sig) };
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }
     });
+    assert_eq!(sol::signals(7, 9), 7, "all three signals");
     assert_eq!(sol::signals(3, 6), 3, "both signals");
     assert_eq!(sol::signals(1, 3), 1, "interrupt only");
     assert_eq!(sol::signals(2, 3), 2, "termination only");
+    assert_eq!(sol::signals(4, 3), 4, "hang-up only");
     // the handlers are gone with their slots: the action of before is back
-    for sig in [2, 15] {
+    for sig in [1, 2, 15] {
         assert_eq!(unsafe { signal(sig, 1) }, 1, "action of signal {sig} not restored");
     }
     DONE.store(true, Ordering::SeqCst);
@@ -77,6 +79,7 @@ fn signals() {
     });
     assert_eq!(sol::signals(3, 3), 1, "Ctrl-C");
     assert_eq!(sol::signals(1, 3), 1, "Ctrl-C again");
+    assert_eq!(sol::signals(5, 3), 1, "the hang-up bit is accepted and gives nothing");
     DONE.store(true, Ordering::SeqCst);
     sender.join().unwrap();
     std::process::exit(0);

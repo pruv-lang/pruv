@@ -5872,7 +5872,7 @@ mutate|tests/runtime/g10a_a3l1_stale_wait.pruv	6 cases: error parse/syntax 3, ok
 mutate|tests/runtime/g10a_l3_io.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=7b44c4d66f19	1/parse=e99f4e8a71f1	2/parse=24bbe8fe5748	3/parse=79946447c019	4/parse=ee2352f9fd2c	5/parse=72a6887005bd
 mutate|tests/runtime/g10a_l4_pty.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=1babcc017000	1/parse=ee2352f9fd2c	2/parse=2e1d1ef0177d	3/parse=fd2373362acb	4/parse=3f4125fc71c8	5/parse=8ccb9cdd68b0
 mutate|tests/runtime/g10a_l5_stop.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, error parse/generic_	0/parse=a3392217aaf8	1/parse=7435465d52b5	2/parse=789852c46f30	3/parse=883cb3d04111	4/parse=148649e7fa88	5/parse=714d56a2c67d
-mutate|tests/runtime/g10a_l5_wake.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/parse=62d5ae2f845c	1/parse=4d5ef4b68b09	2/parse=c21ddd4c313e	3/parse=4b5ce0894b24	4/parse=28be76182c7b	5/parse=1edf8af62f52
+mutate|tests/runtime/g10a_l5_wake.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/parse=62d5ae2f845c	1/parse=4d5ef4b68b09	2/parse=c21ddd4c313e	3/parse=4b5ce0894b24	4/parse=28be76182c7b	5/parse=d55c9851100f
 mutate|tests/runtime/g10a_l7_pty_limit.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, ok 2	0/parse=f5beb6d1c9ee	1/parse=7fa38d0e58bc	2/parse=9bd2bc761122	3/parse=3bb62fe4588a	4/parse=b465cef6d691	5/parse=884a62ad9159
 mutate|tests/runtime/g10a_r01_timer.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=f2b95d28b15d	1/parse=793076f7fb72	2/parse=fb8357a58ffa	3/parse=e54bd24dba85	4/parse=302b5b8ccf9a	5/parse=2d79fe1bec1f
 mutate|tests/runtime/g10a_r02_echo.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=a7f9ec1fc21e	1/parse=c739f8252919	2/parse=496cf34c1f93	3/parse=14c879154e25	4/parse=22bebde64321	5/parse=df5d609f2d8d
@@ -6980,7 +6980,7 @@ runtime|tests/runtime/g10a_a3l1_stale_wait.pruv	1 case: ok 1	parse=c25f4f244600
 runtime|tests/runtime/g10a_l3_io.pruv	1 case: ok 1	parse=8bc028233ab2
 runtime|tests/runtime/g10a_l4_pty.pruv	1 case: ok 1	parse=2e5e94b39f15
 runtime|tests/runtime/g10a_l5_stop.pruv	1 case: ok 1	parse=7c9e2759c46d
-runtime|tests/runtime/g10a_l5_wake.pruv	1 case: ok 1	parse=afdf072ac85b
+runtime|tests/runtime/g10a_l5_wake.pruv	1 case: ok 1	parse=12ae2aedc559
 runtime|tests/runtime/g10a_l7_pty_limit.pruv	1 case: ok 1	parse=0a6081210f1d
 runtime|tests/runtime/g10a_r01_timer.pruv	1 case: ok 1	parse=3ba262a9e8e1
 runtime|tests/runtime/g10a_r02_echo.pruv	1 case: ok 1	parse=3ba262a9e8e1
