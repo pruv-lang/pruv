@@ -24,12 +24,8 @@ impl Emitter<'_> {
         if self.cancel(optional.unwrap_or(ty)) {
             return Err("Cancel is an input signal only".into());
         }
-        let state = self.state(ty).filter(|(_, access)| *access == Access::Take);
-        let m = if let Some((class, _)) = state {
-            Mapping {
-                expr: format!("{class} {{ slot: pruv_state::new(answer) }}"),
-                js: class,
-            }
+        let m = if let Some(state) = self.state_result(ty) {
+            state
         } else if let Some(class) = optional.and_then(|t| self.handle(t)) {
             if !(worker || sync_fs) || !unwrap.is_empty() {
                 return Err(ty.into());
@@ -39,6 +35,7 @@ impl Emitter<'_> {
                     r#"{class} {{ value: std::sync::Arc::new(std::sync::Mutex::new(Some(answer.ok_or_else(|| napi::Error::from_reason("handle creation failed"))?))) }}"#
                 ),
                 js: class,
+                class: None,
             }
         } else if let Some(class) = self.handle(ty) {
             if !(worker || sync_fs) || !unwrap.is_empty() {
@@ -49,6 +46,7 @@ impl Emitter<'_> {
                     "{class} {{ value: std::sync::Arc::new(std::sync::Mutex::new(Some(answer))) }}"
                 ),
                 js: class,
+                class: None,
             }
         } else if ty == "pruv_Process" && serial {
             // Even a handle returned synchronously has async wait and close.
@@ -58,6 +56,7 @@ impl Emitter<'_> {
             Mapping {
                 js: "ProcessHandle".into(),
                 expr: r#"ProcessHandle { child: Some(answer.node_transfer().map_err(|e| napi::Error::from_reason(format!("Process spawn error: {e}")))?) }"#.into(),
+                class: None,
             }
         } else if worker && proc_state && unwrap.is_empty() {
             match self.table(ty)? {
@@ -149,11 +148,8 @@ impl Emitter<'_> {
         if self.handle(inner).is_some() || ty == "pruv_Process" {
             return Err(ty.into());
         }
-        let m = match self.state(ty).filter(|(_, access)| *access == Access::Take) {
-            Some((class, _)) => Mapping {
-                expr: format!("{class} {{ slot: pruv_state::new(answer) }}"),
-                js: class,
-            },
+        let m = match self.state_result(ty) {
+            Some(state) => state,
             None => self.map(ty, "answer", Site::Return)?,
         };
         // The task holds the lease and drops it on the JS thread after settling. A

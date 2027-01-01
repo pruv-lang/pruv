@@ -261,42 +261,49 @@ async function procStates() {
   assert.equal(await end, 1);
 }
 
+// Runs hook once, when the next write of an array's first element happens: inside ToNapiValue.
+function onFirstElement(hook) {
+  Object.defineProperty(Array.prototype, '0', {
+    configurable: true,
+    set(value) {
+      delete Array.prototype[0];
+      Object.defineProperty(this, '0', { value, enumerable: true, writable: true, configurable: true });
+      hook(value);
+    },
+  });
+}
+
 function syncStateConversion() {
   const s = m.accStart(2);
-  assert.deepEqual(m.accStep(s), { stepCount: 1 });
+  assert.deepEqual(m.accStep(s), { stepCount: [1] });
   assert.equal(m.accCount(s), 1);
   const failure = new Error('step conversion failed');
   const failed = { code: 'InvalidArg', message: 'state failed' };
-  // Writing the result field runs JS inside ToNapiValue, after the update.
-  let seen;
-  Object.defineProperty(Object.prototype, 'stepCount', {
-    configurable: true,
-    set(value) {
+  // Writing the result array runs JS inside ToNapiValue, after the update.
+  let seen, result;
+  try {
+    onFirstElement(value => {
       assert.throws(() => m.accCount(s), busy);
       seen = value;
-      Object.defineProperty(this, 'stepCount', { value, enumerable: true });
-    },
-  });
-  try {
-    assert.deepEqual(m.accStep(s), { stepCount: 2 });
-    assert.equal(seen, 2);
-    assert.equal(m.accCount(s), 2);
-  } finally { delete Object.prototype.stepCount; }
+    });
+    result = m.accStep(s);
+  } finally { delete Array.prototype[0]; }
+  assert.deepEqual(result, { stepCount: [2] });
+  assert.equal(seen, 2);
+  assert.equal(m.accCount(s), 2);
 
   const taken = m.accStart(1);
-  Object.defineProperty(Object.prototype, 'stepCount', {
-    configurable: true,
-    set() {
-      throw failure;
-    },
-  });
-  try {
-    assert.throws(() => m.accView(s), e => e === failure);
-    assert.equal(m.accCount(s), 2);
-    assert.throws(() => m.accEnd(taken), e => e === failure);
-    assert.throws(() => m.accCount(taken), consumed);
-    assert.throws(() => m.accStep(s), e => e === failure);
-  } finally { delete Object.prototype.stepCount; }
+  const failing = run => () => {
+    try {
+      onFirstElement(() => { throw failure; });
+      return run();
+    } finally { delete Array.prototype[0]; }
+  };
+  assert.throws(failing(() => m.accView(s)), e => e === failure);
+  assert.equal(m.accCount(s), 2);
+  assert.throws(failing(() => m.accEnd(taken)), e => e === failure);
+  assert.throws(() => m.accCount(taken), consumed);
+  assert.throws(failing(() => m.accStep(s)), e => e === failure);
   assert.throws(() => m.accCount(s), failed);
 
   const set = m.accStart(1);
@@ -741,6 +748,37 @@ async function fsParallel() {
   }
 }
 
+// V8 is told what a large state holds, so allocating alone collects dropped
+// ones. Without that the small class objects never bring on a collection.
+async function largeStates() {
+  // externalBytes reads V8's total, which also counts array buffers: collect the
+  // earlier ones first. No finalizer runs between synchronous calls.
+  global.gc();
+  await new Promise(resolve => setImmediate(resolve));
+  global.gc();
+  const before = m.externalBytes();
+  const told = () => m.externalBytes() - before;
+  const s = m.bulkStart(1 << 20);
+  const made = told();
+  assert.ok(made >= 8 << 20 && made < 9 << 20, `told ${made}`);
+  assert.equal(m.bulkPush(s, 1), (1 << 20) + 1);
+  assert.ok(told() >= 16 << 20 && told() < 17 << 20, `told ${told()}`);
+  assert.equal(m.bulkEnd(s), (1 << 20) + 1);
+  assert.equal(told(), 0);
+  const deep = m.deepStart(1000);
+  assert.ok(told() >= 0 && told() < 1 << 20, `told ${told()}`);
+  assert.equal(m.indexCount(deep), 0);
+  assert.throws(() => m.bulkPush(s, 1), consumed);
+  assert.equal(m.indexCount(await m.indexStart()), 0);
+  let freed = 0;
+  const registry = new FinalizationRegistry(() => ++freed);
+  for (let i = 0; i < 40; ++i) {
+    registry.register(m.bulkStart(1 << 20), i);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.ok(freed > 0, 'no large state was collected');
+}
+
 (async () => {
   if (parallel) { await fsParallel(); return; }
   if (process.argv[3] !== 'lease') {
@@ -765,6 +803,7 @@ async function fsParallel() {
   await procStates();
   await leases();
   await reader();
+  await largeStates();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(unhandled, 0);
 })().catch(e => { console.error(e); process.exitCode = 1; });

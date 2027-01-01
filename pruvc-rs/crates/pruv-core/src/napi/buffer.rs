@@ -78,11 +78,11 @@ impl Emitter<'_> {
 pub(super) fn deliver(
     output: Option<&Out>,
     lease: Option<Access>,
-    js: &str,
+    m: &Mapping,
     ts: String,
 ) -> (String, String, String, String) {
     if let Some(out) = output {
-        return out.deliver(lease.is_some(), js);
+        return out.deliver(lease.is_some(), m);
     }
     let hold = if lease.is_some() {
         "(a0, watch)"
@@ -94,7 +94,7 @@ pub(super) fn deliver(
             "|env, value, hold| pruv_state::settle(env, value, &mut hold.0)",
             "napi::bindgen_prelude::Unknown<'static>",
         ),
-        _ => ("pruv_async::keep", js),
+        _ => ("pruv_async::keep", m.js.as_str()),
     };
     (
         hold.to_string(),
@@ -107,12 +107,16 @@ pub(super) fn deliver(
 impl Out {
     /// Returns the hold tuple, the delivery closure, the Rust result type and the TS return type.
     /// Convert first, then attach the proven prefix to the delivered object.
-    fn deliver(&self, lease: bool, js: &str) -> (String, String, String, String) {
+    fn deliver(&self, lease: bool, m: &Mapping) -> (String, String, String, String) {
         let n = format!("a{}", self.index);
         let convert = "unsafe { <napi::bindgen_prelude::Unknown<'static> as napi::bindgen_prelude::FromNapiValue>::from_napi_value(env.raw(), napi::bindgen_prelude::ToNapiValue::to_napi_value(env.raw(), value)?)? }";
         // Under a lease, restore only after attach: a failed delivery drops a lent writer as Failed.
         let (hold, slot, restore) = if lease {
-            (format!("(a0, watch, {n})"), 2, "hold.0.restore(); ")
+            (
+                format!("(a0, watch, {n})"),
+                2,
+                "hold.0.restore(Some(env)); ",
+            )
         } else {
             (format!("(watch, {n})"), 1, "")
         };
@@ -122,7 +126,8 @@ impl Out {
         );
         let ts = format!(
             ", ts_return_type = \"Promise<{} & {{ {}: Buffer }}>\"",
-            ts_return_type(js, false),
+            m.declared_ts()
+                .unwrap_or_else(|| ts_return_type(&m.js, false)),
             self.key
         );
         (

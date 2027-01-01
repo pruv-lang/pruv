@@ -1,6 +1,11 @@
 // Boundary values are checked before entering verified code.
 pub struct Point { left_x: i32, right: u32, scale: f64, active: bool }
 pub fn echo_point(p: Point) -> Point { return p; }
+// A None field returns to Node as a null property.
+pub struct Visit { id: i64, used: Option<i64>, ids: Option<Vec<i64>>, last: Option<Point> }
+pub fn echo_visit(take v: Visit) -> Visit { return move v; }
+pub struct Tag { name: Option<String> }
+pub fn no_tag() -> Tag { return Tag { name: None }; }
 pub fn next_value(n: i64) -> i64
   requires 0 <= n && n <= 9007199254740991
 {

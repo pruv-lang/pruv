@@ -47,21 +47,21 @@ pub fn acc_page(inout s: Acc, page: [u8]) -> Step ! alloc
 
 pub fn acc_count(s: Acc) -> i64 { return s.pages; }
 
-// napi-rs sets present optional fields separately, invoking inherited setters.
-pub struct SyncStep { step_count: Option<i64> }
+// napi-rs writes array elements one by one, invoking inherited index setters.
+pub struct SyncStep { step_count: Vec<i64> }
 
-pub fn acc_step(inout s: Acc) -> SyncStep requires s.pages < 1000000 {
+fn sync_step(n: i64) -> SyncStep ! alloc {
+  return SyncStep { step_count: vec_push::<i64>(vec_new::<i64>(), n) };
+}
+
+pub fn acc_step(inout s: Acc) -> SyncStep ! alloc requires s.pages < 1000000 {
   s.pages = s.pages + 1;
-  return SyncStep { step_count: Some::<i64>(s.pages) };
+  return sync_step(s.pages);
 }
 
-pub fn acc_view(s: Acc) -> SyncStep {
-  return SyncStep { step_count: Some::<i64>(s.pages) };
-}
+pub fn acc_view(s: Acc) -> SyncStep ! alloc { return sync_step(s.pages); }
 
-pub fn acc_end(take s: Acc) -> SyncStep {
-  return SyncStep { step_count: Some::<i64>(s.pages) };
-}
+pub fn acc_end(take s: Acc) -> SyncStep ! alloc { return sync_step(s.pages); }
 
 pub fn acc_reset(inout s: Acc) -> () { s.pages = 0; }
 

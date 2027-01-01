@@ -5,11 +5,13 @@
 mod buffer;
 mod event;
 pub use event::check_loop_modes;
+pub(crate) mod heap;
 mod inout;
 mod invariant;
 mod live;
 #[path = "napi_output.rs"]
 mod output;
+mod record;
 mod state;
 mod text;
 mod units;
@@ -422,6 +424,8 @@ fn js_name(name: &str) -> String {
 struct Mapping {
     js: String,
     expr: String,
+    /// The JS class of a returned native state, whose Rust type napi-derive cannot name.
+    class: Option<String>,
 }
 
 impl Mapping {
@@ -432,14 +436,18 @@ impl Mapping {
         )
     }
 
+    // The TypeScript type to declare where napi-derive would infer a wrong one.
+    fn declared_ts(&self) -> Option<String> {
+        self.class.clone().or_else(|| {
+            self.is_external_string()
+                .then(|| ts_return_type(&self.js, false))
+        })
+    }
+
     fn promise_ts(&self) -> String {
-        if self.is_external_string() {
-            format!(
-                ", ts_return_type = \"Promise<{}>\"",
-                ts_return_type(&self.js, false)
-            )
-        } else {
-            String::new()
+        match self.declared_ts() {
+            Some(ts) => format!(", ts_return_type = \"Promise<{ts}>\""),
+            None => String::new(),
         }
     }
 }
@@ -524,6 +532,7 @@ impl Emitter<'_> {
             Ok(Mapping {
                 js: js.into(),
                 expr,
+                class: None,
             })
         };
         let inner = |prefix| ty.strip_prefix(prefix).and_then(|s| s.strip_suffix('>'));
@@ -635,51 +644,7 @@ impl Emitter<'_> {
         if record.sealed || record.host.is_some() || record.fields.iter().any(|f| f.borrowed) {
             return Err(ty.into());
         }
-        let dir = if input { "In" } else { "Out" };
-        let name = format!("Pruv{dir}_{ty}");
-        if self.emitted.insert(name.clone()) {
-            let mut fields = String::new();
-            let mut init = String::new();
-            let mut names = HashSet::new();
-            for f in &record.fields {
-                let key = &f.name;
-                let js = js_name(key);
-                if js.is_empty() || !names.insert(js.clone()) {
-                    return Err(format!("{ty}.{key} (ambiguous JS field)"));
-                }
-                let field_ty = normalize(&crate::emit_common::rty(&f.ty, false));
-                let m = self.map(
-                    &field_ty,
-                    &format!("v.{key}"),
-                    if input { Site::Input } else { Site::Field },
-                )?;
-                let ts = if text::node_bytes(&m.js) {
-                    format!(", ts_type = {:?}", ts_return_type(&m.js, false))
-                } else {
-                    String::new()
-                };
-                writeln!(
-                    fields,
-                    "        #[napi(js_name = {js:?}{ts})]\n        pub {key}: {},",
-                    m.js
-                )
-                .unwrap();
-                writeln!(init, "            {key}: {},", m.expr).unwrap();
-            }
-            let native = format!("super::pruv_impl::{ty}");
-            let (from, to) = if input {
-                (&name, &native)
-            } else {
-                (&native, &name)
-            };
-            // A byte input has no conversion back to JS.
-            let object = if input && self.has_bytes(ty, &mut HashSet::new()) {
-                "object, object_to_js = false"
-            } else {
-                "object"
-            };
-            writeln!(self.records, "    #[napi({object})]\n    pub struct {name} {{\n{fields}    }}\n    fn convert_{name}(v: {from}) -> napi::Result<{to}> {{\n        Ok({to} {{\n{init}        }})\n    }}").unwrap();
-        }
+        let name = self.record(record, input)?;
         make(&name, format!("convert_{name}({value})?"))
     }
 
@@ -806,6 +771,7 @@ impl Emitter<'_> {
         Ok(Some(Mapping {
             js: format!("Option<{name}>"),
             expr: format!("answer.map({name})"),
+            class: None,
         }))
     }
 
@@ -1159,7 +1125,7 @@ impl Emitter<'_> {
                         "|watch| watch.discard()"
                     };
                     let (hold, deliver, result, ts) =
-                        buffer::deliver(output.as_ref(), None, &m.js, ts);
+                        buffer::deliver(output.as_ref(), None, &m, ts);
                     (
                         hold,
                         deliver,
@@ -1205,8 +1171,7 @@ impl Emitter<'_> {
                     name,
                     selected,
                 );
-                let (hold, deliver, result, ts) =
-                    buffer::deliver(output.as_ref(), lease, &m.js, ts);
+                let (hold, deliver, result, ts) = buffer::deliver(output.as_ref(), lease, &m, ts);
                 return Ok(self.cooperative_wrapper(
                     selected,
                     (name, js, &ts),
@@ -1277,8 +1242,10 @@ impl Emitter<'_> {
         if lease != Some(Access::Write) && m.js.contains("PruvNodeView") {
             params.insert(0, "env: napi::Env".into());
         }
-        if lease == Some(Access::Write) || m.is_external_string() || text::node_bytes(&m.js) {
-            write!(ts, ", ts_return_type = {:?}", ts_return_type(&m.js, false)).unwrap();
+        let declared = m.declared_ts();
+        if lease == Some(Access::Write) || declared.is_some() || text::node_bytes(&m.js) {
+            let shown = declared.unwrap_or_else(|| ts_return_type(&m.js, false));
+            write!(ts, ", ts_return_type = {shown:?}").unwrap();
         }
         // napi-rs normally builds the JS value after this wrapper returns.
         // Settle a writer here so re-entry and conversion errors see the lease.
@@ -1293,7 +1260,7 @@ impl Emitter<'_> {
             Some(Access::Read) => (
                 m.js.as_str(),
                 format!(
-                    "let value = {};\n        a0.restore();\n        Ok(value)",
+                    "let value = {};\n        a0.restore(None);\n        Ok(value)",
                     m.expr
                 ),
             ),
@@ -2519,92 +2486,6 @@ const SHARED_SUBMIT: &str = r#"
         run: impl FnOnce() -> napi::Result<T> + Send + 'static) -> napi::Result<PromiseRaw<'static, T>> {
         let run: Box<dyn FnOnce() -> napi::Result<T> + Send> = Box::new(run);
         submit_job(env, queue, run)
-    }
-"#;
-
-// R-7-9d: a native state class owns its Pruv value between calls. Each call
-// leases the value: a take consumes it, a borrow returns it after the call. A
-// call that fails or is cancelled after it received a mutable borrow leaves the
-// state failed. A call that never started gives the value back. An asynchronous
-// call drops its lease on the JS thread, after its Promise settles.
-const STATE: &str = r#"
-    mod pruv_state {
-        use std::sync::{Arc, Mutex, MutexGuard};
-
-        pub enum Slot<S> { Ready(S), Busy, Failed, Consumed }
-        pub type Shared<S> = Arc<Mutex<Slot<S>>>;
-
-        #[derive(Clone, Copy, PartialEq)]
-        pub enum Access { Take, Read, Write }
-
-        pub fn new<S>(value: S) -> Shared<S> {
-            Arc::new(Mutex::new(Slot::Ready(value)))
-        }
-
-        fn lock<S>(slot: &Shared<S>) -> MutexGuard<'_, Slot<S>> {
-            slot.lock().unwrap_or_else(|e| e.into_inner())
-        }
-
-        pub struct Lease<S> {
-            slot: Shared<S>,
-            value: Option<S>,
-            access: Access,
-            lent: bool,
-        }
-
-        pub fn lease<S>(slot: &Shared<S>, access: Access) -> napi::Result<Lease<S>> {
-            let mut guard = lock(slot);
-            let held = if access == Access::Take { Slot::Consumed } else { Slot::Busy };
-            match std::mem::replace(&mut *guard, held) {
-                Slot::Ready(value) => Ok(Lease { slot: slot.clone(), value: Some(value), access, lent: false }),
-                other => {
-                    let reason = match &other {
-                        Slot::Busy => "state busy",
-                        Slot::Failed => "state failed",
-                        _ => "state consumed",
-                    };
-                    *guard = other;
-                    Err(napi::Error::new(napi::Status::InvalidArg, reason.to_owned()))
-                }
-            }
-        }
-
-        impl<S> Lease<S> {
-            pub fn get(&mut self) -> &mut S {
-                self.lent = true;
-                self.value.as_mut().unwrap()
-            }
-            pub fn take(&mut self) -> S {
-                self.lent = true;
-                self.value.take().unwrap()
-            }
-            pub fn restore(&mut self) {
-                if let Some(value) = self.value.take() {
-                    *lock(&self.slot) = Slot::Ready(value);
-                }
-            }
-        }
-
-        impl<S> Drop for Lease<S> {
-            fn drop(&mut self) {
-                if let Some(value) = self.value.take() {
-                    let intact = !self.lent || self.access == Access::Read;
-                    *lock(&self.slot) = if intact { Slot::Ready(value) } else { Slot::Failed };
-                }
-            }
-        }
-
-        // Convert under the lease, so re-entry sees Busy and a conversion
-        // error drops a lent writer as Failed. Only pass the JS handle on.
-        pub fn settle<J: napi::bindgen_prelude::ToNapiValue, S>(env: &napi::Env, value: J, lease: &mut Lease<S>)
-            -> napi::Result<napi::bindgen_prelude::Unknown<'static>>
-        {
-            use napi::bindgen_prelude::{FromNapiValue, Unknown};
-            let raw = unsafe { J::to_napi_value(env.raw(), value)? };
-            let converted = unsafe { Unknown::from_napi_value(env.raw(), raw)? };
-            lease.restore();
-            Ok(converted)
-        }
     }
 "#;
 
