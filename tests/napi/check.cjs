@@ -50,6 +50,15 @@ assert.equal(m.run(3), 12);
 assert.equal(m.read({ n: 42 }), 42);
 const point = { leftX: -2147483648, right: 4294967295, scale: 0.75, active: true };
 assert.deepEqual(m.echoPoint(point), point);
+// An input field takes null, undefined or no property for None.
+const blank = { id: 1, used: null, ids: null, last: null };
+for (const none of [{}, { used: undefined, ids: undefined, last: undefined }, { used: null, ids: null, last: null }]) {
+  assert.deepStrictEqual(m.echoVisit({ id: 1, ...none }), blank);
+}
+const visit = { id: 2, used: 0, ids: [3], last: point };
+assert.deepStrictEqual(m.echoVisit(visit), visit);
+assert.throws(() => m.echoVisit({ id: 1, used: 'x' }), /PruvIn_Visit\.used/);
+assert.deepStrictEqual(m.noTag(), { name: null });
 assert.throws(() => m.echoPoint({ ...point, right: -1 }), invalid);
 assert.throws(() => m.echoPoint({ ...point, leftX: 2147483648 }), invalid);
 assert.equal(m.maybeValue(null), null);

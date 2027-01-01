@@ -1052,6 +1052,9 @@ def check(work):
     assert "overlapping byte arguments" in text
     assert "fn export_lookup(a0: std::collections::HashMap<String, String>)" in text
     assert "export_hidden" not in text
+    # A returned None field is a null property, and an input field also takes null.
+    assert "#[napi(object, use_nullable = true)]\n    pub struct PruvOut_Visit {" in text
+    assert "#[napi(object)]\n    pub struct PruvIn_Visit {" in text and "pub used: Option<Option<f64>>" in text
     assert "fn export_check_words(a0: Array<'_>)" in text
     assert "fn export_total_bytes(a0: Array<'_>)" in text
     assert "texts.read(i as u32).as_str()" in text

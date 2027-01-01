@@ -10,6 +10,7 @@ mod invariant;
 mod live;
 #[path = "napi_output.rs"]
 mod output;
+mod record;
 mod state;
 mod text;
 mod units;
@@ -635,51 +636,7 @@ impl Emitter<'_> {
         if record.sealed || record.host.is_some() || record.fields.iter().any(|f| f.borrowed) {
             return Err(ty.into());
         }
-        let dir = if input { "In" } else { "Out" };
-        let name = format!("Pruv{dir}_{ty}");
-        if self.emitted.insert(name.clone()) {
-            let mut fields = String::new();
-            let mut init = String::new();
-            let mut names = HashSet::new();
-            for f in &record.fields {
-                let key = &f.name;
-                let js = js_name(key);
-                if js.is_empty() || !names.insert(js.clone()) {
-                    return Err(format!("{ty}.{key} (ambiguous JS field)"));
-                }
-                let field_ty = normalize(&crate::emit_common::rty(&f.ty, false));
-                let m = self.map(
-                    &field_ty,
-                    &format!("v.{key}"),
-                    if input { Site::Input } else { Site::Field },
-                )?;
-                let ts = if text::node_bytes(&m.js) {
-                    format!(", ts_type = {:?}", ts_return_type(&m.js, false))
-                } else {
-                    String::new()
-                };
-                writeln!(
-                    fields,
-                    "        #[napi(js_name = {js:?}{ts})]\n        pub {key}: {},",
-                    m.js
-                )
-                .unwrap();
-                writeln!(init, "            {key}: {},", m.expr).unwrap();
-            }
-            let native = format!("super::pruv_impl::{ty}");
-            let (from, to) = if input {
-                (&name, &native)
-            } else {
-                (&native, &name)
-            };
-            // A byte input has no conversion back to JS.
-            let object = if input && self.has_bytes(ty, &mut HashSet::new()) {
-                "object, object_to_js = false"
-            } else {
-                "object"
-            };
-            writeln!(self.records, "    #[napi({object})]\n    pub struct {name} {{\n{fields}    }}\n    fn convert_{name}(v: {from}) -> napi::Result<{to}> {{\n        Ok({to} {{\n{init}        }})\n    }}").unwrap();
-        }
+        let name = self.record(record, input)?;
         make(&name, format!("convert_{name}({value})?"))
     }
 

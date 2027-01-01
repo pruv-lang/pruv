@@ -148,7 +148,7 @@ kind of program, described under R-7-9 in SPEC.md.
 | `&[u8]`, `Vec<u8>` | Uint8Array or Buffer over an ordinary ArrayBuffer as input, Buffer output. Owned inputs copy. |
 | `i32`, `u32`, other integer widths including `i64`, `u64`, `usize` | Number. Must be an integer in both the Rust range and ±(2^53 − 1) on input and output, else `InvalidArg`. |
 | `f64`, `bool` | Number, boolean |
-| `Option<T>` | null or undefined on input for None, null on return, optional fields may be omitted |
+| `Option<T>` | null or undefined on input for None, null on return, also as a record field; an input record may omit the property |
 | `Result<T, E>` return | T on success, thrown Error with code `GenericFailure` and `Pruv Err: <debug value>` on failure |
 | Public unsealed records | `#[napi(object)]` with camel-case fields |
 | Other supported slices (input) and vectors | JS arrays of mapped elements |

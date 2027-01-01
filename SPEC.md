@@ -10845,6 +10845,13 @@ idempotent. A missing or ineligible path (including a root function, method, pre
 private helper or package dependency) fails with `codegen/napi_glue`. The flag requires
 `--emit napi`. Legacy files retain their usual implicit exports.
 
+A plain record crosses as a JS object with one property per field. A returned
+`Option` field holding `None` is a property with the value `null`, never a
+missing property. An input `Option` field reads `null`, `undefined` and a
+missing property as `None`, so a returned record is accepted back. The generated
+TypeScript types are `field: T | null` for a returned record and
+`field?: T | undefined | null` for an input record.
+
 JS names share one flat namespace. Drop the module path, remove underscores and
 uppercase the ASCII letter immediately following each run of underscores. Thus
 `crate::tree_unix::signal_raw` exports `signalRaw`. Empty or duplicate names fail
