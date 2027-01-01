@@ -1769,7 +1769,8 @@ trusted rust fn last_os_error() -> i64 ! fs ensures true = "::pruv_fs::last_os_e
   empty, and when no link was replaced the result is the resolved text itself. From `bridge/fs`, run
   `pruvc realpath.pruv --emit rs --rust-extern path_host=adapter -o src/realpath_generated.rs`
   and delete the `.foreign.json` file written beside it. The filesystem integration test checks the
-  generated file. [Tests](bridge/fs/tests/realpath.rs).
+  generated file. [Tests](bridge/fs/tests/realpath.rs), [a caller](tests/spec/realpath_spelled.pruv)
+  and [an unchecked error](tests/spec/realpath_spelled_unchecked.pruv).
 - Directory watches use `bridge/watch/watch.pruv`. Empty or invalid UTF-8 names cause a rescan.
   Depth, suffix and exact-name filters precede hiding. Dot hiding includes the leaf, component
   hiding only ancestors. Only Windows treats backslash as a separator. A fixed window starts
