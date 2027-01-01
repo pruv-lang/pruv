@@ -1,0 +1,1 @@
+{"name": "sys_reject", "version": "0.1.0", "root": "root.pruv", "dependencies": {"sys": {"path": "../../../pkgs/sys", "version": "0.1"}}}

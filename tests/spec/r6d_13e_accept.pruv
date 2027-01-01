@@ -1,0 +1,15 @@
+// spec: R-6d-13e accept
+trusted rust type Tether = "::pruv_host::Tether" drop ! proc;
+trusted rust fn tether(pid: i64, inout err: i64) -> Option<Tether> ! proc, alloc
+  requires 1 < pid && pid <= 4294967295
+  ensures is_some(result) == (err == 0) = "::pruv_host::tether";
+trusted rust fn untether(take t: Tether) -> () ! proc ensures true = "::pruv_host::untether";
+pub fn keep(pid: i64) -> i64 ! proc, alloc
+  requires 1 < pid && pid <= 4294967295
+{
+  let mut err: i64 = 0;
+  match tether(pid, inout err) {
+    Some(t) => { untether(move t); return 0; }
+    None => { return err; }
+  }
+}

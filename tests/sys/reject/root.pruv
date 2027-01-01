@@ -1,0 +1,4 @@
+// A dropped Tether kills a process, so a function that drops one must declare `proc` (R-6d-13e).
+mod sys;
+
+fn forget(take t: crate::sys::Tether) -> () {}

@@ -26,6 +26,85 @@ pub fn name_ok(name: str) -> bool {
   return crate::sys::env_name_ok(name);
 }
 
+pub fn os() -> String ! alloc {
+  return crate::sys::build_os();
+}
+
+pub fn arch() -> String ! alloc {
+  return crate::sys::build_arch();
+}
+
+// Ties `pid` and, when `keep`, unties it again; otherwise the tie is dropped at the end of this function. 0 on success.
+pub fn tie(pid: i64, keep: bool) -> i64 ! proc, alloc {
+  let mut err: i64 = 0;
+  match crate::sys::tether(pid, inout err) {
+    Some(t) => {
+      if keep { crate::sys::untether(move t); }
+      return 0;
+    }
+    None => { return err; }
+  }
+}
+
+pub fn ended(pid: i64) -> bool ! proc {
+  return crate::sys::child_ended(pid);
+}
+
+// Ties `pid` and ends this process at once, with no destructor run, so only the system can act on the tie.
+pub fn tie_and_exit(pid: i64) -> i64 ! proc, alloc {
+  let mut err: i64 = 0;
+  match crate::sys::tether(pid, inout err) {
+    Some(t) => {
+      crate::sys::exit_now(0);
+      assert false;
+      return 0;
+    }
+    None => { return err; }
+  }
+}
+
+// Ties `pid`, starts `program flag script` and waits for it with the tie held, so that the end of this process is what
+// can end `pid`.
+pub fn hold(pid: i64, program: str, flag: str, script: str) -> i64 ! proc, alloc {
+  let mut err: i64 = 0;
+  match crate::sys::tether(pid, inout err) {
+    Some(t) => {
+      let mut args: ProcessArgs = proc_args_new();
+      args = proc_args_push(move args, flag);
+      args = proc_args_push(move args, script);
+      let child: Process = proc_spawn(program, args, "");
+      let ended: Result<i64> = proc_wait(move child);
+      return 0;
+    }
+    None => { return err; }
+  }
+}
+
+// Runs `program flag script` and reads all it says: the number of bytes of its standard output, -1 when it failed.
+pub fn output_size(program: str, flag: str, script: str) -> i64 ! proc, alloc {
+  let mut args: ProcessArgs = proc_args_new();
+  args = proc_args_push(move args, flag);
+  args = proc_args_push(move args, script);
+  let mut p: Process = proc_spawn(program, args, "");
+  if !proc_ok(p) {
+    let failed: Result<i64> = proc_wait(move p);
+    return -1;
+  }
+  p = proc_close_stdin(move p);
+  if !proc_ok(p) {
+    let killed: Result<i64> = proc_kill(move p);
+    return -1;
+  }
+  p = proc_read_all(move p);
+  if !proc_ok(p) {
+    let killed: Result<i64> = proc_kill(move p);
+    return -1;
+  }
+  let n: i64 = proc_size(p, 1);
+  let ended: Result<i64> = proc_wait(move p);
+  return n;
+}
+
 // The value with a '+' in front when the variable is set, "-" when it is not.
 pub fn env(name: str) -> String ! fs, alloc {
   let mut found: bool = false;
