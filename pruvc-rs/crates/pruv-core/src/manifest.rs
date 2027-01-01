@@ -532,7 +532,9 @@ fn realpath(p: &Path) -> PathBuf {
 }
 
 fn is_file(p: &Path) -> bool {
-    std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false)
+    let found = std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false);
+    crate::modules::trace_load("is_file", p, || found.to_string());
+    found
 }
 
 // ---------------------------------------------------------------------------
@@ -632,7 +634,10 @@ fn str_of<'a>(obj: &'a Obj, key: &str, keypath: &str, display: &str) -> Res<&'a 
 
 /// read and validate one manifest; the dependencies come back as canonical directories
 fn read(pkgdir: &Path, mfile: &Path, display: &str) -> Res<Pkg> {
-    let data = match std::fs::read(mfile).ok().and_then(|b| parse_json(&b)) {
+    let data = match crate::modules::read_source(mfile)
+        .ok()
+        .and_then(|b| parse_json(&b))
+    {
         Some(Jv::Obj(o)) => o,
         _ => {
             return Err(PkgError::new(
@@ -684,7 +689,9 @@ fn read(pkgdir: &Path, mfile: &Path, display: &str) -> Res<Pkg> {
         return bad(display, "root", "root file not found");
     }
     // the root file (after resolving symlinks) must stay inside the canonical package directory, by path components
-    match canonical(&rpath) {
+    let target = canonical(&rpath);
+    crate::modules::trace_load("canonical", &rpath, || format!("{target:?}"));
+    match target {
         Some(r) if r.starts_with(pkgdir) => {}
         _ => {
             return bad(

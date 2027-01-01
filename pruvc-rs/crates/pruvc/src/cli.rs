@@ -535,7 +535,7 @@ fn path_key(p: &str) -> String {
     }
 }
 
-fn same_path(a: &str, b: &str) -> bool {
+pub(crate) fn same_path(a: &str, b: &str) -> bool {
     path_key(a) == path_key(b)
 }
 

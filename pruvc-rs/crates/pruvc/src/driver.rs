@@ -127,7 +127,7 @@ pub fn run(a: &Args) -> i32 {
 }
 
 /// os.path.samefile with a missing file counting as "not the same" (device and inode on unix).
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

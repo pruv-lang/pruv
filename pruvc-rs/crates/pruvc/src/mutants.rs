@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,14 @@ fn verify_one(argv: &[String]) -> i32 {
     std::thread::spawn(|| {
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
         std::process::exit(3);
+    });
+    // one JSON line per answer the loaders get, for the parent to compare
+    modules::trace_loads(|what, path, answer| {
+        let path = path.to_string_lossy();
+        println!(
+            "{}",
+            serde_json::json!({"load": what, "path": path, "answer": answer})
+        );
     });
     let mut rest = argv;
     if let [flag, file, text, tail @ ..] = argv {
@@ -131,6 +139,35 @@ struct Verdict {
     /// the codes of the errors the solver answered
     decided: Vec<String>,
     errors: Vec<serde_json::Value>,
+    /// what the child's loaders saw, in order
+    loads: Vec<serde_json::Value>,
+}
+
+/// The path of the first load that is not what the unchanged program's run saw. A child may stop early (the planted edit
+/// can be a parse error), never see something else.
+fn other_load<'a>(base: &[serde_json::Value], loads: &'a [serde_json::Value]) -> Option<&'a str> {
+    let mut base = base.iter();
+    loads
+        .iter()
+        .find(|load| base.next() != Some(*load))
+        .map(|load| field(load, "path"))
+}
+
+/// The path of the first file the unchanged program's run read with other bytes than the mutants are built from.
+fn other_source<'a>(
+    sources: &HashMap<PathBuf, Vec<u8>>,
+    loads: &'a [serde_json::Value],
+) -> Option<&'a str> {
+    loads
+        .iter()
+        .filter(|load| field(load, "load") == "read")
+        .find(|load| {
+            let known = std::fs::canonicalize(field(load, "path"))
+                .ok()
+                .and_then(|path| sources.get(&path));
+            known.map(|bytes| modules::sha256_hex(bytes)).as_deref() != Some(field(load, "answer"))
+        })
+        .map(|load| field(load, "path"))
 }
 
 /// Runs one child verification with a wall-clock limit.
@@ -164,15 +201,21 @@ fn child(args: &[String], limit: Duration, log: &Path) -> Result<Verdict, String
     std::fs::File::open(log)
         .and_then(|mut f| f.read_to_string(&mut out))
         .map_err(|e| e.to_string())?;
-    let errors: Vec<serde_json::Value> = out
+    let (loads, rest): (Vec<serde_json::Value>, Vec<serde_json::Value>) = out
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .partition(|v| v.get("load").is_some());
+    let errors = rest
+        .into_iter()
         .filter(|v| v.get("stage").is_some())
         .collect();
     if status.is_some_and(|s| s.code() == Some(OVERRIDE_UNREAD)) {
         return Err("the compiler never read the edited file; nothing was tested".to_string());
     }
-    Ok(verdict(status.map(|s| s.code()), errors))
+    Ok(Verdict {
+        loads,
+        ..verdict(status.map(|s| s.code()), errors)
+    })
 }
 
 fn field<'a>(e: &'a serde_json::Value, key: &str) -> &'a str {
@@ -218,6 +261,7 @@ fn verdict(exit: Option<Option<i32>>, errors: Vec<serde_json::Value>) -> Verdict
         codes,
         decided: codes_of(errors.iter().filter(|e| !gave_up(e))),
         errors,
+        loads: Vec::new(),
     }
 }
 
@@ -392,6 +436,27 @@ fn emit(report: &Option<String>, json: &Json) -> Result<(), String> {
     }
 }
 
+/// The report must not replace what is compiled: a module or a manifest by its name, the input and `--manifest` by
+/// identity.
+fn report_is_a_source(report: &str, args: &cli::Args) -> bool {
+    // the file a link leads to is the one written
+    let target = std::fs::canonicalize(report).unwrap_or_else(|_| PathBuf::from(report));
+    let name = target
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    name.ends_with(".pruv")
+        || name == "pruv.json"
+        || [Some(&args.input), args.manifest.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|source| {
+                cli::same_path(report, source)
+                    || driver::same_file(Path::new(report), Path::new(source))
+            })
+}
+
 fn run(argv: &[String]) -> i32 {
     match options(argv).and_then(|o| command(&o)) {
         Ok(code) => code,
@@ -463,6 +528,18 @@ fn changed(sources: &HashMap<PathBuf, Vec<u8>>) -> Vec<String> {
     all
 }
 
+fn sources_changed(report: &Option<String>, changed: &[String]) -> Result<i32, String> {
+    emit(
+        report,
+        &object(vec![
+            ("ok", Json::Bool(false)),
+            ("reason", text("source files changed during the run")),
+            ("changed", strings(changed)),
+        ]),
+    )?;
+    Ok(1)
+}
+
 /// Compiler options that ask for a file; verification stops before most are written, and the trust report would
 /// describe whichever planted bug was verified last.
 fn output_option(args: &cli::Args) -> Option<&'static str> {
@@ -488,7 +565,8 @@ fn command(o: &Options) -> Result<i32, String> {
     std::fs::create_dir_all(&scratch.0).map_err(|e| e.to_string())?;
     let mut compile = o.compile.clone();
     compile.push("-o".into());
-    compile.push(scratch.0.join("unused.rs").to_string_lossy().into_owned());
+    // no `.rs` ending: `--backend llvm` derives its Rust bindings path from this one
+    compile.push(scratch.0.join("unused").to_string_lossy().into_owned());
     // Unchanged functions are proved once: their records are in the cache the baseline run fills.
     if !compile.iter().any(|a| a.starts_with("--proof-cache")) {
         compile.push("--proof-cache".into());
@@ -500,6 +578,11 @@ fn command(o: &Options) -> Result<i32, String> {
     }
     if let Some(flag) = output_option(&args) {
         return Err(format!("mutants writes no build output (remove {flag})"));
+    }
+    if let Some(report) = o.report.as_ref().filter(|r| report_is_a_source(r, &args)) {
+        return Err(format!(
+            "-o {report}: the JSON report would overwrite a source file or a manifest"
+        ));
     }
     let limit = Duration::from_secs(o.timeout);
     let matches = |f: &str, w: &str| f == w || f.ends_with(&format!("::{w}"));
@@ -518,6 +601,7 @@ fn command(o: &Options) -> Result<i32, String> {
 
     // The unchanged program must verify first, otherwise nothing is counted.
     let started = Instant::now();
+    let mut base_loads = Vec::new();
     if !o.list {
         let base = child(
             &compile,
@@ -537,9 +621,13 @@ fn command(o: &Options) -> Result<i32, String> {
             )?;
             return Ok(1);
         }
+        base_loads = base.loads;
     }
     let baseline_seconds = started.elapsed().as_secs();
     let Prepared { sources, plan } = prepared?;
+    if let Some(path) = other_source(&sources, &base_loads) {
+        return sources_changed(&o.report, &[path.to_string()]);
+    }
     let base_dir = std::fs::canonicalize(&args.input)
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
@@ -611,44 +699,62 @@ fn command(o: &Options) -> Result<i32, String> {
     let done = AtomicUsize::new(0);
     let results: Vec<Mutex<Option<Result<Verdict, String>>>> =
         run.iter().map(|_| Mutex::new(None)).collect();
+    // the other files are read from disk by every child: one that saw something else verified another program
+    let other: Mutex<Option<String>> = Mutex::new(None);
+    let stop = AtomicBool::new(false);
     std::thread::scope(|scope| {
         for _ in 0..jobs {
-            scope.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(site) = run.get(i) else { break };
-                let result = sources
-                    .get(&site.file)
-                    .ok_or_else(|| format!("{}: not read", site.file.display()))
-                    .and_then(|bytes| plant::apply(bytes, site))
-                    .and_then(|text| edited(site, &text, &compile, limit, &scratch.0, i));
-                if let Ok(v) = &result {
-                    let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                    eprintln!(
-                        "{n}/{} {} {}:{} {} {}",
-                        run.len(),
-                        v.kind,
-                        shown(&site.file, &base_dir),
-                        site.line,
-                        site.function,
-                        v.codes.join(",")
-                    );
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(site) = run.get(i) else { break };
+                    let result = sources
+                        .get(&site.file)
+                        .ok_or_else(|| format!("{}: not read", site.file.display()))
+                        .and_then(|bytes| {
+                            let text = plant::apply(bytes, site)?;
+                            let mut v = edited(site, &text, &compile, limit, &scratch.0, i)?;
+                            // the replaced file stands for the bytes the edit was made in
+                            let original = modules::sha256_hex(bytes);
+                            for load in &mut v.loads {
+                                if field(load, "answer") == "replaced" {
+                                    load["answer"] = original.as_str().into();
+                                }
+                            }
+                            // one that read nothing was refused its options: `--lib` or the manifest was gone
+                            let refused = v.kind == "crash" && v.loads.is_empty();
+                            let seen = other_load(&base_loads, &v.loads)
+                                .or_else(|| refused.then_some(args.input.as_str()));
+                            if let Some(path) = seen {
+                                let mut first = other.lock().unwrap_or_else(|e| e.into_inner());
+                                first.get_or_insert_with(|| path.to_string());
+                                stop.store(true, Ordering::Relaxed);
+                            }
+                            Ok(v)
+                        });
+                    if let Ok(v) = &result {
+                        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                        eprintln!(
+                            "{n}/{} {} {}:{} {} {}",
+                            run.len(),
+                            v.kind,
+                            shown(&site.file, &base_dir),
+                            site.line,
+                            site.function,
+                            v.codes.join(",")
+                        );
+                    }
+                    *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
                 }
-                *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
             });
         }
     });
-    // the other files are read from disk by every child: a change there makes the verdicts about another program
-    let moved = changed(&sources);
+    let moved = match other.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        Some(path) => vec![path],
+        None => changed(&sources),
+    };
     if !moved.is_empty() {
-        emit(
-            &o.report,
-            &object(vec![
-                ("ok", Json::Bool(false)),
-                ("reason", text("source files changed during the run")),
-                ("changed", strings(&moved)),
-            ]),
-        )?;
-        return Ok(1);
+        return sources_changed(&o.report, &moved);
     }
     let mut verdicts = Vec::new();
     for slot in results {
