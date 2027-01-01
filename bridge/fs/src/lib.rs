@@ -21,8 +21,14 @@ mod kind;
 mod fstype;
 extern crate self as path_host;
 #[path = "../../../pkgs/engineimport/native/fs/src/path.rs"]
-mod path;
-pub use path::*;
+mod path_rs;
+pub use path_rs::*;
+// The generated files reach the host through `path_host::path` only, so a crate that mounts this
+// file as a module has to provide just that name at its root (tests/module_mount.rs).
+mod path {
+    pub(crate) use super::path_rs::*;
+    pub(crate) use super::{access, lstat, readlink, refuse, Info};
+}
 #[path = "realpath_generated.rs"]
 mod spelled;
 
@@ -156,7 +162,7 @@ fn native(path: &str) -> Cow<'_, str> {
     }
 }
 
-fn refuse(err: &mut i64) {
+pub(crate) fn refuse(err: &mut i64) {
     OS_ERROR.set(0);
     *err = READ_FAILED;
 }

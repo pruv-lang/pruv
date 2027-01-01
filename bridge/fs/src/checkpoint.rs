@@ -259,7 +259,7 @@ pub fn statfs_type(path: &str, err: &mut i64) -> String {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let result = rustix::fs::statfs(path)
         // f_type's width and sign differ between ABIs; the magic is 32 bits.
-        .map(|s| crate::fstype::fs_type_name((s.f_type as u64 & 0xffff_ffff) as i64))
+        .map(|s| super::fstype::fs_type_name((s.f_type as u64 & 0xffff_ffff) as i64))
         .map_err(io::Error::from);
     #[cfg(target_vendor = "apple")]
     let result = rustix::fs::statfs(path)
