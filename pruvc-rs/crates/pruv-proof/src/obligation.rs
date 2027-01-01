@@ -95,6 +95,17 @@ fn dump_query(dir: &std::path::Path, head: &str, body: &str, result: Sat, reason
     let _ = f.write_all(text.as_bytes());
 }
 
+/// Codes that say the solver stopped without an answer (`unknown_diagnostic`, and invariant inference's time limit).
+pub const GAVE_UP_CODES: [&str; 4] = [
+    "inference_timeout",
+    "verify_resource_limit",
+    "verify_timeout",
+    "verify_unknown",
+];
+
+/// The counterexample key of a failure whose full query ended `unknown`: the model is of a weaker query.
+pub const GAVE_UP_NOTE: &str = "_note";
+
 fn unknown_diagnostic(reason: &str) -> (&'static str, &str) {
     if wall_timeout(reason) {
         ("verify_timeout", "wall-clock safety timeout")
@@ -694,7 +705,7 @@ impl<'a> FnVerifier<'a> {
                     "counterexample ignores aggregate (sum/count/max/min) definitions; retry with them: {}",
                     sol.reason_unknown()
                 );
-                set_key(&mut m, "_note", Json::Str(note));
+                set_key(&mut m, GAVE_UP_NOTE, Json::Str(note));
                 m
             };
             let mut cex = cex;

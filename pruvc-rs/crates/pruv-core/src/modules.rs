@@ -433,7 +433,7 @@ impl<'g> Loader<'g> {
         };
         let rel = format!("@pkg/{}/{}", dpkg.name, dpkg.root);
         let fpath = crate::manifest::join_rel(&dpkg.dir, &dpkg.root);
-        let text = match std::fs::read(&fpath) {
+        let text = match read_source(&fpath) {
             Ok(bytes) => match String::from_utf8(bytes) {
                 Ok(s) => s,
                 Err(_) => {
@@ -562,7 +562,7 @@ impl<'g> Loader<'g> {
                 }
                 if let Some((_, ddir, _)) = graph.pkgs[pi].deps.iter().find(|d| d.0 == source) {
                     let di = graph.by_dir[ddir];
-                    if std::fs::symlink_metadata(&fpath).is_ok() {
+                    if exists(&fpath) {
                         return Err(PruvError::new(
                             "pkg",
                             md.line,
@@ -582,12 +582,12 @@ impl<'g> Loader<'g> {
             // G4b-0: a root declaration may also be found in a library directory (never std, never below the root)
             if mi == 0 && md.name != "std" && !self.libs.is_empty() && self.graph.is_none() {
                 let mut found: Vec<(PathBuf, String, Option<usize>)> = Vec::new();
-                if std::fs::symlink_metadata(&fpath).is_ok() {
+                if exists(&fpath) {
                     found.push((fpath.clone(), rel.clone(), None));
                 }
                 for (k, d) in self.libs.iter().enumerate() {
                     let p = d.join(&file);
-                    if std::fs::symlink_metadata(&p).is_ok() {
+                    if exists(&p) {
                         found.push((p, format!("@lib/{file}"), Some(k)));
                     }
                 }
@@ -624,7 +624,7 @@ impl<'g> Loader<'g> {
                     ));
                 }
                 // Like lexists: directories and dangling symlinks also conflict.
-                if std::fs::symlink_metadata(&fpath).is_ok() {
+                if exists(&fpath) {
                     return Err(PruvError::new(
                         "parse",
                         md.line,
@@ -649,7 +649,7 @@ impl<'g> Loader<'g> {
                     })?
                     .to_string()
             } else {
-                match std::fs::read(&fpath) {
+                match read_source(&fpath) {
                     Ok(bytes) => match String::from_utf8(bytes) {
                         Ok(s) => s,
                         Err(_) => {
@@ -753,6 +753,61 @@ impl<'g> Loader<'g> {
     }
 }
 
+/// (file, replacement bytes) read in place of that one source file (`pruvc mutants` compiles an edited copy).
+static OVERRIDE: std::sync::OnceLock<(PathBuf, Vec<u8>)> = std::sync::OnceLock::new();
+static OVERRIDE_READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// False when a replacement was set and the loader never read that file.
+pub fn override_was_read() -> bool {
+    OVERRIDE.get().is_none() || OVERRIDE_READ.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn override_source(file: &Path, bytes: Vec<u8>) -> std::io::Result<()> {
+    let _ = OVERRIDE.set((std::fs::canonicalize(file)?, bytes));
+    Ok(())
+}
+
+/// Told every answer the loaders get from the file system: the question, the path and the answer.
+static LOAD_TRACE: std::sync::OnceLock<fn(&str, &Path, &str)> = std::sync::OnceLock::new();
+
+/// `pruvc mutants` compares what its child processes saw of the sources and manifests.
+pub fn trace_loads(sink: fn(&str, &Path, &str)) {
+    let _ = LOAD_TRACE.set(sink);
+}
+
+pub(crate) fn trace_load(what: &str, path: &Path, answer: impl FnOnce() -> String) {
+    if let Some(sink) = LOAD_TRACE.get() {
+        sink(what, path, &answer());
+    }
+}
+
+/// Like `lexists`: a directory or a dangling link is there too.
+fn exists(path: &Path) -> bool {
+    let found = std::fs::symlink_metadata(path).is_ok();
+    trace_load("exists", path, || found.to_string());
+    found
+}
+
+/// Every source file and package manifest is read here.
+pub(crate) fn read_source(path: &Path) -> std::io::Result<Vec<u8>> {
+    let replaced = OVERRIDE
+        .get()
+        .filter(|(file, _)| std::fs::canonicalize(path).is_ok_and(|p| p == *file));
+    let read = match replaced {
+        Some((_, bytes)) => {
+            OVERRIDE_READ.store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(bytes.clone())
+        }
+        None => std::fs::read(path),
+    };
+    trace_load("read", path, || match &read {
+        _ if replaced.is_some() => "replaced".to_string(),
+        Ok(bytes) => sha256_hex(bytes),
+        Err(e) => e.kind().to_string(),
+    });
+    read
+}
+
 /// Reads the root file (same failures as Python `open(path).read()`) and loads the program.
 pub fn load_program(path: &Path) -> Result<Loaded, LoadError> {
     load_program_with_libs(path, &[])
@@ -777,7 +832,7 @@ fn load_program_full(
     libs: &[PathBuf],
     graph: Option<&crate::manifest::Graph>,
 ) -> Result<Loaded, LoadError> {
-    let bytes = std::fs::read(path).map_err(|e| LoadError::Io(io_error_message(path, &e)))?;
+    let bytes = read_source(path).map_err(|e| LoadError::Io(io_error_message(path, &e)))?;
     let src = match std::str::from_utf8(&bytes) {
         Ok(s) => s.to_string(),
         Err(e) => return Err(LoadError::Decode(utf8_error_message(&bytes, &e))),

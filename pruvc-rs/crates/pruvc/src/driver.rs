@@ -127,7 +127,7 @@ pub fn run(a: &Args) -> i32 {
 }
 
 /// os.path.samefile with a missing file counting as "not the same" (device and inode on unix).
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -632,6 +632,9 @@ fn compile(a: &Args, graph: Option<&Graph>, warnings: &mut Vec<PruvError>) -> Re
     let g6_native = matches!(a.kind, Kind::Obj | Kind::Staticlib | Kind::Exe);
     // G10 proc: both back ends lower Process and ProcessArgs.
     verify_and_report(a, &mut prog, &tt, &mut g4, graph, g6_native)?;
+    if a.verify_only {
+        return Ok(());
+    }
     if let Some(e) = emission_target_error(a, &prog, g4.as_ref(), g6_native) {
         return Err(Fail::Lang(vec![e]));
     }

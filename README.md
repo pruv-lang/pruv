@@ -113,6 +113,23 @@ rejected all 79.
 These results cover ten easy problems with one solution each. We don't know whether the rate would be the same for real
 applications.
 
+To ask the same question of your own program, plant the bugs with the compiler:
+
+```sh
+pruvc mutants sum.pruv -o report.json        # with package dependencies: add --manifest pruv.json
+```
+
+Each planted bug is one operator or constant changed in the code of a function body, closure bodies included;
+contracts, invariants, asserts, strings and comments are never edited, and functions that a contract calls are left
+alone. The modules of your program (`mod`, `--lib`) are planted; dependency packages are not, and the report names the
+ones it skipped. The report lists every bug that still passes, with its function, line, changed text and the `ensures`
+that did not notice it, and counts the rest as rejected (a proof failed), undecided (the solver gave up) or invalid (the
+edit is not a program). A bug that passes is a weak promise or an edit that changes no result; the report cannot tell
+which. Functions without `ensures` are counted apart (`--include-unpromised` runs them too). `--function NAME`,
+`--jobs N` and `--timeout SECONDS` limit a large run, and so does `--sample N`, which takes N bugs from the functions
+with `ensures` and N from the others. The run writes only the report, and it fails if a source file changes while it
+runs.
+
 ## Benchmarks
 
 "Hand-written Rust" shows run time in milliseconds for a Rust program that does the same job with the same algorithm.
