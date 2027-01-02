@@ -1,0 +1,11 @@
+// map_updated left of ==> over a value that owns a buffer
+struct Slot { name: String }
+struct Out { m: HashMap<String, Slot>, v: Slot }
+fn bad(take m: HashMap<String, Slot>, take id: String) -> Out ! alloc
+  requires len(m) < 1000
+  ensures map_updated::<String, Slot>(result.m, m, id, result.v) ==> false
+{
+  let s1: String = string_truncate(string_from("abX"), 2);
+  let m2: HashMap<String, Slot> = map_insert::<String, Slot>(move m, move id, Slot { name: move s1 });
+  return Out { m: move m2, v: Slot { name: string_from("ab") } };
+}

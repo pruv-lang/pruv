@@ -459,24 +459,7 @@ impl ForeignGen {
         } else {
             format!("pruv_g6_{op}")
         };
-        for t in src {
-            name.push_str("__");
-            if t.to_key() == "string" {
-                name.push_str("string");
-            } else if t.to_key() == "array_u16" {
-                // R-6e-5a: a [u16] map key
-                name.push_str("u16s");
-            } else if t.owner.is_none()
-                && t.name == "option"
-                && t.args.len() == 1
-                && t.args[0].to_key() == "string"
-            {
-                // An Option<String> map value (`o` + the String spelling; encode has no String)
-                name.push_str("ostring");
-            } else {
-                name.push_str(&encode(&safe_type_cow(t))?);
-            }
-        }
+        push_type_tokens(&mut name, src)?;
         self.record_pkg_catalog(op, src.iter().map(format_type).collect());
         if !self.has_item(&name) {
             self.op = op.to_string();
@@ -1921,10 +1904,7 @@ impl ForeignGen {
     // ------------------------------------------------------------------ contract-only scan (requires)
     pub fn map_updated_helper(&mut self, kt: &GType, vt: &GType, src: &[GType]) -> R<String> {
         let mut name = String::from("pruv_g6_map_updated");
-        for t in src {
-            name.push_str("__");
-            name.push_str(&encode(&safe_type_cow(t))?); // G4: nominal identities use their [0-9A-Za-z_] encoding
-        }
+        push_type_tokens(&mut name, src)?;
         // G4b-2: every request counts for the package (the global catalog below only keeps the first use)
         self.record_pkg_catalog("map_updated", src.iter().map(format_type).collect());
         if self.has_item(&name) {
@@ -1942,6 +1922,18 @@ impl ForeignGen {
             false,
         );
         let k = rty_g(kt, false);
+        // A text key is borrowed, as map_lookup borrows it
+        let text = kt.is_owned_text();
+        let (key_param, k, amp, other) = if text {
+            (
+                "&str".to_string(),
+                "&str".to_string(),
+                "",
+                "::core::convert::AsRef::<str>::as_ref(pruv_bk) != pruv_nk",
+            )
+        } else {
+            (try_cty_g(kt)?, k, "&", "*pruv_bk != pruv_nk")
+        };
         let keyconv = if *kt == GType::i64() {
             "i64::try_from(pruv_kk).ok()"
         } else {
@@ -1955,19 +1947,20 @@ impl ForeignGen {
                 name,
                 m,
                 m,
-                try_cty_g(kt)?,
+                key_param,
                 try_cty_g(vt)?
             ),
             format!("    let pruv_nk: {} = match {} {{ Some(pruv_x) => pruv_x, None => return false }};", k, keyconv),
-            "    let pruv_was: bool = pruv_before.contains_key(&pruv_nk);".to_string(),
+            format!("    let pruv_was: bool = pruv_before.contains_key({}pruv_nk);", amp),
             "    if pruv_after.len() != pruv_before.len() + (if pruv_was { 0 } else { 1 }) { return false; }".to_string(),
             format!(
-                "    match pruv_after.get(&pruv_nk) {{ Some(pruv_a) => {{ if !({} == pruv_vv) {{ return false; }} }} None => {{ return false; }} }}",
+                "    match pruv_after.get({}pruv_nk) {{ Some(pruv_a) => {{ if !({} == pruv_vv) {{ return false; }} }} None => {{ return false; }} }}",
+                amp,
                 try_conv_g(vt, "(*pruv_a)")?
             ),
             "    for (pruv_bk, pruv_bv) in pruv_before.iter() {".to_string(),
             "        *pruv_budget -= 1; if *pruv_budget < 0 { pruv_ud(\"contract iteration budget exceeded\"); }".to_string(),
-            "        if *pruv_bk != pruv_nk {".to_string(),
+            format!("        if {} {{", other),
             format!(
                 "            match pruv_after.get(pruv_bk) {{ Some(pruv_av) => {{ if !({} == {}) {{ return false; }} }} None => {{ return false; }} }}",
                 try_conv_g(vt, "(*pruv_av)")?,
@@ -1986,6 +1979,29 @@ impl ForeignGen {
         ));
         Ok(name)
     }
+}
+
+/// Appends `__<token>` per type argument to a generated helper name.
+fn push_type_tokens(name: &mut String, src: &[GType]) -> R<()> {
+    for t in src {
+        name.push_str("__");
+        if t.to_key() == "string" {
+            name.push_str("string");
+        } else if t.to_key() == "array_u16" {
+            // R-6e-5a: a [u16] map key
+            name.push_str("u16s");
+        } else if t.owner.is_none()
+            && t.name == "option"
+            && t.args.len() == 1
+            && t.args[0].to_key() == "string"
+        {
+            // An Option<String> map value (`o` + the String spelling; encode has no String)
+            name.push_str("ostring");
+        } else {
+            name.push_str(&encode(&safe_type_cow(t))?); // G4: nominal identities use their [0-9A-Za-z_] encoding
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------- manifest JSON

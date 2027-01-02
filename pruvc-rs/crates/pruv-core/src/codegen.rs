@@ -6223,7 +6223,10 @@ impl<'a> Gen<'a> {
                     let helper = self.fg_mut()?.map_updated_helper(&kt, &vt, &src)?;
                     let a0 = self.carr(arg(a, 0)?)?;
                     let a1 = self.carr(arg(a, 1)?)?;
-                    let a2 = self.c(arg(a, 2)?)?;
+                    let mut a2 = self.c(arg(a, 2)?)?;
+                    if kt.is_owned_text() {
+                        a2 = contract_text_key(arg(a, 2)?, a2, true);
+                    }
                     let a3 = self.c(arg(a, 3)?)?;
                     return Ok(format!(
                         "{}(&{}, &{}, {}, {}, &mut pruv_budget)",

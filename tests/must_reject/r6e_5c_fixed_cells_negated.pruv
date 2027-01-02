@@ -1,0 +1,14 @@
+// The same with an i64 key and an inline array: x and y are equal at run time but differ past the length
+struct S { a: [i64; 2] }
+struct Out { m: HashMap<i64, S>, v: S }
+fn bad(take m: HashMap<i64, S>) -> Out ! alloc
+  requires len(m) < 1000
+  ensures !map_updated::<i64, S>(result.m, m, 1, result.v)
+{
+  let x: [i64; 2] = [0; 2];
+  let mut y: [i64; 2] = [5; 2];
+  y[0] = 0;
+  y[1] = 0;
+  let m2: HashMap<i64, S> = map_insert::<i64, S>(move m, 1, S { a: x });
+  return Out { m: move m2, v: S { a: y } };
+}
