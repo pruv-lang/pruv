@@ -1,0 +1,33 @@
+// spec: R-6-2k accept
+// preds over String-keyed maps in a requires are checked at run time on both back ends, including an
+// argument taken out of one map that itself holds a map, and a forall over listed keys
+struct Entry { rev: i64, rows: HashMap<String, i64> }
+struct Book { entries: HashMap<String, Entry> }
+
+pred fn has_row(e: Entry, k: str) -> bool { return map_contains::<String, i64>(e.rows, k); }
+
+pred fn row_under(b: Book, id: str, k: str) -> bool {
+  return map_contains::<String, Entry>(b.entries, id) && has_row(some_val(map_lookup::<String, Entry>(b.entries, id)), k);
+}
+
+fn pick(b: Book, names: Vec<String>, k: i64) -> i64
+  requires forall j in 0..len(names): row_under(b, names[j], "r")
+{
+  return k;
+}
+
+pub fn run(k: i64) -> i64 ! alloc
+  requires k == 3 || k == 4
+{
+  let mut rows: HashMap<String, i64> = map_new::<String, i64>();
+  rows = map_insert::<String, i64>(move rows, string_from("r"), 1);
+  let mut entries: HashMap<String, Entry> = map_new::<String, Entry>();
+  entries = map_insert::<String, Entry>(move entries, string_from("a"), Entry { rev: 0, rows: move rows });
+  let b: Book = Book { entries: move entries };
+  let mut names: Vec<String> = vec_new::<String>();
+  names = vec_push::<String>(move names, string_from("a"));
+  if k == 3 {
+    return pick(b, names, k);
+  }
+  return 0;
+}

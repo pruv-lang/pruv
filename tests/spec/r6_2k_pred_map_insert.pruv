@@ -1,0 +1,12 @@
+// spec: R-6-2k reject
+// without reveal an opaque fact says nothing about the map after map_insert
+struct Book { entries: HashMap<i64, i64>, count: i64 }
+opaque pred fn free(b: Book, id: i64) -> bool { return !map_contains::<i64, i64>(b.entries, id); }
+
+fn add(inout b: Book, id: i64, other: i64) -> () ! alloc
+  requires free(b, id) && other != id && len(b.entries) < 100
+  ensures free(b, id)
+{
+  b.entries = map_insert::<i64, i64>(move b.entries, other, 1);
+}
+fn main() -> () { }

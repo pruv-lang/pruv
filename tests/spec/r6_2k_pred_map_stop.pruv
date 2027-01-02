@@ -1,0 +1,23 @@
+// spec: R-6-2k accept
+// the run-time check of a map pred stops a call outside it (`--no-verify`)
+struct Book { entries: HashMap<String, i64> }
+
+pred fn absent(b: Book, id: str) -> bool {
+  return !map_contains::<String, i64>(b.entries, id);
+}
+
+fn pick(b: Book, id: str, k: i64) -> i64
+  requires absent(b, id)
+{
+  return k;
+}
+
+pub fn run(k: i64) -> i64 ! alloc {
+  let mut entries: HashMap<String, i64> = map_new::<String, i64>();
+  entries = map_insert::<String, i64>(move entries, string_from("a"), 1);
+  let b: Book = Book { entries: move entries };
+  if k == 3 {
+    return pick(b, "b", k);
+  }
+  return pick(b, "a", k);
+}

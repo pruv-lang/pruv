@@ -1,0 +1,30 @@
+// spec: R-6-2h accept
+// the promise about each produced row, written directly over the list elements, is proved by a loop
+// invariant with no helper function and no assert in the body
+fn field_of(t: str) -> ref str from(t)
+  ensures len(result) == len(t)
+{
+  return subview(t, 0, len(t));
+}
+
+pred fn is_field(p: str, row: str) -> bool { return string_eq(p, field_of(row)); }
+
+fn picked(rows: Vec<String>, idx: Vec<i64>) -> Vec<String> ! alloc
+  ensures len(result) <= len(idx)
+  ensures forall k in 0..len(result): exists e in 0..len(idx): 0 <= idx[e] && idx[e] < len(rows) && is_field(result[k], rows[idx[e]])
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  for i in 0..len(idx)
+    invariant len(out) <= i
+    invariant forall k in 0..len(out): exists e in 0..i: 0 <= idx[e] && idx[e] < len(rows) && is_field(out[k], rows[idx[e]])
+  {
+    let j: i64 = vec_get::<i64>(idx, i);
+    if j >= 0 && j < len(rows) {
+      let place: ref str = field_of(vec_get::<String>(rows, j));
+      out = vec_push::<String>(move out, string_from(place));
+    }
+  }
+  return move out;
+}
+
+fn main() -> () { }

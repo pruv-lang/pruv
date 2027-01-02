@@ -1,0 +1,23 @@
+// spec: R-6-2k accept
+// a map pred that reads a missing value stops at run time as undefined (`--no-verify`)
+struct Book { entries: HashMap<String, i64> }
+
+pred fn zero(b: Book, id: str) -> bool {
+  return some_val(map_lookup::<String, i64>(b.entries, id)) == 0;
+}
+
+fn pick(b: Book, id: str, k: i64) -> i64
+  requires zero(b, id)
+{
+  return k;
+}
+
+pub fn run(k: i64) -> i64 ! alloc {
+  let mut entries: HashMap<String, i64> = map_new::<String, i64>();
+  entries = map_insert::<String, i64>(move entries, string_from("a"), 0);
+  let b: Book = Book { entries: move entries };
+  if k == 3 {
+    return pick(b, "a", k);
+  }
+  return pick(b, "b", k);
+}

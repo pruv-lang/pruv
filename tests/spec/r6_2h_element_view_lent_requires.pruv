@@ -1,0 +1,7 @@
+// spec: R-6-2h reject
+// a view function still cannot lend its Vec<String> parameter to a call in requires
+fn mem(ids: Vec<String>, id: str) -> bool { for i in 0..len(ids) { if string_eq(vec_get::<String>(ids, i), id) { return true; } } return false; }
+fn first(a: Vec<String>) -> ref str from(a)
+  requires len(a) > 0 && mem(a, "x")
+{ return vec_get::<String>(a, 0); }
+fn main() -> () { }

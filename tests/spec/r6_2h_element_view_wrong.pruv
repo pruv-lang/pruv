@@ -1,0 +1,16 @@
+// spec: R-6-2h reject
+// the view called on a list element keeps its ensures: a claim it does not give is not proved
+fn probe(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  return subview(t, 0, 0);
+}
+
+fn f(v: Vec<String>) -> bool
+  requires len(v) > 0
+{
+  assert len(probe(v[0])) == len(v[0]);
+  return true;
+}
+
+fn main() -> () { }

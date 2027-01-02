@@ -1,0 +1,9 @@
+// spec: R-6-2k reject
+// the body of a transparent pred must guard some_val(map_lookup(..)) where it is used
+struct Book { entries: HashMap<i64, i64>, count: i64 }
+pred fn zero(b: Book, id: i64) -> bool { return some_val(map_lookup::<i64, i64>(b.entries, id)) == 0; }
+
+fn f(b: Book, id: i64) -> i64
+  requires zero(b, id)
+{ return 0; }
+fn main() -> () { }

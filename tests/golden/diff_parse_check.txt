@@ -136,7 +136,7 @@ edge|tests/check_edge/arity_call.pruv	1 case: error type/arity 1	check=c73cc1777
 edge|tests/check_edge/arity_enum_ctor.pruv	1 case: error type/arity 1	check=7ac054f025c9
 edge|tests/check_edge/array_alias_let.pruv	1 case: error type/array_alias 1	check=9d75f12873e8
 edge|tests/check_edge/array_alias_return.pruv	1 case: error type/array_alias 1	check=03ff05f64704
-edge|tests/check_edge/call_in_contract.pruv	1 case: error type/call_in_contract 1	check=0a454f156457
+edge|tests/check_edge/call_in_contract.pruv	1 case: error type/call_in_contract 1	check=87d6281f119d
 edge|tests/check_edge/contract_only_forall.pruv	1 case: error type/contract_only 1	check=148d89b79390
 edge|tests/check_edge/contract_only_implies.pruv	1 case: error type/contract_only 1	check=91a802958d18
 edge|tests/check_edge/contract_only_is_some.pruv	1 case: error type/contract_only 1	check=60819e118c67
@@ -539,21 +539,21 @@ must_reject|tests/must_reject/bm25f_moved.pruv	1 case: error type/foreign_move 1
 must_reject|tests/must_reject/bm25g_shared.pruv	1 case: error type/immutable 1	check=f110d7675bb9
 must_reject|tests/must_reject/bm25g_tie.pruv	1 case: ok 1	check=ea4717c4edae
 must_reject|tests/must_reject/borrow_containers_clone.pruv	1 case: error effect/missing_effect 1	check=ecf9aa3f5ad9
-must_reject|tests/must_reject/borrow_containers_cost.pruv	1 case: error type/borrow_signature 1	check=aa8c935d59d8
+must_reject|tests/must_reject/borrow_containers_cost.pruv	1 case: error type/borrow_signature 1	check=1578e9ed01ba
 must_reject|tests/must_reject/borrow_containers_enum.pruv	1 case: error type/foreign_move 1	check=709cf3ceafdf
 must_reject|tests/must_reject/borrow_containers_escape.pruv	1 case: error type/borrow_escape 1	check=c93857f24482
 must_reject|tests/must_reject/borrow_containers_from.pruv	1 case: error type/borrow_escape 1	check=7e0b25ef5f1c
-must_reject|tests/must_reject/borrow_containers_inout.pruv	1 case: error type/borrow_signature 1	check=5556bd50cac0
-must_reject|tests/must_reject/borrow_containers_internal.pruv	1 case: error type/borrow_signature 1	check=0eb8d014ab38
+must_reject|tests/must_reject/borrow_containers_inout.pruv	1 case: error type/borrow_signature 1	check=59f80d8286ea
+must_reject|tests/must_reject/borrow_containers_internal.pruv	1 case: error type/borrow_signature 1	check=111828126126
 must_reject|tests/must_reject/borrow_containers_join.pruv	1 case: error type/borrow_escape 1	check=9db92cd20f2c
 must_reject|tests/must_reject/borrow_containers_key.pruv	1 case: error type/borrow_escape 1	check=d28fc9f88476
 must_reject|tests/must_reject/borrow_containers_local.pruv	1 case: error type/borrow_signature 1	check=2e5a8897b7ad
 must_reject|tests/must_reject/borrow_containers_mutate.pruv	1 case: error type/borrow_conflict 1	check=0e8c4d249b5d
 must_reject|tests/must_reject/borrow_containers_option.pruv	1 case: error type/borrow_conflict 1	check=95b8c3178570
-must_reject|tests/must_reject/borrow_containers_plain.pruv	1 case: error type/borrow_signature 1	check=321e3e889f9a
-must_reject|tests/must_reject/borrow_containers_remove.pruv	1 case: error type/borrow_signature 1	check=776d5e4ecdf5
-must_reject|tests/must_reject/borrow_containers_sources.pruv	1 case: error type/borrow_signature 1	check=92a465ad2796
-must_reject|tests/must_reject/borrow_containers_take.pruv	1 case: error type/borrow_signature 1	check=1ed2316e296b
+must_reject|tests/must_reject/borrow_containers_plain.pruv	1 case: error type/borrow_signature 1	check=b50b0a4bef1f
+must_reject|tests/must_reject/borrow_containers_remove.pruv	1 case: error type/borrow_signature 1	check=fc66e1287ae5
+must_reject|tests/must_reject/borrow_containers_sources.pruv	1 case: error type/borrow_signature 1	check=9ea26996c34b
+must_reject|tests/must_reject/borrow_containers_take.pruv	1 case: error type/borrow_signature 1	check=921b501c46da
 must_reject|tests/must_reject/borrow_containers_union.pruv	1 case: error type/borrow_conflict 1	check=6795bc08891a
 must_reject|tests/must_reject/cd01_requires_index.pruv	1 case: ok 1	check=5d1c3961df4b
 must_reject|tests/must_reject/cd02_requires_order.pruv	1 case: ok 1	check=2e4bc4229a45
@@ -849,7 +849,7 @@ must_reject|tests/must_reject/g14a_mr10_value_if_temp_arm.pruv	1 case: error typ
 must_reject|tests/must_reject/g14a_mr1_field_view_write_live.pruv	1 case: error type/borrow_conflict 1	check=220750de7883
 must_reject|tests/must_reject/g14a_mr2_elem_field_view_push_live.pruv	1 case: error type/borrow_conflict 1	check=bfe8a2c89071
 must_reject|tests/must_reject/g14a_mr3_push_self_field.pruv	1 case: error type/foreign_move 1	check=6e9d6c0684e3
-must_reject|tests/must_reject/g14b2_1d_enum_ctor_size.pruv	1 case: error type/call_in_contract 1	check=5d19f0afcc8f
+must_reject|tests/must_reject/g14b2_1d_enum_ctor_size.pruv	1 case: error type/call_in_contract 1	check=2e9164eefe41
 must_reject|tests/must_reject/g14b3_sym_arg_captured.pruv	1 case: error type/call_in_contract 1	check=b9a4ad353441
 must_reject|tests/must_reject/g14b3_sym_memo_cycle.pruv	1 case: error type/call_in_contract 1	check=4d0e7c68cb4e
 must_reject|tests/must_reject/g14b3_sym_trait_cycle.pruv	1 case: error type/call_in_contract 1	check=f817a2152a6c
@@ -1023,7 +1023,7 @@ must_reject|tests/must_reject/g3_bound_concrete_non_element.pruv	1 case: error t
 must_reject|tests/must_reject/g3_bound_nominal.pruv	1 case: error type/generic_bound 1	check=c892463de058
 must_reject|tests/must_reject/g3_bound_unbounded_forwarding.pruv	1 case: error type/generic_bound 1	check=5084868a42ec
 must_reject|tests/must_reject/g3_bound_unknown.pruv	1 case: error type/generic_bound 1	check=7e7102e9a8c8
-must_reject|tests/must_reject/g3_contract_generic_call.pruv	1 case: error type/call_in_contract 1	check=a398f9e51576
+must_reject|tests/must_reject/g3_contract_generic_call.pruv	1 case: error type/call_in_contract 1	check=0a2165c3c866
 must_reject|tests/must_reject/g3_effect_missing_alloc.pruv	1 case: error effect/missing_effect 1	check=f166d110355e
 must_reject|tests/must_reject/g3_eq_aggregate_code.pruv	1 case: error type/eq_type 1	check=637cfb5f53e1
 must_reject|tests/must_reject/g3_eq_whole_array.pruv	1 case: error type/eq_type 1	check=075f2be2cee7
@@ -1337,7 +1337,7 @@ must_reject|tests/must_reject/g9p_unit_false_ensures.pruv	1 case: ok 1	check=f63
 must_reject|tests/must_reject/g9p_unit_phase_equal.pruv	1 case: ok 1	check=3b1ebcfb5d00
 must_reject|tests/must_reject/gapfix25_alias_twice.pruv	1 case: error type/inout_alias 1	check=eda2b9cd5757
 must_reject|tests/must_reject/gapfix25_call_len.pruv	1 case: ok 1	check=503faf5a51a2
-must_reject|tests/must_reject/gapfix25_contract.pruv	1 case: error type/call_in_contract 1	check=ef9aa292bda6
+must_reject|tests/must_reject/gapfix25_contract.pruv	1 case: error type/call_in_contract 1	check=b3ecff41a358
 must_reject|tests/must_reject/gapfix25_entry_growth.pruv	1 case: ok 1	check=d73dffc1d1b6
 must_reject|tests/must_reject/gapfix25_entry_old_len.pruv	1 case: ok 1	check=57e95b90a6af
 must_reject|tests/must_reject/gapfix25_field_len.pruv	1 case: ok 1	check=c16b3a9ddb57
@@ -1392,7 +1392,7 @@ must_reject|tests/must_reject/gapfixe2_partial_reuse.pruv	1 case: error type/for
 must_reject|tests/must_reject/gf35_and.pruv	1 case: ok 1	check=a8ad940728c7
 must_reject|tests/must_reject/gf35_closure_target.pruv	1 case: error type/call_in_contract 1	check=07b70ff3df56
 must_reject|tests/must_reject/gf35_conditional_argument.pruv	1 case: ok 1	check=021844b0522f
-must_reject|tests/must_reject/gf35_float_symbol.pruv	1 case: error type/call_in_contract 1	check=079f10b6c3c1
+must_reject|tests/must_reject/gf35_float_symbol.pruv	1 case: error type/call_in_contract 1	check=df06a1bebbc6
 must_reject|tests/must_reject/gf35_generic_invariant.pruv	1 case: error type/call_in_contract 1	check=f9d0ad8e2724
 must_reject|tests/must_reject/gf35_invariant_owner.pruv	1 case: error type/call_in_contract 1	check=4df7a502f3b6
 must_reject|tests/must_reject/gf35_option_match.pruv	1 case: ok 1	check=2912e28b110d
@@ -1418,43 +1418,43 @@ must_reject|tests/must_reject/l2_str_map_take_llvm.pruv	1 case: ok 1	check=6327c
 must_reject|tests/must_reject/l3_cx_arg_array_type.pruv	1 case: error type/type_mismatch 1	check=5ddde358a671
 must_reject|tests/must_reject/l3_cx_arg_type.pruv	1 case: error type/type_mismatch 1	check=dd976949a318
 must_reject|tests/must_reject/l3_cx_arity.pruv	1 case: error type/arity 1	check=72b80c690631
-must_reject|tests/must_reject/l3_cx_assert.pruv	1 case: error type/call_in_contract 1	check=80dd6bbf2a5c
+must_reject|tests/must_reject/l3_cx_assert.pruv	1 case: error type/call_in_contract 1	check=d5eff8124bbf
 must_reject|tests/must_reject/l3_cx_assert_reason.pruv	1 case: ok 1	check=2c4ec84d544b
 must_reject|tests/must_reject/l3_cx_branch_meaning.pruv	1 case: ok 1	check=12d6b60ce313
-must_reject|tests/must_reject/l3_cx_branch_no_return.pruv	1 case: error type/call_in_contract 1	check=092802872184
+must_reject|tests/must_reject/l3_cx_branch_no_return.pruv	1 case: error type/call_in_contract 1	check=0248b6f39cc8
 must_reject|tests/must_reject/l3_cx_caller_pre.pruv	1 case: ok 1	check=281b854bd3c5
 must_reject|tests/must_reject/l3_cx_calls_eq_range.pruv	1 case: ok 1	check=b3bb699a9627
-must_reject|tests/must_reject/l3_cx_cost.pruv	1 case: error type/call_in_contract 1	check=dfe3950a9070
+must_reject|tests/must_reject/l3_cx_cost.pruv	1 case: error type/call_in_contract 1	check=94cb8add7fd8
 must_reject|tests/must_reject/l3_cx_cost_call.pruv	1 case: error type/call_in_contract 1	check=26fd5fe0d5ef
-must_reject|tests/must_reject/l3_cx_decreases.pruv	1 case: error type/call_in_contract 1	check=a249f33e6b22
-must_reject|tests/must_reject/l3_cx_decreases_reason.pruv	1 case: error type/call_in_contract 1	check=c8e1f3c97d94
+must_reject|tests/must_reject/l3_cx_decreases.pruv	1 case: error type/call_in_contract 1	check=ff9b68181588
+must_reject|tests/must_reject/l3_cx_decreases_reason.pruv	1 case: error type/call_in_contract 1	check=ef0df00ee3b0
 must_reject|tests/must_reject/l3_cx_dom_div.pruv	1 case: ok 1	check=1a5a27e6afd5
 must_reject|tests/must_reject/l3_cx_dom_index.pruv	1 case: ok 1	check=5e7e4f334eee
 must_reject|tests/must_reject/l3_cx_ensures_reason.pruv	1 case: ok 1	check=3c28139e4e5c
 must_reject|tests/must_reject/l3_cx_false_ensures.pruv	1 case: ok 1	check=990d9c130187
-must_reject|tests/must_reject/l3_cx_field_expr.pruv	1 case: error type/call_in_contract 1	check=ae6caf3314f0
-must_reject|tests/must_reject/l3_cx_generic.pruv	1 case: error type/call_in_contract 1	check=38ed85e454b2
+must_reject|tests/must_reject/l3_cx_field_expr.pruv	1 case: error type/call_in_contract 1	check=f34710c71c0c
+must_reject|tests/must_reject/l3_cx_generic.pruv	1 case: error type/call_in_contract 1	check=686c0e0c8dba
 must_reject|tests/must_reject/l3_cx_header_meaning.pruv	1 case: ok 1	check=d378a2e8955a
 must_reject|tests/must_reject/l3_cx_i64_as_bool.pruv	1 case: error type/type_mismatch 1	check=05278e1f59be
-must_reject|tests/must_reject/l3_cx_i64_branch.pruv	1 case: error type/call_in_contract 1	check=c8e1f3c97d94
-must_reject|tests/must_reject/l3_cx_inout.pruv	1 case: error type/call_in_contract 1	check=f19a16f36585
+must_reject|tests/must_reject/l3_cx_i64_branch.pruv	1 case: error type/call_in_contract 1	check=ef0df00ee3b0
+must_reject|tests/must_reject/l3_cx_inout.pruv	1 case: error type/call_in_contract 1	check=e868d5d53a2e
 must_reject|tests/must_reject/l3_cx_invariant_reason.pruv	1 case: ok 1	check=1141943dbc15
 must_reject|tests/must_reject/l3_cx_let_meaning.pruv	1 case: ok 1	check=f923a258675d
-must_reject|tests/must_reject/l3_cx_mut_let.pruv	1 case: error type/call_in_contract 1	check=80dd6bbf2a5c
-must_reject|tests/must_reject/l3_cx_mutual.pruv	1 case: error type/call_in_contract 1	check=77957531e23a
+must_reject|tests/must_reject/l3_cx_mut_let.pruv	1 case: error type/call_in_contract 1	check=d5eff8124bbf
+must_reject|tests/must_reject/l3_cx_mutual.pruv	1 case: error type/call_in_contract 1	check=8fc3437178fc
 must_reject|tests/must_reject/l3_cx_nested_effect.pruv	1 case: error type/effect_in_contract 1	check=9c9c229d0ab0
 must_reject|tests/must_reject/l3_cx_nested_reason.pruv	1 case: ok 1	check=87c3d23243bf
-must_reject|tests/must_reject/l3_cx_option_let.pruv	1 case: error type/call_in_contract 1	check=80dd6bbf2a5c
-must_reject|tests/must_reject/l3_cx_param_option.pruv	1 case: error type/call_in_contract 1	check=f6a2f5860bc5
+must_reject|tests/must_reject/l3_cx_option_let.pruv	1 case: error type/call_in_contract 1	check=d5eff8124bbf
+must_reject|tests/must_reject/l3_cx_param_option.pruv	1 case: error type/call_in_contract 1	check=6f969c114b7d
 must_reject|tests/must_reject/l3_cx_param_refine.pruv	1 case: ok 1	check=6dc930e9215a
-must_reject|tests/must_reject/l3_cx_param_struct.pruv	1 case: error type/call_in_contract 1	check=f4067a5c703c
-must_reject|tests/must_reject/l3_cx_refine_let.pruv	1 case: error type/call_in_contract 1	check=80dd6bbf2a5c
+must_reject|tests/must_reject/l3_cx_param_struct.pruv	1 case: error type/call_in_contract 1	check=007bafacdc25
+must_reject|tests/must_reject/l3_cx_refine_let.pruv	1 case: error type/call_in_contract 1	check=d5eff8124bbf
 must_reject|tests/must_reject/l3_cx_requires.pruv	1 case: ok 1	check=1b9e23a7bfa4
-must_reject|tests/must_reject/l3_cx_ret_option.pruv	1 case: error type/call_in_contract 1	check=e5d1f31b6529
+must_reject|tests/must_reject/l3_cx_ret_option.pruv	1 case: error type/call_in_contract 1	check=ec7377f05394
 must_reject|tests/must_reject/l3_cx_shadow.pruv	1 case: error type/shadow 1	check=fa73a4a26180
-must_reject|tests/must_reject/l3_cx_too_large.pruv	1 case: error type/call_in_contract 1	check=ce7a0ae9b639
+must_reject|tests/must_reject/l3_cx_too_large.pruv	1 case: error type/call_in_contract 1	check=dcdc9ff5ce4b
 must_reject|tests/must_reject/l3_cx_unknown.pruv	1 case: error type/unknown_fn 1	check=bddfa3e965d0
-must_reject|tests/must_reject/l3_cx_while.pruv	1 case: error type/call_in_contract 1	check=d8bf00970741
+must_reject|tests/must_reject/l3_cx_while.pruv	1 case: error type/call_in_contract 1	check=d45fb46c7fa0
 must_reject|tests/must_reject/l3_eq_range_alias_shift.pruv	1 case: ok 1	check=fcaf9cfe85a7
 must_reject|tests/must_reject/l3_eq_range_bool.pruv	1 case: error type/type_mismatch 1	check=1d9ce36ffffe
 must_reject|tests/must_reject/l3_eq_range_contract.pruv	1 case: ok 1	check=e624ea7fa0cf
@@ -1819,9 +1819,9 @@ must_reject|tests/must_reject/lg9_move_field_arg_other_mention.pruv	1 case: erro
 must_reject|tests/must_reject/lg9_move_field_arg_use_after.pruv	1 case: error type/foreign_move 1	check=c7d15f56b945
 must_reject|tests/must_reject/lg9_utf8_ascii_partial.pruv	1 case: ok 1	check=8b66392dcab1
 must_reject|tests/must_reject/lg_ownout_nested_option.pruv	1 case: error type/type_argument 1	check=af66b29d720c
-must_reject|tests/must_reject/lg_ownout_option_view.pruv	1 case: error type/borrow_signature 1	check=a2389a2a0cf8
+must_reject|tests/must_reject/lg_ownout_option_view.pruv	1 case: error type/borrow_signature 1	check=e14c9173721c
 must_reject|tests/must_reject/lg_ownout_result_match_twice.pruv	1 case: error type/foreign_move 1	check=51ec9aed8768
-must_reject|tests/must_reject/lg_ownout_result_view.pruv	1 case: error type/borrow_signature 1	check=116730769565
+must_reject|tests/must_reject/lg_ownout_result_view.pruv	1 case: error type/borrow_signature 1	check=ec6398f7aca2
 must_reject|tests/must_reject/lg_ownout_wrong_error.pruv	1 case: error type/type_argument 1	check=bbb7729a9b67
 must_reject|tests/must_reject/lg_sealed_field_struct.pruv	1 case: error type/sealed_field 1	check=c2b6bfee3941
 must_reject|tests/must_reject/lg_sealed_field_view.pruv	1 case: error type/sealed_field 1	check=badc9c738910
@@ -1892,14 +1892,14 @@ must_reject|tests/must_reject/lmapvb_some_key_write_live.pruv	1 case: error type
 must_reject|tests/must_reject/lmapvt_option_u8_literal.pruv	1 case: error type/int_range 1	check=e4bb72cc8ee9
 must_reject|tests/must_reject/lmapvt_option_u8_unproved_cast.pruv	1 case: ok 1	check=3767868e338b
 must_reject|tests/must_reject/lmapvt_result_u8.pruv	1 case: error parse/small_int_unsupported 1	check=48b9f166a28c
-must_reject|tests/must_reject/lmapxh_copy_record_from.pruv	1 case: error type/borrow_signature 1	check=ef8a93104eac
-must_reject|tests/must_reject/lmapxh_copy_record_named_string.pruv	1 case: error type/borrow_signature 1	check=203729746ca3
+must_reject|tests/must_reject/lmapxh_copy_record_from.pruv	1 case: error type/borrow_signature 1	check=883556ab0fca
+must_reject|tests/must_reject/lmapxh_copy_record_named_string.pruv	1 case: error type/borrow_signature 1	check=44594c82d696
 must_reject|tests/must_reject/lmapxh_entry_record_text_from.pruv	1 case: error type/borrow_signature 1	check=62636bd9daab
-must_reject|tests/must_reject/lmapxh_record_text_branch_temp.pruv	1 case: error type/borrow_signature 1	check=1c91ce5bdbb7
+must_reject|tests/must_reject/lmapxh_record_text_branch_temp.pruv	1 case: error type/borrow_signature 1	check=67bfd0a266e1
 must_reject|tests/must_reject/lmapxh_record_text_local.pruv	1 case: error type/borrow_escape 1	check=2dcc23ba4c85
 must_reject|tests/must_reject/lmapxh_record_text_nested_owned_match.pruv	1 case: error type/type_mismatch 1	check=2afe0d3aeb58
 must_reject|tests/must_reject/lmapxh_record_text_owned_match.pruv	1 case: error type/type_mismatch 1	check=d45822292f99
-must_reject|tests/must_reject/lmapxh_record_text_temp_arg.pruv	1 case: error type/borrow_signature 1	check=41ffaed7b2fe
+must_reject|tests/must_reject/lmapxh_record_text_temp_arg.pruv	1 case: error type/borrow_signature 1	check=29c054cbb2f9
 must_reject|tests/must_reject/lmapxh_record_text_write_live.pruv	1 case: error type/borrow_conflict 1	check=2c41d7cf39d0
 must_reject|tests/must_reject/lmapxh_record_text_wrong_field.pruv	1 case: error type/borrow_escape 1	check=e47fa95ea654
 must_reject|tests/must_reject/lmapxi_call_some_push_bare.pruv	1 case: error type/foreign_move 1	check=bf65dc5a0603
@@ -2416,20 +2416,20 @@ must_reject|tests/must_reject/r6f_9_inout_vec_string.pruv	1 case: error type/ent
 must_reject|tests/must_reject/r6g4_1_reserve_f64.pruv	1 case: error type/type_mismatch 1	check=c4521e2d04c3
 must_reject|tests/must_reject/r6g4_2_push_f64_value.pruv	1 case: error type/type_mismatch 1	check=692766e84c36
 must_reject|tests/must_reject/r6g8_3_branch_let_scope.pruv	1 case: error type/unknown_name 1	check=4854ee0d4948
-must_reject|tests/must_reject/r6g8_3_mut_ref_branch.pruv	1 case: error type/borrow_signature 1	check=2597e2710076
+must_reject|tests/must_reject/r6g8_3_mut_ref_branch.pruv	1 case: error type/borrow_signature 1	check=a2a20dff17f9
 must_reject|tests/must_reject/r6g8_3_owned_branch_effect.pruv	1 case: error effect/missing_effect 1	check=69a7206c0d76
 must_reject|tests/must_reject/r6g9_21_enum_generic.pruv	1 case: error parse/syntax 1	check=e6d88d370ca5
 must_reject|tests/must_reject/r6g9_21_enum_inout.pruv	1 case: error type/borrow_signature 1	check=118f100712d5
 must_reject|tests/must_reject/r6g9_21_enum_take.pruv	1 case: error type/borrow_signature 1	check=118f100712d5
-must_reject|tests/must_reject/r6g9_22_arm_name.pruv	1 case: error type/borrow_signature 1	check=274cf7960ecd
-must_reject|tests/must_reject/r6g9_22_decreases_targ.pruv	1 case: error type/borrow_signature 1	check=5fcb8131cb83
-must_reject|tests/must_reject/r6g9_22_dup_name.pruv	1 case: error type/borrow_signature 1	check=8e53286f482a
+must_reject|tests/must_reject/r6g9_22_arm_name.pruv	1 case: error type/borrow_signature 1	check=92d9d454ce30
+must_reject|tests/must_reject/r6g9_22_decreases_targ.pruv	1 case: error type/borrow_signature 1	check=2d86cd41c288
+must_reject|tests/must_reject/r6g9_22_dup_name.pruv	1 case: error type/borrow_signature 1	check=ac2e4c443841
 must_reject|tests/must_reject/r6g9_22_late_local.pruv	1 case: error type/borrow_escape 1	check=dd6a040db500
 must_reject|tests/must_reject/r6g9_22_owned_key.pruv	1 case: error type/borrow_signature 1	check=3beabe3f157b
 must_reject|tests/must_reject/r6g9_23_escape.pruv	1 case: error type/borrow_escape 1	check=d28fc9f88476
-must_reject|tests/must_reject/r6g9_23_inout_from.pruv	1 case: error type/borrow_signature 1	check=a3b44c1f12a1
+must_reject|tests/must_reject/r6g9_23_inout_from.pruv	1 case: error type/borrow_signature 1	check=e9e97bbb17ee
 must_reject|tests/must_reject/r6g9_23_live.pruv	1 case: error type/borrow_conflict 1	check=06c6452acdf9
-must_reject|tests/must_reject/r6g9_23_nonstring_from.pruv	1 case: error type/borrow_signature 1	check=a3b44c1f12a1
+must_reject|tests/must_reject/r6g9_23_nonstring_from.pruv	1 case: error type/borrow_signature 1	check=e9e97bbb17ee
 must_reject|tests/must_reject/r6g9_23_old_argument.pruv	1 case: error type/old_argument 1	check=90ea9560d921
 must_reject|tests/must_reject/r6g9_23_old_context.pruv	1 case: error type/old_context 1	check=39aa5ea8d5bd
 must_reject|tests/must_reject/r6g9_23_old_wrong.pruv	1 case: ok 1	check=32fac320fbce
@@ -2440,7 +2440,7 @@ must_reject|tests/must_reject/r6g9_23_place_local.pruv	1 case: error type/immuta
 must_reject|tests/must_reject/r6g9_23_place_nonowned.pruv	1 case: error type/inout_argument 1	check=e24ce1a54595
 must_reject|tests/must_reject/r6g9_23_place_oob.pruv	1 case: ok 1	check=b76766c93dee
 must_reject|tests/must_reject/r6g9_23_place_read.pruv	1 case: error type/immutable 1	check=389c6f39410b
-must_reject|tests/must_reject/r6g9_23_take_from.pruv	1 case: error type/borrow_signature 1	check=a3b44c1f12a1
+must_reject|tests/must_reject/r6g9_23_take_from.pruv	1 case: error type/borrow_signature 1	check=e9e97bbb17ee
 must_reject|tests/must_reject/r6g9_23_view_oob.pruv	1 case: ok 1	check=74d43c751814
 must_reject|tests/must_reject/r6m_7_copy.pruv	1 case: error type/foreign_move 1	check=658d357df7b1
 must_reject|tests/must_reject/r6m_7_entry.pruv	1 case: error type/entry_signature 1	check=16a2a2109f30
@@ -2460,7 +2460,7 @@ must_reject|tests/must_reject/r6p19_bytes_result.pruv	1 case: error type/foreign
 must_reject|tests/must_reject/r6p19_char_param.pruv	1 case: error parse/small_int_unsupported 1	check=4335442071ef
 must_reject|tests/must_reject/r6p19_escape.pruv	1 case: error type/borrow_escape 1	check=a464ea336589
 must_reject|tests/must_reject/r6p19_fixed_param.pruv	1 case: error type/fixed_array_position 1	check=0c3cd961c76b
-must_reject|tests/must_reject/r6p19_host_name.pruv	1 case: error type/borrow_signature 1	check=a3b44c1f12a1
+must_reject|tests/must_reject/r6p19_host_name.pruv	1 case: error type/borrow_signature 1	check=e9e97bbb17ee
 must_reject|tests/must_reject/r6p19_host_param.pruv	1 case: error type/foreign_signature 1	check=642591548969
 must_reject|tests/must_reject/r6p19_index.pruv	1 case: error type/borrow_conflict 1	check=433c4fe6cae1
 must_reject|tests/must_reject/r6p19_live_fact.pruv	1 case: error type/borrow_conflict 1	check=0deaf24be19a
@@ -2477,12 +2477,12 @@ must_reject|tests/must_reject/r6p19_p12i_while.pruv	1 case: error type/borrow_co
 must_reject|tests/must_reject/r6p19_param_root.pruv	1 case: error type/foreign_signature 1	check=642591548969
 must_reject|tests/must_reject/r6p19_record_param.pruv	1 case: error type/foreign_signature 1	check=7b869f2e6e22
 must_reject|tests/must_reject/r6p19_record_result.pruv	1 case: error type/foreign_signature 1	check=7b869f2e6e22
-must_reject|tests/must_reject/r6p19_ref_param.pruv	1 case: error type/borrow_signature 1	check=a3b44c1f12a1
+must_reject|tests/must_reject/r6p19_ref_param.pruv	1 case: error type/borrow_signature 1	check=e9e97bbb17ee
 must_reject|tests/must_reject/r6p19_same_stmt.pruv	1 case: error type/borrow_conflict 1	check=0b655eab7f56
 must_reject|tests/must_reject/r6p19_store.pruv	1 case: error type/borrow_escape 1	check=f8ea70e46619
 must_reject|tests/must_reject/r6p19_text.pruv	1 case: error type/foreign_signature 1	check=642591548969
 must_reject|tests/must_reject/r6p19_u16_result.pruv	1 case: error type/small_int_unsupported 1	check=0feecfea9b4b
-must_reject|tests/must_reject/r6p19_user_root.pruv	1 case: error type/borrow_signature 1	check=a3b44c1f12a1
+must_reject|tests/must_reject/r6p19_user_root.pruv	1 case: error type/borrow_signature 1	check=e9e97bbb17ee
 must_reject|tests/must_reject/r6p_13_result_string.pruv	1 case: error type/entry_signature 1	check=3708a958e859
 must_reject|tests/must_reject/r6p_14_struct_vec_inout.pruv	1 case: error type/entry_signature 1	check=7ec162167827
 must_reject|tests/must_reject/r6p_21_fixed.pruv	1 case: error type/fixed_array_position 1	check=ef2c4183e547
@@ -2623,7 +2623,7 @@ must_reject|tests/must_reject/record_list_fill_stale.pruv	1 case: ok 1	check=23e
 must_reject|tests/must_reject/record_list_resize_grown_old.pruv	1 case: ok 1	check=8fa9b0f0bb92
 must_reject|tests/must_reject/record_list_resize_keeps_len.pruv	1 case: ok 1	check=7d1dbfc3305a
 must_reject|tests/must_reject/record_list_scalar_fill.pruv	1 case: error type/type_mismatch 1	check=8e5adf6644dd
-must_reject|tests/must_reject/ref_sort_binder.pruv	1 case: error type/borrow_signature 1	check=1a02c8606fd2
+must_reject|tests/must_reject/ref_sort_binder.pruv	1 case: error type/borrow_signature 1	check=b78ec6e43d89
 must_reject|tests/must_reject/ref_sort_callback.pruv	1 case: error type/callback_contract 1	check=c81abe9321e6
 must_reject|tests/must_reject/ref_sort_element.pruv	1 case: error type/borrow_escape 1	check=934c3e71f2ed
 must_reject|tests/must_reject/ref_sort_escape.pruv	1 case: error type/foreign_move 1	check=60fbc1f95a4c
@@ -2775,8 +2775,8 @@ must_reject|tests/must_reject/sdl16_ref_param_inout.pruv	1 case: error type/borr
 must_reject|tests/must_reject/sdl16_ref_param_inout_arg.pruv	1 case: error type/inout_argument 1	check=e7ed6fc29437
 must_reject|tests/must_reject/sdl16_ref_param_take.pruv	1 case: error type/borrow_signature 1	check=84d7b6562dcf
 must_reject|tests/must_reject/sdl16_ref_scalar.pruv	1 case: error parse/syntax 1	check=e245d86da743
-must_reject|tests/must_reject/sdl16_ref_struct_field_type.pruv	1 case: error type/borrow_signature 1	check=37a256b1b55c
-must_reject|tests/must_reject/sdl16_ref_struct_return_type.pruv	1 case: error type/borrow_signature 1	check=a74f2109f01a
+must_reject|tests/must_reject/sdl16_ref_struct_field_type.pruv	1 case: error type/borrow_signature 1	check=315cd74b14be
+must_reject|tests/must_reject/sdl16_ref_struct_return_type.pruv	1 case: error type/borrow_signature 1	check=ed3e77b2b97d
 must_reject|tests/must_reject/sdl16_truncate_no_move.pruv	1 case: error type/foreign_move 1	check=733c2205dc83
 must_reject|tests/must_reject/sdl17_opt_arm_read.pruv	1 case: error type/foreign_move 1	check=1af397f7fb92
 must_reject|tests/must_reject/sdl17_ref_local_buf_push.pruv	1 case: error type/borrow_conflict 1	check=99d0d203da73
@@ -2811,7 +2811,7 @@ must_reject|tests/must_reject/sdl30_optview_bytes.pruv	1 case: error type/type_m
 must_reject|tests/must_reject/sdl30_optview_call.pruv	1 case: error type/type_argument 1	check=002d9afe9d62
 must_reject|tests/must_reject/sdl30_optview_escape.pruv	1 case: error type/type_mismatch 1	check=500b888548b4
 must_reject|tests/must_reject/sdl30_optview_len.pruv	1 case: ok 1	check=90224d8ace10
-must_reject|tests/must_reject/sdl30_optview_let_mut.pruv	1 case: error type/borrow_signature 1	check=df8409a47ab0
+must_reject|tests/must_reject/sdl30_optview_let_mut.pruv	1 case: error type/borrow_signature 1	check=61b7e36fcd82
 must_reject|tests/must_reject/sdl30_optview_owned_binder.pruv	1 case: error type/type_mismatch 1	check=737060a087c8
 must_reject|tests/must_reject/sdl30_utf16_adapter.pruv	1 case: error parse/for_iterable 1	check=3ce07c9e0f54
 must_reject|tests/must_reject/sdl30_utf16_decreases.pruv	1 case: error parse/for_decreases 1	check=9237fad0cb57
@@ -3027,9 +3027,9 @@ must_reject|tests/must_reject/t22_reserved_local.pruv	1 case: error parse/reserv
 must_reject|tests/must_reject/t23_reserved_dunder.pruv	1 case: error parse/reserved_name 1	check=42321e4f32db
 must_reject|tests/must_reject/t24_reserved_rust_kw.pruv	1 case: error parse/reserved_name 1	check=ab3d4eeb05df
 must_reject|tests/must_reject/vl_conflict.pruv	1 case: error type/borrow_conflict 1	check=17b2ab0dc2ba
-must_reject|tests/must_reject/vl_result.pruv	1 case: error type/borrow_signature 1	check=58bfc5781fe6
+must_reject|tests/must_reject/vl_result.pruv	1 case: error type/borrow_signature 1	check=a9b3446907f8
 must_reject|tests/must_reject/vl_source.pruv	1 case: error type/borrow_escape 1	check=d93a88681011
-must_reject|tests/must_reject/vl_store.pruv	1 case: error type/borrow_signature 1	check=c9526cf034ca
+must_reject|tests/must_reject/vl_store.pruv	1 case: error type/borrow_signature 1	check=962940090c17
 mutate|bench/solutions/pruv_agg/p01.pruv	6 cases: error parse/syntax 5, ok 1	0/check=c248487d9168	1/check=7d6b940da29e	2/check=e0dd38b2df6b	3/check=a82c73f0f5e8	4/check=8adaf0c25b40	5/check=85ac43c2f106
 mutate|bench/solutions/pruv_agg/p02.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error type/arity 1, error	0/check=c65665b5c92b	1/check=ed28ce158030	2/check=ae35db19b015	3/check=3c22f24d4954	4/check=5e3b5aa16b32	5/check=55dfe530674c
 mutate|bench/solutions/pruv_agg/p03.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error parse/reserved_name	0/check=5e9f263316fa	1/check=5cc0578010e6	2/check=bfa278bb13f9	3/check=64c54ae66329	4/check=3665cca0c1c8	5/check=48eaa810a478
@@ -3121,7 +3121,7 @@ mutate|tests/check_edge/arity_call.pruv	6 cases: error parse/syntax 4, error typ
 mutate|tests/check_edge/arity_enum_ctor.pruv	6 cases: error type/arity 3, ok 2, error parse/syntax 1	0/check=fd914019f86a	1/check=fd914019f86a	2/check=8d9668ff25f6	3/check=7ac054f025c9	4/check=7ac054f025c9	5/check=7ac054f025c9
 mutate|tests/check_edge/array_alias_let.pruv	6 cases: error type/array_alias 3, error parse/syntax 2, ok 1	0/check=fd914019f86a	1/check=e1d04f1f9b26	2/check=d7b95ddadca3	3/check=9d75f12873e8	4/check=9d75f12873e8	5/check=9d75f12873e8
 mutate|tests/check_edge/array_alias_return.pruv	6 cases: error parse/syntax 2, error type/array_alias 2, ok 2	0/check=fd914019f86a	1/check=03ff05f64704	2/check=03ff05f64704	3/check=fd914019f86a	4/check=0bb32d1d0ff4	5/check=79af9019b84c
-mutate|tests/check_edge/call_in_contract.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error type/call_in_contra	0/check=873c63e61efc	1/check=a3cae4de41e1	2/check=fd914019f86a	3/check=32b756860347	4/check=a7ce69dad7b6	5/check=0a454f156457
+mutate|tests/check_edge/call_in_contract.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error type/call_in_contra	0/check=873c63e61efc	1/check=a3cae4de41e1	2/check=fd914019f86a	3/check=32b756860347	4/check=a7ce69dad7b6	5/check=87d6281f119d
 mutate|tests/check_edge/contract_only_forall.pruv	6 cases: error parse/syntax 5, error type/contract_only 1	0/check=33032e945d0b	1/check=148d89b79390	2/check=0321ef98b966	3/check=e80047b85d2f	4/check=2f384b4bf95a	5/check=2f384b4bf95a
 mutate|tests/check_edge/contract_only_implies.pruv	6 cases: error parse/syntax 2, error type/contract_only 2, error type/type_misma	0/check=a1cf21ebead1	1/check=38bae911bd32	2/check=2c81041f6b06	3/check=dd5a969d80eb	4/check=a321593a34da	5/check=fba48a8897ee
 mutate|tests/check_edge/contract_only_is_some.pruv	6 cases: error type/contract_only 2, ok 2, error parse/char_literal 1, error par	0/check=c32b33616cc6	1/check=fd914019f86a	2/check=60819e118c67	3/check=fd914019f86a	4/check=b515786622a9	5/check=60819e118c67
@@ -3397,20 +3397,20 @@ mutate|tests/must_reject/bm25f_moved.pruv	6 cases: error parse/syntax 6	0/check=
 mutate|tests/must_reject/bm25g_shared.pruv	6 cases: error parse/syntax 3, error parse/generic_syntax 1, error type/immutabl	0/check=c500159e6976	1/check=940fcc6012c9	2/check=1d3193b412c3	3/check=6c27a3ce7151	4/check=8f2ca7f2747c	5/check=818cda51dc27
 mutate|tests/must_reject/bm25g_tie.pruv	6 cases: error parse/syntax 4, error parse/bad_char 2	0/check=70158da03b7e	1/check=b123e3f474bc	2/check=c55da06e20dd	3/check=25cdccbe97f2	4/check=2e3d2cfd4cb6	5/check=f99f4d6f311a
 mutate|tests/must_reject/borrow_containers_clone.pruv	6 cases: error parse/syntax 6	0/check=08f926b2d0f3	1/check=9b7714d43d87	2/check=1284806eeda1	3/check=1ce88fae6265	4/check=433f5e45107c	5/check=3b268d1d0caf
-mutate|tests/must_reject/borrow_containers_cost.pruv	6 cases: error type/borrow_signature 3, error parse/syntax 2, error parse/bad_ch	0/check=bd085975acb7	1/check=e57689118c2e	2/check=937bd454f5ae	3/check=a8c669a61890	4/check=6e1f8e67f33f	5/check=4c71b1db0a4f
+mutate|tests/must_reject/borrow_containers_cost.pruv	6 cases: error type/borrow_signature 3, error parse/syntax 2, error parse/bad_ch	0/check=859e8ae3a189	1/check=7f9740ddc938	2/check=229c33eaea54	3/check=a8c669a61890	4/check=6e1f8e67f33f	5/check=4c71b1db0a4f
 mutate|tests/must_reject/borrow_containers_enum.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error parse/reserved_name	0/check=aa39cba016c7	1/check=0aa206289f50	2/check=ec2201f399a3	3/check=a0afd0d1ab01	4/check=087fa0da088c	5/check=579e61af20f9
 mutate|tests/must_reject/borrow_containers_escape.pruv	6 cases: error parse/syntax 2, error parse/bad_char 1, error type/return_type 1,	0/check=9958a5aefa3c	1/check=5fa2161c759a	2/check=8f593362c262	3/check=603ab0e6a33f	4/check=0caf8c38d4cb	5/check=259c734765ab
-mutate|tests/must_reject/borrow_containers_from.pruv	6 cases: error parse/syntax 3, error parse/generic_syntax 1, error parse/reserve	0/check=83a6900c3aa7	1/check=b280b1edc2b5	2/check=b514500d3413	3/check=c6b70a95bfb8	4/check=939ae9510ef9	5/check=f1d831c938af
-mutate|tests/must_reject/borrow_containers_inout.pruv	6 cases: error parse/syntax 4, error type/borrow_signature 2	0/check=393dc2ba9aff	1/check=0b4a9d4e8b67	2/check=60f0e2e3577f	3/check=faff559ddf43	4/check=70403ddf1b2f	5/check=91027b9f9ce7
+mutate|tests/must_reject/borrow_containers_from.pruv	6 cases: error parse/syntax 3, error parse/generic_syntax 1, error parse/reserve	0/check=83a6900c3aa7	1/check=b280b1edc2b5	2/check=b514500d3413	3/check=997e04513325	4/check=939ae9510ef9	5/check=f1d831c938af
+mutate|tests/must_reject/borrow_containers_inout.pruv	6 cases: error parse/syntax 4, error type/borrow_signature 2	0/check=393dc2ba9aff	1/check=39e926db8785	2/check=60f0e2e3577f	3/check=faff559ddf43	4/check=70403ddf1b2f	5/check=cf20fc55f65a
 mutate|tests/must_reject/borrow_containers_internal.pruv	6 cases: error parse/syntax 6	0/check=0d040e44b09d	1/check=d9ed730b5612	2/check=f482c25a7f91	3/check=8c24382846bd	4/check=81b6f32886f7	5/check=b16631e8a6ee
 mutate|tests/must_reject/borrow_containers_join.pruv	6 cases: error parse/syntax 4, error type/borrow_signature 1, error type/unknown	0/check=d5330891d22b	1/check=01ea8ed999a8	2/check=9ee7be49940b	3/check=1131bf6baba8	4/check=19752f404734	5/check=36f77476adcf
 mutate|tests/must_reject/borrow_containers_key.pruv	6 cases: error parse/syntax 4, error parse/generic_syntax 1, error type/unknown_	0/check=a4ae5f8fa716	1/check=b9f666e060ca	2/check=a3caae7b9713	3/check=734e2e3b8a56	4/check=fb78a3b33f7b	5/check=ab7385f470ce
 mutate|tests/must_reject/borrow_containers_local.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/borrow_si	0/check=c270fe15add3	1/check=9ce0703545ca	2/check=784c4b7937bc	3/check=15b9d01970fe	4/check=36e5b3068110	5/check=753fa516c467
-mutate|tests/must_reject/borrow_containers_mutate.pruv	6 cases: error parse/syntax 5, error type/borrow_signature 1	0/check=642b67667b45	1/check=7c5540c9922c	2/check=ef02d689019f	3/check=7db4870ce7d2	4/check=897e09f4e17d	5/check=b9d69cb60cc7
+mutate|tests/must_reject/borrow_containers_mutate.pruv	6 cases: error parse/syntax 5, error type/borrow_signature 1	0/check=642b67667b45	1/check=7c5540c9922c	2/check=ef02d689019f	3/check=7db4870ce7d2	4/check=897e09f4e17d	5/check=33c08ea90c12
 mutate|tests/must_reject/borrow_containers_option.pruv	6 cases: error parse/syntax 5, error parse/bad_char 1	0/check=96689c70dfe8	1/check=819f186fc817	2/check=776afe0fa5c7	3/check=1d4743e7c845	4/check=babcd22d1030	5/check=616f2cec6f6e
-mutate|tests/must_reject/borrow_containers_plain.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error parse/reserved_name	0/check=36ee03b0d621	1/check=01207dea7b0a	2/check=cbf0fe13f0e7	3/check=9b6b2b77c5db	4/check=d19728a5b823	5/check=1d99638fbebe
-mutate|tests/must_reject/borrow_containers_remove.pruv	6 cases: error parse/syntax 4, error type/borrow_escape 1, error type/borrow_sig	0/check=e7d033072dd7	1/check=cb5ac4b890b6	2/check=f30005ae96ad	3/check=776d5e4ecdf5	4/check=92aa9f451419	5/check=1924397df4e0
-mutate|tests/must_reject/borrow_containers_sources.pruv	6 cases: error parse/syntax 3, error type/borrow_signature 2, error parse/bad_ch	0/check=44f0466b309a	1/check=864d1ce8f86e	2/check=2d3e2d346212	3/check=0ecebc9a3a7b	4/check=10970cb39dbc	5/check=f2bd60fb5b3f
+mutate|tests/must_reject/borrow_containers_plain.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error parse/reserved_name	0/check=36ee03b0d621	1/check=d42eaefcfef7	2/check=cbf0fe13f0e7	3/check=9b6b2b77c5db	4/check=d19728a5b823	5/check=1d99638fbebe
+mutate|tests/must_reject/borrow_containers_remove.pruv	6 cases: error parse/syntax 4, error type/borrow_escape 1, error type/borrow_sig	0/check=e7d033072dd7	1/check=cb5ac4b890b6	2/check=f30005ae96ad	3/check=fc66e1287ae5	4/check=92aa9f451419	5/check=1924397df4e0
+mutate|tests/must_reject/borrow_containers_sources.pruv	6 cases: error parse/syntax 3, error type/borrow_signature 2, error parse/bad_ch	0/check=44f0466b309a	1/check=7149c06a4608	2/check=2d3e2d346212	3/check=639b0bfb903b	4/check=10970cb39dbc	5/check=f2bd60fb5b3f
 mutate|tests/must_reject/borrow_containers_take.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 2	0/check=3ed4899f19a9	1/check=7df1f6f4aab6	2/check=3427b5e87573	3/check=654d47495e1c	4/check=48170ce45e0b	5/check=534ebdb4b975
 mutate|tests/must_reject/borrow_containers_union.pruv	6 cases: error parse/syntax 5, error type/unknown_name 1	0/check=be7d2b7f10ef	1/check=185bff7874fe	2/check=2da39bf16eb8	3/check=212c23921fcd	4/check=904030652022	5/check=55644f464b07
 mutate|tests/must_reject/cd01_requires_index.pruv	6 cases: error parse/syntax 4, error type/unknown_name 1, error type/unknown_typ	0/check=7cf0dff82bc4	1/check=6f89173996cb	2/check=f7e020ded52e	3/check=79c6bc979447	4/check=2e1cd98eff08	5/check=de159cebce97
@@ -3472,7 +3472,7 @@ mutate|tests/must_reject/e6_a1_reaccess.pruv	6 cases: error parse/syntax 4, erro
 mutate|tests/must_reject/e6_alias.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error parse/reserved_name	0/check=9eff27c2dcd6	1/check=a0b59c9f9f5a	2/check=193b805ceee8	3/check=22df11e962bd	4/check=9bfab3d1ad09	5/check=a11ce9d107e1
 mutate|tests/must_reject/e6_host.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, ok 1	0/check=e552e2d8e3c8	1/check=fdd5814709be	2/check=d490caf5f70a	3/check=ea0bc3bc2908	4/check=15c81a627381	5/check=5279b1717ba0
 mutate|tests/must_reject/e6_index.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/check=4ab0bc290244	1/check=a6e32ba77045	2/check=888dde9ae91c	3/check=c28f63936dff	4/check=7abf0d092ba5	5/check=bb8ff69c09ce
-mutate|tests/must_reject/e6_live.pruv	6 cases: error parse/syntax 3, error parse/inout_syntax 1, error type/borrow_sig	0/check=687042586004	1/check=7e3e02d80a2f	2/check=f06b47046d3b	3/check=03c4993f458d	4/check=7f6c950b6412	5/check=fcf99478973a
+mutate|tests/must_reject/e6_live.pruv	6 cases: error parse/syntax 3, error parse/inout_syntax 1, error type/borrow_sig	0/check=687042586004	1/check=b25ae54b150f	2/check=f06b47046d3b	3/check=03c4993f458d	4/check=7f6c950b6412	5/check=fcf99478973a
 mutate|tests/must_reject/e6_proof.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/check=53b85d132c22	1/check=eae9b2d76637	2/check=3b87d7770afc	3/check=d7365aee5b22	4/check=a903881b0ba2	5/check=eecaeeadcc7f
 mutate|tests/must_reject/e6_slice_choice.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, error type/place_bin	0/check=912f2015b4f0	1/check=7768d413b71a	2/check=facdf1af7546	3/check=409614eb1a75	4/check=3b607f126ac7	5/check=741e3a08ad03
 mutate|tests/must_reject/e6_slice_place.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 2	0/check=74934d8bec94	1/check=e9ad25348694	2/check=7768d413b71a	3/check=6f2e3754cc8d	4/check=bc061b248f37	5/check=9d9749c9c6f7
@@ -3890,7 +3890,7 @@ mutate|tests/must_reject/g3_bound_concrete_non_element.pruv	6 cases: error parse
 mutate|tests/must_reject/g3_bound_nominal.pruv	6 cases: error type/generic_bound 4, error parse/syntax 2	0/check=c892463de058	1/check=814d8540edaa	2/check=c892463de058	3/check=a8730dd88828	4/check=d9eed0ecc5e3	5/check=c892463de058
 mutate|tests/must_reject/g3_bound_unbounded_forwarding.pruv	6 cases: error type/generic_bound 3, ok 2, error parse/syntax 1	0/check=2a5cc4cfcd27	1/check=5084868a42ec	2/check=5084868a42ec	3/check=fd914019f86a	4/check=5084868a42ec	5/check=fd914019f86a
 mutate|tests/must_reject/g3_bound_unknown.pruv	6 cases: error type/generic_bound 3, error parse/syntax 2, ok 1	0/check=05591b4f98dd	1/check=7e7102e9a8c8	2/check=7e7102e9a8c8	3/check=1fdc7f8aa1c8	4/check=7e7102e9a8c8	5/check=fd914019f86a
-mutate|tests/must_reject/g3_contract_generic_call.pruv	6 cases: error type/call_in_contract 3, error parse/syntax 2, ok 1	0/check=a398f9e51576	1/check=645b0b9ac880	2/check=4b71c5b75eab	3/check=a398f9e51576	4/check=fd914019f86a	5/check=a398f9e51576
+mutate|tests/must_reject/g3_contract_generic_call.pruv	6 cases: error type/call_in_contract 3, error parse/syntax 2, ok 1	0/check=0a2165c3c866	1/check=645b0b9ac880	2/check=4b71c5b75eab	3/check=0a2165c3c866	4/check=fd914019f86a	5/check=0a2165c3c866
 mutate|tests/must_reject/g3_effect_missing_alloc.pruv	6 cases: error parse/syntax 4, error type/unknown_name 1, ok 1	0/check=d5852f3a5a34	1/check=3daefeda29db	2/check=e5c437f1599e	3/check=12098e1345cc	4/check=fd914019f86a	5/check=e593125fa522
 mutate|tests/must_reject/g3_eq_aggregate_code.pruv	6 cases: error parse/syntax 3, ok 2, error type/eq_type 1	0/check=637cfb5f53e1	1/check=e530aad4eb01	2/check=fd914019f86a	3/check=10bd73583558	4/check=760c3e78743f	5/check=0cce117f5240
 mutate|tests/must_reject/g3_eq_whole_array.pruv	6 cases: error parse/syntax 4, error type/eq_type 1, ok 1	0/check=fd914019f86a	1/check=bc43e7ca04e1	2/check=f3675a8355f2	3/check=8eb3c279aa98	4/check=075f2be2cee7	5/check=de8acffb66bf
@@ -4288,7 +4288,7 @@ mutate|tests/must_reject/gapfixe2_partial_reuse.pruv	6 cases: error parse/syntax
 mutate|tests/must_reject/gf35_and.pruv	6 cases: error parse/syntax 6	0/check=73420b353232	1/check=cf68890af87c	2/check=67f9e8d0e727	3/check=85684a7646cf	4/check=e8bebe4e6800	5/check=61d346cad455
 mutate|tests/must_reject/gf35_closure_target.pruv	6 cases: error parse/syntax 3, error parse/string_character 1, error parse/strin	0/check=07b70ff3df56	1/check=3843870d215d	2/check=dc404145cadd	3/check=709532e201a7	4/check=f19982d46f67	5/check=40852f86b1f5
 mutate|tests/must_reject/gf35_conditional_argument.pruv	6 cases: error parse/syntax 6	0/check=f4398670632b	1/check=0e701f3a5e21	2/check=f4dec73c0343	3/check=e5aa0fe0dffb	4/check=7a35d52e9837	5/check=21209f05559e
-mutate|tests/must_reject/gf35_float_symbol.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/call_in_c	0/check=372c4705de91	1/check=ba7ecca9afa2	2/check=2c156e614675	3/check=c4795f54eb1f	4/check=fa1197ef7850	5/check=9abfa4d276f2
+mutate|tests/must_reject/gf35_float_symbol.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/call_in_c	0/check=372c4705de91	1/check=ba7ecca9afa2	2/check=2c156e614675	3/check=c4795f54eb1f	4/check=86a0e00a9a63	5/check=9abfa4d276f2
 mutate|tests/must_reject/gf35_generic_invariant.pruv	6 cases: error parse/syntax 6	0/check=b1e6f3e6dd33	1/check=a7762accc1ec	2/check=91a2cb905c31	3/check=4afda4a79d6e	4/check=9210ee5c787d	5/check=a83e1b513fa2
 mutate|tests/must_reject/gf35_invariant_owner.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/check=115c5b497f81	1/check=228230a7d5b7	2/check=0c4edbe32b09	3/check=7586653d1997	4/check=89c224125781	5/check=0e80c56ed330
 mutate|tests/must_reject/gf35_opaque_domain.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, error parse/bad_char	0/check=12d70a2060d3	1/check=4a30220851e2	2/check=1fec246263b7	3/check=3d571043aa32	4/check=d120f3953cc3	5/check=a14128d89d7d
@@ -4315,39 +4315,39 @@ mutate|tests/must_reject/l2_str_map_take_llvm.pruv	6 cases: error parse/syntax 3
 mutate|tests/must_reject/l3_cx_arg_array_type.pruv	6 cases: error parse/syntax 2, error type/type_mismatch 2, error type/unknown_na	0/check=88eafef5ca73	1/check=666146520a72	2/check=a39f9800a072	3/check=5ddde358a671	4/check=92fed420f4a7	5/check=fd914019f86a
 mutate|tests/must_reject/l3_cx_arg_type.pruv	6 cases: error parse/syntax 3, error type/type_mismatch 2, ok 1	0/check=dd976949a318	1/check=fd914019f86a	2/check=dd976949a318	3/check=4a8236a6b002	4/check=bbc500a3ad59	5/check=89dbc24124fc
 mutate|tests/must_reject/l3_cx_arity.pruv	6 cases: error parse/syntax 6	0/check=90fd767b3bb2	1/check=62287eb42d02	2/check=45f294738097	3/check=91c92a901266	4/check=9a71141a243d	5/check=22b7ebdda38d
-mutate|tests/must_reject/l3_cx_assert.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 2, ok 1	0/check=fd914019f86a	1/check=80dd6bbf2a5c	2/check=f15abac32a53	3/check=43a72e36ddc9	4/check=226624e5ae91	5/check=80dd6bbf2a5c
+mutate|tests/must_reject/l3_cx_assert.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 2, ok 1	0/check=fd914019f86a	1/check=d5eff8124bbf	2/check=f15abac32a53	3/check=43a72e36ddc9	4/check=226624e5ae91	5/check=d5eff8124bbf
 mutate|tests/must_reject/l3_cx_assert_reason.pruv	6 cases: error parse/syntax 2, ok 2, error parse/bad_char 1, error type/unknown_	0/check=524c7897f892	1/check=f273ed9b78e8	2/check=6a7a820241dc	3/check=2c4ec84d544b	4/check=fd914019f86a	5/check=1b1367cd7813
 mutate|tests/must_reject/l3_cx_branch_meaning.pruv	6 cases: error parse/syntax 4, ok 2	0/check=bd6a972456a7	1/check=12d6b60ce313	2/check=12d6b60ce313	3/check=8637cc418101	4/check=64a5b231db3c	5/check=6d20baf62d1f
-mutate|tests/must_reject/l3_cx_branch_no_return.pruv	6 cases: error parse/syntax 4, error type/call_in_contract 2	0/check=a436de46ccab	1/check=fc3810c76221	2/check=8b3806144a1f	3/check=108d8e0b4987	4/check=092802872184	5/check=092802872184
+mutate|tests/must_reject/l3_cx_branch_no_return.pruv	6 cases: error parse/syntax 4, error type/call_in_contract 2	0/check=a436de46ccab	1/check=fc3810c76221	2/check=8b3806144a1f	3/check=108d8e0b4987	4/check=0248b6f39cc8	5/check=0248b6f39cc8
 mutate|tests/must_reject/l3_cx_caller_pre.pruv	6 cases: error parse/syntax 4, ok 2	0/check=fd914019f86a	1/check=5a4f48e73205	2/check=3afbbf7e9842	3/check=a487ebb98b9b	4/check=fd914019f86a	5/check=fab51c9c8dd4
 mutate|tests/must_reject/l3_cx_calls_eq_range.pruv	6 cases: ok 4, error parse/syntax 2	0/check=b3bb699a9627	1/check=3facda679871	2/check=b029204d1d61	3/check=fd914019f86a	4/check=026aae7a8f10	5/check=b3bb699a9627
-mutate|tests/must_reject/l3_cx_cost.pruv	6 cases: error type/call_in_contract 4, error parse/syntax 2	0/check=0fbec33e7aab	1/check=dfe3950a9070	2/check=dfe3950a9070	3/check=dfe3950a9070	4/check=e597bb35d28d	5/check=dfe3950a9070
+mutate|tests/must_reject/l3_cx_cost.pruv	6 cases: error type/call_in_contract 4, error parse/syntax 2	0/check=0fbec33e7aab	1/check=94cb8add7fd8	2/check=94cb8add7fd8	3/check=94cb8add7fd8	4/check=e597bb35d28d	5/check=94cb8add7fd8
 mutate|tests/must_reject/l3_cx_cost_call.pruv	6 cases: error parse/syntax 5, ok 1	0/check=f6814dbbd577	1/check=f0f6edd7acb4	2/check=17ccf873ab6c	3/check=fd914019f86a	4/check=6ee9909dedfc	5/check=5ec85d651205
-mutate|tests/must_reject/l3_cx_decreases.pruv	6 cases: error type/call_in_contract 5, error parse/syntax 1	0/check=a249f33e6b22	1/check=a249f33e6b22	2/check=1debff592ac8	3/check=a249f33e6b22	4/check=a249f33e6b22	5/check=a249f33e6b22
-mutate|tests/must_reject/l3_cx_decreases_reason.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 3	0/check=234b9a9f3b40	1/check=0b94a6dbc5cd	2/check=c8e1f3c97d94	3/check=c8e1f3c97d94	4/check=c8e1f3c97d94	5/check=d0ce936bc319
+mutate|tests/must_reject/l3_cx_decreases.pruv	6 cases: error type/call_in_contract 5, error parse/syntax 1	0/check=ff9b68181588	1/check=ff9b68181588	2/check=1debff592ac8	3/check=ff9b68181588	4/check=ff9b68181588	5/check=ff9b68181588
+mutate|tests/must_reject/l3_cx_decreases_reason.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 3	0/check=234b9a9f3b40	1/check=0b94a6dbc5cd	2/check=ef0df00ee3b0	3/check=ef0df00ee3b0	4/check=ef0df00ee3b0	5/check=d0ce936bc319
 mutate|tests/must_reject/l3_cx_dom_div.pruv	6 cases: ok 3, error parse/syntax 2, error parse/bad_char 1	0/check=2be327cb3c01	1/check=fd914019f86a	2/check=667f49ee2f13	3/check=1a5a27e6afd5	4/check=1a5a27e6afd5	5/check=3c62631d5d65
 mutate|tests/must_reject/l3_cx_dom_index.pruv	6 cases: error parse/syntax 3, ok 3	0/check=2f67798c3cf4	1/check=5e7e4f334eee	2/check=343578f9375f	3/check=c0debc13aac8	4/check=5e7e4f334eee	5/check=5e7e4f334eee
 mutate|tests/must_reject/l3_cx_ensures_reason.pruv	6 cases: ok 4, error parse/syntax 2	0/check=9caca37a555b	1/check=3c28139e4e5c	2/check=3c28139e4e5c	3/check=3c28139e4e5c	4/check=4255d0a5cb02	5/check=de71639f18f5
 mutate|tests/must_reject/l3_cx_false_ensures.pruv	6 cases: error parse/syntax 3, ok 3	0/check=4291940f8f4c	1/check=57f63392fbbd	2/check=fd914019f86a	3/check=ea1c15c9301c	4/check=990d9c130187	5/check=fd914019f86a
-mutate|tests/must_reject/l3_cx_field_expr.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 2, error parse/tuple_	0/check=ae6caf3314f0	1/check=9734fae24827	2/check=767a7b44412c	3/check=ae6caf3314f0	4/check=f8b070e8d8aa	5/check=896876abdc5f
-mutate|tests/must_reject/l3_cx_generic.pruv	6 cases: error type/call_in_contract 2, error parse/syntax 1, error type/type_pa	0/check=38ed85e454b2	1/check=fd914019f86a	2/check=38ed85e454b2	3/check=f20a9296ce1d	4/check=6d896b5a1bef	5/check=2b002f8adc04
+mutate|tests/must_reject/l3_cx_field_expr.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 2, error parse/tuple_	0/check=f34710c71c0c	1/check=9734fae24827	2/check=767a7b44412c	3/check=f34710c71c0c	4/check=f8b070e8d8aa	5/check=896876abdc5f
+mutate|tests/must_reject/l3_cx_generic.pruv	6 cases: error type/call_in_contract 2, error parse/syntax 1, error type/type_pa	0/check=686c0e0c8dba	1/check=fd914019f86a	2/check=686c0e0c8dba	3/check=f20a9296ce1d	4/check=6d896b5a1bef	5/check=2b002f8adc04
 mutate|tests/must_reject/l3_cx_header_meaning.pruv	6 cases: error parse/syntax 3, ok 3	0/check=d378a2e8955a	1/check=8606d1ac40b8	2/check=d378a2e8955a	3/check=17f9a7c03026	4/check=a321593a34da	5/check=364a21caa6a8
 mutate|tests/must_reject/l3_cx_i64_as_bool.pruv	6 cases: error parse/syntax 4, error type/type_mismatch 2	0/check=077cffef2665	1/check=2a0a71371dde	2/check=05278e1f59be	3/check=b3eae65a5fff	4/check=3921b9ba87b6	5/check=05278e1f59be
-mutate|tests/must_reject/l3_cx_i64_branch.pruv	6 cases: error parse/syntax 4, error type/call_in_contract 1, ok 1	0/check=98a91f9331b3	1/check=a0865e800534	2/check=13d3cf5c3b5c	3/check=e6fce4ab953a	4/check=c8e1f3c97d94	5/check=fd914019f86a
+mutate|tests/must_reject/l3_cx_i64_branch.pruv	6 cases: error parse/syntax 4, error type/call_in_contract 1, ok 1	0/check=98a91f9331b3	1/check=a0865e800534	2/check=13d3cf5c3b5c	3/check=e6fce4ab953a	4/check=ef0df00ee3b0	5/check=fd914019f86a
 mutate|tests/must_reject/l3_cx_inout.pruv	6 cases: error parse/syntax 5, ok 1	0/check=fd914019f86a	1/check=aea0730c9226	2/check=6de7164bec43	3/check=de257cda4be6	4/check=dd51ed28a7c8	5/check=21a65f190c49
 mutate|tests/must_reject/l3_cx_invariant_reason.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, ok 1	0/check=1141943dbc15	1/check=d05b391e97f2	2/check=f62fe412448f	3/check=fcfff89a4353	4/check=cf107e4764c1	5/check=e3dc16fbfe82
 mutate|tests/must_reject/l3_cx_let_meaning.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error type/arity 1, ok 1	0/check=d3ff2388d459	1/check=23f2fa981900	2/check=f923a258675d	3/check=c167b627d997	4/check=4ceff5a52829	5/check=d46ce6fc8146
-mutate|tests/must_reject/l3_cx_mut_let.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 2, error type/unknown	0/check=80dd6bbf2a5c	1/check=aca7cf604c93	2/check=6e539fb49c3d	3/check=6da1111b07f9	4/check=80dd6bbf2a5c	5/check=3969745b6a10
-mutate|tests/must_reject/l3_cx_mutual.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 2, error type/unknown	0/check=b4e175a57bf5	1/check=77957531e23a	2/check=e3fba137949e	3/check=49c56d0a5367	4/check=77957531e23a	5/check=de20ef94569e
+mutate|tests/must_reject/l3_cx_mut_let.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 2, error type/unknown	0/check=d5eff8124bbf	1/check=aca7cf604c93	2/check=6e539fb49c3d	3/check=6da1111b07f9	4/check=d5eff8124bbf	5/check=3969745b6a10
+mutate|tests/must_reject/l3_cx_mutual.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 2, error type/unknown	0/check=b4e175a57bf5	1/check=8fc3437178fc	2/check=e3fba137949e	3/check=49c56d0a5367	4/check=8fc3437178fc	5/check=de20ef94569e
 mutate|tests/must_reject/l3_cx_nested_effect.pruv	6 cases: error parse/syntax 4, ok 2	0/check=7c3abaee6f39	1/check=58e8b1c00f18	2/check=fd914019f86a	3/check=10b6a85f9ece	4/check=bbf973a0f370	5/check=fd914019f86a
 mutate|tests/must_reject/l3_cx_nested_reason.pruv	6 cases: ok 5, error parse/syntax 1	0/check=fd914019f86a	1/check=87c3d23243bf	2/check=87c3d23243bf	3/check=87c3d23243bf	4/check=3ec6259b0061	5/check=87c3d23243bf
-mutate|tests/must_reject/l3_cx_option_let.pruv	6 cases: error type/call_in_contract 4, error parse/syntax 1, ok 1	0/check=80dd6bbf2a5c	1/check=80dd6bbf2a5c	2/check=5ec70364c197	3/check=80dd6bbf2a5c	4/check=fd914019f86a	5/check=80dd6bbf2a5c
-mutate|tests/must_reject/l3_cx_param_option.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 2, error parse/bad_ch	0/check=ff0eefd599b4	1/check=8cc2c150816e	2/check=2d4f973ee6be	3/check=7d8c37b96b97	4/check=7db4e9b3887f	5/check=f6a2f5860bc5
+mutate|tests/must_reject/l3_cx_option_let.pruv	6 cases: error type/call_in_contract 4, error parse/syntax 1, ok 1	0/check=d5eff8124bbf	1/check=d5eff8124bbf	2/check=5ec70364c197	3/check=d5eff8124bbf	4/check=fd914019f86a	5/check=d5eff8124bbf
+mutate|tests/must_reject/l3_cx_param_option.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 2, error parse/bad_ch	0/check=ff0eefd599b4	1/check=8cc2c150816e	2/check=2d4f973ee6be	3/check=7d8c37b96b97	4/check=859b8bad6d4a	5/check=6f969c114b7d
 mutate|tests/must_reject/l3_cx_param_refine.pruv	6 cases: ok 6	0/check=fd914019f86a	1/check=6dc930e9215a	2/check=6dc930e9215a	3/check=6dc930e9215a	4/check=6dc930e9215a	5/check=6dc930e9215a
-mutate|tests/must_reject/l3_cx_param_struct.pruv	6 cases: error type/call_in_contract 3, error parse/syntax 2, error parse/generi	0/check=f4067a5c703c	1/check=f4067a5c703c	2/check=d34d92219f63	3/check=46536a40688e	4/check=f4067a5c703c	5/check=fdbd17cc4af7
-mutate|tests/must_reject/l3_cx_refine_let.pruv	6 cases: error parse/syntax 5, error type/call_in_contract 1	0/check=301491e62446	1/check=a7cc641e0f82	2/check=12d7e830d138	3/check=80dd6bbf2a5c	4/check=2de79c9afc9a	5/check=79126ddead05
+mutate|tests/must_reject/l3_cx_param_struct.pruv	6 cases: error type/call_in_contract 3, error parse/syntax 2, error parse/generi	0/check=007bafacdc25	1/check=007bafacdc25	2/check=d34d92219f63	3/check=46536a40688e	4/check=007bafacdc25	5/check=fdbd17cc4af7
+mutate|tests/must_reject/l3_cx_refine_let.pruv	6 cases: error parse/syntax 5, error type/call_in_contract 1	0/check=301491e62446	1/check=a7cc641e0f82	2/check=12d7e830d138	3/check=d5eff8124bbf	4/check=2de79c9afc9a	5/check=79126ddead05
 mutate|tests/must_reject/l3_cx_requires.pruv	6 cases: error parse/syntax 3, ok 2, error type/unknown_name 1	0/check=b17d81a035e2	1/check=7f4a28a63921	2/check=fd914019f86a	3/check=1b9e23a7bfa4	4/check=8407fe88ab33	5/check=0c832b9bfb9a
-mutate|tests/must_reject/l3_cx_ret_option.pruv	6 cases: error parse/syntax 4, error type/call_in_contract 1, error type/unknown	0/check=eddb5c202e25	1/check=5e11c8b242a1	2/check=3bf05a422d1d	3/check=e5d1f31b6529	4/check=f4e401f0e90c	5/check=7a19e9c543ee
+mutate|tests/must_reject/l3_cx_ret_option.pruv	6 cases: error parse/syntax 4, error type/call_in_contract 1, error type/unknown	0/check=eddb5c202e25	1/check=5e11c8b242a1	2/check=3bf05a422d1d	3/check=ec7377f05394	4/check=f4e401f0e90c	5/check=7a19e9c543ee
 mutate|tests/must_reject/l3_cx_shadow.pruv	6 cases: error parse/syntax 4, error type/shadow 2	0/check=47efc42b740c	1/check=fa73a4a26180	2/check=63ae79e7a3ec	3/check=fa73a4a26180	4/check=88bc8cebfdc0	5/check=a6e3dbb8119e
 mutate|tests/must_reject/l3_cx_too_large.pruv	6 cases: error parse/syntax 6	0/check=04119898c3fc	1/check=f950c73c556c	2/check=6c733a4559e4	3/check=5a492a7ba413	4/check=fd22459d9499	5/check=d18e1980ac34
 mutate|tests/must_reject/l3_cx_unknown.pruv	6 cases: error parse/syntax 3, ok 2, error type/unknown_fn 1	0/check=0428ff3d0717	1/check=6f45ff1e730c	2/check=fd914019f86a	3/check=6ea23ac656fb	4/check=fd914019f86a	5/check=bddfa3e965d0
@@ -4718,9 +4718,9 @@ mutate|tests/must_reject/lg9_move_field_arg_use_after.pruv	6 cases: error parse/
 mutate|tests/must_reject/lg9_utf8_ascii_partial.pruv	6 cases: error parse/syntax 3, ok 2, error type/unknown_fn 1	0/check=6682dc6b73d9	1/check=e1e87adef718	2/check=43b8c2875376	3/check=fd914019f86a	4/check=fd914019f86a	5/check=98fe56f3fc69
 mutate|tests/must_reject/lg_ownout_internal_vec.pruv	6 cases: error parse/syntax 4, error type/foreign_owned_type 1, ok 1	0/check=3ce27f861963	1/check=66e7256b37ed	2/check=5985a1f1a037	3/check=7a6da5c4efb6	4/check=7800ac9189d4	5/check=fd914019f86a
 mutate|tests/must_reject/lg_ownout_nested_option.pruv	6 cases: error parse/reserved_name 3, error parse/syntax 1, error type/type_argu	0/check=62390dfc966c	1/check=f130b0682e1e	2/check=f0ff424cbbfe	3/check=23dc8e2cf637	4/check=5a0002370d7e	5/check=496d9db48ba9
-mutate|tests/must_reject/lg_ownout_option_view.pruv	6 cases: error parse/reserved_name 2, error type/borrow_signature 2, error parse	0/check=fd914019f86a	1/check=599fc5b0d974	2/check=e14f478c6362	3/check=148649e7fa88	4/check=23e030de1728	5/check=cff38fa52da9
+mutate|tests/must_reject/lg_ownout_option_view.pruv	6 cases: error parse/reserved_name 2, error type/borrow_signature 2, error parse	0/check=fd914019f86a	1/check=751f5409c866	2/check=e14f478c6362	3/check=148649e7fa88	4/check=7fd21cb11832	5/check=cff38fa52da9
 mutate|tests/must_reject/lg_ownout_result_match_twice.pruv	6 cases: error parse/syntax 4, error type/foreign_move 1, error type/unknown_typ	0/check=492f2dbe843a	1/check=bb5cf869e94f	2/check=95c605627f7a	3/check=60cb954ac5b7	4/check=2e19e2cc0bcd	5/check=637e3bf246fe
-mutate|tests/must_reject/lg_ownout_result_view.pruv	6 cases: error parse/bad_char 2, error type/borrow_signature 2, error parse/rese	0/check=f7829cbea197	1/check=4f87a66046fb	2/check=9a69f8af93e0	3/check=c1366fd64cfb	4/check=5acc56040e18	5/check=fe6ebd7e4f54
+mutate|tests/must_reject/lg_ownout_result_view.pruv	6 cases: error parse/bad_char 2, error type/borrow_signature 2, error parse/rese	0/check=631417bd47b1	1/check=4f87a66046fb	2/check=9a69f8af93e0	3/check=c1366fd64cfb	4/check=5acc56040e18	5/check=e2713def6182
 mutate|tests/must_reject/lg_ownout_slice.pruv	6 cases: error parse/reserved_name 3, error type/entry_signature 2, error parse/	0/check=1ad90b207f8a	1/check=262720459d3d	2/check=148649e7fa88	3/check=c9582ecc6474	4/check=148649e7fa88	5/check=070ee30e772a
 mutate|tests/must_reject/lg_ownout_wrong_error.pruv	6 cases: error parse/reserved_name 4, error parse/bad_char 1, error type/type_ar	0/check=38bf14f13796	1/check=45babfb2c29b	2/check=148649e7fa88	3/check=0b808e9e8621	4/check=52196b8e9729	5/check=148649e7fa88
 mutate|tests/must_reject/lg_sealed_field_struct.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, error parse/bad_char	0/check=6d0d09a39d90	1/check=2d1860e0248a	2/check=8671ba660284	3/check=228024352c21	4/check=2d1860e0248a	5/check=bba425d04ba0
@@ -4793,14 +4793,14 @@ mutate|tests/must_reject/lmapvb_some_key_write_live.pruv	6 cases: error parse/sy
 mutate|tests/must_reject/lmapvt_option_u8_literal.pruv	6 cases: ok 2, error parse/bad_char 1, error parse/reserved_name 1, error parse/	0/check=d599ec4a6af7	1/check=2beab95b93c2	2/check=fd914019f86a	3/check=fd914019f86a	4/check=25c89725175d	5/check=e4bb72cc8ee9
 mutate|tests/must_reject/lmapvt_option_u8_unproved_cast.pruv	6 cases: ok 5, error parse/syntax 1	0/check=3767868e338b	1/check=3767868e338b	2/check=97ae6e20f928	3/check=477649848797	4/check=3767868e338b	5/check=3767868e338b
 mutate|tests/must_reject/lmapvt_result_u8.pruv	6 cases: ok 3, error parse/small_int_unsupported 2, error parse/syntax 1	0/check=142ab97daac1	1/check=48b9f166a28c	2/check=fd914019f86a	3/check=fd914019f86a	4/check=48b9f166a28c	5/check=fd914019f86a
-mutate|tests/must_reject/lmapxh_copy_record_from.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/borrow_si	0/check=319de164fb8c	1/check=fd914019f86a	2/check=8b064a09c119	3/check=4ef956b50357	4/check=72ed3ddfbe5d	5/check=1c7ee1f0cf5d
-mutate|tests/must_reject/lmapxh_copy_record_named_string.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, error type/borrow_si	0/check=f074532c8556	1/check=9c41ae090cd0	2/check=148649e7fa88	3/check=0746f6113a6d	4/check=97a67a515d2b	5/check=e4c12b307dcd
+mutate|tests/must_reject/lmapxh_copy_record_from.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/borrow_si	0/check=319de164fb8c	1/check=fd914019f86a	2/check=8b064a09c119	3/check=8ab41b4dfaa6	4/check=72ed3ddfbe5d	5/check=1c7ee1f0cf5d
+mutate|tests/must_reject/lmapxh_copy_record_named_string.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, error type/borrow_si	0/check=f074532c8556	1/check=9c41ae090cd0	2/check=148649e7fa88	3/check=83afb3d89c26	4/check=97a67a515d2b	5/check=4d544245c7a7
 mutate|tests/must_reject/lmapxh_entry_record_text_from.pruv	6 cases: error parse/syntax 3, error type/borrow_signature 2, error parse/reserv	0/check=a89d3bbd24db	1/check=e9eb14f17ab1	2/check=b2b1dbb3340a	3/check=a88356f89f7b	4/check=f1a7f7695e1c	5/check=ae6608fb356a
-mutate|tests/must_reject/lmapxh_record_text_branch_temp.pruv	6 cases: error parse/reserved_name 2, error type/unknown_fn 2, error parse/synta	0/check=44c2cd426afb	1/check=84fdd33b8fee	2/check=148649e7fa88	3/check=db05d8ed5762	4/check=67f7b759b667	5/check=d422599e725c
-mutate|tests/must_reject/lmapxh_record_text_local.pruv	6 cases: error parse/syntax 2, error type/borrow_escape 1, error type/borrow_sig	0/check=a2957656cae5	1/check=4694ace23922	2/check=dab8ccba95f0	3/check=10c5a54c2786	4/check=4741860ba61c	5/check=0cca8ee9e225
+mutate|tests/must_reject/lmapxh_record_text_branch_temp.pruv	6 cases: error parse/reserved_name 2, error type/unknown_fn 2, error parse/synta	0/check=44c2cd426afb	1/check=84fdd33b8fee	2/check=148649e7fa88	3/check=fa098a8cb78b	4/check=67f7b759b667	5/check=d422599e725c
+mutate|tests/must_reject/lmapxh_record_text_local.pruv	6 cases: error parse/syntax 2, error type/borrow_escape 1, error type/borrow_sig	0/check=a2957656cae5	1/check=4694ace23922	2/check=e2e3cb4d28fe	3/check=10c5a54c2786	4/check=4741860ba61c	5/check=0cca8ee9e225
 mutate|tests/must_reject/lmapxh_record_text_nested_owned_match.pruv	6 cases: error parse/syntax 6	0/check=26a2f92f8001	1/check=d4959b39d47c	2/check=d2a90438e5a2	3/check=2a29a1082814	4/check=ec36f96221f5	5/check=2e43fafea732
 mutate|tests/must_reject/lmapxh_record_text_owned_match.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/check=fefe7ce07bab	1/check=3a200c8603eb	2/check=e14f478c6362	3/check=05f2da4a2906	4/check=d30175647b96	5/check=4cafee931d07
-mutate|tests/must_reject/lmapxh_record_text_temp_arg.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/borrow_si	0/check=01d7db375161	1/check=d7be73f7de0b	2/check=ea33c1f0a879	3/check=50d07dd24598	4/check=7f082d98d56b	5/check=b363f844207f
+mutate|tests/must_reject/lmapxh_record_text_temp_arg.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/borrow_si	0/check=01d7db375161	1/check=d7be73f7de0b	2/check=320fc89d401d	3/check=50d07dd24598	4/check=7f082d98d56b	5/check=b363f844207f
 mutate|tests/must_reject/lmapxh_record_text_write_live.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/borrow_co	0/check=9d000910252d	1/check=4f74324220d2	2/check=6b52fcf3fae2	3/check=77775b7293fe	4/check=45651b9c973c	5/check=57f5b0186374
 mutate|tests/must_reject/lmapxh_record_text_wrong_field.pruv	6 cases: error parse/syntax 2, error parse/bad_char 1, error parse/string_charac	0/check=fd914019f86a	1/check=a2ca004cb0c8	2/check=7211ff80ba0f	3/check=1922aea9c2d2	4/check=c0fc4bccb823	5/check=40df5f352cbe
 mutate|tests/must_reject/lmapxi_call_some_push_bare.pruv	6 cases: error parse/syntax 5, error type/foreign_move 1	0/check=ea8a786540b4	1/check=2bc7d8a18915	2/check=da986bb4c8e2	3/check=e3f25aa0b2ea	4/check=aa6602f34d56	5/check=b81505cbf31f
@@ -5133,7 +5133,7 @@ mutate|tests/must_reject/p9_alias_false_ensures.pruv	6 cases: error parse/reserv
 mutate|tests/must_reject/p9_alias_growing_cycle.pruv	6 cases: error type/alias_cycle 4, error parse/bad_char 1, error parse/syntax 1	0/check=6e4e49f340b8	1/check=6e4e49f340b8	2/check=f9ddbdb2224b	3/check=6e4e49f340b8	4/check=142d5a3433de	5/check=6e4e49f340b8
 mutate|tests/must_reject/p9_alias_module.pruv	6 cases: ok 3, error parse/reserved_name 2, error type/alias_cycle 1	0/check=fd914019f86a	1/check=148649e7fa88	2/check=fd914019f86a	3/check=abde1dd79f30	4/check=148649e7fa88	5/check=fd914019f86a
 mutate|tests/must_reject/p9_alias_param_shadow.pruv	6 cases: error type/type_parameter 4, ok 2	0/check=a4aca146065f	1/check=a4aca146065f	2/check=445c4e52db4e	3/check=fd914019f86a	4/check=fd914019f86a	5/check=a4aca146065f
-mutate|tests/must_reject/p9_alias_ref_scalar.pruv	6 cases: error parse/syntax 5, error type/borrow_signature 1	0/check=734f894fe554	1/check=b647193aaf91	2/check=734f894fe554	3/check=f8a8b232520c	4/check=734f894fe554	5/check=734f894fe554
+mutate|tests/must_reject/p9_alias_ref_scalar.pruv	6 cases: error parse/syntax 5, error type/borrow_signature 1	0/check=734f894fe554	1/check=b647193aaf91	2/check=734f894fe554	3/check=9b7578422809	4/check=734f894fe554	5/check=734f894fe554
 mutate|tests/must_reject/p9_alias_refine_false.pruv	6 cases: error parse/syntax 3, ok 2, error parse/refinement_syntax 1	0/check=87bbc0629452	1/check=92f72445e165	2/check=fd914019f86a	3/check=4980134c40b8	4/check=95cf1201b8ec	5/check=80e0a258d211
 mutate|tests/must_reject/p9_alias_reserved.pruv	6 cases: error type/reserved 2, ok 2, error parse/reserved_name 1, error parse/s	0/check=831bc441d1af	1/check=2bdb1d886831	2/check=1963d70f2eae	3/check=fd914019f86a	4/check=fd914019f86a	5/check=831bc441d1af
 mutate|tests/must_reject/p9_alias_tuple_generic.pruv	6 cases: error parse/tuple_generic 3, error parse/reserved_name 1, error parse/s	0/check=df446777a970	1/check=64c4fb61bd57	2/check=df446777a970	3/check=2d44b306bd6a	4/check=df446777a970	5/check=1948285b0632
@@ -5230,7 +5230,7 @@ mutate|tests/must_reject/p9b_take_use.pruv	6 cases: error parse/syntax 3, error 
 mutate|tests/must_reject/p9b_unknown_method.pruv	6 cases: error parse/syntax 2, error type/unknown_method 2, error parse/bad_char	0/check=bc58ab91b6e6	1/check=bc850afa54e2	2/check=10c1cc9f1fde	3/check=acddc8a80d66	4/check=acddc8a80d66	5/check=df3b84fac1a6
 mutate|tests/must_reject/par_for_refinement.pruv	6 cases: error parse/syntax 5, error parse/parallel_syntax 1	0/check=bf03eb3742d3	1/check=06540c990f90	2/check=0bcdcc7224aa	3/check=13f62b1f3174	4/check=d086c6c277d2	5/check=36944c9a61b5
 mutate|tests/must_reject/r6_2h_view_bytes_utf8.pruv	6 cases: error parse/syntax 5, ok 1	0/check=859941dce9f8	1/check=3eecc6a5e657	2/check=49373f2e9a35	3/check=1d42432fe4ad	4/check=1c53e3c7b2b2	5/check=bbdf928dd3e4
-mutate|tests/must_reject/r6_2h_view_changed.pruv	6 cases: error parse/syntax 2, ok 2, error type/borrow_signature 1, error type/u	0/check=2783135c2d85	1/check=263bd7225619	2/check=a0c5962aa62c	3/check=f8a8b232520c	4/check=750c2a1a30e3	5/check=8f16ea044763
+mutate|tests/must_reject/r6_2h_view_changed.pruv	6 cases: error parse/syntax 2, ok 2, error type/borrow_signature 1, error type/u	0/check=2783135c2d85	1/check=263bd7225619	2/check=a0c5962aa62c	3/check=9b7578422809	4/check=750c2a1a30e3	5/check=8f16ea044763
 mutate|tests/must_reject/r6_2h_view_requires.pruv	6 cases: error parse/syntax 3, ok 2, error type/call_in_contract 1	0/check=12f20825d096	1/check=c2a220e5dfd7	2/check=fd914019f86a	3/check=55bf7fd73b80	4/check=fd914019f86a	5/check=d393861de5e6
 mutate|tests/must_reject/r6_2h_view_unknown.pruv	6 cases: error parse/syntax 5, ok 1	0/check=2d39c6072cfe	1/check=8fe722184f74	2/check=f4778cddc388	3/check=9f2857dc258d	4/check=e032e4903b3e	5/check=8c446eea792f
 mutate|tests/must_reject/r6_2i_float_min.pruv	6 cases: error parse/syntax 4, error parse/string_character 1, error type/call_i	0/check=c3da92517c8e	1/check=325b29cb9112	2/check=1f68436e1883	3/check=b94175c042a5	4/check=177b0cf30dd2	5/check=ea9a2a410e0a
@@ -5323,20 +5323,20 @@ mutate|tests/must_reject/r6f_9_inout_vec_string.pruv	6 cases: error parse/syntax
 mutate|tests/must_reject/r6g4_1_reserve_f64.pruv	6 cases: error parse/syntax 3, error type/type_mismatch 2, error parse/inout_syn	0/check=5459e7f6f3cb	1/check=c4521e2d04c3	2/check=d3a4e170a5f2	3/check=62d75d5cfd3e	4/check=c4521e2d04c3	5/check=70be17dd0d28
 mutate|tests/must_reject/r6g4_2_push_f64_value.pruv	6 cases: error parse/syntax 3, error type/type_mismatch 2, error type/unknown_fn	0/check=692766e84c36	1/check=41d64c4df5c4	2/check=f822a332ed2e	3/check=9a36555c388a	4/check=fb73271047f7	5/check=692766e84c36
 mutate|tests/must_reject/r6g8_3_branch_let_scope.pruv	6 cases: error parse/syntax 6	0/check=479e6dc182be	1/check=6cc1dcb8ef5c	2/check=3aeb7ad11fa9	3/check=8bd4d1029808	4/check=5aac5db3a31d	5/check=c098133fe1dc
-mutate|tests/must_reject/r6g8_3_mut_ref_branch.pruv	6 cases: error parse/bad_char 1, error parse/reserved_name 1, error parse/string	0/check=fd914019f86a	1/check=4a76bed35258	2/check=dbf85daf57f9	3/check=aaff8037216e	4/check=d3482884194e	5/check=430cace45c98
+mutate|tests/must_reject/r6g8_3_mut_ref_branch.pruv	6 cases: error parse/bad_char 1, error parse/reserved_name 1, error parse/string	0/check=fd914019f86a	1/check=4a76bed35258	2/check=dbf85daf57f9	3/check=aaff8037216e	4/check=d3482884194e	5/check=040fdf3e0380
 mutate|tests/must_reject/r6g8_3_owned_branch_effect.pruv	6 cases: error parse/syntax 4, error effect/missing_effect 1, error parse/bad_ch	0/check=ec3a9e5663f4	1/check=a619294f266c	2/check=0a4c13227b31	3/check=bf55842d3ba0	4/check=a40c7d5c99cd	5/check=5be46dd5b2f2
 mutate|tests/must_reject/r6g9_21_enum_generic.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error parse/string_charac	0/check=e6d88d370ca5	1/check=fd914019f86a	2/check=e6d88d370ca5	3/check=946cf7d06867	4/check=e6d88d370ca5	5/check=53b8d8b8b707
 mutate|tests/must_reject/r6g9_21_enum_inout.pruv	6 cases: error type/borrow_signature 3, error parse/syntax 2, error parse/bad_ch	0/check=118f100712d5	1/check=118f100712d5	2/check=c726cb0176f8	3/check=118f100712d5	4/check=f7607f9b991d	5/check=b3f91363eaca
 mutate|tests/must_reject/r6g9_21_enum_take.pruv	6 cases: error parse/syntax 2, error type/borrow_signature 2, error parse/bad_ch	0/check=118f100712d5	1/check=94110978cbf5	2/check=30b39caa7522	3/check=fd914019f86a	4/check=118f100712d5	5/check=11468a12b010
 mutate|tests/must_reject/r6g9_22_arm_name.pruv	6 cases: error parse/syntax 5, error type/unknown_type 1	0/check=fafba2554a05	1/check=271f39fc37bb	2/check=e8fbdc1a844a	3/check=a59f9db9472b	4/check=e7436a1e7868	5/check=7789d78b04fc
-mutate|tests/must_reject/r6g9_22_decreases_targ.pruv	6 cases: error type/borrow_signature 3, error parse/bad_char 1, error parse/synt	0/check=065de37364a9	1/check=7506815910e3	2/check=5fcb8131cb83	3/check=5fcb8131cb83	4/check=34352f71c87b	5/check=5fcb8131cb83
+mutate|tests/must_reject/r6g9_22_decreases_targ.pruv	6 cases: error type/borrow_signature 3, error parse/bad_char 1, error parse/synt	0/check=065de37364a9	1/check=7506815910e3	2/check=2d86cd41c288	3/check=2d86cd41c288	4/check=34352f71c87b	5/check=2d86cd41c288
 mutate|tests/must_reject/r6g9_22_dup_name.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/check=ded2fcb0bf40	1/check=05c6aa45c111	2/check=a068befb0df1	3/check=36043ad947ad	4/check=4d088d4542e9	5/check=fd914019f86a
 mutate|tests/must_reject/r6g9_22_late_local.pruv	6 cases: error parse/syntax 5, error type/borrow_escape 1	0/check=cdb140fe1565	1/check=fa1145dd9ff7	2/check=b4dbd1ba20e5	3/check=8264b1751754	4/check=cf9f2c218eda	5/check=c2c743dd8bb3
 mutate|tests/must_reject/r6g9_22_owned_key.pruv	6 cases: error parse/syntax 4, error parse/generic_syntax 1, error type/borrow_e	0/check=b6d119521ad7	1/check=0477f92579da	2/check=0e7122aaf73f	3/check=c5821ee4f364	4/check=8254b80780e0	5/check=a1e863efa9a5
 mutate|tests/must_reject/r6g9_23_escape.pruv	6 cases: error parse/syntax 5, error type/borrow_escape 1	0/check=2dd61966f5b2	1/check=3f521d046f0b	2/check=6fa7fe67ddf0	3/check=dec3702c6477	4/check=6a13e9b3db81	5/check=73df51629bad
 mutate|tests/must_reject/r6g9_23_inout_from.pruv	6 cases: error parse/syntax 6	0/check=f4a4c5f95b3d	1/check=d7154d0bba30	2/check=667f49ee2f13	3/check=5d3b4fd517c2	4/check=e8b803d7cfc9	5/check=123f0f507614
 mutate|tests/must_reject/r6g9_23_live.pruv	6 cases: error parse/syntax 4, error type/unknown_type 1, ok 1	0/check=0861b91224f4	1/check=24dbfd2ca3fc	2/check=8b3e1df06adf	3/check=1afcda00422b	4/check=fd914019f86a	5/check=76fb9a0a25ff
-mutate|tests/must_reject/r6g9_23_nonstring_from.pruv	6 cases: error type/borrow_signature 3, error parse/syntax 2, ok 1	0/check=fd914019f86a	1/check=a3b44c1f12a1	2/check=d81a2c4df2ed	3/check=a3b44c1f12a1	4/check=7ef4a8f770ca	5/check=a3b44c1f12a1
+mutate|tests/must_reject/r6g9_23_nonstring_from.pruv	6 cases: error type/borrow_signature 3, error parse/syntax 2, ok 1	0/check=fd914019f86a	1/check=e9e97bbb17ee	2/check=d81a2c4df2ed	3/check=e9e97bbb17ee	4/check=7ef4a8f770ca	5/check=e9e97bbb17ee
 mutate|tests/must_reject/r6g9_23_old_argument.pruv	6 cases: error parse/syntax 4, error type/old_argument 2	0/check=90ea9560d921	1/check=de97c528f674	2/check=658e9e73a6f4	3/check=e92ba9a97538	4/check=90ea9560d921	5/check=6729db4106b8
 mutate|tests/must_reject/r6g9_23_old_context.pruv	6 cases: error parse/syntax 5, error type/old_context 1	0/check=5131627447e9	1/check=7cd391cc9bbf	2/check=947f7c05e028	3/check=4128220ebb4b	4/check=e81f44d94b17	5/check=39aa5ea8d5bd
 mutate|tests/must_reject/r6g9_23_old_wrong.pruv	6 cases: error parse/syntax 5, error type/unknown_type 1	0/check=0f773547794a	1/check=c02c20ae9b49	2/check=db869cff4732	3/check=693b885df6aa	4/check=20ac73913aeb	5/check=832385cc42a5
@@ -5347,7 +5347,7 @@ mutate|tests/must_reject/r6g9_23_place_local.pruv	6 cases: error parse/syntax 3,
 mutate|tests/must_reject/r6g9_23_place_nonowned.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error type/inout_argument	0/check=5a8b38cc6a55	1/check=dd51ed28a7c8	2/check=e6ae0a7bd224	3/check=2ba181d8d71f	4/check=e24ce1a54595	5/check=12b00ac7c2eb
 mutate|tests/must_reject/r6g9_23_place_oob.pruv	6 cases: error parse/syntax 4, error type/unknown_name 1, ok 1	0/check=f45ccd32b0f9	1/check=11788c22f4ca	2/check=b76766c93dee	3/check=906810fb3f68	4/check=7a2f4e4ab8df	5/check=50f11a4c07e2
 mutate|tests/must_reject/r6g9_23_place_read.pruv	6 cases: error parse/syntax 4, error type/immutable 1, ok 1	0/check=6beddba54ac6	1/check=2edc7bbdb662	2/check=f88beee4b714	3/check=de46cfdbdaf5	4/check=fd914019f86a	5/check=389c6f39410b
-mutate|tests/must_reject/r6g9_23_take_from.pruv	6 cases: error parse/syntax 4, error parse/generic_syntax 1, error type/borrow_s	0/check=c0103826566c	1/check=bb1a321bf5db	2/check=a3b44c1f12a1	3/check=032077fbb133	4/check=deb2a01ba3cc	5/check=21cb729c5874
+mutate|tests/must_reject/r6g9_23_take_from.pruv	6 cases: error parse/syntax 4, error parse/generic_syntax 1, error type/borrow_s	0/check=c0103826566c	1/check=bb1a321bf5db	2/check=e9e97bbb17ee	3/check=032077fbb133	4/check=deb2a01ba3cc	5/check=21cb729c5874
 mutate|tests/must_reject/r6g9_23_view_oob.pruv	6 cases: error parse/syntax 3, error type/unknown_type 2, error parse/generic_sy	0/check=f8a810ac3ca5	1/check=30006b4259f6	2/check=7390bb1598af	3/check=56f403eb047e	4/check=57af3634c39b	5/check=b347bb3e422a
 mutate|tests/must_reject/r6m_7_copy.pruv	6 cases: error parse/syntax 6	0/check=ae6e01e13685	1/check=936b9717b69e	2/check=27bfed02d891	3/check=15899ca112e9	4/check=625c69b9eb50	5/check=8f35ef1980ac
 mutate|tests/must_reject/r6m_7_entry.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error type/entry_signatur	0/check=dbc59dd6a20b	1/check=9f523d86de6b	2/check=662c986002c6	3/check=44eb897364ca	4/check=ebbe538cd847	5/check=97f4d3a68617
@@ -5367,7 +5367,7 @@ mutate|tests/must_reject/r6p19_bytes_result.pruv	6 cases: error parse/syntax 2, 
 mutate|tests/must_reject/r6p19_char_param.pruv	6 cases: error parse/small_int_unsupported 3, error parse/string_character 1, er	0/check=fd914019f86a	1/check=729845f6963e	2/check=4335442071ef	3/check=4335442071ef	4/check=4335442071ef	5/check=de2b4ec82438
 mutate|tests/must_reject/r6p19_escape.pruv	6 cases: error parse/syntax 3, error parse/foreign_syntax 1, error parse/reserve	0/check=1101549aa7e8	1/check=a464ea336589	2/check=30108ce67057	3/check=691d9761ed66	4/check=4959c0609e02	5/check=db30c26d89a2
 mutate|tests/must_reject/r6p19_fixed_param.pruv	6 cases: error parse/syntax 4, error parse/string_character 1, error type/const_	0/check=82498af8951d	1/check=ef3fa17360e8	2/check=63ee8cedcfc0	3/check=0e707a67b76b	4/check=71dad5aa8bb2	5/check=1568155868d1
-mutate|tests/must_reject/r6p19_host_name.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error type/borrow_signatu	0/check=a3b44c1f12a1	1/check=0e478b882064	2/check=455dc3e4f84f	3/check=93cefc1b10db	4/check=dce94824fbb6	5/check=fd914019f86a
+mutate|tests/must_reject/r6p19_host_name.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error type/borrow_signatu	0/check=e9e97bbb17ee	1/check=0e478b882064	2/check=455dc3e4f84f	3/check=93cefc1b10db	4/check=dce94824fbb6	5/check=fd914019f86a
 mutate|tests/must_reject/r6p19_host_param.pruv	6 cases: error parse/foreign_syntax 4, error parse/string_character 2	0/check=2d0bd8e0572b	1/check=12a80a5a5b6e	2/check=ed7d9c44ab3b	3/check=f9dfd49c1499	4/check=707c687a47e8	5/check=ed7d9c44ab3b
 mutate|tests/must_reject/r6p19_index.pruv	6 cases: error parse/syntax 4, error parse/foreign_syntax 2	0/check=bc8e9267989b	1/check=b75552ee5d8f	2/check=10654227fb87	3/check=2e9f18496669	4/check=4186cb88173b	5/check=e76355862764
 mutate|tests/must_reject/r6p19_live_fact.pruv	6 cases: error parse/foreign_syntax 2, error parse/reserved_name 1, error parse/	0/check=6884a3c95294	1/check=ed7d9c44ab3b	2/check=02c8b8dd8660	3/check=27d90a9337aa	4/check=51f33c2873b1	5/check=0deaf24be19a
@@ -5384,12 +5384,12 @@ mutate|tests/must_reject/r6p19_p12i_while.pruv	6 cases: error parse/syntax 3, er
 mutate|tests/must_reject/r6p19_param_root.pruv	6 cases: error type/foreign_signature 3, error parse/foreign_syntax 1, error par	0/check=e0e6966c281a	1/check=642591548969	2/check=fd914019f86a	3/check=c34aed68b28c	4/check=642591548969	5/check=642591548969
 mutate|tests/must_reject/r6p19_record_param.pruv	6 cases: error parse/syntax 2, error type/foreign_signature 2, error parse/forei	0/check=7b869f2e6e22	1/check=b5bfdc8fbeab	2/check=96a64977354a	3/check=14dd8829f068	4/check=7b869f2e6e22	5/check=8c0be837e1fd
 mutate|tests/must_reject/r6p19_record_result.pruv	6 cases: error parse/syntax 3, error type/foreign_signature 2, error parse/reser	0/check=352783531dfc	1/check=c2079e048834	2/check=7b869f2e6e22	3/check=7b869f2e6e22	4/check=bad52dbe29ec	5/check=313c6ea7d552
-mutate|tests/must_reject/r6p19_ref_param.pruv	6 cases: error parse/foreign_syntax 2, error parse/syntax 2, error type/borrow_s	0/check=32568da2f3e3	1/check=a3b44c1f12a1	2/check=fd914019f86a	3/check=6a4074dd1b13	4/check=f9dfd49c1499	5/check=ed7d9c44ab3b
+mutate|tests/must_reject/r6p19_ref_param.pruv	6 cases: error parse/foreign_syntax 2, error parse/syntax 2, error type/borrow_s	0/check=32568da2f3e3	1/check=e9e97bbb17ee	2/check=fd914019f86a	3/check=6a4074dd1b13	4/check=f9dfd49c1499	5/check=ed7d9c44ab3b
 mutate|tests/must_reject/r6p19_same_stmt.pruv	6 cases: error parse/syntax 4, error parse/foreign_syntax 1, error parse/string_	0/check=29d3ef1d8793	1/check=843a1f405bad	2/check=0e80c56ed330	3/check=be14c92def0e	4/check=5a593818d886	5/check=ed7d9c44ab3b
 mutate|tests/must_reject/r6p19_store.pruv	6 cases: error parse/syntax 3, error parse/foreign_syntax 1, error type/borrow_e	0/check=ef545dee1c19	1/check=0845175c33f9	2/check=b5bfdc8fbeab	3/check=f0bc57e8372d	4/check=f8ea70e46619	5/check=fd914019f86a
 mutate|tests/must_reject/r6p19_text.pruv	6 cases: error parse/foreign_syntax 2, error parse/syntax 2, error type/unknown_	0/check=fd914019f86a	1/check=b49769673588	2/check=c4c977faa16a	3/check=5da31bc2189e	4/check=064edaab0b53	5/check=135e04ba0bf6
 mutate|tests/must_reject/r6p19_u16_result.pruv	6 cases: error parse/syntax 3, error type/small_int_unsupported 2, error parse/f	0/check=0feecfea9b4b	1/check=67142561601a	2/check=0feecfea9b4b	3/check=a20cb6465f52	4/check=c8d661478ffc	5/check=157b1b297952
-mutate|tests/must_reject/r6p19_user_root.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error type/borrow_signatu	0/check=69b2b6ed34dc	1/check=abe02f810526	2/check=a3b44c1f12a1	3/check=a8120bc4c163	4/check=bad0b90f76c9	5/check=6e1cf3ad192d
+mutate|tests/must_reject/r6p19_user_root.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error type/borrow_signatu	0/check=69b2b6ed34dc	1/check=abe02f810526	2/check=e9e97bbb17ee	3/check=a8120bc4c163	4/check=bad0b90f76c9	5/check=6e1cf3ad192d
 mutate|tests/must_reject/r6p_13_result_string.pruv	6 cases: error parse/syntax 2, error type/entry_signature 2, error parse/bad_cha	0/check=3ff0de4ebcb3	1/check=d1e1f5b6fc09	2/check=43c92f0144b4	3/check=7536bcabad17	4/check=4d5488005d6e	5/check=4f1d2ed5d1ba
 mutate|tests/must_reject/r6p_14_struct_vec_inout.pruv	6 cases: error parse/reserved_name 2, error type/entry_signature 2, error parse/	0/check=d940333abf8d	1/check=96102de87b06	2/check=2d73f68668e4	3/check=8b60cd5d6d22	4/check=69ff90ca7980	5/check=553076db9dc3
 mutate|tests/must_reject/r6p_21_deep_entry.pruv	6 cases: error parse/reserved_name 3, error parse/syntax 3	0/check=43dcd7a7b97d	1/check=0ceb92e53ff2	2/check=d00129e99ea1	3/check=06f04157e7c9	4/check=63859ac62b20	5/check=dbb3a45a6b67
@@ -5689,8 +5689,8 @@ mutate|tests/must_reject/sdl16_ref_param_inout.pruv	6 cases: error parse/syntax 
 mutate|tests/must_reject/sdl16_ref_param_inout_arg.pruv	6 cases: error parse/syntax 3, error parse/inout_syntax 1, error type/unknown_fi	0/check=686dc6faa936	1/check=bc02ea13aa90	2/check=d4d4fa0e8e87	3/check=e4bf23f65a1e	4/check=7fc5d12ab3c6	5/check=e530aad4eb01
 mutate|tests/must_reject/sdl16_ref_param_take.pruv	6 cases: error parse/syntax 5, error type/borrow_signature 1	0/check=e07ee7846ba8	1/check=1bbadbf09254	2/check=e6f8f3d8e144	3/check=4784cfa50cd6	4/check=84d7b6562dcf	5/check=1c1898ff877c
 mutate|tests/must_reject/sdl16_ref_scalar.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, ok 1	0/check=09bcca158122	1/check=59eb251e69ae	2/check=c8c9dc5d378f	3/check=8a3427d08882	4/check=0ce0e465c070	5/check=eee1a0769ee0
-mutate|tests/must_reject/sdl16_ref_struct_field_type.pruv	6 cases: error parse/syntax 5, error type/borrow_signature 1	0/check=06a46ae736fa	1/check=2770c4b8aff4	2/check=68b2b72c2f98	3/check=0326137c98d6	4/check=37a256b1b55c	5/check=eb75b2dc1896
-mutate|tests/must_reject/sdl16_ref_struct_return_type.pruv	6 cases: error parse/syntax 4, error type/borrow_signature 1, ok 1	0/check=fd914019f86a	1/check=a74f2109f01a	2/check=edb6f936e393	3/check=0047e5ca0942	4/check=9833b2c6c5c0	5/check=b42d317cc2c5
+mutate|tests/must_reject/sdl16_ref_struct_field_type.pruv	6 cases: error parse/syntax 5, error type/borrow_signature 1	0/check=06a46ae736fa	1/check=2770c4b8aff4	2/check=68b2b72c2f98	3/check=0326137c98d6	4/check=315cd74b14be	5/check=eb75b2dc1896
+mutate|tests/must_reject/sdl16_ref_struct_return_type.pruv	6 cases: error parse/syntax 4, error type/borrow_signature 1, ok 1	0/check=fd914019f86a	1/check=ed3e77b2b97d	2/check=edb6f936e393	3/check=0047e5ca0942	4/check=9833b2c6c5c0	5/check=b42d317cc2c5
 mutate|tests/must_reject/sdl16_truncate_no_move.pruv	6 cases: error parse/syntax 6	0/check=35ee54784525	1/check=2a0c1f212a5a	2/check=99ae5f4d74e7	3/check=cb4a4deb510d	4/check=de72429cb4f7	5/check=23c665ecc387
 mutate|tests/must_reject/sdl17_opt_arm_read.pruv	6 cases: error parse/syntax 5, ok 1	0/check=e87240ba894d	1/check=4ac5b3ada3f6	2/check=dfdae8af69fd	3/check=5c6e9d9f7afa	4/check=c855dabbcd78	5/check=fd914019f86a
 mutate|tests/must_reject/sdl17_ref_local_buf_push.pruv	6 cases: error parse/syntax 4, error type/borrow_conflict 2	0/check=99d0d203da73	1/check=f58ca415ebfb	2/check=ec76df6d4869	3/check=09200a7b4020	4/check=879418f5aefb	5/check=99d0d203da73
@@ -5725,7 +5725,7 @@ mutate|tests/must_reject/sdl30_optview_bytes.pruv	6 cases: error parse/reserved_
 mutate|tests/must_reject/sdl30_optview_call.pruv	6 cases: error parse/syntax 3, error type/type_argument 2, error type/unknown_ty	0/check=ab6c841e1b04	1/check=98209b5cf3ee	2/check=de14c1788f3c	3/check=ae00b0cd27c7	4/check=e99eccffb514	5/check=a97fd9dd988a
 mutate|tests/must_reject/sdl30_optview_escape.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 2	0/check=653803815449	1/check=a61b5a505f66	2/check=9ca948976079	3/check=946a37f3c7e4	4/check=f33414c1a5ef	5/check=28d39c69809f
 mutate|tests/must_reject/sdl30_optview_len.pruv	6 cases: error parse/syntax 5, ok 1	0/check=ed8ffe829407	1/check=feb786085bd0	2/check=6727d8a96d65	3/check=0d24d509f084	4/check=18d1a5331aff	5/check=ff73d2035ff2
-mutate|tests/must_reject/sdl30_optview_let_mut.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/borrow_si	0/check=202be20a10c1	1/check=4a70b1ec06d9	2/check=c7d60f71ee88	3/check=912f2015b4f0	4/check=291f5292e076	5/check=a643c03ee872
+mutate|tests/must_reject/sdl30_optview_let_mut.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/borrow_si	0/check=202be20a10c1	1/check=4a70b1ec06d9	2/check=c7d60f71ee88	3/check=912f2015b4f0	4/check=349045f61737	5/check=a643c03ee872
 mutate|tests/must_reject/sdl30_optview_owned_binder.pruv	6 cases: error parse/syntax 1, error type/type_mismatch 1, error type/type_name 	0/check=8cba815bb811	1/check=726d209321a8	2/check=fd914019f86a	3/check=3559e0fa235e	4/check=0b18d7a66f31	5/check=40981e515ff8
 mutate|tests/must_reject/sdl30_utf16_adapter.pruv	6 cases: error parse/for_iterable 3, error parse/syntax 3	0/check=3509f65a807a	1/check=ca6f6339cbef	2/check=5fb5eb63d29c	3/check=39a05ca2e3f7	4/check=7b4d882cd834	5/check=f29a017956ca
 mutate|tests/must_reject/sdl30_utf16_decreases.pruv	6 cases: error parse/for_decreases 3, error parse/syntax 2, error parse/reserved	0/check=ed30758ccd9d	1/check=71623b95de89	2/check=b2295b3eafae	3/check=32568da2f3e3	4/check=0af9a579c354	5/check=f879d232ed1d
@@ -5948,9 +5948,9 @@ mutate|tests/must_reject/t22_reserved_local.pruv	6 cases: error parse/reserved_n
 mutate|tests/must_reject/t23_reserved_dunder.pruv	6 cases: error parse/reserved_name 6	0/check=106bc63ad460	1/check=42321e4f32db	2/check=42321e4f32db	3/check=2e5b8f4d64fb	4/check=42321e4f32db	5/check=42321e4f32db
 mutate|tests/must_reject/t24_reserved_rust_kw.pruv	6 cases: error parse/reserved_name 6	0/check=ab3d4eeb05df	1/check=ab3d4eeb05df	2/check=ab3d4eeb05df	3/check=ab3d4eeb05df	4/check=ab3d4eeb05df	5/check=7ff3b84dc781
 mutate|tests/must_reject/vl_conflict.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error parse/inout_syntax 	0/check=ea824fb1201f	1/check=a2d087f98b22	2/check=93834c0f986d	3/check=b69cd417ee6b	4/check=544f395ccb3d	5/check=0cdf19df410b
-mutate|tests/must_reject/vl_result.pruv	6 cases: error parse/syntax 5, error type/borrow_signature 1	0/check=50f026fe10dc	1/check=a630758ffabf	2/check=cbcc8423269f	3/check=58bfc5781fe6	4/check=61602274b7c8	5/check=8cb75e41c2d3
+mutate|tests/must_reject/vl_result.pruv	6 cases: error parse/syntax 5, error type/borrow_signature 1	0/check=50f026fe10dc	1/check=a630758ffabf	2/check=cbcc8423269f	3/check=a9b3446907f8	4/check=61602274b7c8	5/check=8cb75e41c2d3
 mutate|tests/must_reject/vl_source.pruv	6 cases: error parse/syntax 6	0/check=ba657d58dc30	1/check=96df6d2cfcf6	2/check=66ef1468556c	3/check=fbc9fd70ce36	4/check=c8b2b428ee7a	5/check=d73d8980e92d
-mutate|tests/must_reject/vl_store.pruv	6 cases: error parse/syntax 5, error type/borrow_signature 1	0/check=4291940f8f4c	1/check=de97c528f674	2/check=e2481ce6d93e	3/check=c5d962d49a87	4/check=ad589c29ee32	5/check=2da8bc24d7b4
+mutate|tests/must_reject/vl_store.pruv	6 cases: error parse/syntax 5, error type/borrow_signature 1	0/check=4291940f8f4c	1/check=de97c528f674	2/check=e2481ce6d93e	3/check=c5d962d49a87	4/check=1837c92284ef	5/check=2da8bc24d7b4
 mutate|tests/parse_edge/agg_call_disambiguation.pruv	6 cases: error parse/syntax 4, error parse/char_literal 1, error type/unknown_fn	0/check=dc5710b660b0	1/check=f24f5e192005	2/check=6c3381cb947f	3/check=16fe23026412	4/check=86b05e724281	5/check=67b0b11f917a
 mutate|tests/parse_edge/all_nodes.pruv	6 cases: error parse/syntax 5, error type/arity 1	0/check=cd3d253a1c75	1/check=0640b099ea21	2/check=1c45daf10961	3/check=741bb93825bc	4/check=bde6e3884c2e	5/check=fb39b63d00fc
 mutate|tests/parse_edge/array_only_i64.pruv	6 cases: error parse/small_int_unsupported 3, error parse/syntax 2, error parse/	0/check=16e6d098050b	1/check=a0179efd7e52	2/check=16e6d098050b	3/check=7fd95af1de43	4/check=5cdd984bb626	5/check=16e6d098050b
@@ -6672,7 +6672,7 @@ mutate|tests/runtime/lmapai_rt_nested_vec_row_bound.pruv	6 cases: ok 4, error pa
 mutate|tests/runtime/lmapai_rt_nested_vec_rowlen.pruv	6 cases: error parse/syntax 2, error parse/for_iterable 1, error parse/reserved_	0/check=b786aac5136f	1/check=3bbc4c15f208	2/check=fd914019f86a	3/check=8538a6398de0	4/check=e6424ff35b97	5/check=5a6ecf7164ac
 mutate|tests/runtime/lmapplan132_rt_option_enum_usize.pruv	6 cases: error parse/reserved_name 2, ok 2, error parse/bad_char 1, error parse/	0/check=f2a26ca9d1aa	1/check=cca5f20bf5cc	2/check=920493f53fbe	3/check=95b10e5bd542	4/check=265cea9f3268	5/check=3e3e705af6b6
 mutate|tests/runtime/lmapplan132_rt_since_repro.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, ok 1	0/check=96ac4f19d77f	1/check=53817938f21d	2/check=440ae6f8161c	3/check=5a0354d37179	4/check=336667883fe8	5/check=fb50c8069240
-mutate|tests/runtime/lmapvb_rt_some_field_key.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, error type/borrow_si	0/check=b4b9a237aa29	1/check=d792786a97fd	2/check=6d39ea48a950	3/check=690ad3288abf	4/check=9205e6b1fa2a	5/check=e44f5e103890
+mutate|tests/runtime/lmapvb_rt_some_field_key.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, error type/borrow_si	0/check=b4b9a237aa29	1/check=d792786a97fd	2/check=a76d5857fa6a	3/check=690ad3288abf	4/check=9205e6b1fa2a	5/check=e44f5e103890
 mutate|tests/runtime/lmapvn_rt_some_vec_keys.pruv	6 cases: error parse/syntax 3, ok 3	0/check=32f69b0083d7	1/check=b528aafdbef9	2/check=1df375ad391b	3/check=3ef65925d5a9	4/check=fd914019f86a	5/check=2067edac2c1a
 mutate|tests/runtime/lmapvt_rt_option_u8.pruv	6 cases: error parse/syntax 4, error type/unknown_fn 1, ok 1	0/check=1414394026e7	1/check=89ae05c2a1cc	2/check=32fd897c2fdb	3/check=7776e8b8d62d	4/check=59f6e6cb1d43	5/check=cf40cb4aaee1
 mutate|tests/runtime/lmapvt_rt_option_u8_tag.pruv	6 cases: error parse/syntax 5, ok 1	0/check=58ce6ebae1ea	1/check=8e49c1f7a151	2/check=a6019898595a	3/check=3a1eedfe152b	4/check=24e31f2ddae0	5/check=de0181811728
@@ -6952,7 +6952,7 @@ mutate|tests/runtime/r6z2_vec_sort_enum_run.pruv	6 cases: error parse/syntax 4, 
 mutate|tests/runtime/r6z2_vec_sort_merge_run.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/check=048adfe88092	1/check=ccafcdd2d2d7	2/check=89add550a6f2	3/check=b9b249adebe7	4/check=74c954d23986	5/check=7e8f7e441ddf
 mutate|tests/runtime/r6z2_vec_sort_run.pruv	6 cases: error parse/syntax 5, error parse/string_character 1	0/check=b1db9b211d85	1/check=b7835ac44ede	2/check=c8db5f79fb60	3/check=5821ef5b806d	4/check=a4633b16805c	5/check=3334a40f9d76
 mutate|tests/runtime/ref_sort.pruv	6 cases: error parse/syntax 4, error parse/generic_syntax 1, error parse/reserve	0/check=5474ce654493	1/check=6ed782a68d3c	2/check=45095d338ee3	3/check=3c716cc4c994	4/check=9a43753e9a64	5/check=98f0437aaf25
-mutate|tests/runtime/ref_sort_budget.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/borrow_si	0/check=0911caaf75cf	1/check=25e628d2671f	2/check=96b4be268fee	3/check=5a6043ac34b0	4/check=a45535525bdc	5/check=e257dd7b54f3
+mutate|tests/runtime/ref_sort_budget.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/borrow_si	0/check=0911caaf75cf	1/check=25e628d2671f	2/check=96b4be268fee	3/check=5a6043ac34b0	4/check=b4386f4036f5	5/check=e257dd7b54f3
 mutate|tests/runtime/refine_array_edges.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error parse/refinement_sy	0/check=f8a5050135b1	1/check=e4add8d253cf	2/check=6e71765879a5	3/check=c5706a73ab1c	4/check=6c55d1089a79	5/check=a86ec62e8b43
 mutate|tests/runtime/refine_edges.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error parse/refinement_sy	0/check=833251b01f87	1/check=05efb0430fe9	2/check=b9ff1f82e4a0	3/check=5f90d8124802	4/check=4fb0f3246ebf	5/check=fcafd136c35b
 mutate|tests/runtime/refine_elem_high.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error parse/refinement_sy	0/check=9a1361897c58	1/check=7c8e853ff29c	2/check=5a087eaf0b97	3/check=6242f263036b	4/check=369bd191062a	5/check=dcf586223a2b

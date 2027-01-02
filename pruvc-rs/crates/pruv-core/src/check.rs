@@ -17163,7 +17163,7 @@ impl Checker {
                     col,
                     "call_in_contract",
                     format!("function {} cannot be expanded in a contract: {}", n, r),
-                    X_FIX,
+                    X_CALL_FIX,
                 ))
             }
             None => {
@@ -17175,7 +17175,7 @@ impl Checker {
                         "function {} cannot be expanded in a contract: it has no body",
                         n
                     ),
-                    X_FIX,
+                    X_CALL_FIX,
                 ))
             }
         };
@@ -17188,7 +17188,7 @@ impl Checker {
                     "function {} cannot be expanded in a contract: it is recursive",
                     n
                 ),
-                X_FIX,
+                X_CALL_FIX,
             ));
         }
         self.x_busy.insert(n.to_string());
@@ -17347,7 +17347,7 @@ impl Checker {
                 col,
                 "call_in_contract",
                 format!("function {} cannot be expanded in a contract: {}", n, why),
-                X_FIX,
+                X_CALL_FIX,
             )
         };
         let t = self.expr(&mut st.scrutinee, &scope, true)?;
@@ -20169,6 +20169,8 @@ fn x_has_bit(e: &Expr) -> bool {
     crate::refine::kids(e).into_iter().any(x_has_bit)
 }
 const X_FIX: &str = "keep it loop-free with no requires (immutable lets, if/return over i64, bool and array parameters), or inline the property";
+/// `call_in_contract` also has the two ways to name a property a contract cannot expand
+const X_CALL_FIX: &str = "keep it loop-free with no requires (immutable lets, if/return over i64, bool and array parameters), name the property in a `pred fn` (a function can carry it as `ensures result == p(..)`), or inline the property";
 /// nodes in one template or one expansion
 const X_MAX: usize = 4096;
 const X_R_STMT: &str =
@@ -20893,8 +20895,10 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
                 ));
             }
             if checker.funcs.contains_key(&c.name)
-                // R-6-2k: only a pred; a plain function reading a set keeps its ensures symbol
-                || checker.x_scan_pred && c.name == "set_contains"
+                // R-6-2k: only a pred; a plain function reading a set or a map keeps its ensures
+                // symbol. The parameter types keep a map to a field of a struct parameter.
+                || checker.x_scan_pred
+                    && matches!(c.name.as_str(), "set_contains" | "map_contains" | "map_lookup")
                 || c.name == "len"
                 || is_bit_builtin(&c.name)
                 || matches!(
@@ -20952,7 +20956,7 @@ fn x_sized(line: i64, col: i64, n: &str, e: &Expr) -> Res<()> {
                 "function {} cannot be expanded in a contract: its expansion is too large",
                 n
             ),
-            X_FIX,
+            X_CALL_FIX,
         ));
     }
     Ok(())

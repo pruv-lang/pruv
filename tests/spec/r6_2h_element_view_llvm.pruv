@@ -1,0 +1,53 @@
+// spec: R-6-2h accept
+// a contract calls a view on a text list element `P[i]` in assert and invariant, on the LLVM back end
+fn probe(q: str) -> ref str from(q)
+  ensures len(result) <= len(q)
+{
+  return subview(q, 0, 0);
+}
+struct B { names: Vec<String> }
+
+pred fn short(p: str, row: str) -> bool { return len(p) <= len(row) && len(probe(row)) >= 0; }
+
+fn in_invariant(v: Vec<String>) -> i64 {
+  let mut n: i64 = 0;
+  for i in 0..len(v)
+    invariant n == i
+    invariant forall k in 0..i: len(probe(v[k])) <= len(v[k])
+  { n = n + 1; }
+  return n;
+}
+
+fn in_assert(v: Vec<String>) -> bool
+  requires len(v) > 0
+{
+  assert len(probe(v[0])) <= len(v[0]);
+  return true;
+}
+
+fn in_field(b: B) -> bool
+  requires len(b.names) > 0
+{
+  assert len(probe(b.names[0])) <= len(b.names[0]);
+  return true;
+}
+
+fn in_while(v: Vec<String>) -> bool
+  requires len(v) > 0
+{
+  let mut i: i64 = 0;
+  while i < 3
+    invariant 0 <= i && i <= 3 && len(probe(v[0])) <= len(v[0])
+    decreases 3 - i
+  { i = i + 1; }
+  return true;
+}
+
+fn in_pred(v: Vec<String>) -> bool
+  requires len(v) > 0
+{
+  assert short(probe(v[0]), v[0]);
+  return true;
+}
+
+fn main() -> () { }

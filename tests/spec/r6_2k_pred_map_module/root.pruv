@@ -1,0 +1,10 @@
+// spec: R-6-2k accept
+// a pub pred that reads a map is used from another module's public contract
+mod a;
+
+pub fn pick(b: crate::a::Book, id: i64) -> i64
+  requires crate::a::free(b, id)
+  ensures result == id && crate::a::free(b, id)
+{
+  return id;
+}
