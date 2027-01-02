@@ -636,6 +636,8 @@ struct Checker {
     element_records: HashSet<String>,
     read_context: Option<usize>,
     statement_call: Option<usize>,
+    /// The `map_updated` calls that are conjuncts of the proved clause being checked (`expect_clause`).
+    positive_updates: HashSet<usize>,
     borrowed_text: Option<usize>,
     /// R-6g9-3: the R-6g8-3 static text locals of the function being checked (they need no `alloc`)
     static_lets: HashSet<String>,
@@ -2538,6 +2540,7 @@ impl Checker {
             element_records: HashSet::new(),
             read_context: None,
             statement_call: None,
+            positive_updates: HashSet::new(),
             borrowed_text: None,
             static_lets: HashSet::new(),
             empty_views: HashSet::new(),
@@ -4750,9 +4753,12 @@ impl Checker {
         }
         let catalog_collection = what.strip_prefix("function ").filter(|n| {
             !self.funcs.contains_key(*n)
-                && (collection_catalog(n) || *n == "map_lookup" && targs[0].is_owned_text())
+                && (collection_catalog(n)
+                    || *n == "map_lookup" && targs[0].is_owned_text()
+                    || *n == "map_updated"
+                        && (targs[0].is_owned_text() || self.holds_cells(&targs[1])))
         });
-        if catalog_collection.is_none() {
+        if catalog_collection.is_none() || catalog_collection == Some("map_updated") {
             self.reject_handle_args(line, col, targs)?;
         }
         if let Some(name) = catalog_collection {
@@ -4763,6 +4769,15 @@ impl Checker {
                     col,
                     "type_mismatch",
                     "map_contains requires String or i64 keys",
+                    "",
+                ));
+            }
+            if name == "map_updated" && self.resource(&targs[1]) {
+                return Err(terr(
+                    line,
+                    col,
+                    "eq_type",
+                    "map_updated compares map values with ==, and a resource has no ==",
                     "",
                 ));
             }
@@ -6645,6 +6660,29 @@ impl Checker {
         Ok(())
     }
 
+    /// `t` holds a `[T; N]`, an array, `str`, `String` or a collection anywhere. The proof compares such a
+    /// value as a whole SMT value, cells past the length included, which is finer than `==`.
+    fn holds_cells(&self, t: &GType) -> bool {
+        self.holds_fixed(t)
+            || t.is_array()
+            || t.is_collection()
+            || *t == strt()
+            || t.view_payload().is_some()
+            || t.args.iter().any(|a| self.holds_cells(a))
+    }
+
+    /// Checks an `ensures`, `assert` or loop `invariant` clause. When it is `proved` (the function has a body), a
+    /// `map_updated` that is a conjunct of it may compare values whose proof identity is finer than `==`.
+    #[allow(clippy::result_large_err)] // Res, as the rest of the checker
+    fn expect_clause(&mut self, e: &mut Expr, scope: &Scope, proved: bool) -> Res<()> {
+        if proved {
+            collect_conjunct_updates(e, &mut self.positive_updates);
+        }
+        let checked = self.expect(e, &boolt(), scope, true, None);
+        self.positive_updates.clear();
+        checked.map(|_| ())
+    }
+
     /// a `[T; N]` itself, or a declaration that holds one (buffered), anywhere in `t`
     fn holds_fixed(&self, t: &GType) -> bool {
         t.is_fixed()
@@ -7031,7 +7069,7 @@ impl Checker {
         }
         self.ckind = "ensures";
         for e in f.ensures.iter_mut() {
-            self.expect(e, &boolt(), &escope, true, None)?;
+            self.expect_clause(e, &escope, f.foreign.is_none())?;
         }
         self.ckind = "decreases";
         if let Some(d) = f.decreases.as_mut() {
@@ -9167,7 +9205,7 @@ impl Checker {
                             }
                         }
                     }
-                    self.expect(i, &boolt(), scope, true, None)?;
+                    self.expect_clause(i, scope, true)?;
                 }
                 self.ckind = "decreases";
                 self.expect_measure(&mut s.decreases, scope, true)?;
@@ -9378,7 +9416,7 @@ impl Checker {
             }
             Stmt::Assert(s) => {
                 self.ckind = "assert";
-                self.expect(&mut s.cond, &boolt(), scope, true, None)?;
+                self.expect_clause(&mut s.cond, scope, true)?;
                 self.ckind = "code";
             }
             Stmt::ExprStmt(s) if matches!(&s.expr, Expr::Call(c) if crate::ast::ValueMatch::is_yield(c)) =>
@@ -11841,7 +11879,7 @@ impl Checker {
         };
         self.ckind = "invariant";
         for inv in &mut st.invariants {
-            self.expect(inv, &boolt(), scope, true, None)?;
+            self.expect_clause(inv, scope, true)?;
         }
         self.ckind = "code";
         let mut inner = scope.clone();
@@ -15672,13 +15710,28 @@ impl Checker {
                         "state the update with map_get and compare the f64 values with ==",
                     ));
                 }
+                if self.holds_cells(&v)
+                    && !self.positive_updates.contains(&(e as *const Call as usize))
+                {
+                    return Err(terr(
+                        e.line,
+                        e.col,
+                        "eq_type",
+                        format!(
+                            "map_updated compares map values with ==, and the proof also compares the cells past the length in {}",
+                            tn(&v)
+                        ),
+                        "write map_updated as a conjunct of an ensures, assert or loop invariant of a function with a body (it may stand right of ==>)",
+                    ));
+                }
                 collect_tparams(&v, &mut self.eq_tparams);
             }
         }
+        let text_key = matches!(e.name.as_str(), "map_lookup" | "map_updated");
         for g in &got {
             if g.name == "hashmap" && g.owner.is_none() {
                 if let (Some(k0), Some(kt)) = (g.args.first(), got.get(kidx)) {
-                    if k0 != kt && !(e.name == "map_lookup" && k0.is_owned_text()) {
+                    if k0 != kt && !(text_key && k0.is_owned_text()) {
                         return Err(terr(
                             e.args[kidx].line(),
                             e.args[kidx].col(),
@@ -15696,7 +15749,7 @@ impl Checker {
         }
         for ((arg, g), prm) in e.args.iter_mut().zip(got.iter()).zip(cf.params.iter()) {
             let want = substitute(&prm.ty, m);
-            if e.name == "map_lookup" && prm.name == "k" && want.is_owned_text() {
+            if text_key && prm.name == "k" && want.is_owned_text() {
                 self.check_text_key(arg, scope, c, Some(g.clone()))?;
             } else if *g != want {
                 return Err(terr(
@@ -20277,6 +20330,21 @@ fn x_eager_actuals(
     }
     x_sized(line, col, &call.name, &body)?;
     Ok(body)
+}
+
+/// The `map_updated` calls standing as a conjunct of `e`, through `&&` and the right side of `==>`.
+fn collect_conjunct_updates(e: &Expr, out: &mut HashSet<usize>) {
+    match e {
+        Expr::Binary(b) if b.op == "&&" => {
+            collect_conjunct_updates(&b.left, out);
+            collect_conjunct_updates(&b.right, out);
+        }
+        Expr::Binary(b) if b.op == "==>" => collect_conjunct_updates(&b.right, out),
+        Expr::Call(c) if c.name == "map_updated" => {
+            out.insert(c as *const Call as usize);
+        }
+        _ => {}
+    }
 }
 
 // Only an unconditional read can discharge eager argument evaluation.

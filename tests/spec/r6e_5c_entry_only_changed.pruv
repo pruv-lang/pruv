@@ -1,0 +1,73 @@
+// spec: R-6e-5c accept
+struct Slot { rev: i64, current: String }
+struct Book { counter: i64, entries: HashMap<String, Slot> }
+
+fn stage(inout book: Book, id: str, rev: i64) -> () ! alloc
+  ensures map_contains::<String, Slot>(old(book).entries, id) ==> map_contains::<String, Slot>(book.entries, id)
+    && map_updated::<String, Slot>(book.entries, old(book).entries, id,
+           some_val(map_lookup::<String, Slot>(book.entries, id)))
+{
+  match map_get_mut::<String, Slot>(inout book.entries, id) {
+    Some(slot) => { slot.rev = rev; }
+    None => {}
+  }
+}
+
+fn stage_owned_key(inout book: Book, id: String, rev: i64) -> () ! alloc
+  ensures map_contains::<String, Slot>(old(book).entries, id) ==> map_contains::<String, Slot>(book.entries, id)
+    && map_updated::<String, Slot>(book.entries, old(book).entries, id,
+           some_val(map_lookup::<String, Slot>(book.entries, id)))
+{
+  match map_get_mut::<String, Slot>(inout book.entries, id) {
+    Some(slot) => { slot.rev = rev; }
+    None => {}
+  }
+  assert map_contains::<String, Slot>(old(book).entries, id) ==> map_updated::<String, Slot>(book.entries, old(book).entries, id,
+      some_val(map_lookup::<String, Slot>(book.entries, id)));
+}
+
+fn repeat(inout book: Book, id: str, n: i64) -> () ! alloc
+  requires 0 <= n && n < 100
+  requires map_contains::<String, Slot>(book.entries, id)
+  ensures map_contains::<String, Slot>(book.entries, id)
+  ensures map_updated::<String, Slot>(book.entries, old(book).entries, id,
+           some_val(map_lookup::<String, Slot>(book.entries, id)))
+{
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant map_contains::<String, Slot>(book.entries, id)
+      && map_updated::<String, Slot>(book.entries, old(book).entries, id,
+           some_val(map_lookup::<String, Slot>(book.entries, id)))
+    decreases n - i
+  {
+    match map_get_mut::<String, Slot>(inout book.entries, id) {
+      Some(slot) => { slot.rev = i; }
+      None => {}
+    }
+    i = i + 1;
+  }
+}
+
+// An i64 key with a value that owns a buffer
+fn put_slot(take m: HashMap<i64, Slot>, take s: Slot) -> HashMap<i64, Slot> ! alloc
+  requires len(m) < 1000
+  ensures map_updated::<i64, Slot>(result, m, 1, s)
+{
+  return map_insert::<i64, Slot>(move m, 1, move s);
+}
+
+pub fn run() -> i64 ! alloc {
+  let mut m: HashMap<String, Slot> = map_new::<String, Slot>();
+  m = map_insert::<String, Slot>(move m, string_from("a"), Slot { rev: 1, current: string_from("x") });
+  m = map_insert::<String, Slot>(move m, string_from("b"), Slot { rev: 2, current: string_from("y") });
+  let mut book: Book = Book { counter: 0, entries: move m };
+  stage(inout book, "a", 5);
+  repeat(inout book, "b", 3);
+  let mut out: i64 = len(book.entries);
+  match map_get::<String, Slot>(book.entries, "a") {
+    Some(s) => { if s.rev == 5 { out = out + 10; } }
+    None => {}
+  }
+  return out;
+}

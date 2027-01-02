@@ -1,0 +1,11 @@
+// A requires is checked at run time against a contract mirror of the value, which a sealed record has not
+sealed struct Token { a: i64 }
+fn need(m: HashMap<String, Token>, m0: HashMap<String, Token>, k: str) -> i64
+  requires map_updated::<String, Token>(m, m0, k, Token { a: 1 })
+{ return 1; }
+pub fn run() -> i64 ! alloc {
+  let m0: HashMap<String, Token> = map_new::<String, Token>();
+  let mut m: HashMap<String, Token> = map_new::<String, Token>();
+  m = map_insert::<String, Token>(move m, string_from("a"), Token { a: 1 });
+  return need(m, m0, "a");
+}

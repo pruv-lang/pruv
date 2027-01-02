@@ -1411,7 +1411,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   `string_to_str` (copies into a `str`), `string_into_str` (consumes the `String`; no copy, R-6e-23), `string_from` (copies a `str` into a new `String`), `str_into_string` (consumes an owned `str`; no copy, R-6e-23b), `vec_clear`, `string_eq`, and `len`.
   Allocating operations need `! alloc`. Byte reads `s[i]` on `String` work in code and contracts (R-6p-5e).
   In contracts only: `v[i]` on `Vec`,
-  `map_lookup::<K, V>(m, k)` and `map_updated::<K, V>(after, before, k, v)` (the whole new map: k set, size, others kept).
+  `map_lookup::<K, V>(m, k)` and `map_updated::<K, V>(after, before, k, v)` (the whole new map: k set, size, others kept; R-6e-5c).
   A map whose values grow in a loop (counters, histograms) needs either a saturating update (`if c < LIMIT { c + 1 }`)
   (preferred) or an invariant bounding every value (quantifying over all keys is expensive and may time out); an
   invariant about only the queried key cannot bound the others, so `count + 1` is then not provably free of overflow.
@@ -2595,6 +2595,27 @@ fn tree_count(t: Tree) -> i64
   Fx provides no hash-flood resistance. Prefer the default for untrusted keys. Hash selection
   changes neither the logical map nor the unspecified iteration order. Rust emits the hasher
   inline with `BuildHasherDefault`. LLVM rejects Fx maps with `codegen/unsupported_type`.
+- R-6e-5c **Contract `map_updated`.** `map_updated::<K, V>(after, before, k, v)` holds when `after` is `before` with
+  `k` set to `v`: `after` holds a value `== v` at `k`, `len(after)` is `len(before)`, plus one if `k` was new, and every
+  other key of `before` keeps a value `==` to its old one. `K` may be `String`: the key is a `str` or a read of a
+  `String` binding or field, borrowed as `map_lookup` borrows it (R-6e-5). So "only this entry changed" is
+  `map_updated::<String, V>(m, old(m), k, some_val(map_lookup::<String, V>(m, k)))`.
+  The proof compares whole SMT values, which is finer than `==` when `V` holds a `[T; N]`, an array, `str`, `String`
+  or a collection at any depth: it also compares the cells past a length. For such a `V` the call is allowed only as a
+  conjunct of an `ensures`, `assert` or loop `invariant` of a function with a body, reached through `&&` and the right
+  side of `==>`; proving it there implies `==` at run time. Anywhere else (`requires`, which is checked with `==` at
+  run time, under `!`, left of `==>`, under `||` or a quantifier, inside `==` or `if`, in a foreign contract) it is
+  `type/eq_type`. A resource value type is `type/eq_type` everywhere. A `pred` body cannot call `map_updated`
+  (`type/pred_signature`). A `requires map_updated` is checked at run time on the Rust backend, which cannot check a
+  sealed or host record value there (`codegen/unsupported_type`); LLVM rejects it (`codegen/unsupported_type`). Tests: [accept](tests/spec/r6e_5c_entry_only_changed.pruv),
+  [negated](tests/spec/r6e_5c_negated.pruv), [left of ==>](tests/must_reject/r6e_5c_implies_false.pruv),
+  [array cells](tests/must_reject/r6e_5c_fixed_cells_negated.pruv),
+  [requires](tests/must_reject/r6e_5c_requires_owned.pruv),
+  [sealed value](tests/must_reject/r6e_5c_requires_sealed_value.pruv),
+  [another key removed](tests/must_reject/r6e_5c_other_key_removed.pruv),
+  [another key overwritten](tests/must_reject/r6e_5c_other_key_overwritten.pruv), runtime
+  [passes](tests/runtime/r6e_5c_requires_map_updated.pruv),
+  [violated](tests/runtime/r6e_5c_requires_map_updated_violated.pruv).
 - R-6e-6 **Nested collections in aggregate records.** An owned aggregate may also have
   `Vec<String>` and owned scalar map fields, even in a standalone record. Both hashers support
   `i64`, `bool`, `String` and `[u16]` keys with `i64` or `bool` values and `String` keys with `usize`
@@ -11808,7 +11829,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/empty_enum` | type | an enum without variants |
 | `type/entry_main` | type | the root `main` is not `pub fn main() -> ()` |
 | `type/entry_signature` | type | a host entry has a parameter or result type the host cannot pass (Rust owned collections and state follow R-6p-8) |
-| `type/eq_type` | type | `==` or `!=` on a type that does not support whole-value equality, including `map_updated` whose value type holds `f64` (R-6z1-6) |
+| `type/eq_type` | type | `==` or `!=` on a type that does not support whole-value equality, including `map_updated` whose value type holds `f64` (R-6z1-6) or a resource, or holds an array or text value outside a proved conjunct (R-6e-5c) |
 | `type/f64_key` | type | an `f64` map key or set element, or a builtin type holding one such as `Option<f64>` (R-6z1-6) |
 | `type/field_type` | type | a field type that is not allowed (unit, an array in a generic type, ...) |
 | `type/field_name` | type | a field name does not start with a lower-case letter |

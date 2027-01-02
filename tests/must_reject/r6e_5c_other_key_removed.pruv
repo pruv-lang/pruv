@@ -1,0 +1,14 @@
+// "Only this entry changed" does not hold for a body that also removes another key
+struct Slot { rev: i64, current: String }
+struct Book { counter: i64, entries: HashMap<String, Slot> }
+fn stage(inout book: Book, id: str, other: str, rev: i64) -> () ! alloc
+  ensures map_contains::<String, Slot>(old(book).entries, id) ==> map_contains::<String, Slot>(book.entries, id)
+    && map_updated::<String, Slot>(book.entries, old(book).entries, id,
+           some_val(map_lookup::<String, Slot>(book.entries, id)))
+{
+  match map_get_mut::<String, Slot>(inout book.entries, id) {
+    Some(slot) => { slot.rev = rev; }
+    None => {}
+  }
+  let gone: bool = map_remove::<String, Slot>(inout book.entries, other);
+}

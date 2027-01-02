@@ -2247,6 +2247,12 @@ must_reject|tests/must_reject/r6e_25_deque_shift_index.pruv	1 case: obl=2 1	--in
 must_reject|tests/must_reject/r6e_25_deque_vec.pruv	1 case: obl=0 1	--infer=3956d391ed19
 must_reject|tests/must_reject/r6e_33a_i32_payload.pruv	1 case: obl=0 1	--infer=c22598bfe50d
 must_reject|tests/must_reject/r6e_33a_usize_top_bit.pruv	1 case: obl=2 1	--infer=e3f5372939ab
+must_reject|tests/must_reject/r6e_5c_fixed_cells_negated.pruv	1 case: obl=0 1	--infer=e4e8bed57792
+must_reject|tests/must_reject/r6e_5c_implies_false.pruv	1 case: obl=0 1	--infer=ece593747ad3
+must_reject|tests/must_reject/r6e_5c_other_key_overwritten.pruv	1 case: obl=10 1	--infer=0909ef75eef7
+must_reject|tests/must_reject/r6e_5c_other_key_removed.pruv	1 case: obl=4 1	--infer=830e9397af4c
+must_reject|tests/must_reject/r6e_5c_requires_owned.pruv	1 case: obl=0 1	--infer=27ca09a6b472
+must_reject|tests/must_reject/r6e_5c_requires_sealed_value.pruv	1 case: obl=3 1	--infer=ff71c534a1c0
 must_reject|tests/must_reject/r6f_11_u16_option_result.pruv	1 case: obl=0 1	--infer=399b441bea12
 must_reject|tests/must_reject/r6f_12_inout_vec_string.pruv	1 case: obl=0 1	--infer=5ac3f6819d42
 must_reject|tests/must_reject/r6f_12_option_vec_string.pruv	1 case: obl=0 1	--infer=58a90f36c5f6
@@ -3758,6 +3764,8 @@ runtime|tests/runtime/r6e_31g_option_struct.pruv	1 case: obl=20 1	--infer=a61530
 runtime|tests/runtime/r6e_32b_from_deque.pruv	1 case: obl=18 1	--infer=0d13a32a5d0d
 runtime|tests/runtime/r6e_33a_usize_payload.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/r6e_35_deque_remove_stop.pruv	1 case: obl=4 1	--infer=2cab7425d0d4
+runtime|tests/runtime/r6e_5c_requires_map_updated.pruv	1 case: obl=12 1	--infer=e4549da33d0a
+runtime|tests/runtime/r6e_5c_requires_map_updated_violated.pruv	1 case: obl=12 1	--infer=d317f8273dd5
 runtime|tests/runtime/r6f_23_opt_vec_result.pruv	1 case: obl=33 1	--infer=382375de41bd
 runtime|tests/runtime/r6f_23_opt_wide_vec_field.pruv	1 case: obl=4 1	--infer=a8813441bc9e
 runtime|tests/runtime/r6g4_6a_fixed_src.pruv	1 case: obl=80 1	--infer=9cfc0d67a0eb

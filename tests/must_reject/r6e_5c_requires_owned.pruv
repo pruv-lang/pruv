@@ -1,0 +1,5 @@
+// A requires is checked at run time by ==, so it cannot take a value that owns a buffer
+struct Slot { name: String }
+fn need(m: HashMap<String, Slot>, m0: HashMap<String, Slot>, id: str, z: Slot) -> i64
+  requires map_updated::<String, Slot>(m, m0, id, z)
+{ return 1; }

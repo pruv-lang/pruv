@@ -1,0 +1,1 @@
+{"backends": ["rust"], "flags_matrix": [["--no-verify"]], "exit": 101, "stdout_lines": [], "stderr_contains": "pruv: requires violated: crate::by_owned: map_updated(m, m0, own, v)"}

@@ -1,0 +1,37 @@
+// A requires over a String key is checked at run time (Rust backend): the key can be a str, a String,
+// a literal, a field or an enum payload
+struct Name { id: String }
+enum Tag { Named(s: String), Empty }
+
+fn by_str(m: HashMap<String, i64>, m0: HashMap<String, i64>, k: str, v: i64) -> i64
+  requires map_updated::<String, i64>(m, m0, k, v)
+{ return v; }
+
+fn by_owned(m: HashMap<String, i64>, m0: HashMap<String, i64>, own: String, n: Name, v: i64) -> i64
+  requires map_updated::<String, i64>(m, m0, own, v)
+  requires map_updated::<String, i64>(m, m0, n.id, v)
+  requires map_updated::<String, i64>(m, m0, "a", v)
+{ return v; }
+
+fn by_variant(m: HashMap<String, i64>, m0: HashMap<String, i64>, t: Tag) -> i64
+  requires is_variant(t, Tag::Named) && map_updated::<String, i64>(m, m0, variant_field(t, Tag::Named, s), 7)
+{ return 7; }
+
+fn by_int(m: HashMap<i64, bool>, m0: HashMap<i64, bool>, k: i64) -> i64
+  requires map_updated::<i64, bool>(m, m0, k, true)
+{ return k; }
+
+pub fn run() -> i64 ! alloc {
+  let m0: HashMap<String, i64> = map_new::<String, i64>();
+  let mut m: HashMap<String, i64> = map_new::<String, i64>();
+  m = map_insert::<String, i64>(move m, string_from("a"), 7);
+  let a: i64 = by_str(m, m0, "a", 7);
+  let b: i64 = by_owned(m, m0, string_from("a"), Name { id: string_from("a") }, 8);
+  let d: i64 = by_variant(m, m0, Tag::Named(string_from("a")));
+  let n0: HashMap<i64, bool> = map_new::<i64, bool>();
+  let mut n: HashMap<i64, bool> = map_new::<i64, bool>();
+  n = map_insert::<i64, bool>(move n, 3, true);
+  let c: i64 = by_int(n, n0, 3);
+  if a == 7 && b == 7 && c == 3 && d == 7 { return 1; }
+  return 0;
+}
