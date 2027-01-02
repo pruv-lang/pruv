@@ -8737,11 +8737,7 @@ impl<'a> FnVerifier<'a> {
                 let res = self.try_fresh(n, &rt)?;
                 if matches!(n, "proc_pid" | "proc_live_pid" | "proc_signal_raw") {
                     let value = res.try_ast()?;
-                    let max = if n == "proc_signal_raw" {
-                        3
-                    } else {
-                        4294967295
-                    };
+                    let max = if n.ends_with("pid") { 4294967295 } else { 3 };
                     self.assume(st, g, z.and(&[value.ge_i(0), value.le_i(max)]));
                 }
                 return Ok(res);
