@@ -33,3 +33,25 @@ fn store(inout c: Children, take p: LiveProcess, take q: LiveProcess) -> () ! pr
   c.slots = vec_push::<Option<LiveProcess>>(move c.slots, Some::<LiveProcess>(move p));
   c.jobs = map_insert::<i64, LiveProcess>(move c.jobs, 1, move q);
 }
+
+// The pid of a handle in a vector slot and of one kept as a map value, 0 for none.
+fn slot_pid(inout c: Children) -> i64 ! proc
+  ensures 0 <= result && result <= 4294967295
+{
+  let mut pid: i64 = 0;
+  if len(c.slots) > 0 {
+    if let Some(p) = inout c.slots[0] { pid = proc_live_pid(p); }
+  }
+  return pid;
+}
+
+fn job_pid(inout c: Children, key: i64) -> i64 ! proc
+  ensures 0 <= result && result <= 4294967295
+{
+  let mut pid: i64 = 0;
+  match map_get_mut::<i64, LiveProcess>(inout c.jobs, key) {
+    Some(p) => { pid = proc_live_pid(p); }
+    None => {}
+  }
+  return pid;
+}

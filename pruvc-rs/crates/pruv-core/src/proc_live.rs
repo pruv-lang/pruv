@@ -939,6 +939,11 @@ impl LiveProcess {
 const EMPTY_MS: u32 = 5000;
 
 impl LiveProcess {
+    // The number stored at the start. Reaping the leader does not change it.
+    pub(super) fn pid(&self) -> i64 {
+        i64::from(self.child.id())
+    }
+
     fn reap(&mut self) -> Result<i64, i64> {
         let tree = self.tree.take().ok_or(5i64)?;
         #[cfg(unix)]

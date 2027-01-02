@@ -71,6 +71,14 @@ impl ForeignGen {
                 Some("::std::option::Option<LiveProcess>"),
                 &["pruv_exec_capture::spawn_live(program, args, raw, cwd, names, values, inherit, keep_stdin_open, stderr_cap, err)".into()],
             ),
+            "proc_live_pid" => {
+                let mut body = vec!["let pruv_r = p.pid();".to_string()];
+                body.extend(
+                    self.ens_line("(0..=4294967295).contains(&pruv_r)", "pid fits u32"),
+                );
+                body.push("pruv_r".into());
+                self.fn_text(name, "p: &LiveProcess", Some("i64"), &body)
+            }
             "proc_live_read" => {
                 let mut body = self.proved_line(
                     "0 <= start && start <= buf.len() as i64",

@@ -167,7 +167,7 @@ fn validate(
                         reads += 1;
                         read_line = c.line;
                     }
-                    "proc_live_write" | "proc_live_close_stdin" => (),
+                    "proc_live_pid" | "proc_live_write" | "proc_live_close_stdin" => (),
                     _ => {
                         if let Some(&(callee, ref operation)) = functions.get(op) {
                             // A recursive path back to the entry would reach

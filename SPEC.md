@@ -6862,6 +6862,17 @@ whatever a descendant holds (R-6l-5).
   interpreter is missing, and a place where the OS does not say that the file is
   absent (a folder without search permission, a name too long to look up, on
   Windows a program path that ends in a separator).
+  `proc_live_pid(p: LiveProcess) -> i64 ! proc` borrows the handle and returns the
+  process id of the leader, the number stored at the start, with the bound of
+  `proc_pid`: `0 <= result && result <= 4294967295`. It does not change, also
+  after the leader has exited. The number still names the leader until
+  `proc_live_end`: on Unix the leader is not reaped before that (as long as no
+  other code of the host process reaps it), on Windows the handle holds its
+  process handle. After end or drop the OS may give it to another process.
+  `proc_start_id` of it (R-6l-8) gives the identity of a running leader. For a
+  leader that has exited and is not yet ended it gives the same identifier on
+  Linux and `Err(1)` on macOS and Windows, so a short command may have no
+  identifier there even when asked right after the start.
   `proc_live_read` requires `0 <= start && start <= len(buf)`. It preserves the
   length and bytes before start and ensures `-4 <= result && start + result <= len(buf)`.
   A positive count comes from one read, 0 requires both EOF and leader exit,
@@ -11367,7 +11378,7 @@ R-7-9l `--napi-loop NAME` runs a worker entry on the event loop of the calling e
 It implies the lane of `--napi-parallel` and conflicts with the other mode flags. The entry takes a native state as
 `inout` first and a borrowed Cancel second. It declares no effect except `proc` and `alloc`. It contains exactly one
 `proc_live_read`, as a whole statement (`x = ..`, `let x = ..`, `return ..`, `match` head). It and the functions it
-calls use no other `proc` operation than `proc_live_write` and `proc_live_close_stdin`, call no trusted function with
+calls use no other `proc` operation than `proc_live_pid`, `proc_live_write` and `proc_live_close_stdin`, call no trusted function with
 an effect other than `alloc`, use no `par`, and neither create, move nor drop a LiveProcess. Anything else is
 `codegen/napi_glue`, naming function, line and operation. All code between waits runs on the JS thread. On macOS and Windows, with no delivery
 AbortSignal, the entry runs up to its first wait inside the call; otherwise it starts on a later loop turn, and an
