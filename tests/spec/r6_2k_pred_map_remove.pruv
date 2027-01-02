@@ -1,0 +1,12 @@
+// spec: R-6-2k reject
+// without reveal an opaque fact about one map state is not carried over map_remove
+struct Book { entries: HashMap<i64, i64>, count: i64 }
+opaque pred fn free(b: Book, id: i64) -> bool { return !map_contains::<i64, i64>(b.entries, id); }
+
+fn drop_one(inout b: Book, id: i64, other: i64) -> () ! alloc
+  requires free(b, id)
+  ensures free(b, id)
+{
+  let r: bool = map_remove::<i64, i64>(inout b.entries, other);
+}
+fn main() -> () { }

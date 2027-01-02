@@ -7,21 +7,15 @@ use crate::gtype::{bind_args, decl_owner, substitute, GType};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod signature;
+use signature::signature;
+
 type Res<T> = Result<T, PruvError>;
 pub(crate) type PlaceRoots = HashMap<(i64, i64), (String, Vec<String>)>;
 pub(crate) type PlaceFunctions = HashMap<String, PlaceRoots>;
 
 fn error(line: i64, col: i64, code: &str, message: &str) -> PruvError {
     PruvError::new("type", line, col, code, message, "")
-}
-
-fn signature(line: i64, col: i64) -> PruvError {
-    error(
-        line,
-        col,
-        "borrow_signature",
-        "borrowed type or from-list is not allowed here",
-    )
 }
 
 pub(crate) fn borrowing_struct(decl: &TypeDecl) -> bool {
@@ -2217,6 +2211,11 @@ impl Analysis<'_> {
                             .is_some_and(crate::check::nested_row) =>
                 {
                     return self.provenance(&c.args[0], locals)
+                }
+                // R-6-2h: a contract reads `P[i]` of a Vec<String> as `vec_get` does, so it borrows the
+                // list place P. Code cannot read this index (`type/contract_only`).
+                Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(vec_string) => {
+                    return self.provenance(&x.array, locals)
                 }
                 // R-6e-9: `let e: ref str = vec_get::<String>(P, i)` borrows the String element of the list place P
                 Expr::Call(c)

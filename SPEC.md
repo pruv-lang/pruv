@@ -471,7 +471,14 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     function it is `type/call_in_contract`. A function with effects that returns a view cannot be applied.
     Tests: [accept](tests/spec/r6_2h_view_result.pruv), [changed contents](tests/must_reject/r6_2h_view_changed.pruv),
     [ensures only](tests/must_reject/r6_2h_view_unknown.pruv), [bytes](tests/must_reject/r6_2h_view_bytes_utf8.pruv),
-    [requires](tests/must_reject/r6_2h_view_requires.pruv).
+    [requires](tests/must_reject/r6_2h_view_requires.pruv),
+    [list element](tests/spec/r6_2h_element_view.pruv), [list element, LLVM](tests/spec/r6_2h_element_view_llvm.pruv),
+    [list element in a loop promise](tests/spec/r6_2h_element_view_loop.pruv),
+    [element ensures only](tests/spec/r6_2h_element_view_wrong.pruv),
+    [element in code](tests/spec/r6_2h_element_view_code.pruv),
+    [loop condition](tests/spec/r6_2h_element_view_condition.pruv),
+    [lent in requires](tests/spec/r6_2h_element_view_lent_requires.pruv),
+    [lent in code](tests/spec/r6_2h_element_view_lent_code.pruv).
     Run-time requires call F's verified body behind the same argument-range and `requires` guard (undefined otherwise) on both back ends. Equal arrays with different contents past their length
     give different applications. Tests: [accept](tests/spec/g14b_5_loop_fn_contract.pruv),
     [unreached](tests/spec/g14b_5_loop_fn_requires_guarded_ok.pruv),
@@ -519,18 +526,31 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     `v < a[k*v+c]` when `lo <= v && v < hi`. The verifier matches the array value and index before simplifying
     a compound expression such as `v = j+1`. Tests: [accept](tests/spec/r6_3a_skip_link.pruv),
     [different slot](tests/spec/r6_3a_other_slot.pruv).
-  - R-6-2k **Sets in a pred**. A pred, `opaque` or not, may take a `HashSet` parameter of any key type a set
-    has (`i64`, `String`, and the borrowed `ref str` and `ref [u8]` of R-6g9-22), and its body may call `set_contains` on such a parameter or on a set field, with the meaning and key
-    rules of the same call written in the contract; `len` of the set reads as inline. A struct `invariant` may name
-    such a pred. So one pred can state that every name in a `Vec<String>` is in the set beside it, and callers carry
-    that one name instead of the condition. An opaque pred applies its symbol to the members and size of the set, so a
-    set changed by `set_insert` or `set_remove` gets no fact from an earlier application. Only a pred: a `fn` that
-    calls `set_contains` is still not expanded (R-6-2h may apply it as a symbol), and a `HashMap` parameter or
-    `map_contains` in a pred stays `type/pred_signature`. Tests:
+  - R-6-2k **Sets and maps in a pred**. A pred, `opaque` or not, may take a `HashSet` parameter of any key type a set
+    has (`i64`, `String`, and the borrowed `ref str` and `ref [u8]` of R-6g9-22). Its body may call `set_contains`
+    on such a parameter or on a set field, and `map_contains` and `map_lookup` on a `HashMap` field of a struct
+    parameter, with the meaning and key rules of the same call written in the contract; `len` of the set or map reads
+    as inline. A struct `invariant` may name such a pred. So one pred can state that every name in a `Vec<String>` is
+    in the set beside it, or what the entry under a key looks like, and callers carry that one name instead of the
+    condition. An opaque pred applies its symbol to its argument values (a set by its members and size, a map by its
+    keys, values and size, a struct by all its fields), so a changed argument gets no fact from an earlier application. Only a pred: a `fn` that calls
+    `set_contains`, `map_contains` or `map_lookup` is still not expanded (R-6-2h may apply it as a symbol), and a
+    `HashMap` parameter of a pred stays `type/pred_signature`. Tests:
     [accept](tests/spec/r6_2k_pred_set.pruv), [removed member](tests/spec/r6_2k_pred_set_removed.pruv),
     [opaque stale](tests/spec/r6_2k_pred_set_opaque_stale.pruv),
-    [other set](tests/spec/r6_2k_pred_set_opaque_other.pruv), [map](tests/spec/r6_2k_pred_map.pruv),
-    [run time](tests/spec/r6_2k_pred_set_runtime.pruv), [run-time stop](tests/spec/r6_2k_pred_set_stop.pruv).
+    [other set](tests/spec/r6_2k_pred_set_opaque_other.pruv),
+    [run time](tests/spec/r6_2k_pred_set_runtime.pruv), [run-time stop](tests/spec/r6_2k_pred_set_stop.pruv),
+    [map accept](tests/spec/r6_2k_pred_map.pruv), [another module](tests/spec/r6_2k_pred_map_module/root.pruv),
+    [unguarded lookup](tests/spec/r6_2k_pred_map_domain.pruv), [opaque total](tests/spec/r6_2k_pred_map_total.pruv),
+    [stale after insert](tests/spec/r6_2k_pred_map_insert.pruv),
+    [stale after remove](tests/spec/r6_2k_pred_map_remove.pruv),
+    [stale after a value change](tests/spec/r6_2k_pred_map_value.pruv),
+    [wrong ensures](tests/spec/r6_2k_pred_map_wrong.pruv), [map parameter](tests/spec/r6_2k_pred_map_param.pruv),
+    [plain fn](tests/spec/r6_2k_pred_map_plain_fn.pruv), [public contract](tests/spec/r6_2k_pred_map_public.pruv),
+    [map run time](tests/spec/r6_2k_pred_map_runtime.pruv), [map run-time stop](tests/spec/r6_2k_pred_map_stop.pruv),
+    [undefined at run time](tests/spec/r6_2k_pred_map_undefined.pruv),
+    [payload key](tests/spec/r6_2k_pred_payload_key.pruv),
+    [element key](tests/spec/r6_2k_pred_payload_key_element.pruv).
   - Anything else (outside R-6-2h) is `type` error `call_in_contract` "function F cannot be expanded in a contract: REASON". A call in
     a `cost` clause stays unsupported. A `pub` function's `requires`/`ensures`/`decreases` may expand only `pub`
     functions (`type/public_interface`, section 6f), because the body becomes part of the public contract.

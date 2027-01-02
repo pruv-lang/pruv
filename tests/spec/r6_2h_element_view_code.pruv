@@ -1,0 +1,15 @@
+// spec: R-6-2h reject
+// only a contract indexes a Vec<String>: code that calls a view on `v[0]` is still refused
+fn probe(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  return subview(t, 0, 0);
+}
+
+fn f(v: Vec<String>) -> i64
+  requires len(v) > 0
+{
+  return len(probe(v[0]));
+}
+
+fn main() -> () { }

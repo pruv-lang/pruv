@@ -1,0 +1,11 @@
+// spec: R-6-2k reject
+// a plain fn that reads a map is still not a pred: a contract cannot call it
+struct Book { entries: HashMap<i64, i64>, count: i64 }
+fn has(b: Book, id: i64) -> bool { return map_contains::<i64, i64>(b.entries, id); }
+
+pred fn held(b: Book, id: i64) -> bool { return has(b, id); }
+
+fn f(b: Book, id: i64) -> i64
+  requires held(b, id)
+{ return 0; }
+fn main() -> () { }

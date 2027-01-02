@@ -1,0 +1,12 @@
+// spec: R-6-2k reject
+// the expanded map fact is checked: a function that inserts the key does not keep it absent
+struct Book { entries: HashMap<i64, i64>, count: i64 }
+pred fn free(b: Book, id: i64) -> bool { return !map_contains::<i64, i64>(b.entries, id); }
+
+fn add(inout b: Book, id: i64) -> () ! alloc
+  requires free(b, id) && len(b.entries) < 100
+  ensures free(b, id)
+{
+  b.entries = map_insert::<i64, i64>(move b.entries, id, 1);
+}
+fn main() -> () { }

@@ -1,0 +1,17 @@
+// spec: R-6-2k reject
+// an opaque pred reads a value of the map: changing only that value, with the same keys and size,
+// drops the fact
+struct Book { entries: HashMap<i64, i64> }
+
+opaque pred fn held(b: Book, id: i64) -> bool {
+  return map_contains::<i64, i64>(b.entries, id) && some_val(map_lookup::<i64, i64>(b.entries, id)) >= 0;
+}
+
+fn set(inout b: Book, id: i64) -> () ! alloc
+  requires held(b, id) && len(b.entries) < 100
+  ensures held(b, id)
+{
+  b.entries = map_insert::<i64, i64>(move b.entries, id, 5);
+}
+
+fn main() -> () { }

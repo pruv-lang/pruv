@@ -1,0 +1,9 @@
+// spec: R-6-2k reject
+// a pub fn contract cannot use a private pred that reads a map
+pub struct Book { entries: HashMap<i64, i64>, count: i64 }
+pred fn free(b: Book, id: i64) -> bool { return !map_contains::<i64, i64>(b.entries, id); }
+
+pub fn f(b: Book, id: i64) -> i64
+  requires free(b, id)
+{ return 0; }
+fn main() -> () { }

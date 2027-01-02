@@ -1847,6 +1847,28 @@ fn wide_size(e: &Expr) -> Option<&'static str> {
     }
 }
 
+/// The `&str` a contract looks a text key up with. The payload of `some_val` and the like and an
+/// element of a `Vec<Box<str>>` render as borrowed text under an owned type, so both are coerced.
+/// Other owned keys take `.as_str()` where `as_str` is set and the same coercion where it is not.
+fn contract_text_key(k: &Expr, key: String, as_str: bool) -> String {
+    let ty = expr_ty(k);
+    let boxed = ty.as_deref() == Some("boxed_str");
+    let payload = matches!(k, Expr::Call(_)) && (boxed || ty.as_deref() == Some("string"))
+        || matches!(k, Expr::Index(_)) && boxed;
+    let owned = ty.as_deref() == Some("string")
+        || matches!(k, Expr::FieldAccess(_) | Expr::VariantField(_));
+    if !payload && ty.as_deref() == Some("boxed_str") {
+        format!("({key}).as_ref()")
+    } else if !payload && !owned {
+        key
+    } else if !payload && as_str && ty.as_deref() == Some("string") {
+        format!("{key}.as_str()")
+    } else {
+        // a field may be an owned String or a borrowed `ref str` (&str): coerce both to &str
+        format!("::core::convert::AsRef::<str>::as_ref(&({key}))")
+    }
+}
+
 /// G6: (K, V) of a `hashmap<K,V>` typed expression (Python `a.ty.args[0], a.ty.args[1]`)
 fn map_type_args(e: &Expr) -> R<(GType, GType)> {
     let t = expr_ty(e)
@@ -6137,15 +6159,7 @@ impl<'a> Gen<'a> {
                     }
                     // contract text: the key renders with the contract printer, borrowed like map_lookup
                     let key = self.carr(k)?;
-                    let borrowed = if expr_ty(k).as_deref() == Some("boxed_str") {
-                        format!("({key}).as_ref()")
-                    } else if expr_ty(k).as_deref() == Some("string")
-                        || matches!(k, Expr::FieldAccess(_) | Expr::VariantField(_))
-                    {
-                        format!("{key}.as_str()")
-                    } else {
-                        key
-                    };
+                    let borrowed = contract_text_key(k, key, true);
                     return Ok(format!("({s}).contains({borrowed})"));
                 }
                 if n == "map_contains" {
@@ -6161,16 +6175,7 @@ impl<'a> Gen<'a> {
                     }
                     if kt.is_owned_text() {
                         let key = self.carr(k)?;
-                        let borrowed = if expr_ty(k).as_deref() == Some("boxed_str") {
-                            format!("({key}).as_ref()")
-                        } else if expr_ty(k).as_deref() == Some("string")
-                            || matches!(k, Expr::FieldAccess(_) | Expr::VariantField(_))
-                        {
-                            // a field may be an owned String or a borrowed `ref str` (&str): coerce both to &str
-                            format!("::core::convert::AsRef::<str>::as_ref(&({key}))")
-                        } else {
-                            key
-                        };
+                        let borrowed = contract_text_key(k, key, false);
                         return Ok(format!("({m0}).contains_key({borrowed})"));
                     }
                     return Ok(format!("({m0}).contains_key(&({}))", self.c(k)?));
@@ -6194,15 +6199,7 @@ impl<'a> Gen<'a> {
                     } else if kt == GType::array_u8() {
                         format!("{m0}.get(&({key})[..]).copied()")
                     } else if text_key {
-                        let borrowed = if expr_ty(key_arg).as_deref() == Some("boxed_str") {
-                            format!("({key}).as_ref()")
-                        } else if expr_ty(key_arg).as_deref() == Some("string")
-                            || matches!(key_arg, Expr::FieldAccess(_) | Expr::VariantField(_))
-                        {
-                            format!("{key}.as_str()")
-                        } else {
-                            key
-                        };
+                        let borrowed = contract_text_key(key_arg, key, true);
                         let lookup = format!("{m0}.get({borrowed})");
                         if self.is_ext(Some(&vt.to_key())) {
                             return Ok(lookup);

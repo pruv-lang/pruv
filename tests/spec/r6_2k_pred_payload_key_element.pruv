@@ -1,0 +1,32 @@
+// spec: R-6-2k accept
+// an element of a `Vec<Box<str>>` as the text key of a set or map pred is borrowed text; Rust only,
+// the llvm codegen layer does not take an element operand in a runtime `requires`
+struct Book { seen: HashSet<String>, entries: HashMap<String, i64> }
+
+pred fn has_seen(b: Book, name: str) -> bool { return set_contains::<String>(b.seen, name); }
+
+pred fn has_entry(b: Book, name: str) -> bool {
+  return map_contains::<String, i64>(b.entries, name) && some_val(map_lookup::<String, i64>(b.entries, name)) == 1;
+}
+
+fn first(b: Book, x: Vec<Box<str>>, k: i64) -> i64
+  requires len(x) > 0 && has_seen(b, x[0]) && has_entry(b, x[0])
+{
+  return k;
+}
+
+pub fn run(k: i64) -> i64 ! alloc
+  requires k == 3 || k == 4
+{
+  let mut seen: HashSet<String> = set_new::<String>();
+  let a: bool = set_insert::<String>(inout seen, "a");
+  let mut entries: HashMap<String, i64> = map_new::<String, i64>();
+  entries = map_insert::<String, i64>(move entries, string_from("a"), 1);
+  let b: Book = Book { seen: move seen, entries: move entries };
+  let mut names: Vec<Box<str>> = vec_new::<Box<str>>();
+  names = vec_push::<Box<str>>(move names, string_into_boxed_str(string_from("a")));
+  if k == 3 {
+    return first(b, names, k);
+  }
+  return 0;
+}

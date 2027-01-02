@@ -1,7 +1,85 @@
-// spec: R-6-2k reject
-// only set_contains: a pred that reads a map is still refused
-struct S { m: HashMap<i64, i64> }
-pred fn has(s: S, k: i64) -> bool {
-  return map_contains::<i64, i64>(s.m, k);
+// spec: R-6-2k accept
+// a pred and an opaque pred read a HashMap field of a struct with map_contains / map_lookup; the fact
+// holds in requires, ensures, loop invariants and a struct invariant, with the current contents
+struct Entry { guard: bool, rev: i64, rows: HashMap<String, i64> }
+struct Book { entries: HashMap<String, Entry>, count: i64 }
+struct Sizes { m: HashMap<String, i64> }
+struct Shelf { sizes: Sizes, total: i64
+  invariant sized(sizes, total)
 }
-pub fn main() -> () { }
+
+pred fn sized(s: Sizes, total: i64) -> bool { return map_contains::<String, i64>(s.m, "a") ==> total >= 0; }
+
+pred fn entry_free(e: Entry) -> bool { return !e.guard && e.rev == 0; }
+
+pred fn free(b: Book, id: str) -> bool {
+  return !map_contains::<String, Entry>(b.entries, id) || entry_free(some_val(map_lookup::<String, Entry>(b.entries, id)));
+}
+
+// an argument that is itself a lookup and holds a map
+pred fn has_row(e: Entry, k: str) -> bool { return map_contains::<String, i64>(e.rows, k); }
+
+pred fn row_under(b: Book, id: str, k: str) -> bool {
+  return map_contains::<String, Entry>(b.entries, id) && has_row(some_val(map_lookup::<String, Entry>(b.entries, id)), k);
+}
+
+opaque pred fn open_book(b: Book, id: str) -> bool { return map_contains::<String, Entry>(b.entries, id); }
+
+fn take(b: Book, id: str) -> i64
+  requires free(b, id)
+  ensures result == 0 && free(b, id)
+{
+  return 0;
+}
+
+fn guard_take(b: Book, id: str) -> i64 ! alloc
+  ensures result == 0 ==> free(b, id)
+{
+  if map_contains::<String, Entry>(b.entries, id) {
+    let Some(e) = map_get::<String, Entry>(b.entries, id) else { return 1; };
+    if e.guard || e.rev != 0 { return 25; }
+  }
+  return 0;
+}
+
+fn unchanged(inout b: Book, id: str) -> ()
+  requires free(b, id)
+  ensures free(b, id) && free(old(b), id)
+{
+  b.count = 1;
+}
+
+fn loops(b: Book, names: Vec<String>) -> i64
+  requires len(names) < 100 && (forall j in 0..len(names): free(b, names[j]))
+  ensures result == len(names)
+{
+  let mut n: i64 = 0;
+  for i in 0..len(names)
+    invariant n == i
+    invariant forall j in 0..i: free(b, names[j])
+  { n = n + 1; }
+  return n;
+}
+
+fn row(b: Book, id: str, k: str) -> i64
+  requires row_under(b, id, k)
+  ensures map_contains::<String, Entry>(b.entries, id)
+{
+  return 0;
+}
+
+fn use_open(b: Book, id: str) -> i64
+  requires open_book(b, id)
+  ensures map_contains::<String, Entry>(b.entries, id)
+{
+  reveal open_book;
+  return 0;
+}
+
+fn shelf(s: Sizes) -> Shelf ! alloc
+  requires !map_contains::<String, i64>(s.m, "a")
+{
+  return Shelf { sizes: s, total: 0 - 1 };
+}
+
+fn main() -> () { }
