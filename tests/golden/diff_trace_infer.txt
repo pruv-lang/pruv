@@ -1346,6 +1346,9 @@ must_reject|tests/must_reject/l3_static_str_bad_ensures.pruv	1 case: obl=2 1	--i
 must_reject|tests/must_reject/l3_static_str_escape.pruv	1 case: obl=0 1	--infer=5670f0d8b38f
 must_reject|tests/must_reject/l3_truncate_long.pruv	1 case: obl=1 1	--infer=b3b57f47dd90
 must_reject|tests/must_reject/l3_truncate_str.pruv	1 case: obl=0 1	--infer=2e44d9908246
+must_reject|tests/must_reject/lairfacts_reserved_cost_field.pruv	1 case: obl=0 1	--infer=5ed680552b98
+must_reject|tests/must_reject/lairfacts_reserved_invariant_field.pruv	1 case: obl=0 1	--infer=dbdb02467502
+must_reject|tests/must_reject/lairfacts_reserved_some_let.pruv	1 case: obl=0 1	--infer=c31dd67acaf4
 must_reject|tests/must_reject/lang36_pow_arity.pruv	1 case: obl=0 1	--infer=1549866e8755
 must_reject|tests/must_reject/lang36_pow_signed_zero.pruv	1 case: obl=1 1	--infer=b832a40391a1
 must_reject|tests/must_reject/lang36_pow_type.pruv	1 case: obl=0 1	--infer=8c704e5b3ad1
@@ -2004,7 +2007,7 @@ must_reject|tests/must_reject/p7_fixed_field.pruv	1 case: obl=0 1	--infer=409bcc
 must_reject|tests/must_reject/p7_fixed_field_eq.pruv	1 case: obl=0 1	--infer=997ca0516d89
 must_reject|tests/must_reject/p7_fixed_field_frame.pruv	1 case: obl=2 1	--infer=8bcf116dae43
 must_reject|tests/must_reject/p7_fixed_field_host.pruv	1 case: obl=0 1	--infer=548283d4773b
-must_reject|tests/must_reject/p7_fixed_field_keyword.pruv	1 case: obl=0 1	--infer=e5215bb64921
+must_reject|tests/must_reject/p7_fixed_field_keyword.pruv	1 case: obl=0 1	--infer=e7885a87b863
 must_reject|tests/must_reject/p7_fixed_field_oob.pruv	1 case: obl=1 1	--infer=22cb4f590472
 must_reject|tests/must_reject/p7_fixed_field_owned.pruv	1 case: obl=0 1	--infer=341976138f15
 must_reject|tests/must_reject/p7_fixed_for_in.pruv	1 case: obl=0 1	--infer=d79063d98561

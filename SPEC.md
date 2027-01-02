@@ -23,7 +23,8 @@ signature; no null, no exceptions, no implicit conversions, no globals, no overl
   top-level item (section 6t); `Ok`, `Err`, `Some` and `None` may also name a user enum variant (R-6a-1).
 - Character and byte literals: `'a'`, `'\n'`, `'\u{1F600}'` and `b'a'` (section 6t).
 - R-1-1 `result` is not a keyword: it is an ordinary name (a local may be called `result`), and inside `ensures` it names the return value. Used as the return value where there is none yet (for example in `requires`), it is rejected (`type/result_scope`). Tests: [accept](tests/spec/r1_1_result_name.pruv), [reject](tests/spec/r1_1_result_scope.pruv).
-- Names starting with `pruv_` or containing `__`, the name `_`, and Rust keywords (`type`, `loop`, `self`, `for`, ...) are reserved; the parser rejects them (`reserved_name`).
+- Names starting with `pruv_` or containing `__`, the name `_`, and Rust keywords (`type`, `loop`, `self`, `for`, ...) are reserved; the parser rejects them (`reserved_name`). So
+  is a Pruv keyword used as a name (a field, variable, parameter or item called `cost`, for example); only an enum variant may be `Ok`, `Err`, `Some` or `None`.
 
 ## 2. Types
 | Pruv | meaning | Rust |
@@ -11727,7 +11728,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `parse/parallel_syntax` | parse | a malformed `par { ... }` block |
 | `parse/refinement_position` | parse | a refinement `\| L..=U` outside a parameter, return or `let` type |
 | `parse/refinement_syntax` | parse | malformed refinement bounds |
-| `parse/reserved_name` | parse | a name reserved for the compiler (`pruv_` prefix, `__`, a Rust keyword) |
+| `parse/reserved_name` | parse | a name reserved for the compiler (`pruv_` prefix, `__`, a Rust or Pruv keyword) |
 | `parse/small_int_unsupported` | parse | a non-`i64` integer use not yet supported: unsupported type argument, array of such a width (R-6p-3, R-6p-5, R-6p-6) |
 | `parse/std_import_location` | parse | `mod std;` outside the program root |
 | `parse/std_module_conflict` | parse | a local `std.pruv` conflicts with the bundled std module |

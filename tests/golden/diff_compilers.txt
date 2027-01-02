@@ -1427,6 +1427,9 @@ must_reject|must_reject/l3_static_str_bad_ensures.pruv	2 cases: exit 2	llvm=415d
 must_reject|must_reject/l3_static_str_escape.pruv	2 cases: exit 2	llvm=38b8e4b41f66	rust=38b8e4b41f66
 must_reject|must_reject/l3_truncate_long.pruv	2 cases: exit 2	llvm=aaaf8122f532	rust=aaaf8122f532
 must_reject|must_reject/l3_truncate_str.pruv	2 cases: exit 2	llvm=67ac63874c94	rust=67ac63874c94
+must_reject|must_reject/lairfacts_reserved_cost_field.pruv	2 cases: exit 2	llvm=b977daff0743	rust=b977daff0743
+must_reject|must_reject/lairfacts_reserved_invariant_field.pruv	2 cases: exit 2	llvm=09459554aadd	rust=09459554aadd
+must_reject|must_reject/lairfacts_reserved_some_let.pruv	2 cases: exit 2	llvm=3cb856c4700e	rust=3cb856c4700e
 must_reject|must_reject/lang36_pow_arity.pruv	2 cases: exit 2	llvm=1d2c08f59f2b	rust=1d2c08f59f2b
 must_reject|must_reject/lang36_pow_signed_zero.pruv	2 cases: exit 2	llvm=f4626e19803b	rust=f4626e19803b
 must_reject|must_reject/lang36_pow_type.pruv	2 cases: exit 2	llvm=c3ab70814b63	rust=c3ab70814b63
@@ -2085,7 +2088,7 @@ must_reject|must_reject/p7_fixed_field.pruv	2 cases: exit 2	llvm=a6a3161f1f51	ru
 must_reject|must_reject/p7_fixed_field_eq.pruv	2 cases: exit 2	llvm=5a4461e2d149	rust=5a4461e2d149
 must_reject|must_reject/p7_fixed_field_frame.pruv	2 cases: exit 2	llvm=fd8ba2502001	rust=fd8ba2502001
 must_reject|must_reject/p7_fixed_field_host.pruv	2 cases: exit 2	llvm=2a003419ba0d	rust=2a003419ba0d
-must_reject|must_reject/p7_fixed_field_keyword.pruv	2 cases: exit 2	llvm=948ad109f3a0	rust=948ad109f3a0
+must_reject|must_reject/p7_fixed_field_keyword.pruv	2 cases: exit 2	llvm=7f2831813c53	rust=7f2831813c53
 must_reject|must_reject/p7_fixed_field_oob.pruv	2 cases: exit 2	llvm=1c29e0f14164	rust=1c29e0f14164
 must_reject|must_reject/p7_fixed_field_owned.pruv	2 cases: exit 2	llvm=841b4deaf514	rust=841b4deaf514
 must_reject|must_reject/p7_fixed_for_in.pruv	2 cases: exit 2	llvm=7198ea418d5f	rust=7198ea418d5f

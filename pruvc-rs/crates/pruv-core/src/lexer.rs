@@ -54,6 +54,33 @@ pub const RUST_KEYWORDS: &[&str] = &[
     "override", "priv", "try", "typeof", "unsized", "virtual", "yield", "union", "_",
 ];
 
+/// The one diagnostic for a reserved word used as a name (the lexer reports Rust keywords, the parser Pruv keywords).
+pub(crate) fn reserved_name_error(name: &str, line: i64, col: i64) -> PruvError {
+    let fix = if KEYWORDS.contains(&name) {
+        format!("`{name}` is a Pruv keyword (SPEC.md section 1) and cannot be a name; if it is meant as one, rename it, e.g. `{name}_value`")
+    } else {
+        "rename it; names starting with pruv_, containing __, `_` and Rust keywords are reserved"
+            .to_string()
+    };
+    PruvError::new(
+        "parse",
+        line,
+        col,
+        "reserved_name",
+        format!("name {} is reserved for the compiler", repr_str(name)),
+        fix,
+    )
+}
+
+/// After one of these a word is a name, not the start of an `impl` / `trait` block, so it is reported as reserved.
+fn expects_name(toks: &[Tok]) -> bool {
+    const BEFORE_NAME: [&str; 12] = [
+        "struct", "enum", "fn", "mod", "take", "inout", "forall", "exists", "const", "(", ",", "<",
+    ];
+    toks.last()
+        .is_some_and(|t| BEFORE_NAME.contains(&t.val.as_str()))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Int,
@@ -673,7 +700,7 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
                     "take a type parameter `T: Trait` and call the function with an explicit type argument"));
             }
             // `trait` at the top level starts a trait block (lexed like an impl block: `self`/`Self` inside)
-            if (matches!(v.as_str(), "impl" | "trait") && brace_depth == 0)
+            if (matches!(v.as_str(), "impl" | "trait") && brace_depth == 0 && !expects_name(toks))
                 || (matches!(v.as_str(), "self" | "Self") && in_impl)
                 || (v == "for" && impl_kw)
                 || (matches!(v.as_str(), "const" | "type" | "pub") && in_impl && brace_depth == 1)
@@ -796,14 +823,7 @@ pub fn lex_into(src: &[char], tag: usize, toks: &mut Vec<Tok>) -> Result<(), Pru
                     || v.contains("__")
                     || RUST_KEYWORDS.contains(&v.as_str()))
             {
-                return Err(PruvError::new(
-                    "parse",
-                    line,
-                    col,
-                    "reserved_name",
-                    format!("name {} is reserved for the compiler", repr_str(&v)),
-                    "rename it; names starting with pruv_, containing __, `_` and Rust keywords are reserved",
-                ));
+                return Err(reserved_name_error(&v, line, col));
             }
             let end = col + (pos - start) as i64;
             let val = if v == "ref" { REF_IDENT.to_string() } else { v };
