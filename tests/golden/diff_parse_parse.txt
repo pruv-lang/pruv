@@ -5952,7 +5952,7 @@ mutate|tests/runtime/g10n_r22_connect_next.pruv	6 cases: error parse/syntax 4, e
 mutate|tests/runtime/g10n_self_connect.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/parse=cb48d144843d	1/parse=19c6d761e266	2/parse=11a9907999a2	3/parse=89f01d85990f	4/parse=e86f07db9a1b	5/parse=08c2738aef42
 mutate|tests/runtime/g10p_exec.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=43940612e79e	1/parse=842167556dfa	2/parse=a6f16cf0caf4	3/parse=2b5f5fd7148c	4/parse=710b55481697	5/parse=18586a600135
 mutate|tests/runtime/g10p_exec_tail.pruv	6 cases: ok 3, error parse/bad_char 2, error parse/syntax 1	0/parse=7edc46eb8504	1/parse=6adc61a5be23	2/parse=72e39e331d5f	3/parse=697bc86d917a	4/parse=3b0bfee15985	5/parse=d1c972d823f7
-mutate|tests/runtime/g10p_live.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=a2dfef5ae516	1/parse=476c647dabe1	2/parse=f36cfb6a8dc1	3/parse=ee2352f9fd2c	4/parse=d0d827f3c961	5/parse=071235adaa52
+mutate|tests/runtime/g10p_live.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=338246c36cea	1/parse=f696abcc5c3b	2/parse=7fc9f30c406b	3/parse=ee2352f9fd2c	4/parse=b8ff379be7a7	5/parse=b7a5556532b6
 mutate|tests/runtime/g10p_pid.pruv	6 cases: error parse/syntax 3, ok 3	0/parse=72d3fcc49a63	1/parse=49512f3c47f5	2/parse=f899d0636a9c	3/parse=e070038a3ce2	4/parse=585a0da9c953	5/parse=5d5a6863d72d
 mutate|tests/runtime/g10p_r01_args.pruv	6 cases: error parse/syntax 5, ok 1	0/parse=cb786c7d07de	1/parse=78f2573cc1d9	2/parse=d2dd3c35055c	3/parse=ee2352f9fd2c	4/parse=8b8a2ae7d0c7	5/parse=4d51bc728102
 mutate|tests/runtime/g10p_r02_cwd.pruv	6 cases: ok 3, error parse/syntax 2, error parse/reserved_name 1	0/parse=9cc0c2f01212	1/parse=ee2352f9fd2c	2/parse=cf904ab6d132	3/parse=9dd35f9a456e	4/parse=c8119d701ec0	5/parse=01b46ee499bb
@@ -7060,7 +7060,7 @@ runtime|tests/runtime/g10n_r22_connect_next.pruv	1 case: ok 1	parse=1d49f977bf90
 runtime|tests/runtime/g10n_self_connect.pruv	1 case: ok 1	parse=82a19469c832
 runtime|tests/runtime/g10p_exec.pruv	1 case: ok 1	parse=3747813f9498
 runtime|tests/runtime/g10p_exec_tail.pruv	1 case: ok 1	parse=c9725f861e7b
-runtime|tests/runtime/g10p_live.pruv	1 case: ok 1	parse=e57f52d184a3
+runtime|tests/runtime/g10p_live.pruv	1 case: ok 1	parse=af518dedd999
 runtime|tests/runtime/g10p_pid.pruv	1 case: ok 1	parse=95fed90d804b
 runtime|tests/runtime/g10p_r01_args.pruv	1 case: ok 1	parse=d0ee23f660b5
 runtime|tests/runtime/g10p_r02_cwd.pruv	1 case: ok 1	parse=c8119d701ec0
