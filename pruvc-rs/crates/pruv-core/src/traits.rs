@@ -10,7 +10,7 @@
 //! type. Stubs and synthetic functions are removed before code generation (`strip`).
 use crate::ast::{ForeignInfo, ForeignKind, Function, Program, Receiver};
 use crate::diagnostic::PruvError;
-use crate::lexer::{lex, Kind, Tok};
+use crate::lexer::{lex, reserved_name_error, Kind, Tok};
 
 type R<T> = Result<T, PruvError>;
 
@@ -151,7 +151,16 @@ struct Decl {
     items: Vec<Item>,
 }
 
+/// The diagnostic when a keyword stands where a trait or trait item name is expected.
+fn keyword_name(t: &[Tok], i: usize) -> Option<PruvError> {
+    let x = t.get(i).filter(|x| x.kind == Kind::Kw)?;
+    Some(reserved_name_error(&x.val, x.line, x.col))
+}
+
 fn parse_trait(t: &[Tok], i: usize) -> R<(Decl, usize)> {
+    if let Some(e) = keyword_name(t, i + 1) {
+        return Err(e);
+    }
     let name = t.get(i + 1).filter(|x| x.kind == Kind::Id).ok_or_else(|| {
         syntax(
             &t[i],
@@ -179,6 +188,9 @@ fn parse_trait(t: &[Tok], i: usize) -> R<(Decl, usize)> {
                 "a trait holds only `fn` signatures and `law` items",
                 "write `fn m(self, ..) -> T requires .. ensures ..;` or `law name(..) { .. }`",
             ));
+        }
+        if let Some(e) = keyword_name(t, k + 1) {
+            return Err(e);
         }
         let n = t
             .get(k + 1)

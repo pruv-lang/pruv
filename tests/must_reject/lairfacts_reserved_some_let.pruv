@@ -1,0 +1,2 @@
+// reserved word used as a name
+fn f() -> i64 { let Some: i64 = 1; return 1; }

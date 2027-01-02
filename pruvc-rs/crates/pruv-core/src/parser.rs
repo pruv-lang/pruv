@@ -9,7 +9,7 @@ use crate::gtype::{
     decl_owner, fn_owner, mk_array, mk_option, mk_param, mk_result, mk_result_with_error, GType,
 };
 use crate::intwidth;
-use crate::lexer::{lex_tagged, Kind, Tok};
+use crate::lexer::{lex_tagged, reserved_name_error, Kind, Tok};
 use crate::pyrepr::repr_str;
 use std::collections::HashMap;
 
@@ -964,6 +964,16 @@ impl AliasDef {
     }
 }
 
+/// A token that reads as a reserved word where a new name is expected (`move` has its own token kind).
+fn is_reserved_word(t: &Tok) -> bool {
+    matches!(t.kind, Kind::Kw | Kind::Move) || (t.kind == Kind::Op && t.val == "_")
+}
+
+/// A name, or a reserved word standing where a name goes (`ident()` reports it).
+fn may_name(t: &Tok) -> bool {
+    t.kind == Kind::Id || is_reserved_word(t)
+}
+
 impl Parser<'_> {
     fn shape(&mut self, g: GType, line: i64, col: i64) -> R<GType> {
         if !g.to_key().contains("crate::") {
@@ -1084,7 +1094,7 @@ impl Parser<'_> {
 
     fn ident(&mut self) -> R<Tok> {
         let t = self.peek(0);
-        if t.kind == Kind::Op && t.val == "_" {
+        if is_reserved_word(t) {
             return Err(self.reserved_name(&t.clone()));
         }
         if t.kind != Kind::Id {
@@ -3037,6 +3047,9 @@ impl Parser<'_> {
                 "move the items into <name>.pruv and write `mod name;`",
             ));
         }
+        if is_reserved_word(&t) {
+            return Err(self.reserved_name(&t));
+        }
         if t.kind != Kind::Id {
             return Err(self.module_syntax(
                 &t,
@@ -3407,9 +3420,7 @@ impl Parser<'_> {
     }
 
     fn reserved_name(&self, tok: &Tok) -> PruvError {
-        PruvError::new("parse", tok.line, tok.col, "reserved_name",
-            format!("name {} is reserved for the compiler", repr_str(&tok.val)),
-            "rename it; names starting with pruv_, containing __, `_` and Rust keywords are reserved")
+        reserved_name_error(&tok.val, tok.line, tok.col)
     }
 
     fn field_decl(&mut self) -> R<FieldDecl> {
@@ -3713,7 +3724,8 @@ impl Parser<'_> {
         self.expect("{")?;
         // fields, then zero or more `invariant <expr>` clauses, each optionally followed by `,`
         let mut fields = Vec::new();
-        while !self.at("}", 0) && !self.at("invariant", 0) {
+        // `invariant:` is a field with a reserved name, not a clause
+        while !self.at("}", 0) && (!self.at("invariant", 0) || self.at(":", 1)) {
             // A non-generic struct may hold `[T; N]` inline (a by-value field)
             if tparams.is_empty() && self.at(":", 1) {
                 let fd = self.ident()?;
@@ -4462,7 +4474,7 @@ impl Parser<'_> {
             let mut take = false;
             let mut mode_tok: Option<Tok> = None;
             let t0 = self.peek(0).clone();
-            if t0.kind == Kind::Id && t0.val == "take" && self.peek(1).kind == Kind::Id {
+            if t0.kind == Kind::Id && t0.val == "take" && may_name(self.peek(1)) {
                 if self.peek(2).kind == Kind::Op && self.peek(2).val == ":" {
                     self.bump();
                     take = true;
@@ -4487,7 +4499,7 @@ impl Parser<'_> {
                 // G5: contextual `inout` before a parameter name (`inout: T` is an ordinary parameter named inout)
                 let mt = self.next();
                 let n1 = self.peek(0).clone();
-                if n1.kind != Kind::Id {
+                if !may_name(&n1) {
                     return Err(self.inout_syntax(
                         &mt,
                         "inout needs a parameter name",
@@ -4911,6 +4923,10 @@ impl Parser<'_> {
     /// Whether `let` at 0 starts `let P = e else { .. };` (a variant pattern, not a binding name).
     fn at_let_else(&self) -> bool {
         let p = self.peek(1);
+        // `let true: i64` is a reserved name, not a pattern
+        if p.kind == Kind::Kw && self.at(":", 2) {
+            return false;
+        }
         (p.kind == Kind::Kw && matches!(p.val.as_str(), "Some" | "None" | "Ok" | "Err" | "crate"))
             || (p.kind == Kind::Id && (self.at("(", 2) || self.at("::", 2)))
             // A literal, slice or nested pattern (R-6u-8, R-6u-9)
@@ -5026,7 +5042,7 @@ impl Parser<'_> {
             }
             self.bump();
             let mut mutable = false;
-            if self.at("mut", 0) {
+            if self.at("mut", 0) && !self.at(":", 1) {
                 self.bump();
                 mutable = true;
             }
@@ -5261,7 +5277,7 @@ impl Parser<'_> {
             }));
         }
         if self.at("for", 0) {
-            if self.peek(1).kind == Kind::Id && self.at("in", 2) {
+            if may_name(self.peek(1)) && self.at("in", 2) {
                 self.bump();
                 let var = self.ident()?;
                 self.bump();
@@ -7637,7 +7653,7 @@ impl Parser<'_> {
             1
         };
         let typed_literal =
-            self.at("|", 0) && self.peek(offset).kind == Kind::Id && self.at(":", offset + 1);
+            self.at("|", 0) && may_name(self.peek(offset)) && self.at(":", offset + 1);
         let empty_literal = self.at("||", 0) && (self.at("{", 1) || self.at("->", 1));
         if typed_literal || empty_literal {
             let t = self.next();
@@ -7991,7 +8007,7 @@ impl Parser<'_> {
         if t.kind == Kind::Id
             && matches!(t.val.as_str(), "sum" | "count" | "max" | "min")
             && self.at("(", 1)
-            && self.peek(2).kind == Kind::Id
+            && may_name(self.peek(2))
             && self.at("in", 3)
         {
             self.bump();

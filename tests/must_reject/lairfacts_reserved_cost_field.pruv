@@ -1,0 +1,2 @@
+// reserved word used as a name
+struct S { cost: i64 }
