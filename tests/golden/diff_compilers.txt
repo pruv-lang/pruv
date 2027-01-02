@@ -2328,6 +2328,12 @@ must_reject|must_reject/r6e_25_deque_shift_index.pruv	2 cases: exit 2	llvm=c855f
 must_reject|must_reject/r6e_25_deque_vec.pruv	2 cases: exit 2	llvm=bfd6628e757e	rust=bfd6628e757e
 must_reject|must_reject/r6e_33a_i32_payload.pruv	2 cases: exit 2	llvm=c73147b9d292	rust=c73147b9d292
 must_reject|must_reject/r6e_33a_usize_top_bit.pruv	2 cases: exit 2	llvm=a3b8f6a99f7b	rust=a3b8f6a99f7b
+must_reject|must_reject/r6e_5c_fixed_cells_negated.pruv	2 cases: exit 2	llvm=dd8351d9d4f7	rust=dd8351d9d4f7
+must_reject|must_reject/r6e_5c_implies_false.pruv	2 cases: exit 2	llvm=9b26aaaf3874	rust=9b26aaaf3874
+must_reject|must_reject/r6e_5c_other_key_overwritten.pruv	2 cases: exit 2	llvm=e94d377c192f	rust=e94d377c192f
+must_reject|must_reject/r6e_5c_other_key_removed.pruv	2 cases: exit 2	llvm=e94d377c192f	rust=e94d377c192f
+must_reject|must_reject/r6e_5c_requires_owned.pruv	2 cases: exit 2	llvm=7354f12794dd	rust=7354f12794dd
+must_reject|must_reject/r6e_5c_requires_sealed_value.pruv	2 cases: exit 2	llvm=5a42db7a8d5a	rust=0cc2b5e11ce9
 must_reject|must_reject/r6f_11_u16_option_result.pruv	2 cases: exit 2	llvm=27c3e8ebbb0b	rust=27c3e8ebbb0b
 must_reject|must_reject/r6f_12_inout_vec_string.pruv	2 cases: exit 2	llvm=7824f6ad7637	rust=7824f6ad7637
 must_reject|must_reject/r6f_12_option_vec_string.pruv	2 cases: exit 2	llvm=4a766154e6ee	rust=4a766154e6ee
@@ -4926,6 +4932,10 @@ runtime|runtime/r6e_32b_from_deque [default]	2 cases: exit 2	llvm=3a2446e42882	r
 runtime|runtime/r6e_33a_usize_payload [--no-verify]	2 cases: exit 2	llvm=43b145a1e96f	rust=19a0e869ef13
 runtime|runtime/r6e_33a_usize_payload [default]	2 cases: exit 2	llvm=43b145a1e96f	rust=9c17e9a58674
 runtime|runtime/r6e_35_deque_remove_stop [--no-verify]	2 cases: exit 2	llvm=f5ad9b097313	rust=6df8bb417f78
+runtime|runtime/r6e_5c_requires_map_updated [--foreign-checks all]	2 cases: exit 2	llvm=2b2b22ea328f	rust=fc5ea7ca5f47
+runtime|runtime/r6e_5c_requires_map_updated [--no-verify]	2 cases: exit 2	llvm=b33e674119c1	rust=edbe69bcd69e
+runtime|runtime/r6e_5c_requires_map_updated [default]	2 cases: exit 2	llvm=a52e599ca302	rust=2a8737c5df14
+runtime|runtime/r6e_5c_requires_map_updated_violated [--no-verify]	2 cases: exit 2	llvm=3f361b690866	rust=0b83f728eb9c
 runtime|runtime/r6f_23_opt_vec_result [--no-verify]	2 cases: exit 2	llvm=19dbde281aee	rust=061aa256954d
 runtime|runtime/r6f_23_opt_vec_result [default]	2 cases: exit 2	llvm=fbb457a4d43b	rust=ab99e5af3e44
 runtime|runtime/r6f_23_opt_wide_vec_field [--no-verify]	2 cases: exit 2	llvm=2d3b75f857dc	rust=1e3d8e5c9c86

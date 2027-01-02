@@ -2247,6 +2247,12 @@ must_reject|tests/must_reject/r6e_25_deque_shift_index.pruv	1 case: obl=2 1	defa
 must_reject|tests/must_reject/r6e_25_deque_vec.pruv	1 case: obl=0 1	default=b1254d861fdc
 must_reject|tests/must_reject/r6e_33a_i32_payload.pruv	1 case: obl=0 1	default=0889469483a9
 must_reject|tests/must_reject/r6e_33a_usize_top_bit.pruv	1 case: obl=2 1	default=8935511699dc
+must_reject|tests/must_reject/r6e_5c_fixed_cells_negated.pruv	1 case: obl=0 1	default=707f48be11c7
+must_reject|tests/must_reject/r6e_5c_implies_false.pruv	1 case: obl=0 1	default=ae59964c8f1a
+must_reject|tests/must_reject/r6e_5c_other_key_overwritten.pruv	1 case: obl=10 1	default=59eddb11de60
+must_reject|tests/must_reject/r6e_5c_other_key_removed.pruv	1 case: obl=4 1	default=dbe2416a8837
+must_reject|tests/must_reject/r6e_5c_requires_owned.pruv	1 case: obl=0 1	default=b65b45a1e1d9
+must_reject|tests/must_reject/r6e_5c_requires_sealed_value.pruv	1 case: obl=3 1	default=d5579a4bf116
 must_reject|tests/must_reject/r6f_11_u16_option_result.pruv	1 case: obl=0 1	default=6d314ac7acf8
 must_reject|tests/must_reject/r6f_12_inout_vec_string.pruv	1 case: obl=0 1	default=bbcf879af797
 must_reject|tests/must_reject/r6f_12_option_vec_string.pruv	1 case: obl=0 1	default=30f18edbaef4
@@ -3758,6 +3764,8 @@ runtime|tests/runtime/r6e_31g_option_struct.pruv	1 case: obl=20 1	default=1fdcb2
 runtime|tests/runtime/r6e_32b_from_deque.pruv	1 case: obl=18 1	default=d71897ed4414
 runtime|tests/runtime/r6e_33a_usize_payload.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/r6e_35_deque_remove_stop.pruv	1 case: obl=4 1	default=9e4a1520211f
+runtime|tests/runtime/r6e_5c_requires_map_updated.pruv	1 case: obl=12 1	default=fe1d7186d8c7
+runtime|tests/runtime/r6e_5c_requires_map_updated_violated.pruv	1 case: obl=12 1	default=3e1cf2628472
 runtime|tests/runtime/r6f_23_opt_vec_result.pruv	1 case: obl=21 1	default=114352b3ff15
 runtime|tests/runtime/r6f_23_opt_wide_vec_field.pruv	1 case: obl=4 1	default=e1214ca76d97
 runtime|tests/runtime/r6g4_6a_fixed_src.pruv	1 case: obl=30 1	default=504500e6c394
