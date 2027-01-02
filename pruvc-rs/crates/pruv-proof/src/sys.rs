@@ -1951,6 +1951,7 @@ static CHECKS: Mutex<Vec<InFlight>> = Mutex::new(Vec::new());
 fn watch_memory() {
     loop {
         std::thread::sleep(Duration::from_millis(20));
+        crate::progress::report_due();
         let mut checks = CHECKS.lock().unwrap();
         if checks.is_empty() {
             continue;

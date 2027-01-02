@@ -8270,7 +8270,8 @@ impl<'a> FnVerifier<'a> {
             // The synthesized struct-invariant requires come before the user's
             self.prove_call_inv_requires(e, f, st, g, &cenv)?;
             // The call site does not prove the callee's requires domain (the callee's own run() already proves it).
-            for r in &f.requires {
+            // Each clause has its own key, so one run reports every clause that fails at this call.
+            for (i, r) in f.requires.iter().enumerate() {
                 let ob = self.ev_ast(r, st, g, false, &cenv)?;
                 self.prove_core(
                     &st,
@@ -8283,7 +8284,7 @@ impl<'a> FnVerifier<'a> {
                         n,
                         pruv_core::diagnostic::plain_line(r.line())
                     ),
-                    None,
+                    Some(&i.to_string()),
                 );
             }
             // G9: only a call inside the caller's own recursive SCC
@@ -11868,7 +11869,8 @@ impl<'a> FnVerifier<'a> {
             );
             prev.push(ob);
         }
-        for en in &f.ensures {
+        // Each clause has its own key, so one run reports every clause that fails at this return.
+        for (i, en) in f.ensures.iter().enumerate() {
             let what = format!(
                 "variant_field lookups in postcondition (line {}) are defined",
                 pruv_core::diagnostic::plain_line(en.line())
@@ -11886,7 +11888,7 @@ impl<'a> FnVerifier<'a> {
                     "postcondition (line {})",
                     pruv_core::diagnostic::plain_line(en.line())
                 ),
-                None,
+                Some(&i.to_string()),
             );
             prev.push(ob);
         }

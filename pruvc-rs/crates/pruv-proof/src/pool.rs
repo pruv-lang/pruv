@@ -35,6 +35,7 @@ impl FnOutcome {
 
 pub(crate) fn verify_function(sh: &FnShared<'_>, i: usize) -> FnOutcome {
     sys::reset_scratch();
+    let _progress = crate::progress::function(&sh.prog.functions[i].name);
     let (prog, shared, decls, seq) = (sh.prog, sh.shared, sh.decls, sh.seq);
     let mut errors = Vec::new();
     let mut trace = Trace {

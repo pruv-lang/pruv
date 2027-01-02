@@ -2,11 +2,11 @@
 bench_noinv|bench/inference/agg_noinv/p01.pruv	1 case: obl=8 1	default=d364c4dc1589
 bench_noinv|bench/inference/agg_noinv/p02.pruv	1 case: obl=13 1	default=d0c87f2105ef
 bench_noinv|bench/inference/agg_noinv/p03.pruv	1 case: obl=10 1	default=6bc0bd4f5967
-bench_noinv|bench/inference/agg_noinv/p04.pruv	1 case: obl=19 1	default=552942bd1c85
-bench_noinv|bench/inference/agg_noinv/p05.pruv	1 case: obl=15 1	default=77134f37bafe
-bench_noinv|bench/inference/agg_noinv/p06.pruv	1 case: obl=18 1	default=2c1b2b0fad61
-bench_noinv|bench/inference/agg_noinv/p07.pruv	1 case: obl=10 1	default=bfdce591b051
-bench_noinv|bench/inference/agg_noinv/p08.pruv	1 case: obl=11 1	default=682364a49f82
+bench_noinv|bench/inference/agg_noinv/p04.pruv	1 case: obl=19 1	default=60176e9dcfa5
+bench_noinv|bench/inference/agg_noinv/p05.pruv	1 case: obl=15 1	default=eb3818a18473
+bench_noinv|bench/inference/agg_noinv/p06.pruv	1 case: obl=18 1	default=5e639ac545be
+bench_noinv|bench/inference/agg_noinv/p07.pruv	1 case: obl=10 1	default=aa379212f001
+bench_noinv|bench/inference/agg_noinv/p08.pruv	1 case: obl=11 1	default=35e6ae2cef61
 bench_noinv|bench/inference/agg_noinv/p09.pruv	1 case: obl=16 1	default=2c16c0f6c2d3
 bench_noinv|bench/inference/agg_noinv/p10.pruv	1 case: obl=4 1	default=8e9ca513601a
 bench_refine|bench/solutions/pruv_refine/p01.pruv	1 case: obl=15 1	default=6b60b5f38407
@@ -31,7 +31,7 @@ bench|bench/solutions/pruv_agg/p09.pruv	1 case: obl=23 1	default=9eee3b9a23b2
 bench|bench/solutions/pruv_agg/p10.pruv	1 case: obl=6 1	default=fc6d789a4e8a
 check_edge|tests/check_edge/ok_all_ty.pruv	1 case: obl=2 1	default=0452fc5cdd99
 check_edge|tests/check_edge/ok_arrays.pruv	1 case: obl=5 1	default=45e4ccbe2e47
-check_edge|tests/check_edge/ok_contract_agg.pruv	1 case: obl=15 1	default=80db13d9de73
+check_edge|tests/check_edge/ok_contract_agg.pruv	1 case: obl=15 1	default=56321518e64c
 check_edge|tests/check_edge/ok_control_misc.pruv	1 case: obl=17 1	default=dd940eb85ab9
 check_edge|tests/check_edge/ok_effects.pruv	1 case: obl=2 1	default=b83da29b1e6c
 check_edge|tests/check_edge/ok_int_bounds.pruv	1 case: obl=1 1	default=275f91294102
@@ -315,7 +315,7 @@ inference|tests/inference/inf_absent_shapes.pruv	1 case: obl=16 1	default=358eb8
 inference|tests/inference/inf_budget.pruv	1 case: obl=255 1	default=0c61d222d99e
 inference|tests/inference/inf_budget_fallback.pruv	1 case: obl=5 1	default=26d786552dc2
 inference|tests/inference/inf_copy_len.pruv	1 case: obl=7 1	default=94652b9d90d7
-inference|tests/inference/inf_count.pruv	1 case: obl=10 1	default=bfdce591b051
+inference|tests/inference/inf_count.pruv	1 case: obl=10 1	default=aa379212f001
 inference|tests/inference/inf_dot.pruv	1 case: obl=16 1	default=2c16c0f6c2d3
 inference|tests/inference/inf_early_return.pruv	1 case: obl=10 1	default=67e48169574c
 inference|tests/inference/inf_g2a_bool_sibling.pruv	1 case: obl=8 1	default=47cef72a3fe6
@@ -323,8 +323,8 @@ inference|tests/inference/inf_g2a_infer_bool.pruv	1 case: obl=16 1	default=e0098
 inference|tests/inference/inf_max.pruv	1 case: obl=12 1	default=bb367fe469f6
 inference|tests/inference/inf_min.pruv	1 case: obl=12 1	default=71713d8cdd3a
 inference|tests/inference/inf_nested.pruv	1 case: obl=12 1	default=43772ab84496
-inference|tests/inference/inf_prefix_copy.pruv	1 case: obl=10 1	default=bf8c3d16014d
-inference|tests/inference/inf_prefix_store.pruv	1 case: obl=11 1	default=68f928f87ca3
+inference|tests/inference/inf_prefix_copy.pruv	1 case: obl=10 1	default=c49905521372
+inference|tests/inference/inf_prefix_store.pruv	1 case: obl=11 1	default=3ad3842f34a3
 inference|tests/inference/inf_range_gcd.pruv	1 case: obl=4 1	default=c8baa6da8b39
 inference|tests/inference/inf_range_strict.pruv	1 case: obl=7 1	default=97c78fe33377
 inference|tests/inference/inf_rej_array_replace.pruv	1 case: obl=7 1	default=b66cd957ce7c
@@ -340,7 +340,7 @@ inference|tests/inference/inf_rej_false_entry.pruv	1 case: obl=4 1	default=399f4
 inference|tests/inference/inf_rej_max_wrong.pruv	1 case: obl=12 1	default=86bb20b14bb6
 inference|tests/inference/inf_rej_nested_outer.pruv	1 case: obl=15 1	default=6c638f9bfbfe
 inference|tests/inference/inf_rej_once.pruv	1 case: obl=9 1	default=7066e2612825
-inference|tests/inference/inf_rej_prefix_wrong_post.pruv	1 case: obl=11 1	default=db4c1f9b571c
+inference|tests/inference/inf_rej_prefix_wrong_post.pruv	1 case: obl=11 1	default=0c7a7eeb86b6
 inference|tests/inference/inf_rej_range_wrong.pruv	1 case: obl=8 1	default=a7f7f20c80fd
 inference|tests/inference/inf_sum.pruv	1 case: obl=8 1	default=d364c4dc1589
 inference|tests/inference/inf_sum_offset.pruv	1 case: obl=16 1	default=8525029cd16b
@@ -983,7 +983,7 @@ must_reject|tests/must_reject/g5p_refine_not_preserved.pruv	1 case: obl=14 1	def
 must_reject|tests/must_reject/g5p_relation_callee.pruv	1 case: obl=6 1	default=f4f727883307
 must_reject|tests/must_reject/g5p_relation_caller.pruv	1 case: obl=10 1	default=b40f53c6db6b
 must_reject|tests/must_reject/g5p_return_call_refine.pruv	1 case: obl=9 1	default=a8d2b8e339c1
-must_reject|tests/must_reject/g5p_rotate_wrong_range.pruv	1 case: obl=31 1	default=e0448b095373
+must_reject|tests/must_reject/g5p_rotate_wrong_range.pruv	1 case: obl=31 1	default=ce28ff28d53e
 must_reject|tests/must_reject/g5p_stale_contents.pruv	1 case: obl=2 1	default=ededef128d0f
 must_reject|tests/must_reject/g5p_u8_domain_upper.pruv	1 case: obl=2 1	default=f79787bfb52c
 must_reject|tests/must_reject/g5p_u8_range_store.pruv	1 case: obl=2 1	default=c04ec2299698
@@ -2371,7 +2371,7 @@ must_reject|tests/must_reject/r6t_4d_fixed_inout_push.pruv	1 case: obl=0 1	defau
 must_reject|tests/must_reject/r6z1_14_reserved_round.pruv	1 case: obl=0 1	default=0e15748b31b5
 must_reject|tests/must_reject/r6z1_9a_char.pruv	1 case: obl=6 1	default=b64806fb8014
 must_reject|tests/must_reject/r6z1_9a_nocond.pruv	1 case: obl=6 1	default=af8dff734d1f
-must_reject|tests/must_reject/r6z1_9a_odd.pruv	1 case: obl=3 1	default=7dba3ad4825b
+must_reject|tests/must_reject/r6z1_9a_odd.pruv	1 case: obl=3 1	default=905ec414eeaa
 must_reject|tests/must_reject/r6z1_9a_offset.pruv	1 case: obl=6 1	default=5e067e3fcc5a
 must_reject|tests/must_reject/r6z1_arr_index.pruv	1 case: obl=1 1	default=30e05ab18dd7
 must_reject|tests/must_reject/r6z1_arr_search.pruv	1 case: obl=0 1	default=d6bf3ee3bf32
