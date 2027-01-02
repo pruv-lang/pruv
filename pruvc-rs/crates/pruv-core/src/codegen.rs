@@ -6216,6 +6216,13 @@ impl<'a> Gen<'a> {
                 if n == "map_updated" {
                     // G6: generated scan helper; shares the entry's iteration budget
                     let (kt, vt) = map_type_args(arg(a, 0)?)?;
+                    // a sealed or host record has no contract mirror to compare
+                    if self.is_ext(Some(&vt.to_key())) {
+                        return Err(self.g9_unsupported(
+                            arg(a, 0)?,
+                            "map_updated over a sealed or host record",
+                        ));
+                    }
                     let src: Vec<GType> = match x.inst.as_ref().and_then(|i| i.src_args.clone()) {
                         Some(s) => s,
                         None => crate::foreign_shim::inst_types(x).0,
@@ -6223,10 +6230,12 @@ impl<'a> Gen<'a> {
                     let helper = self.fg_mut()?.map_updated_helper(&kt, &vt, &src)?;
                     let a0 = self.carr(arg(a, 0)?)?;
                     let a1 = self.carr(arg(a, 1)?)?;
-                    let mut a2 = self.c(arg(a, 2)?)?;
-                    if kt.is_owned_text() {
-                        a2 = contract_text_key(arg(a, 2)?, a2, true);
-                    }
+                    // a text key is a place, as in map_lookup: a `variant_field` key is not moved out
+                    let a2 = if kt.is_owned_text() {
+                        contract_text_key(arg(a, 2)?, self.carr(arg(a, 2)?)?, true)
+                    } else {
+                        self.c(arg(a, 2)?)?
+                    };
                     let a3 = self.c(arg(a, 3)?)?;
                     return Ok(format!(
                         "{}(&{}, &{}, {}, {}, &mut pruv_budget)",

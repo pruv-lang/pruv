@@ -2606,11 +2606,12 @@ fn tree_count(t: Tree) -> i64
   side of `==>`; proving it there implies `==` at run time. Anywhere else (`requires`, which is checked with `==` at
   run time, under `!`, left of `==>`, under `||` or a quantifier, inside `==` or `if`, in a foreign contract) it is
   `type/eq_type`. A resource value type is `type/eq_type` everywhere. A `pred` body cannot call `map_updated`
-  (`type/pred_signature`). A `requires map_updated` is checked at run time on the Rust backend; LLVM rejects it
-  (`codegen/unsupported_type`). Tests: [accept](tests/spec/r6e_5c_entry_only_changed.pruv),
+  (`type/pred_signature`). A `requires map_updated` is checked at run time on the Rust backend, which cannot check a
+  sealed or host record value there (`codegen/unsupported_type`); LLVM rejects it (`codegen/unsupported_type`). Tests: [accept](tests/spec/r6e_5c_entry_only_changed.pruv),
   [negated](tests/spec/r6e_5c_negated.pruv), [left of ==>](tests/must_reject/r6e_5c_implies_false.pruv),
   [array cells](tests/must_reject/r6e_5c_fixed_cells_negated.pruv),
   [requires](tests/must_reject/r6e_5c_requires_owned.pruv),
+  [sealed value](tests/must_reject/r6e_5c_requires_sealed_value.pruv),
   [another key removed](tests/must_reject/r6e_5c_other_key_removed.pruv),
   [another key overwritten](tests/must_reject/r6e_5c_other_key_overwritten.pruv), runtime
   [passes](tests/runtime/r6e_5c_requires_map_updated.pruv),

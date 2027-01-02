@@ -7093,6 +7093,7 @@
 {"backend": null, "compiler": "rs", "flags": ["--no-verify"], "group": "l3_frontend", "mode": "no-verify", "sample": "tests/l3/frontend/two_calls.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--no-verify"], "group": "l3_frontend", "mode": "no-verify", "sample": "tests/l3/frontend/u8_load_be.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--no-verify"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/g7_alias_write_write_noverify.pruv"}
+{"backend": null, "compiler": "rs", "flags": ["--no-verify"], "group": "must_reject", "mode": null, "sample": "tests/must_reject/r6e_5c_requires_sealed_value.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--no-verify"], "group": "s5_frontend", "mode": "no-verify", "sample": "tests/s5/frontend/alloc_copy.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--no-verify"], "group": "s5_frontend", "mode": "no-verify", "sample": "tests/s5/frontend/calls.pruv"}
 {"backend": null, "compiler": "rs", "flags": ["--no-verify"], "group": "s5_frontend", "mode": "no-verify", "sample": "tests/s5/frontend/generic.pruv"}
