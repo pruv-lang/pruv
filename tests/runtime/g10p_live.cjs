@@ -192,6 +192,31 @@ async function readText(s, length, before = 0) {
 const openPipe = script => m.openPipe(shell, Buffer.from(script));
 const script = (unix, windows) => win ? 'import os,subprocess,sys,time\n' + windows : "exec perl -e 'alarm 20; $|=1; " + unix + "'";
 
+// The pid is the child's own and stays until End, also after the leader exited.
+async function leaderPid(ready) {
+  const go = ready('pid');
+  const s = openPipe(script(
+    `print $$; until (-e "${go}") { select undef,undef,undef,0.01; } exit 11`,
+    `os.write(1, str(os.getpid()).encode())\n${pause(go)}os._exit(11)`));
+  const pid = await m.livePid(s);
+  const length = await read(s);
+  assert(length > 0, 'no pid from the child');
+  assert.equal(Buffer.from(Array.from({length}, (_, i) => m.liveByte(s, 1 + i))).toString(), String(pid));
+  const start = await m.liveStart(s);
+  assert.notEqual(start, '');
+  fs.writeFileSync(go, '');
+  assert.equal(await read(s), 0);
+  assert.equal(await m.livePid(s), pid);
+  // The leader has exited and End has not run: only Linux still identifies it.
+  assert.equal(await m.liveStart(s), process.platform === 'linux' ? start : '');
+  // On Unix the unreaped leader still holds the number.
+  if (!win) assert(!gone(pid), 'the exited leader lost its number');
+  assert.equal(await m.finish(s), 11);
+  assert.equal(await m.livePid(s), -1);
+  assert.equal(await m.liveStart(s), '');
+  console.log('leader pid passed');
+}
+
 async function duplex(ready) {
   // Lines go both ways while the child runs, and EOF ends it.
   const echo = openPipe(script(
@@ -348,6 +373,7 @@ async function run(dir) {
   assert.equal(await m.finish(s), -100);
   console.log('pre-cancel, wake, resume and single consumption passed');
   await (win ? windowsExit : unixExit)(ready, pre);
+  await leaderPid(ready);
   await duplex(ready);
   await (win ? windowsEnd : unixStdin)(ready);
 

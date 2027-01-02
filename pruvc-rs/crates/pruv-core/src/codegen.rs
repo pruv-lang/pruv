@@ -10380,6 +10380,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 args.push(self.e(xa)?);
             } else if p.ty.is_collection()
                 || p.name == "flag" && crate::foreign::cancel_arg(&x.name).is_some()
+                // a lent handle; `inout` and `take` arguments are emitted by their own branches
+                || !p.take && p.ty == GType::new("LiveProcess", vec![])
             {
                 args.push(self.cref(xa)?);
             } else if x.name == "proc_args_push" && p.name == "arg" {

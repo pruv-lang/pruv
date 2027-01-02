@@ -165,6 +165,8 @@ pub fn loop_take(inout s: S, flag: Stop) -> i64 ! proc
 {
   let mut got: i64 = -2;
   if let Some(p) = inout s.child {
+    let pid: i64 = proc_live_pid(p);
+    assert pid <= 4294967295;
     got = proc_live_read(inout p, inout s.line, 0, flag);
   }
   return got;

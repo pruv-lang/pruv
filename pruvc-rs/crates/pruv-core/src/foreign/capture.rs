@@ -43,6 +43,14 @@ pub(super) fn signature(name: &str) -> CatFn {
             effects: vec![],
             tparams: vec![],
         },
+        "proc_live_pid" => CatFn {
+            requires: vec![],
+            ensures: vec![],
+            tparams: vec![],
+            params: vec![p("p", GType::new("LiveProcess", vec![]), false)],
+            ret: GType::i64(),
+            effects: vec!["proc".into()],
+        },
         "proc_live_read" => CatFn {
             requires: vec![],
             ensures: vec![],
@@ -180,6 +188,7 @@ pub fn is_live(name: &str) -> bool {
     matches!(
         name,
         "proc_live_spawn"
+            | "proc_live_pid"
             | "proc_live_read"
             | "proc_live_write"
             | "proc_live_close_stdin"

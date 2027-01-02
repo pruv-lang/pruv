@@ -8721,7 +8721,9 @@ impl<'a> FnVerifier<'a> {
         };
         match n {
             "proc_exec" | "proc_exec_tail" => return self.exec_call(e, args, st, g, code, rty),
-            _ if n.starts_with("proc_live_") => return self.live_call(e, args, st, g, code, rty),
+            _ if n.starts_with("proc_live_") && n != "proc_live_pid" => {
+                return self.live_call(e, args, st, g, code, rty)
+            }
             "proc_pause" => return Ok(Val::Unit),
             "proc_resize"
             | "proc_launch_unattached"
@@ -8729,12 +8731,17 @@ impl<'a> FnVerifier<'a> {
             | "proc_group_gone"
             | "proc_signal"
             | "proc_signal_raw"
-            | "proc_pid" => {
+            | "proc_pid"
+            | "proc_live_pid" => {
                 let rt = rty.ok_or("missing process query type")?;
                 let res = self.try_fresh(n, &rt)?;
-                if matches!(n, "proc_pid" | "proc_signal_raw") {
+                if matches!(n, "proc_pid" | "proc_live_pid" | "proc_signal_raw") {
                     let value = res.try_ast()?;
-                    let max = if n == "proc_pid" { 4294967295 } else { 3 };
+                    let max = if n == "proc_signal_raw" {
+                        3
+                    } else {
+                        4294967295
+                    };
                     self.assume(st, g, z.and(&[value.ge_i(0), value.le_i(max)]));
                 }
                 return Ok(res);

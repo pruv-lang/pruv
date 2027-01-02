@@ -913,6 +913,8 @@ proc_live_spawn(program: str, args: Vec<ref [u8]>, raw_args: bool, cwd: str,
                 keep_stdin_open: bool, stderr_cap: i64, inout err: i64)
                 -> Option<LiveProcess> ! proc, alloc
   requires 0 <= stderr_cap && stderr_cap <= 1048576
+proc_live_pid(p: LiveProcess) -> i64 ! proc
+  ensures 0 <= result && result <= 4294967295
 proc_live_read(inout p: LiveProcess, inout buf: [u8], start: i64, flag: Cancel) -> i64 ! proc
   requires 0 <= start && start <= len(buf)
   ensures len(buf) == len(old(buf))
@@ -949,6 +951,27 @@ Windows folder and the parent's PATH, adding `.exe` to a name without a suffix;
 a `.cmd` or `.bat` file is therefore not found under its name without the suffix.
 A Windows path is taken from the parent's current directory when relative, and
 `.exe` is tried first.
+
+### Leader pid
+
+`proc_live_pid` borrows the handle and returns the process id of the leader. The
+number is the one stored at the start, so it stays the same until end, also after
+the leader has exited. Until then it names the leader: Unix keeps the number of a
+process that is not reaped, and Windows keeps that of a process with an open
+handle. This does not hold if other code of the host process reaps the leader.
+After end or drop the number may be given to another process.
+
+To recognise the process later, record `proc_start_id` of the number right after
+the start. A leader may already have exited by then:
+
+| OS | `proc_start_id` of an exited leader before end |
+|---|---|
+| Linux | `Ok`, the identifier it had while running |
+| macOS | `Err(1)` |
+| Windows | `Err(1)` |
+
+`Err(1)` leaves the identity unknown; it does not say that the group or Job has
+no members left.
 
 Read waits on stdout and the cancellation descriptor, then reads directly into
 the suffix once. Windows starts one overlapped read into the suffix and waits for

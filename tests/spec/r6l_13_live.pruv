@@ -45,8 +45,31 @@ pub fn hang_up(inout s: S) -> i64 ! proc
   if let Some(p) = inout s.child { proc_live_close_stdin(inout p); }
   return 0;
 }
+// The pid is read through a borrow of the handle, also after the leader exited.
+pub fn live_pid(s: S) -> i64 ! proc
+  ensures -1 <= result && result <= 4294967295
+{
+  let mut pid: i64 = -1;
+  if let Some(p) = s.child { pid = proc_live_pid(p); }
+  return pid;
+}
+// The start identifier of the leader, empty when the OS gives none.
+pub fn live_start(s: S) -> String ! proc, alloc {
+  if let Some(p) = s.child {
+    match proc_start_id(proc_live_pid(p)) {
+      Ok(id) => { return move id; }
+      Err(_) => {}
+    }
+  }
+  return string_new();
+}
 // A handle held in a field is lent in place.
 struct Conn { p: LiveProcess }
+fn conn_pid(c: Conn) -> i64 ! proc
+  ensures 0 <= result && result <= 4294967295
+{
+  return proc_live_pid(c.p);
+}
 fn send_last(inout c: Conn, data: [u8]) -> i64 ! proc
   ensures -2 <= result && result <= len(data)
 {
